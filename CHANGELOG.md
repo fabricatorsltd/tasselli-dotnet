@@ -128,6 +128,11 @@
   `IMailOutboxWriter`, an `IMailOutboxObserver` call and a password write with
   an `IPasswordWriteParticipant`. A host context that turned
   `AutoSavepointsEnabled` off keeps it off.
+- `ChangeFeedPage<T>.FromWindow` has an overload with `reachedCursor` and
+  `stoppedBeforeHead`, for a read that stops before the feed head, such as one
+  that bounds the rows it scans: a short or empty page then continues at the
+  reached position with `HasMore` true. An empty window that does not move the
+  cursor throws. The existing overload is unchanged.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to

@@ -116,8 +116,27 @@ restituita, come in `CursorPage<T>`. Una finestra più corta o vuota continua da
 `headCursor`, quindi anche una pagina vuota avanza, e anche una prima lettura
 senza `after` restituisce un cursore.
 
+Una lettura può anche fermarsi prima della testa, per esempio perché la query
+limita quante righe esamina e ne scarta molte. Passa l'ultima posizione
+esaminata e `stoppedBeforeHead: true`: la pagina corta continua da lì e
+`HasMore` è true, così il client prosegue subito e non si considera aggiornato.
+
+```csharp
+ChangeFeedPage<Change> page = ChangeFeedPage<Change>.FromWindow(
+    request,
+    window,
+    change => Encode(change.Sequence),
+    reachedCursor: Encode(stopped ? lastScanned : head),
+    stoppedBeforeHead: stopped);
+```
+
+Una lettura di questo tipo deve avanzare: una finestra vuota il cui
+`reachedCursor` coincide con l'`after` della richiesta genera un'eccezione,
+perché il client la interrogherebbe senza fine.
+
 La finestra deve essere il risultato grezzo di una sola query che applica già
-ogni filtro, autorizzazione compresa, è delimitata dalla testa ed è limitata a
+ogni filtro, autorizzazione compresa, è delimitata dalla testa, o dall'ultima
+posizione esaminata se la lettura si è fermata prima, ed è limitata a
 `WindowSize`. Non filtrarla mai dopo in memoria: una finestra che torna più
 corta perché alcune righe sono state scartate sposta `NextCursor` alla testa e
 salta in silenzio ogni riga nel mezzo. Leggi prima la testa e delimita le righe

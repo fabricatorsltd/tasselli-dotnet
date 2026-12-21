@@ -104,9 +104,26 @@ as in `CursorPage<T>`. A shorter or empty window continues at `headCursor`, so
 an empty page still advances, and a first read with no `after` returns a
 cursor too.
 
+A read can also stop before the head, for example because the query bounds how
+many rows it scans and drops many of them. Pass the last scanned position and
+`stoppedBeforeHead: true`: the short page continues there and `HasMore` is
+true, so the client reads on at once and does not take itself for up to date.
+
+```csharp
+ChangeFeedPage<Change> page = ChangeFeedPage<Change>.FromWindow(
+    request,
+    window,
+    change => Encode(change.Sequence),
+    reachedCursor: Encode(stopped ? lastScanned : head),
+    stoppedBeforeHead: stopped);
+```
+
+Such a read must move forward: an empty window whose `reachedCursor` is the
+request's own `after` throws, because the client would poll it without end.
+
 The window must be the raw result of one query that already applies every
-filter, authorization included, is bounded by the head and is limited to
-`WindowSize`. Never filter it afterwards in memory: a window that comes back
+filter, authorization included, is bounded by the head, or by the last scanned
+position of a read that stopped before it, and is limited to `WindowSize`. Never filter it afterwards in memory: a window that comes back
 short because rows were dropped moves `NextCursor` to the head and silently
 skips every row between them. Read the head first and bound the rows by it in
 the same snapshot; a head read after the rows can skip a change committed in

@@ -125,19 +125,20 @@ public sealed class ChangeFeedPage<T>
     /// <summary>The cursor to read the next page from; never null.</summary>
     public string NextCursor { get; }
 
-    /// <summary>True when the window held a look-ahead row, so the next page can be read at once.</summary>
+    /// <summary>True when the window held a look-ahead row or the read stopped before the feed head, so the next page can be read at once.</summary>
     public bool HasMore { get; }
 
     private ChangeFeedPage(
         CursorRequest request,
         IReadOnlyList<T> window,
-        string nextCursor
+        string nextCursor,
+        bool stoppedBeforeHead
     )
     {
         Items = PaginationWindow.Copy(window, request.Limit);
         Limit = request.Limit;
         NextCursor = nextCursor;
-        HasMore = window.Count > request.Limit;
+        HasMore = stoppedBeforeHead || window.Count > request.Limit;
     }
 
     /// <summary>
@@ -155,28 +156,69 @@ public sealed class ChangeFeedPage<T>
         IReadOnlyList<T> window,
         Func<T, string> createCursor,
         string headCursor
+    ) =>
+        FromWindow(
+            request,
+            window,
+            createCursor,
+            headCursor,
+            stoppedBeforeHead: false
+        );
+
+    /// <summary>
+    /// Builds the page from a read that may have stopped before the feed head, such as one with a bound on the rows it
+    /// scans. With stoppedBeforeHead a shorter or empty window continues at reachedCursor and HasMore is true.
+    /// </summary>
+    /// <param name="request">The cursor request.</param>
+    /// <param name="window">The ordered rows, including one look-ahead row when more are waiting.</param>
+    /// <param name="createCursor">Creates the cursor after a returned row.</param>
+    /// <param name="reachedCursor">The cursor of the position the read covered: the last scanned one when it stopped before the head.</param>
+    /// <param name="stoppedBeforeHead">True when positions after reachedCursor were left unread.</param>
+    /// <returns>The page.</returns>
+    public static ChangeFeedPage<T> FromWindow(
+        CursorRequest request,
+        IReadOnlyList<T> window,
+        Func<T, string> createCursor,
+        string reachedCursor,
+        bool stoppedBeforeHead
     )
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(createCursor);
-        ArgumentNullException.ThrowIfNull(headCursor);
+        ArgumentNullException.ThrowIfNull(reachedCursor);
         PaginationWindow.Validate(request, window, null);
         if (
             !PaginationParser.ValidCursor(
-                headCursor,
+                reachedCursor,
                 request.MaximumCursorLength
             )
         )
         {
             throw new ArgumentException(
-                "The head cursor is invalid.",
-                nameof(headCursor)
+                "The reached cursor is invalid.",
+                nameof(reachedCursor)
+            );
+        }
+        // HasMore with the caller's own cursor would be polled without end.
+        if (
+            stoppedBeforeHead
+            && window.Count == 0
+            && string.Equals(
+                reachedCursor,
+                request.After,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            throw new ArgumentException(
+                "A read that stopped before the head must advance the cursor.",
+                nameof(reachedCursor)
             );
         }
         string next =
             window.Count > request.Limit
                 ? createCursor(window[request.Limit - 1])
-                : headCursor;
+                : reachedCursor;
         if (
             next is null
             || !PaginationParser.ValidCursor(next, request.MaximumCursorLength)
@@ -187,7 +229,7 @@ public sealed class ChangeFeedPage<T>
                 nameof(createCursor)
             );
         }
-        return new(request, window, next);
+        return new(request, window, next, stoppedBeforeHead);
     }
 }
 

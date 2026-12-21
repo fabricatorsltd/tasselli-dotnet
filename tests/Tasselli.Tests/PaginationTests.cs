@@ -252,6 +252,60 @@ public sealed class PaginationTests
     }
 
     [Fact]
+    public void AChangeFeedReadThatStoppedBeforeTheHeadHasMore()
+    {
+        CursorRequest request = Assert.IsType<CursorRequest>(
+            PaginationParser.Parse(new(After: "scan-0", Limit: 2)).Value
+        );
+
+        foreach (int[] window in new int[][] { [], [1] })
+        {
+            var stopped = ChangeFeedPage<int>.FromWindow(
+                request,
+                window,
+                item => "after-" + item,
+                "scan-500",
+                stoppedBeforeHead: true
+            );
+            Assert.Equal(window, stopped.Items);
+            Assert.Equal("scan-500", stopped.NextCursor);
+            Assert.True(stopped.HasMore);
+        }
+
+        // Rows left in the window come first: they are not skipped.
+        var full = ChangeFeedPage<int>.FromWindow(
+            request,
+            [1, 2, 3],
+            item => "after-" + item,
+            "scan-500",
+            stoppedBeforeHead: true
+        );
+        Assert.Equal("after-2", full.NextCursor);
+        Assert.True(full.HasMore);
+
+        var head = ChangeFeedPage<int>.FromWindow(
+            request,
+            [1],
+            item => "after-" + item,
+            "head",
+            stoppedBeforeHead: false
+        );
+        Assert.Equal("head", head.NextCursor);
+        Assert.False(head.HasMore);
+
+        // No progress and more to read would be polled without end.
+        Assert.Throws<ArgumentException>(() =>
+            ChangeFeedPage<int>.FromWindow(
+                request,
+                [],
+                item => "after-" + item,
+                "scan-0",
+                stoppedBeforeHead: true
+            )
+        );
+    }
+
+    [Fact]
     public void ChangeFeedPageAlwaysCarriesACursorAndAdvancesWhenEmpty()
     {
         CursorRequest first = Assert.IsType<CursorRequest>(
