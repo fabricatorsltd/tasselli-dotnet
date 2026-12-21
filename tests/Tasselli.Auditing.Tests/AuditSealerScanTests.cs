@@ -66,19 +66,39 @@ public sealed partial class AuditChainTests
         await using var b = new AuditFixture();
         await a.InitializeAsync();
         await b.InitializeAsync();
-        using AuditSealer sealer = Manual(a, a.Source, b.Source);
-
-        for (int pass = 1; pass <= 24; pass++)
-        {
-            foreach (AuditFixture f in new[] { a, b })
+        await a.AddBatchesAsync("a");
+        await b.AddBatchesAsync("a");
+        var first = new ScanCountingSource(a.Source);
+        var second = new ScanCountingSource(b.Source);
+        using AuditSealer hosted = Sealer(
+            a,
+            new AuditSealerOptions
             {
-                await f.AddBatchesAsync("p" + pass);
-                f.Clock.Advance(TimeSpan.FromHours(2));
-            }
-            Assert.Equal(2, await sealer.SealPendingAsync());
-            Assert.Equal(pass, await SignedToAsync(a));
-            Assert.Equal(pass, await SignedToAsync(b));
-        }
+                PollInterval = TimeSpan.FromMilliseconds(10),
+                CheckpointScanInterval = TimeSpan.FromDays(1),
+            },
+            [first, second]
+        );
+
+        await RunAsync(hosted, async timeout =>
+        {
+            await PassesAsync(second, 5, timeout);
+            Assert.Equal(1, await SignedToAsync(a));
+            Assert.Equal(1, await SignedToAsync(b));
+
+            // The checkpoint of the first target is now newer than that of
+            // the second, at the sequence the second one reaches next.
+            a.Clock.Advance(TimeSpan.FromHours(2));
+            b.Clock.Advance(TimeSpan.FromHours(2));
+            await a.AddBatchesAsync("b");
+            await PassesAsync(second, 5, timeout);
+            Assert.Equal(2, await SignedToAsync(a));
+            await b.AddBatchesAsync("b");
+            await PassesAsync(second, 5, timeout);
+            Assert.Equal(2, await SignedToAsync(b));
+            // No scan signed it: the seal alone did.
+            Assert.Equal(1, second.Lists);
+        });
     }
 
     // The sealer cannot tell the databases of two sources apart.
