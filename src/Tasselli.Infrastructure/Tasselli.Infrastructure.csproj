@@ -3,6 +3,8 @@
         <IsPackable>true</IsPackable>
         <PackageId>Tasselli.Infrastructure</PackageId>
         <Description>Infrastructure implementations: EF persistence and batch upserts, FusionCache, domain-event dispatch, and storage-backed API keys.</Description>
+        <!-- The LibraryImport generator emits unsafe code. -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="..\Tasselli.Kernel\Tasselli.Kernel.csproj" />
@@ -16,7 +18,7 @@
         <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="ZiggyCreatures.FusionCache" />
-        <PackageReference Include="Isopoh.Cryptography.Argon2" />
+        <PackageReference Include="libsodium" />
     </ItemGroup>
     <ItemGroup>
         <EmbeddedResource Include="Notifications/MailTemplates/*.json" LogicalName="Tasselli.Infrastructure.Notifications.MailTemplates.%(Filename)%(Extension)" WithCulture="false" />

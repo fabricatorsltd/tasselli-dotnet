@@ -2,6 +2,16 @@
   "version": 2,
   "dependencies": {
     "net10.0": {
+      "Isopoh.Cryptography.Argon2": {
+        "type": "Direct",
+        "requested": "[2.0.0, )",
+        "resolved": "2.0.0",
+        "contentHash": "8ytWN19j+qARb/XYi7KkNMm4Z8zS6tfGgnsZ1N5ihbQ5LXfyL+uYowfJxtGW9TO0S8NM2q0BaTKGOtOlsrhclQ==",
+        "dependencies": {
+          "Isopoh.Cryptography.Blake2b": "2.0.0",
+          "Isopoh.Cryptography.SecureArray": "2.0.0"
+        }
+      },
       "Microsoft.AspNetCore.TestHost": {
         "type": "Direct",
         "requested": "[10.0.15, )",
@@ -428,13 +438,13 @@
       "tasselli.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Isopoh.Cryptography.Argon2": "[2.0.0, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Tasselli.Application": "[0.37.0, )",
           "Tasselli.Caching.FusionCache": "[0.37.0, )",
           "Tasselli.Kernel": "[0.37.0, )",
           "Tasselli.Tenancy.EntityFrameworkCore": "[0.37.0, )",
-          "ZiggyCreatures.FusionCache": "[2.9.0, )"
+          "ZiggyCreatures.FusionCache": "[2.9.0, )",
+          "libsodium": "[1.0.22, )"
         }
       },
       "tasselli.kernel": {
@@ -465,15 +475,11 @@
           "Tasselli.Webhooks": "[0.37.0, )"
         }
       },
-      "Isopoh.Cryptography.Argon2": {
+      "libsodium": {
         "type": "CentralTransitive",
-        "requested": "[2.0.0, )",
-        "resolved": "2.0.0",
-        "contentHash": "8ytWN19j+qARb/XYi7KkNMm4Z8zS6tfGgnsZ1N5ihbQ5LXfyL+uYowfJxtGW9TO0S8NM2q0BaTKGOtOlsrhclQ==",
-        "dependencies": {
-          "Isopoh.Cryptography.Blake2b": "2.0.0",
-          "Isopoh.Cryptography.SecureArray": "2.0.0"
-        }
+        "requested": "[1.0.22, )",
+        "resolved": "1.0.22",
+        "contentHash": "KPD9SloJFclrsjnhABu7dzWrcyYkwPbvx5l1gRSPAX/0n+OBtSiVCKtGFv4n+ecWUHU0tCG9LSSwoZZx673zBQ=="
       },
       "Microsoft.AspNetCore.Authentication.OpenIdConnect": {
         "type": "CentralTransitive",

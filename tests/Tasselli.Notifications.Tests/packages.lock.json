@@ -105,19 +105,6 @@
           "Microsoft.Identity.Client.Extensions.Msal": "4.78.0"
         }
       },
-      "Isopoh.Cryptography.Blake2b": {
-        "type": "Transitive",
-        "resolved": "2.0.0",
-        "contentHash": "Co56bjSZV13fpvYHEN04qG8hqc0rKRm4os8iEgpJ/kujvt0pYtOVhj5J0Q7HBPbHwpcChRh2CjYVCGm4nw85VQ==",
-        "dependencies": {
-          "Isopoh.Cryptography.SecureArray": "2.0.0"
-        }
-      },
-      "Isopoh.Cryptography.SecureArray": {
-        "type": "Transitive",
-        "resolved": "2.0.0",
-        "contentHash": "oWbRv/BTztKJxKFr3FBurWBBCgE1+nUTm3pwtA3Yg7Xeo4wDpaLstAwqx8HeQG3/b9yOs2qykpqfbNPJ40McIw=="
-      },
       "Microsoft.AspNetCore.Http.Connections.Client": {
         "type": "Transitive",
         "resolved": "10.0.15",
@@ -439,13 +426,13 @@
       "tasselli.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Isopoh.Cryptography.Argon2": "[2.0.0, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Tasselli.Application": "[0.37.0, )",
           "Tasselli.Caching.FusionCache": "[0.37.0, )",
           "Tasselli.Kernel": "[0.37.0, )",
           "Tasselli.Tenancy.EntityFrameworkCore": "[0.37.0, )",
-          "ZiggyCreatures.FusionCache": "[2.9.0, )"
+          "ZiggyCreatures.FusionCache": "[2.9.0, )",
+          "libsodium": "[1.0.22, )"
         }
       },
       "tasselli.kernel": {
@@ -483,15 +470,11 @@
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
       },
-      "Isopoh.Cryptography.Argon2": {
+      "libsodium": {
         "type": "CentralTransitive",
-        "requested": "[2.0.0, )",
-        "resolved": "2.0.0",
-        "contentHash": "8ytWN19j+qARb/XYi7KkNMm4Z8zS6tfGgnsZ1N5ihbQ5LXfyL+uYowfJxtGW9TO0S8NM2q0BaTKGOtOlsrhclQ==",
-        "dependencies": {
-          "Isopoh.Cryptography.Blake2b": "2.0.0",
-          "Isopoh.Cryptography.SecureArray": "2.0.0"
-        }
+        "requested": "[1.0.22, )",
+        "resolved": "1.0.22",
+        "contentHash": "KPD9SloJFclrsjnhABu7dzWrcyYkwPbvx5l1gRSPAX/0n+OBtSiVCKtGFv4n+ecWUHU0tCG9LSSwoZZx673zBQ=="
       },
       "Microsoft.EntityFrameworkCore": {
         "type": "CentralTransitive",

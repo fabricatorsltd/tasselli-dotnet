@@ -98,6 +98,10 @@ if (!new StrongAuthenticationOptions { Authority = "cloud", Issuer = "Consumer" 
     throw new Exception();
 if (Totp.Compute("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 1, 8) != "94287082")
     throw new Exception();
+var passwords = new Tasselli.Infrastructure.Security.Argon2idPasswordHasher();
+if (passwords.Verify("consumer password", passwords.Hash("consumer password"))
+    != Tasselli.Application.Security.PasswordVerification.Success)
+    throw new Exception("The packages do not bring libsodium.");
 _ = new AuthenticationAccountConfiguration();
 _ = new InteractiveSessionConfiguration();
 _ = new InteractiveSessionTokenConfiguration();
