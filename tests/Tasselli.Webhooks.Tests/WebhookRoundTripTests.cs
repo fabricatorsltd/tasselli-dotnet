@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Kernel.Webhooks;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
@@ -84,27 +86,52 @@ public sealed class WebhookRoundTripTests
         Assert.Empty(await fixture.DeliveriesAsync());
     }
 
+    // The subscriptions are read after the messages, so one that commits in
+    // between is matched.
     [Fact]
-    public async Task ASubscriptionCreatedBeforeAMessageAndCommittedAfterItGetsIt()
+    public async Task ASubscriptionCommittedWhileAPassReadsItsMessagesGetsThem()
     {
+        var between = new BeforeSubscriptionRead();
         await using WebhookStoreFixture fixture =
-            await WebhookStoreFixture.CreateAsync();
+            await WebhookStoreFixture.CreateAsync(interceptors: [between]);
         DateTimeOffset before = fixture.Clock.GetUtcNow();
         fixture.Clock.Advance(TimeSpan.FromMinutes(1));
         await fixture.PublishAsync();
-        await fixture.SubscribeAsync(createdAt: before);
-        await fixture.SubscribeAsync(
-            "other",
-            createdAt: fixture.Clock.GetUtcNow().AddMinutes(1)
-        );
+        Guid subscription = Guid.Empty;
+        between.Run = async () =>
+            subscription = await fixture.SubscribeAsync(createdAt: before);
 
         Assert.Equal(1, await fixture.Worker().FanOutAsync(default));
 
-        WebhookDeliveryRecord delivery = Assert.Single(
-            await fixture.DeliveriesAsync()
+        Assert.NotEqual(Guid.Empty, subscription);
+        Assert.Equal(
+            subscription,
+            Assert.Single(await fixture.DeliveriesAsync()).SubscriptionId
         );
-        Assert.Equal("tenant", delivery.Scope);
     }
+
+    [Fact]
+    public Task AFailedAttemptOnlyEverLengthensThePause() => PauseAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerAFailedAttemptOnlyEverLengthensThePause() =>
+        PauseAsync(true);
+
+    [Fact]
+    public Task AFanOutWithNoMatchThatLostItsLeaseMarksNothing() =>
+        LostLeaseAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerAFanOutWithNoMatchThatLostItsLeaseMarksNothing() =>
+        LostLeaseAsync(true);
+
+    [Fact]
+    public Task TwoDispatchersWithFewerSlotsThanScopesClaimEveryScopeOnce() =>
+        FewSlotsAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerTwoDispatchersWithFewerSlotsThanScopesClaimEveryScopeOnce() =>
+        FewSlotsAsync(true);
 
     [Fact]
     public async Task AClaimStopsReadingScopesOnceEnoughHaveRows()
@@ -147,6 +174,160 @@ public sealed class WebhookRoundTripTests
         Assert.Equal(scopes.Length, seen.Count);
     }
 
+    // A longer pause stays, a shorter one and none become the retry's time;
+    // the subscription's other delivery waits for the pause that holds.
+    private static async Task PauseAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(500);
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        long longer = now + TimeSpan.FromHours(1).Ticks;
+        long due = now - TimeSpan.FromMinutes(1).Ticks;
+        foreach (long? pause in new long?[] { longer, now + 1, null })
+        {
+            string scope = "s" + pause;
+            Guid subscription = await fixture.SubscribeAsync(scope);
+            await fixture.PublishAsync(scope);
+            await fixture.Worker().FanOutAsync(default);
+            WebhookDeliveryRecord claimed = Assert.Single(
+                await fixture.Worker().ClaimAsync(default)
+            );
+            await InsertAsync(fixture, scope, subscription, 1, due);
+            await using (
+                WebhookStoreFixture.WebhookContext context = fixture.Open()
+            )
+            {
+                await context
+                    .Set<WebhookSubscriptionRecord>()
+                    .Where(row => row.Id == subscription)
+                    .ExecuteUpdateAsync(update =>
+                        update.SetProperty(
+                            row => row.PausedUntilUtcTicks,
+                            pause
+                        )
+                    );
+            }
+
+            await fixture.Worker().ProcessAsync(claimed);
+
+            WebhookDeliveryRecord[] rows =
+            [
+                .. (await fixture.DeliveriesAsync()).Where(row =>
+                    row.Scope == scope
+                ),
+            ];
+            long retry = rows.Single(row => row.Id == claimed.Id).DueUtcTicks;
+            Assert.InRange(retry, now + 2, longer - 1);
+            long expected = pause == longer ? longer : retry;
+            Assert.Equal(
+                expected,
+                (
+                    await fixture.SubscriptionAsync(subscription)
+                ).PausedUntilUtcTicks
+            );
+            Assert.Equal(
+                expected,
+                rows.Single(row => row.Id != claimed.Id).DueUtcTicks
+            );
+        }
+    }
+
+    // The mark of a message with no match runs without a transaction, so the
+    // lease token alone keeps a late one from marking another node's claim.
+    private static async Task LostLeaseAsync(bool server)
+    {
+        var access = new ScriptedAccess();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server, extra: services =>
+                services.AddSingleton<IWebhookTypeAccess>(access)
+            );
+        await fixture.PublishAsync();
+        WebhookWorker second = Second(fixture);
+        Task<int>? taken = null;
+        var claimed = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        access.Calls.Enqueue(async () =>
+        {
+            // The first lease ends and the second node takes the message.
+            fixture.Clock.Advance(
+                WebhookWorker.FanOutLease + TimeSpan.FromSeconds(1)
+            );
+            taken = Task.Run(() => second.FanOutAsync(default));
+            await claimed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        });
+        access.Calls.Enqueue(async () =>
+        {
+            claimed.SetResult();
+            await release.Task;
+        });
+
+        Assert.Equal(0, await fixture.Worker().FanOutAsync(default));
+        WebhookMessageRecord held = await MessageAsync(fixture);
+        Assert.Equal(WebhookMessageState.FanningOut, held.State);
+        Assert.NotNull(held.LeaseToken);
+
+        release.SetResult();
+        Assert.Equal(1, await taken!);
+        WebhookMessageRecord marked = await MessageAsync(fixture);
+        Assert.Equal(WebhookMessageState.FannedOut, marked.State);
+        Assert.Null(marked.LeaseToken);
+        Assert.Null(marked.LeaseExpiresUtcTicks);
+        Assert.Empty(await fixture.DeliveriesAsync());
+    }
+
+    private static async Task FewSlotsAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        long due = fixture.Clock.GetUtcNow().AddMinutes(-1).UtcTicks;
+        const int scopes = 10;
+        for (int index = 0; index < scopes; index++)
+        {
+            string scope = "s" + index;
+            Guid subscription = await fixture.SubscribeAsync(scope);
+            await InsertAsync(fixture, scope, subscription, 1, due);
+        }
+        WebhookWorker second = Second(fixture);
+
+        var claimed = new List<WebhookDeliveryRecord>();
+        for (int round = 0; round < 40 && claimed.Count < scopes; round++)
+        {
+            WebhookDeliveryRecord[][] won = await Task.WhenAll(
+                Task.Run(() => fixture.Worker().ClaimAsync(default, 2)),
+                Task.Run(() => second.ClaimAsync(default, 2))
+            );
+            Assert.All(won, rows => Assert.True(rows.Length <= 2));
+            claimed.AddRange(won.SelectMany(rows => rows));
+        }
+
+        Assert.Equal(scopes, claimed.Count);
+        Assert.Equal(scopes, claimed.Select(row => row.Id).Distinct().Count());
+        Assert.Equal(
+            scopes,
+            claimed.Select(row => row.Scope).Distinct().Count()
+        );
+    }
+
+    private static WebhookWorker Second(WebhookStoreFixture fixture) =>
+        new(
+            fixture.Runtime,
+            async cancellationToken =>
+                await fixture.Router.OpenAsync(
+                    new(0),
+                    Tasselli.Tenancy.TenantDatabaseAccess.Application,
+                    cancellationToken
+                ),
+            0
+        );
+
+    private static Task<WebhookMessageRecord> MessageAsync(
+        WebhookStoreFixture fixture
+    ) =>
+        fixture.ReadAsync(context =>
+            context.Set<WebhookMessageRecord>().AsNoTracking().SingleAsync()
+        );
+
     private static async Task InsertAsync(
         WebhookStoreFixture fixture,
         string scope,
@@ -175,6 +356,59 @@ public sealed class WebhookRoundTripTests
                 );
         }
         await context.SaveChangesAsync();
+    }
+
+    // Runs one step per call, then lets the type through.
+    private sealed class ScriptedAccess : IWebhookTypeAccess
+    {
+        public ConcurrentQueue<Func<Task>> Calls { get; } = new();
+
+        public async ValueTask<bool> VisibleAsync(
+            string scope,
+            string type,
+            CancellationToken cancellationToken
+        )
+        {
+            if (Calls.TryDequeue(out Func<Task>? call))
+            {
+                await call();
+            }
+            return true;
+        }
+    }
+
+    // Runs once, right before the next read of the subscriptions.
+    private sealed class BeforeSubscriptionRead : DbCommandInterceptor
+    {
+        public Func<Task>? Run { get; set; }
+
+        public override async ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                Run is { } run
+                && command.CommandText.Contains(
+                    "FROM \"webhook_subscriptions\"",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                Run = null;
+                await run();
+            }
+            return await base.ReaderExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
     }
 
     // Counts the reads and the writes the contexts of a fixture send.
