@@ -56,7 +56,8 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
 
     // The wait doubles while a pass finds nothing to claim, up to this, and
-    // never passes the next retry or lease expiry.
+    // stops at the next retry or lease expiry, but is never shorter than the
+    // poll interval.
     internal static readonly TimeSpan IdleCeiling = TimeSpan.FromSeconds(15);
     internal static readonly TimeSpan Lease = TimeSpan.FromMinutes(3);
     internal static readonly TimeSpan FirstBackoff = TimeSpan.FromSeconds(1);
@@ -66,10 +67,6 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     internal static readonly TimeSpan MaxRetryAfter = TimeSpan.FromHours(1);
 
     private const int MarkAttempts = 3;
-
-    private static readonly TimeSpan MinimumWait = TimeSpan.FromMilliseconds(
-        100
-    );
 
     // Lease must exceed SinkTimeout plus MarkTimeout with a margin.
     private static readonly TimeSpan MarkTimeout = TimeSpan.FromSeconds(30);
@@ -144,6 +141,28 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                 cancellationToken
             );
 
+    // The earliest pending retry or lease expiry after the given time.
+    internal static Task<long?> NextDueAsync(
+        DbSet<SecurityAlertDeliveryRecord> set,
+        long after,
+        CancellationToken cancellationToken
+    ) =>
+        set.AsNoTracking()
+            .Where(row =>
+                row.State == AlertDeliveryState.Pending
+                && row.DueUtcTicks > after
+            )
+            .Select(row => (long?)row.DueUtcTicks)
+            .Concat(
+                set.AsNoTracking()
+                    .Where(row =>
+                        row.State == AlertDeliveryState.Leased
+                        && row.LeaseExpiresUtcTicks > after
+                    )
+                    .Select(row => row.LeaseExpiresUtcTicks)
+            )
+            .MinAsync(cancellationToken);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan idle = PollInterval;
@@ -156,8 +175,10 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                 {
                     int claimed = 0;
                     int pass;
+                    long passed;
                     do
                     {
+                        passed = Now();
                         pass = await DispatchOnceAsync(stoppingToken);
                         claimed += pass;
                     } while (
@@ -170,7 +191,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                     }
                     else
                     {
-                        wait = await IdleWaitAsync(idle, stoppingToken);
+                        wait = await IdleWaitAsync(idle, passed, stoppingToken);
                         idle = TimeSpan.FromTicks(
                             Math.Min(idle.Ticks * 2, IdleCeiling.Ticks)
                         );
@@ -201,10 +222,13 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     }
 
     // The wait after an idle pass: the current idle interval, cut to the
-    // earliest pending retry or lease expiry when that comes sooner. The
-    // first idle wait is the poll interval and reads nothing.
+    // earliest pending retry or lease expiry when that comes sooner. A row
+    // that was due when the pass started could not be claimed, so it does not
+    // shorten the wait. The first idle wait is the poll interval and reads
+    // nothing.
     private async Task<TimeSpan> IdleWaitAsync(
         TimeSpan idle,
+        long passed,
         CancellationToken cancellationToken
     )
     {
@@ -215,21 +239,15 @@ internal sealed class SecurityAlertDispatcher<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        DbSet<SecurityAlertDeliveryRecord> set =
-            context.Set<SecurityAlertDeliveryRecord>();
-        long? next = await set.AsNoTracking()
-            .Where(row => row.State == AlertDeliveryState.Pending)
-            .Select(row => (long?)row.DueUtcTicks)
-            .Concat(
-                set.AsNoTracking()
-                    .Where(row => row.State == AlertDeliveryState.Leased)
-                    .Select(row => row.LeaseExpiresUtcTicks)
-            )
-            .MinAsync(cancellationToken);
+        long? next = await NextDueAsync(
+            context.Set<SecurityAlertDeliveryRecord>(),
+            passed,
+            cancellationToken
+        );
         return next is not { } due
             ? idle
             : TimeSpan.FromTicks(
-                Math.Clamp(due - Now(), MinimumWait.Ticks, idle.Ticks)
+                Math.Clamp(due - Now(), PollInterval.Ticks, idle.Ticks)
             );
     }
 

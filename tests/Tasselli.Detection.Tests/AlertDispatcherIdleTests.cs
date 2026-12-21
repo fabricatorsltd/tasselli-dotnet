@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
@@ -53,6 +54,52 @@ public sealed partial class AlertDispatcherTests
     }
 
     [Fact]
+    public async Task ARowThatCannotBeClaimedDoesNotShortenTheIdleWait()
+    {
+        await using var fixture = new DispatcherFixture();
+        await fixture.AddAsync();
+        var timers = new RecordingTimers(fixture.Clock);
+        using SecurityAlertDispatcher<DispatcherContext> dispatcher = Hosted(
+            fixture,
+            new ScriptedSink(fixture.SinkName),
+            timers,
+            factory: new InterceptedFactory(
+                fixture,
+                new FailingUpdates(_ => true)
+            )
+        );
+
+        await RunUntilAsync(dispatcher, () => timers.Delays.Length >= 6);
+
+        Assert.Equal(
+            [1, 2, 4, 8, 15, 15],
+            timers.Delays.Take(6).Select(delay => delay.TotalSeconds)
+        );
+    }
+
+    [Fact]
+    public async Task ARetryAboutToBeDueIsWaitedForAtLeastThePollInterval()
+    {
+        await using var fixture = new DispatcherFixture();
+        await fixture.AddAsync(
+            due: fixture.Clock.GetUtcNow().AddMilliseconds(200).UtcTicks
+        );
+        var timers = new RecordingTimers(fixture.Clock);
+        using SecurityAlertDispatcher<DispatcherContext> dispatcher = Hosted(
+            fixture,
+            new ScriptedSink(fixture.SinkName),
+            timers
+        );
+
+        await RunUntilAsync(dispatcher, () => timers.Delays.Length >= 4);
+
+        Assert.Equal(
+            [1, 1, 1, 1],
+            timers.Delays.Take(4).Select(delay => delay.TotalSeconds)
+        );
+    }
+
+    [Fact]
     public async Task ACommittedDeliveryWakesTheIdleDispatcher()
     {
         await using var fixture = new DispatcherFixture();
@@ -92,10 +139,11 @@ public sealed partial class AlertDispatcherTests
         DispatcherFixture fixture,
         ISecurityAlertSink sink,
         TimeProvider clock,
-        AlertDispatchWake? wake = null
+        AlertDispatchWake? wake = null,
+        IDbContextFactory<DispatcherContext>? factory = null
     ) =>
         new(
-            fixture,
+            factory ?? fixture,
             [sink],
             fixture.Crypto,
             new PlainAlertCodec(),

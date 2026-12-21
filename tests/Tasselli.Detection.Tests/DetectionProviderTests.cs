@@ -285,6 +285,12 @@ public sealed partial class DetectionProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task SqliteTheNextDueTimeIsTheEarliestRetryOrLeaseExpiryAhead()
+    {
+        await ProviderScenarios.NextDueAsync(DetectionProvider.Sqlite);
+    }
+
+    [Fact]
     public async Task SqliteSeverityCountersKeepCriticalAdmittedUnderALowFloodAcrossTwoStores()
     {
         await ProviderScenarios.FloodAsync(
@@ -1157,6 +1163,70 @@ internal static class ProviderScenarios
 
     // Many claimers aim at the same rows in the same instant: for each row
     // exactly one wins, whatever the order.
+    // Pending and leased rows on both sides of the asked time: a row already
+    // due, which a pass could not claim, is not the next one.
+    public static async Task NextDueAsync(DetectionProvider kind)
+    {
+        (
+            ProviderDatabase<SignalTestContext> database,
+            PlainDetectionCrypto crypto,
+            TestClock clock,
+            StatementRecorder _
+        ) = await DeliveryDatabaseAsync(kind);
+        await using ProviderDatabase<SignalTestContext> owned = database;
+        long now = clock.GetUtcNow().UtcTicks;
+        await using SignalTestContext context = database.CreateDbContext();
+        DbSet<SecurityAlertDeliveryRecord> set =
+            context.Set<SecurityAlertDeliveryRecord>();
+        Task<long?> Next(long after) =>
+            SecurityAlertDispatcher<SignalTestContext>.NextDueAsync(
+                set,
+                after,
+                default
+            );
+        Assert.Null(await Next(now));
+
+        Guid[] ids = await SeedDeliveriesAsync(
+            database,
+            crypto,
+            clock,
+            "sink-a",
+            4
+        );
+        long second = TimeSpan.TicksPerSecond;
+        await PendingAsync(ids[0], now - second);
+        await PendingAsync(ids[1], now + 30 * second);
+        await LeasedAsync(ids[2], now - second);
+        await LeasedAsync(ids[3], now + 10 * second);
+
+        Assert.Equal(now + 10 * second, await Next(now));
+        Assert.Equal(now + 30 * second, await Next(now + 10 * second));
+        Assert.Null(await Next(now + 30 * second));
+
+        Task<int> PendingAsync(Guid id, long due) =>
+            set.Where(row => row.Id == id)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.DueUtcTicks, due)
+                );
+        Task<int> LeasedAsync(Guid id, long until) =>
+            set.Where(row => row.Id == id)
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(
+                            row => row.State,
+                            AlertDeliveryState.Leased
+                        )
+                        .SetProperty(
+                            row => row.LeaseToken,
+                            (Guid?)Guid.NewGuid()
+                        )
+                        .SetProperty(
+                            row => row.LeaseExpiresUtcTicks,
+                            (long?)until
+                        )
+                );
+    }
+
     public static async Task ClaimRaceAsync(DetectionProvider kind)
     {
         const int rows = 40;

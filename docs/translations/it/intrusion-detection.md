@@ -1227,8 +1227,8 @@ consegnano mai la stessa riga nello stesso momento, e un lease che scade mentre
 un sink sta ancora lavorando lascia che un altro nodo la invii di nuovo: rendi
 idempotente il tuo ricevente sull'`id` dell'avviso. Un dispatcher che non trova
 nulla da consegnare interroga ogni secondo all'inizio, poi attende sempre più a
-lungo fino a 15 secondi, mai oltre il prossimo nuovo tentativo o la scadenza di
-un lease. Viene svegliato subito da un avviso che il suo stesso nodo conferma;
+lungo fino a 15 secondi, o fino al prossimo nuovo tentativo o alla scadenza di un
+lease se arrivano prima, ma mai meno di un secondo. Viene svegliato subito da un avviso che il suo stesso nodo conferma;
 un avviso confermato da un altro nodo attende al massimo 15 secondi per questo.
 Il registro è suddiviso in
 64 righe e ogni nodo ricarica gli shard cambiati a ogni `RefreshInterval`, così

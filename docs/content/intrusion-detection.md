@@ -1151,7 +1151,8 @@ leases each delivery by a compare-and-swap, so two nodes never deliver the same
 row at the same time, and a lease that expires while a sink still works lets
 another node send it again: make your receiver idempotent on the alert `id`. A
 dispatcher that finds nothing to deliver polls every second at first, then waits
-longer up to 15 seconds, and never past the next retry or lease expiry. It is
+longer up to 15 seconds, or until the next retry or lease expiry when that comes
+sooner, but never less than a second. It is
 woken at once by an alert its own node commits; an alert another node commits
 waits at most 15 seconds for this one. The
 registry is sharded in 64 rows and each node reloads changed shards every

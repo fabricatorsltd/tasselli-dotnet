@@ -78,6 +78,12 @@ public sealed class DetectionPostgresTests(ITestOutputHelper output)
     }
 
     [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresTheNextDueTimeIsTheEarliestRetryOrLeaseExpiryAhead()
+    {
+        await ProviderScenarios.NextDueAsync(DetectionProvider.Postgres);
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
     public async Task PostgresSeverityCountersKeepCriticalAdmittedUnderALowFloodAcrossTwoStores()
     {
         await ProviderScenarios.FloodAsync(
