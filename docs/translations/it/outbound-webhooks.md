@@ -355,6 +355,12 @@ Che cosa fa ogni modifica mentre l'opzione è attiva:
 - **Il valore resta fuori dai tuoi dati.** Sta solo nel payload sigillato, mai in
   un log, in una voce di audit o in una risposta delle route, e la risposta a una
   challenge non è mai salvata, nemmeno con `StoreResponseExcerpt` attivo.
+- **Una sottoscrizione `Unverified` non riceve dati degli eventi.** Un messaggio
+  di prova messo in coda prima che diventasse `Unverified` può ancora arrivare;
+  porta solo l'id della sottoscrizione.
+- **Nessuna conferma senza la sua voce di audit.** Se la voce non si può
+  scrivere, la challenge finisce `Attempted` e la sottoscrizione resta com'era:
+  inviane un'altra.
 - Dimostra che chi controlla l'URL ha risposto di proposito, non che il
   ricevente controlla le firme.
 
@@ -424,7 +430,8 @@ consegne della sottoscrizione finiscono alla manutenzione successiva. La
 funzione è interpellata per ogni stato diverso da 2xx, mai per un messaggio di
 prova, una challenge, un timeout o un endpoint irraggiungibile. Un'eccezione
 vale false. Se una persona ha modificato la sottoscrizione mentre la richiesta
-era in corso, la risposta è un fallimento ordinario ed è ritentata.
+era in corso, o se la voce di audit della disabilitazione non si può scrivere,
+la risposta è un fallimento ordinario ed è ritentata.
 
 **Basta un 404 isolato.** Se la funzione riconosce il 404, uno solo, come una
 risposta durante un deploy o da un proxy mal configurato, disabilita la
@@ -453,7 +460,10 @@ messaggio non sia ancora distribuito o una consegna sia ancora in attesa.
 `IWebhookSubscriptionObserver` è avvisato una volta quando una sottoscrizione
 fallisce da `WarnAfter` e una volta quando è disabilitata, anche dal gate o da
 una risposta definitiva. L'observer gira dopo il commit, con un budget di 10
-secondi, e un errore è registrato, non ritentato.
+secondi, e un errore è registrato, non ritentato. Una disabilitazione è
+comunicata al massimo una volta: un arresto improvviso, o un commit la cui
+risposta va persa, fa perdere l'avviso, quindi fa fede la voce di audit
+`webhooks.subscription-auto-disabled`.
 
 ### Gestire in un processo, consegnare in un altro
 
@@ -494,9 +504,11 @@ le loro righe aspettano un processo che consegna.
 Il gate delle consegne, `DisableOnStatus` e `CollapsePending()` agiscono solo
 nel processo che consegna. `VerifyEndpoints` è letto dal processo che serve le
 chiamate di gestione e le route; il processo che consegna conferma una challenge
-qualunque sia la propria impostazione. I contatori dei tentativi e dei
-completamenti, `tasselli.webhook.address-refused` e le chiamate a
-`IWebhookSubscriptionObserver` arrivano dal processo che consegna, e
+qualunque sia la propria impostazione. Ogni processo che gestisce le
+sottoscrizioni deve usare lo stesso valore: un'abilitazione o un cambio di URL
+tramite uno con l'opzione spenta non richiede una prova. I contatori dei
+tentativi e dei completamenti, `tasselli.webhook.address-refused` e le chiamate
+a `IWebhookSubscriptionObserver` arrivano dal processo che consegna, e
 `HostOptions.ShutdownTimeout` conta solo lì.
 
 ## Tenancy e cancellazione

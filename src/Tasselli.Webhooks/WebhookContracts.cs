@@ -496,7 +496,7 @@ public interface IWebhookSubscriptionObserver
         CancellationToken cancellationToken
     );
 
-    /// <summary>The subscription was disabled for Failing, Gone, Host or Rejected, not by a person.</summary>
+    /// <summary>The subscription was disabled for Failing, Gone, Host or Rejected, not by a person. Told at most once: a crash, or a commit whose answer is lost, loses the notice, and the audit entry webhooks.subscription-auto-disabled is the record.</summary>
     Task DisabledAsync(
         WebhookSubscriptionNotice notice,
         CancellationToken cancellationToken

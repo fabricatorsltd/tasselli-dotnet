@@ -93,7 +93,7 @@ public sealed class WebhookOptions
     /// <summary>Answers true for a non-2xx status that disables the subscription at once, with Rejected, or Gone for a 410; null by default. Never asked for a test message, a challenge, a timeout or an unreachable endpoint. An exception counts as false.</summary>
     public Func<int, bool>? DisableOnStatus { get; set; }
 
-    /// <summary>A new subscription, and one whose URL changes, receives no events until its endpoint echoes a challenge; default false. Read by the process that manages subscriptions and maps the routes. Subscriptions that are already enabled stay enabled.</summary>
+    /// <summary>A new subscription, and one whose URL changes, receives no events until its endpoint echoes a challenge; default false. Read by the process that manages subscriptions and maps the routes. Every process that manages subscriptions must use the same value: an enable or a URL change through one with it off needs no proof. Subscriptions that are already enabled stay enabled.</summary>
     public bool VerifyEndpoints { get; set; }
 
     /// <summary>Redacted.</summary>

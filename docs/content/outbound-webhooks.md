@@ -346,6 +346,12 @@ What each change does while the option is on:
 - **The value stays out of your data.** It is in the sealed payload only, never
   in a log, an audit entry or an answer of the routes, and the response to a
   challenge is never stored, also with `StoreResponseExcerpt` on.
+- **An `Unverified` subscription gets no event data.** A test message queued
+  before it became `Unverified` may still arrive; it carries only the
+  subscription id.
+- **No confirmation without its audit entry.** When the entry cannot be written,
+  the challenge ends `Attempted` and the subscription stays as it was: send
+  another one.
 - It proves that whoever controls the URL answered on purpose, not that the
   receiver checks signatures.
 
@@ -411,8 +417,8 @@ attempt is logged and `IWebhookSubscriptionObserver` is told. The other
 deliveries of the subscription end at the next maintenance. It is asked for
 every status other than 2xx, never for a test message, a challenge, a timeout or
 an unreachable endpoint. An exception counts as false. When a person changed the
-subscription while the request ran, the answer is an ordinary failure and is
-retried.
+subscription while the request ran, or when the audit entry of the disable
+cannot be written, the answer is an ordinary failure and is retried.
 
 **One stray 404 is enough.** If the callback matches 404, a single one, such as
 an answer during a deploy or from a misrouted proxy, disables the subscription,
@@ -438,7 +444,9 @@ attempts, unless the message is not fanned out yet or a delivery still waits.
 `IWebhookSubscriptionObserver` is told once when a subscription has been failing
 for `WarnAfter` and once when it is disabled; that includes a disable by the
 gate or by a final answer. The observer runs after the change committed, with a
-10 second budget, and a failure is logged, not retried.
+10 second budget, and a failure is logged, not retried. A disable is told at
+most once: a crash, or a commit whose answer is lost, loses the notice, so the
+audit entry `webhooks.subscription-auto-disabled` is the record.
 
 ### Manage in one process, deliver in another
 
@@ -474,7 +482,9 @@ erasure work as before, and their rows wait for a process that dispatches.
 The delivery gate, `DisableOnStatus` and `CollapsePending()` act in the
 dispatching process only. `VerifyEndpoints` is read by the process that serves
 the management calls and the routes; the dispatching process confirms a
-challenge whatever its own setting. The attempt and completion counters,
+challenge whatever its own setting. Every process that manages subscriptions
+must use the same value: an enable or a URL change through one with the option
+off needs no proof. The attempt and completion counters,
 `tasselli.webhook.address-refused` and the `IWebhookSubscriptionObserver` calls
 come from the dispatching process, and `HostOptions.ShutdownTimeout` matters
 only there.

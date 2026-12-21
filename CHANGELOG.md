@@ -252,6 +252,8 @@
   of the routes see the state `unverified`, the reason `unconfirmed` and
   `verifiedAt`; update a page that shows subscriptions before you turn it on
   (RFC 0015).
+- `MapTasselliWebhooks` now reads `WebhookOptions` while it maps, so invalid
+  options throw there instead of at start (RFC 0015).
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to

@@ -66,7 +66,8 @@ public static class WebhookEndpoints
     /// spend an RFC 0001 ticket when the endpoint declares an action. A blank
     /// name throws ArgumentException; missing
     /// AddTasselliWebhooks, IWebhookSubscriptions or IWebhookAccess throws
-    /// InvalidOperationException.
+    /// InvalidOperationException. It reads WebhookOptions, so invalid options
+    /// throw here, before the host starts.
     /// </summary>
     /// <param name="endpoints">The route builder.</param>
     /// <param name="prefix">The route prefix.</param>

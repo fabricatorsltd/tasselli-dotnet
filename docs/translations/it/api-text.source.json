@@ -3021,7 +3021,7 @@
   "Receives nothing but a test message or a challenge.",
   "Receives deliveries.",
   "Whether the caller may manage the scope's webhooks.",
-  "The subscription was disabled for Failing, Gone, Host or Rejected, not by a person.",
+  "The subscription was disabled for Failing, Gone, Host or Rejected, not by a person. Told at most once: a crash, or a commit whose answer is lost, loses the notice, and the audit entry webhooks.subscription-auto-disabled is the record.",
   "The subscription has been failing for WarnAfter.",
   "Creates a subscription and its first secret, shown once.",
   "Deletes the subscription with its secrets, deliveries and attempts.",
@@ -3252,5 +3252,5 @@
   "When the current URL was verified by a challenge, or null.",
   "Verifies the endpoint of a subscription when VerifyEndpoints is on. As IWebhookSubscriptions, it reads rows of the given scope only and does no authorization.",
   "Queues a challenge and returns its delivery id. The endpoint is verified when it answers 200 with a JSON object that echoes the challenge. Webhooks.Conflict when the option is off or the URL is already verified; Webhooks.TestPending while a test message or another challenge is pending or less than a minute old.",
-  "A new subscription, and one whose URL changes, receives no events until its endpoint echoes a challenge; default false. Read by the process that manages subscriptions and maps the routes. Subscriptions that are already enabled stay enabled."
+  "A new subscription, and one whose URL changes, receives no events until its endpoint echoes a challenge; default false. Read by the process that manages subscriptions and maps the routes. Every process that manages subscriptions must use the same value: an enable or a URL change through one with it off needs no proof. Subscriptions that are already enabled stay enabled."
 ]
