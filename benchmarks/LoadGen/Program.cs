@@ -843,10 +843,11 @@ internal static class Summarize
         }
     }
 
-    // Per-request app cost from the app host's per-second samples: the last
-    // sample at or before the measured window and the first at or after it,
-    // divided by the answers in the window. One-second sampling puts up to a
-    // second of warmup or drain at each edge.
+    // Per-request app cost from the app host's per-second samples: the first
+    // sample at or after the start of the measured window and the last at or
+    // before its end, both inside the steady open-loop rate, divided by the
+    // answers the window's rate gives for that span. Samples outside the
+    // window would add warmup or drain work to a window-only answer count.
     private static void AddServerCost(JsonNode run, string samples)
     {
         if (!File.Exists(samples) || run["measuredFromUtcMs"] is null)
@@ -859,16 +860,17 @@ internal static class Summarize
             .Where(line => line.Length > 0)
             .Select(line => JsonNode.Parse(line)!)
             .Where(line => line["metrics"] is JsonObject)];
-        JsonNode? first = lines.LastOrDefault(line => (long)line["epochMs"]! <= from);
-        JsonNode? last = lines.FirstOrDefault(line => (long)line["epochMs"]! >= to);
-        if (first is null || last is null)
+        JsonNode? first = lines.FirstOrDefault(line => (long)line["epochMs"]! >= from);
+        JsonNode? last = lines.LastOrDefault(line => (long)line["epochMs"]! <= to);
+        if (first is null || last is null || to <= from)
         {
             return;
         }
-        long answered = run["statuses"]!.AsObject()
+        long span = (long)last["epochMs"]! - (long)first["epochMs"]!;
+        double answered = run["statuses"]!.AsObject()
             .Where(p => p.Key != "0")
-            .Sum(p => (long)p.Value!);
-        if (answered == 0)
+            .Sum(p => (long)p.Value!) * (double)span / (to - from);
+        if (span <= 0 || answered <= 0)
         {
             return;
         }
