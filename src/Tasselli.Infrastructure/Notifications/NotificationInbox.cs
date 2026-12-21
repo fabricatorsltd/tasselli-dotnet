@@ -47,7 +47,7 @@ internal sealed class EfNotificationInbox(
             cancellationToken
         );
         var heads =
-            new List<(Store Store, List<NotificationRecord> Rows, bool More)>();
+            new List<(Store Store, List<Head> Rows, bool More)>();
         foreach (Store store in reading.Stores)
         {
             IQueryable<NotificationRecord> rows = Visible(reading, store);
@@ -60,17 +60,18 @@ internal sealed class EfNotificationInbox(
                     || row.CreatedUtcTicks == ticks && row.Id < id
                 );
             }
-            List<NotificationRecord> page = await rows.OrderByDescending(row =>
+            List<Head> page = await rows.OrderByDescending(row =>
                     row.CreatedUtcTicks
                 )
                 .ThenByDescending(row => row.Id)
                 .Take(limit + 1)
+                .Select(HeadOf(Read(reading, store)))
                 .ToListAsync(cancellationToken);
             heads.Add((store, page, page.Count > limit));
         }
         // Merge newest first; a tie on the instant takes the scope store
         // first, since ids order differently on each provider.
-        var taken = new List<(Store Store, NotificationRecord Row)>();
+        var taken = new List<(Store Store, Head Row)>();
         int[] next = new int[heads.Count];
         while (taken.Count < limit)
         {
@@ -99,14 +100,14 @@ internal sealed class EfNotificationInbox(
         bool more = heads
             .Select((head, index) => head.More || next[index] < head.Rows.Count)
             .Any(value => value);
-        foreach ((Store store, NotificationRecord row) in taken)
+        foreach ((Store store, Head row) in taken)
         {
             cursor[store.Database.Index] = new(row.CreatedUtcTicks, row.Id);
         }
         var items = new List<InboxItem>(taken.Count);
         foreach (Store store in reading.Stores)
         {
-            NotificationRecord[] rows =
+            Head[] rows =
             [
                 .. taken
                     .Where(item => item.Store == store)
@@ -117,14 +118,6 @@ internal sealed class EfNotificationInbox(
                 continue;
             }
             Guid[] ids = [.. rows.Select(row => row.Id)];
-            HashSet<Guid> read =
-            [
-                .. await Visible(reading, store)
-                    .Where(In<NotificationRecord, Guid>(row => row.Id, ids))
-                    .Where(Read(reading, store))
-                    .Select(row => row.Id)
-                    .ToArrayAsync(cancellationToken),
-            ];
             ILookup<Guid, NotificationTextRecord> stored = (
                 await store
                     .Context.Set<NotificationTextRecord>()
@@ -137,7 +130,7 @@ internal sealed class EfNotificationInbox(
                     )
                     .ToArrayAsync(cancellationToken)
             ).ToLookup(text => text.NotificationId);
-            foreach (NotificationRecord row in rows)
+            foreach (Head row in rows)
             {
                 NotificationTextRecord? text = Pick(
                     stored[row.Id],
@@ -157,7 +150,7 @@ internal sealed class EfNotificationInbox(
                         row.Link,
                         text.Locale,
                         new DateTimeOffset(row.CreatedUtcTicks, TimeSpan.Zero),
-                        read.Contains(row.Id)
+                        row.Read
                     )
                 );
             }
@@ -830,6 +823,38 @@ internal sealed class EfNotificationInbox(
                 ),
                 parameter
             )
+        );
+    }
+
+    // What a list page needs of a row, with its read flag from the same query.
+    private sealed record Head(
+        Guid Id,
+        string Type,
+        InboxTone Tone,
+        string? Link,
+        long CreatedUtcTicks,
+        bool Read
+    );
+
+    private static Expression<Func<NotificationRecord, Head>> HeadOf(
+        Expression<Func<NotificationRecord, bool>> read
+    )
+    {
+        ParameterExpression row = read.Parameters[0];
+        return Expression.Lambda<Func<NotificationRecord, Head>>(
+            Expression.New(
+                typeof(Head).GetConstructors()[0],
+                Expression.Property(row, nameof(NotificationRecord.Id)),
+                Expression.Property(row, nameof(NotificationRecord.Type)),
+                Expression.Property(row, nameof(NotificationRecord.Tone)),
+                Expression.Property(row, nameof(NotificationRecord.Link)),
+                Expression.Property(
+                    row,
+                    nameof(NotificationRecord.CreatedUtcTicks)
+                ),
+                read.Body
+            ),
+            row
         );
     }
 

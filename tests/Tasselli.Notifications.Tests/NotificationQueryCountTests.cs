@@ -122,6 +122,25 @@ public sealed class NotificationQueryCountTests
     }
 
     [Fact]
+    public async Task AListPageIsThreeCommandsWithTheReadFlagInThePageQuery()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        InboxPublishResult published = await fixture.PublishAsync(
+            Publication("a/1", "s-1")
+        );
+        await fixture.PublishAsync(Publication("a/1", "s-2"));
+        ClaimsPrincipal reader = fixture.Access.Reader("ada", "a/1", Subject(1));
+        await fixture.Inbox.MarkReadAsync(reader, "a/1", published.NotificationId);
+        fixture.Commands.Recording = true;
+
+        InboxPage page = await fixture.Inbox.ListAsync(reader, "a/1", null, 10);
+
+        Assert.Equal(2, page.Items.Length);
+        Assert.Single(page.Items, item => item.Read);
+        Assert.Equal(3, fixture.Commands.Executed.Count);
+    }
+
+    [Fact]
     public void PaddedListsGrowToThePowerOfTwoByRepeatingTheLastItem()
     {
         Assert.Equal([1], EfNotificationInbox.Padded([1]));
