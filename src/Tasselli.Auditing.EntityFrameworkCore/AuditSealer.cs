@@ -29,7 +29,15 @@ public sealed class AuditSealerOptions
                     ? PollInterval
                     : DefaultIdleInterval
             );
-        set => _idleInterval = value;
+        set
+        {
+            // The configuration binder writes back the default it read; kept
+            // unset, it still follows a PollInterval set later.
+            if (value != IdleInterval)
+            {
+                _idleInterval = value;
+            }
+        }
     }
 
     public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromSeconds(30);

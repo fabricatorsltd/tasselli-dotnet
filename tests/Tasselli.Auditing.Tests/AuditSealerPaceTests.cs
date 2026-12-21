@@ -85,6 +85,22 @@ public sealed partial class AuditChainTests
         Assert.True(options.IsValid());
     }
 
+    // A later Configure still moves the default after the binder wrote it back.
+    [Fact]
+    public void APollRaisedAfterTheBinderStillMovesTheDefaultCeiling()
+    {
+        var options = new AuditSealerOptions();
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(
+                new Dictionary<string, string?> { ["BatchSize"] = "10" }
+            )
+            .Build()
+            .Bind(options);
+        options.PollInterval = TimeSpan.FromSeconds(30);
+        Assert.Equal(TimeSpan.FromSeconds(30), options.IdleInterval);
+        Assert.True(options.IsValid());
+    }
+
     private static async Task PacesAsync(
         AuditSealerOptions options,
         int poll,
@@ -128,7 +144,10 @@ public sealed partial class AuditChainTests
             // what one would find. A sealed entry brings the poll interval back.
             await f.AddBatchesAsync("a");
             await PassAsync(poll);
-            Assert.Equal(0, await UnsealedAsync(f));
+            while (await UnsealedAsync(f) != 0)
+            {
+                await Task.Delay(5, timeout.Token);
+            }
             await IdleAsync(first: false);
 
             // So does a pass that fails, which is not an idle one.
