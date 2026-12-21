@@ -447,6 +447,47 @@ public sealed class ActionLimiterTests
         Assert.Equal(24, await CountAsync(f, b, Start));
     }
 
+    // Every acquisition reads its locked rows back in one query, which SQL
+    // Server runs under shared locks: it must not wait on, or deadlock with,
+    // another acquisition's rows.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresAcquisitionsOfOtherKeysReadTheirRowsWithoutBlocking()
+    {
+        await using var f = new PrimitivesFixture(postgres: true);
+        await f.InitializeAsync();
+        ActionLimitKey[][] pairs =
+        [
+            .. Enumerable
+                .Range(0, 24)
+                .Select(i =>
+                    new ActionLimitKey[]
+                    {
+                        new("a", "p" + i, TimeSpan.FromHours(1), 1000),
+                        new("b", "p" + i, TimeSpan.FromHours(1), 1000),
+                    }
+                ),
+        ];
+        foreach (ActionLimitKey[] pair in pairs)
+        {
+            Assert.True((await AcquireAsync(f, Start, pair)).IsSuccess);
+        }
+
+        Result[] results = await Task.WhenAll(
+            Enumerable
+                .Range(0, 4)
+                .SelectMany(_ =>
+                    pairs.Select(pair =>
+                        Task.Run(() => AcquireAsync(f, Start, pair))
+                    )
+                )
+        );
+
+        Assert.All(results, value => Assert.True(value.IsSuccess));
+        // Five acquisitions of each of the 24 partitions, per name.
+        Assert.Equal(120, await CountAsync(f, pairs[0][0], Start));
+        Assert.Equal(120, await CountAsync(f, pairs[0][1], Start));
+    }
+
     [Fact]
     public async Task KeysAndTransactionAreBounded()
     {
