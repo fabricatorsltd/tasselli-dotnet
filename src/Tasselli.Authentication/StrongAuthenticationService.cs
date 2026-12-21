@@ -1005,14 +1005,16 @@ public sealed partial class StrongAuthenticationService(
         RequirePrimary(actor, policy);
         RequireMethod(policy, StrongAuthenticationMethods.Primary);
         // read: the account the password check read, in place of a new
-        // read. Its epoch check then holds by construction; the version CAS
-        // of the commit and RetryReadAsync refuse it once a security,
-        // session or credential version moved.
+        // read. Its epoch check then holds by construction, so a lost commit
+        // checks the epoch on the fresh read (InvalidProof, as a fresh read
+        // here would answer), and a retry refuses a fresh read whose factors
+        // differ: a host commit that adds one without moving a version must
+        // not leave a Primary proof for a login that offered no factor.
         CheckSubject(subject);
-        AuthenticationAccount account =
-            read is not null && read.Subject == subject
-                ? read
-                : await AccountAsync(subject, cancellationToken);
+        bool reused = read is not null && read.Subject == subject;
+        AuthenticationAccount account = reused
+            ? read!
+            : await AccountAsync(subject, cancellationToken);
         CheckLoginEpoch(epoch, account);
         if (
             !AuthenticationRules.Meets(
@@ -1043,11 +1045,17 @@ public sealed partial class StrongAuthenticationService(
             policy,
             challenge,
             actor.Assurance,
-            static fresh => fresh,
+            reused
+                ? fresh =>
+                    SameFactors(account, fresh)
+                        ? fresh
+                        : throw Error("Authentication.InvalidProof")
+                : static fresh => fresh,
             cancellationToken,
             consumeChallenge: false,
             authenticatedAt: actor.AuthenticatedAt,
-            stored: account
+            stored: account,
+            epoch: reused ? epoch : null
         );
     }
 
@@ -1908,7 +1916,8 @@ public sealed partial class StrongAuthenticationService(
     // account is the change built on the read at expectedVersion; rebuild
     // makes the same change on a fresh read when the commit loses only to
     // another completion or factor-usage write (RetryReadAsync). stored,
-    // when given, is that read itself.
+    // when given, is that read itself. epoch, when given, is checked on
+    // every fresh read before its versions are compared.
     private async Task<AuthenticationTicket> TicketAsync(
         AuthenticationAccount account,
         long expectedVersion,
@@ -1925,7 +1934,8 @@ public sealed partial class StrongAuthenticationService(
         string? actionChallengeId = null,
         string? eventCode = null,
         string? factorId = null,
-        AuthenticationAccount? stored = null
+        AuthenticationAccount? stored = null,
+        LoginEpoch? epoch = null
     )
     {
         AuthenticationAccount read = account;
@@ -2000,7 +2010,8 @@ public sealed partial class StrongAuthenticationService(
                 consumed,
                 attempt,
                 started,
-                cancellationToken
+                cancellationToken,
+                epoch
             );
             account = rebuild(fresh);
             expectedVersion = fresh.Version;
@@ -2066,7 +2077,8 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationChallenge? challenge,
         int attempt,
         long started,
-        CancellationToken token
+        CancellationToken token,
+        LoginEpoch? epoch = null
     )
     {
         if (
@@ -2097,6 +2109,7 @@ public sealed partial class StrongAuthenticationService(
                     : "Authentication.InvalidProof"
             );
         }
+        CheckLoginEpoch(epoch, fresh);
         if (
             fresh.SecurityVersion != read.SecurityVersion
             || fresh.SessionVersion != read.SessionVersion
@@ -3090,6 +3103,12 @@ public sealed partial class StrongAuthenticationService(
         : store.SupportsRevokeOthers && context.Actor.SessionId is { } id
             ? (id, false)
         : (null, true);
+
+    // The second factors a login offer was judged by.
+    private static bool SameFactors(
+        AuthenticationAccount read,
+        AuthenticationAccount fresh
+    ) => read.Totp?.Id == fresh.Totp?.Id && SameCredentials(read, fresh);
 
     // The ids the credential index rows stand for.
     private static bool SameCredentials(

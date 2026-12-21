@@ -47,8 +47,14 @@ public interface IStrongAuthenticationStore
         CancellationToken cancellationToken
     );
 
-    // Account CAS, challenge consumption, unique credential ownership and audit
-    // are one transaction. False is a stale/concurrent decision, not success.
+    /// <summary>
+    /// Account CAS, challenge consumption, unique credential ownership and
+    /// audit are one transaction. False is a stale or concurrent decision,
+    /// not success. A commit that adds, removes or replaces a factor (TOTP,
+    /// passkey, device key or recovery codes) must also raise
+    /// CredentialVersion, as Tasselli's own factor changes do: a login in
+    /// progress relies on it to stop.
+    /// </summary>
     Task<bool> TryCommitAsync(
         AuthenticationCommit commit,
         CancellationToken cancellationToken

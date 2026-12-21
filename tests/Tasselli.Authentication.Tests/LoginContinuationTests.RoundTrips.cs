@@ -106,8 +106,14 @@ public sealed partial class LoginContinuationTests
         Assert.Equal(3, reads.Count);
     }
 
-    [Fact]
-    public async Task AFactorEnrolledAfterThePasswordCheckEndsTheLoginWithoutASession()
+    // An enrollment raises the credential version. A host that adds the
+    // factor through the store without raising it is refused all the same.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task AFactorAddedAfterThePasswordCheckEndsTheLoginWithoutASession(
+        int bump
+    )
     {
         await using PasswordFixture f = await FixtureAsync();
         await f.SeedAsync();
@@ -132,8 +138,6 @@ public sealed partial class LoginContinuationTests
             );
         Assert.Equal(PasswordLoginStatus.Succeeded, result.Status);
 
-        // The commit a TOTP enrollment makes: the factor and a new
-        // credential version, between the hash and the completion.
         AuthenticationAccount account = await f.AccountAsync();
         Assert.True(
             await f.Store.TryCommitAsync(
@@ -147,7 +151,7 @@ public sealed partial class LoginContinuationTests
                             0,
                             f.Clock.GetUtcNow()
                         ),
-                        CredentialVersion = account.CredentialVersion + 1,
+                        CredentialVersion = account.CredentialVersion + bump,
                         Completions = [],
                     },
                     account.Version,
@@ -160,13 +164,8 @@ public sealed partial class LoginContinuationTests
             )
         );
 
-        StrongAuthenticationException error =
-            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
-                h.Flow.StartAsync(result, read, Start(client), default)
-            );
-        Assert.Contains(
-            error.Code,
-            (string[])["Authentication.Conflict", "Authentication.InvalidProof"]
+        await AssertInvalidProofAsync(() =>
+            h.Flow.StartAsync(result, read, Start(client), default)
         );
         await using PasswordContext context = f.Factory.CreateDbContext();
         Assert.Equal(
