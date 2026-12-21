@@ -366,6 +366,48 @@ last URL change, so a stolen manager session that changes the URL cannot pull
 the history to a new endpoint without passing whatever you put on the routes of
 the `Changes` group (see [the routes](doc:outbound-webhooks#routes)).
 
+### Retire a protector key
+
+The signing secrets are sealed by the host's `ISecretProtector`. To stop
+needing an old key without rotating the secrets your receivers hold, seal them
+again with `IWebhookSecretResealer`, which `AddTasselliWebhookStore` registers:
+
+```csharp
+WebhookSecretReseal done = await resealer.ResealAsync(tenant.Scope, ct);
+// done.Resealed secrets no longer need the old key; done.Unreadable did not open.
+```
+
+1. Make the new key the one every node seals with, and keep the old one
+   readable. A node that still seals with the old key can write a secret under
+   it after the reseal.
+2. Call `ResealAsync` for every tenant scope. It has no route and does no
+   authorization: run it from a job or an operator command of your own. With an
+   audit trail, a job with no request actor runs it inside `IAuditScope.RunAs`.
+3. Look into every `Unreadable` secret. It stays as it was, and an error log
+   names the secret and subscription ids. Restore the key it needs and call
+   again, or rotate it with the receiver.
+4. Keep the old key until the payloads it sealed are gone, as described below.
+
+The values do not change, so receivers see the same signatures. Each
+subscription commits on its own with one `webhooks.secrets-resealed` audit
+entry that holds the two counts; one where nothing was resealed records
+nothing. A rotation, an expiry, a delete or another reseal that runs meanwhile
+wins over the reseal of that row. A failure that says nothing about a secret,
+such as a key store that does not answer, fails the call: the subscriptions
+done so far stay resealed, and a second call seals every secret again. Expired
+secrets are skipped and not counted, since they never sign again and
+maintenance deletes them.
+
+Message payloads and response excerpts are sealed too, by the
+`IBinarySecretProtector`, and are not resealed. Keep the old key readable for
+`WebhookOptions.Retention` (14 days by default) plus `WebhookOptions.MaximumAge`
+(72 hours) after the last node stopped sealing with it: a message is deleted
+once it is older than `Retention`, and one sent again just before that can wait
+for `MaximumAge` more. The delete itself runs in the maintenance, every
+`WebhookStoreOptions.MaintenanceInterval`, so allow for a dispatcher that was
+stopped or behind. Without the key, a delivery that still has to be sent ends
+`Failed` with `Unreadable`, and the log shows no excerpt.
+
 ## Routes
 
 `Tasselli.Webhooks.AspNetCore` maps the routes a tenant administrator's page
@@ -509,7 +551,8 @@ entry in the same transaction, entity type `tasselli.webhook-subscription`, key
 the subscription id (the scope for a purge), and a reason code:
 `webhooks.subscription-created`, `-updated`, `webhooks.url-changed`,
 `webhooks.subscription-enabled`, `-disabled`, `-deleted`,
-`webhooks.secret-rotated`, `-imported`, `-expired`, `webhooks.test-sent`,
+`webhooks.secret-rotated`, `-imported`, `-expired`,
+`webhooks.secrets-resealed`, `webhooks.test-sent`,
 `webhooks.redelivered`, `webhooks.recovered`,
 `webhooks.recovered-across-url-change`, `webhooks.scope-purged`, and
 `webhooks.subscription-auto-disabled` with a system actor. Field changes record

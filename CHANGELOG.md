@@ -140,6 +140,13 @@
   no HTTP client. Another process over the same databases must dispatch; it
   finds the rows at its next poll, within its `IdleInterval`. The value is read
   once, when the webhook services are first resolved.
+- Webhooks: `IWebhookSecretResealer.ResealAsync(scope)` seals the stored signing
+  secrets of a scope again with the current protector, so a host can retire a
+  protector key without rotating the secrets its receivers hold. It returns how
+  many secrets were resealed and how many did not open, can be repeated, and
+  writes a `webhooks.secrets-resealed` audit entry per changed subscription.
+  Payloads and response excerpts are not resealed: keep the old key for
+  `Retention` plus `MaximumAge`, as the outbound webhooks guide describes.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to

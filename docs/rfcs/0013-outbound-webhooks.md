@@ -1039,6 +1039,12 @@ to match. The status stays Accepted until the Kit slice ships.
 - **`Unreadable` end reason** and its `unreadable` counter value. A protector
   failure that is not cryptographic leaves the row leased, so it is retried
   after the lease.
+- **Reseal.** `IWebhookSecretResealer.ResealAsync(scope)` seals the live
+  signing secrets of a scope with the current protector, by compare-and-set and
+  one transaction per subscription, so a host can retire a protector key. It is
+  an interface of its own, since a new member on `IWebhookSubscriptions` breaks
+  hosts that implement it, and has no route. Payloads and excerpts are not
+  resealed; retention bounds them.
 - **`Webhooks.Invalid`** (400) for malformed bodies, cursors, filters and
   overlap values. A `url` string that does not parse reaches the service as a
   relative URI and answers `Webhooks.InvalidUrl` with the `url-refused`

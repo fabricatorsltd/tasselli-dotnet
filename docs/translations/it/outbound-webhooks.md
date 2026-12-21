@@ -384,6 +384,52 @@ che cambia l'URL non può portare lo storico a un nuovo endpoint senza passare
 da ciò che metti sulle route del gruppo `Changes` (vedi [le
 route](doc:outbound-webhooks#routes)).
 
+### Ritirare una chiave del protettore
+
+I segreti di firma sono sigillati dall'`ISecretProtector` dell'host. Per non
+avere più bisogno di una vecchia chiave senza ruotare i segreti che i tuoi
+riceventi conservano, sigillali di nuovo con `IWebhookSecretResealer`, che
+`AddTasselliWebhookStore` registra:
+
+```csharp
+WebhookSecretReseal done = await resealer.ResealAsync(tenant.Scope, ct);
+// done.Resealed secrets no longer need the old key; done.Unreadable did not open.
+```
+
+1. Fai in modo che ogni nodo sigilli con la nuova chiave e mantieni leggibile la
+   vecchia. Un nodo che sigilla ancora con la vecchia chiave può scrivere un
+   segreto con essa dopo la nuova sigillatura.
+2. Chiama `ResealAsync` per ogni scope di tenant. Non ha una route e non
+   autorizza: eseguila da un tuo job o comando operativo. Con un audit trail, un
+   job senza attore di richiesta la esegue dentro `IAuditScope.RunAs`.
+3. Esamina ogni segreto `Unreadable`. Resta com'era, e un log di errore riporta
+   gli id del segreto e della sottoscrizione. Ripristina la chiave che gli serve
+   e chiama di nuovo, oppure ruotalo insieme al ricevente.
+4. Conserva la vecchia chiave finché i payload che ha sigillato non sono spariti,
+   come descritto sotto.
+
+I valori non cambiano, quindi i riceventi vedono le stesse firme. Ogni
+sottoscrizione ha il proprio commit, con una voce di audit
+`webhooks.secrets-resealed` che contiene i due conteggi; una in cui nulla è stato
+sigillato di nuovo non registra nulla. Una rotazione, una scadenza,
+un'eliminazione o un'altra nuova sigillatura che gira nel frattempo prevale su
+quella riga. Un errore che non dice nulla su un segreto, come un archivio delle
+chiavi che non risponde, fa fallire la chiamata: le sottoscrizioni già fatte
+restano sigillate con la nuova chiave, e una seconda chiamata sigilla di nuovo
+ogni segreto. I segreti scaduti sono saltati e non contati, perché non firmano
+più e la manutenzione li elimina.
+
+Anche i payload dei messaggi e gli estratti delle risposte sono sigillati,
+dall'`IBinarySecretProtector`, e non vengono sigillati di nuovo. Mantieni
+leggibile la vecchia chiave per `WebhookOptions.Retention` (14 giorni di default)
+più `WebhookOptions.MaximumAge` (72 ore) dopo che l'ultimo nodo ha smesso di
+sigillare con essa: un messaggio è eliminato quando è più vecchio di `Retention`,
+e uno inviato di nuovo poco prima può attendere ancora per `MaximumAge`.
+L'eliminazione gira nella manutenzione, ogni
+`WebhookStoreOptions.MaintenanceInterval`, quindi tieni conto di un dispatcher
+fermo o in ritardo. Senza la chiave, una consegna ancora da inviare finisce
+`Failed` con `Unreadable`, e il log non mostra l'estratto.
+
 ## Route
 
 `Tasselli.Webhooks.AspNetCore` mappa le route di cui ha bisogno la pagina di un
@@ -531,7 +577,8 @@ voce nella stessa transazione, con tipo di entità `tasselli.webhook-subscriptio
 chiave l'id della sottoscrizione (lo scope per un'eliminazione dello scope) e un
 codice motivo: `webhooks.subscription-created`, `-updated`, `webhooks.url-changed`,
 `webhooks.subscription-enabled`, `-disabled`, `-deleted`,
-`webhooks.secret-rotated`, `-imported`, `-expired`, `webhooks.test-sent`,
+`webhooks.secret-rotated`, `-imported`, `-expired`,
+`webhooks.secrets-resealed`, `webhooks.test-sent`,
 `webhooks.redelivered`, `webhooks.recovered`,
 `webhooks.recovered-across-url-change`, `webhooks.scope-purged`, e
 `webhooks.subscription-auto-disabled` con un attore di sistema. Le modifiche ai
