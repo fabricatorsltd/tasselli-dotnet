@@ -361,6 +361,31 @@ public interface IWebhookSubscriptions
     Task PurgeScopeAsync(string scope, CancellationToken cancellationToken);
 }
 
+/// <summary>What a reseal of a scope's signing secrets did; counts only.</summary>
+/// <param name="Resealed">Secrets now sealed by the current protector.</param>
+/// <param name="Unreadable">Secrets the protector could not open, left as they were.</param>
+public sealed record WebhookSecretReseal(int Resealed, int Unreadable);
+
+/// <summary>
+/// Seals the stored signing secrets again, so a host can retire a protector
+/// key without rotating the secrets its receivers hold. It is for the host's
+/// own maintenance, not for a tenant: it does no authorization and has no
+/// route.
+/// </summary>
+public interface IWebhookSecretResealer
+{
+    /// <summary>
+    /// Opens every live signing secret of the scope and seals it with the
+    /// current protector; the values do not change. It commits per
+    /// subscription and can be repeated. A failure of the protector or the
+    /// database fails the call and keeps what was committed.
+    /// </summary>
+    Task<WebhookSecretReseal> ResealAsync(
+        string scope,
+        CancellationToken cancellationToken
+    );
+}
+
 /// <summary>Decides whether a caller may manage a scope's webhooks; Tasselli never decides that.</summary>
 public interface IWebhookAccess
 {

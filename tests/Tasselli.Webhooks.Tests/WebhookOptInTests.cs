@@ -18,6 +18,7 @@ public sealed class WebhookOptInTests
         Assert.Empty(provider.GetServices<IHostedService>());
         Assert.Null(provider.GetService<IWebhookWriter>());
         Assert.Null(provider.GetService<IWebhookSubscriptions>());
+        Assert.Null(provider.GetService<IWebhookSecretResealer>());
     }
 
     [Fact]
