@@ -154,6 +154,7 @@ internal sealed partial class WebhookWorker(
     private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ObserverBudget = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan GateBudget = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan CollapseBudget = TimeSpan.FromSeconds(2);
 
     private readonly HashSet<Task> _sends = [];
     private int _rotation;
@@ -497,6 +498,13 @@ internal sealed partial class WebhookWorker(
             await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
             return;
         }
+        // Read before the gate and the POST, so the receiver is told after
+        // each of these happened. Only a first attempt: a receiver answers 2xx
+        // to a webhook-id it knows without acting on it.
+        Guid[] waiting =
+            row.Attempts == 0 && runtime.Registry.Collapses(loaded.Type)
+                ? await WaitingAsync(row, loaded.Type)
+                : [];
         if (
             runtime.Ports.Gate is { } gate
             && !await PassesGateAsync(gate, row, token, loaded)
@@ -538,7 +546,20 @@ internal sealed partial class WebhookWorker(
         {
             runtime.Signals.AddressRefusedFor(row.SubscriptionId);
         }
-        await CompleteAsync(row, token, outcome, loaded.Version);
+        bool completed = await CompleteAsync(
+            row,
+            token,
+            outcome,
+            loaded.Version
+        );
+        if (
+            completed
+            && outcome.Class == WebhookAttemptClass.Delivered
+            && waiting.Length > 0
+        )
+        {
+            await CollapseAsync(row, loaded.UrlChanged, waiting);
+        }
     }
 
     // A database failure that loses this step only: a driver error, a unique
@@ -1305,7 +1326,8 @@ internal sealed partial class WebhookWorker(
 
     // The attempt, the delivery's new state and the subscription's counters
     // in one transaction. A delivery whose lease is gone changes nothing.
-    private async Task CompleteAsync(
+    // Answers whether this call committed the marks.
+    private async Task<bool> CompleteAsync(
         WebhookDeliveryRecord row,
         Guid token,
         WebhookSendOutcome outcome,
@@ -1474,7 +1496,7 @@ internal sealed partial class WebhookWorker(
         );
         if (changed == 0)
         {
-            return;
+            return false;
         }
         WebhookTelemetry.Count(
             WebhookTelemetry.Attempts,
@@ -1501,6 +1523,7 @@ internal sealed partial class WebhookWorker(
         {
             await AnnounceAsync(row.SubscriptionId, final!.Value);
         }
+        return true;
     }
 
     // The reason to disable for, when the host says the status is final; null

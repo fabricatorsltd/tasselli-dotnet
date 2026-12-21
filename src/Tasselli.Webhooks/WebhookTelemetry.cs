@@ -23,7 +23,7 @@ internal static class WebhookTelemetry
 
     public static readonly Counter<long> Completed = Meter.CreateCounter<long>(
         "tasselli.webhooks.deliveries.completed",
-        description: "Deliveries that ended, by reason: delivered, expired, disabled, url-changed, attempted, unreadable or refused."
+        description: "Deliveries that ended, by reason: delivered, expired, disabled, url-changed, attempted, unreadable, refused or collapsed."
     );
 
     public static readonly Counter<long> Disabled = Meter.CreateCounter<long>(
@@ -84,6 +84,8 @@ internal static class WebhookTelemetry
             WebhookDeliveryEndReason.Attempted => "attempted",
             WebhookDeliveryEndReason.Unreadable => "unreadable",
             WebhookDeliveryEndReason.Refused => "refused",
+            WebhookDeliveryEndReason.Unconfirmed => "unconfirmed",
+            WebhookDeliveryEndReason.Collapsed => "collapsed",
             _ => Unknown,
         };
 }

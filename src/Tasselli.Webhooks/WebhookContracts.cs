@@ -89,14 +89,14 @@ public enum WebhookDeliveryState
     /// <summary>A dispatcher holds it.</summary>
     Leased = 1,
 
-    /// <summary>The receiver answered 2xx.</summary>
+    /// <summary>The receiver answered 2xx, or the delivery ended with Collapsed.</summary>
     Delivered = 2,
 
     /// <summary>Ended without a 2xx; see the end reason.</summary>
     Failed = 3,
 }
 
-/// <summary>Why a delivery ended Failed.</summary>
+/// <summary>Why a delivery ended Failed or, for Collapsed, Delivered without a request of its own.</summary>
 public enum WebhookDeliveryEndReason
 {
     /// <summary>It outlived MaximumAge.</summary>
@@ -116,6 +116,12 @@ public enum WebhookDeliveryEndReason
 
     /// <summary>The host's delivery gate answered Skip or Disable; nothing was sent.</summary>
     Refused = 5,
+
+    /// <summary>An endpoint verification answered 2xx without the expected echo; no delivery ends with it yet.</summary>
+    Unconfirmed = 6,
+
+    /// <summary>Ended Delivered with no request of its own: it waited while another delivery of its CollapsePending type got a 2xx. Attempts and the last status are those it had before.</summary>
+    Collapsed = 7,
 }
 
 /// <summary>An endpoint URL and the types it selects.</summary>

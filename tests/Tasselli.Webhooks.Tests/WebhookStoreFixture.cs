@@ -68,7 +68,8 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         Action<WebhookStoreOptions>? store = null,
         Action<IServiceCollection>? extra = null,
         IInterceptor[]? interceptors = null,
-        bool retry = false
+        bool retry = false,
+        string[]? collapsing = null
     )
     {
         var fixture = new WebhookStoreFixture(server);
@@ -89,7 +90,7 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
             WebhookTestNetwork.PublicAddress,
         ];
         fixture.Router = new FixtureRouter(fixture);
-        fixture._host = fixture.BuildHost(configure, store, extra);
+        fixture._host = fixture.BuildHost(configure, store, extra, collapsing);
         return fixture;
     }
 
@@ -98,7 +99,8 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
     public IHost BuildHost(
         Action<WebhookOptions>? configure = null,
         Action<WebhookStoreOptions>? store = null,
-        Action<IServiceCollection>? extra = null
+        Action<IServiceCollection>? extra = null,
+        string[]? collapsing = null
     )
     {
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
@@ -115,9 +117,9 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         services.AddTasselliWebhooks(
             webhooks =>
                 webhooks
-                    .Type(Type, type => type.Describe("An invoice was paid."))
+                    .Type(Type, type => Describe(type, "An invoice was paid."))
                     .Type(OtherType, type =>
-                        type.Describe("An invoice was voided.")
+                        Describe(type, "An invoice was voided.")
                     ),
             options =>
             {
@@ -129,6 +131,15 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         services.AddTasselliWebhookStore<WebhookContext>(store);
         extra?.Invoke(services);
         return builder.Build();
+
+        void Describe(WebhookTypeBuilder type, string text)
+        {
+            type.Describe(text);
+            if (collapsing?.Contains(type.Key) == true)
+            {
+                type.CollapsePending();
+            }
+        }
     }
 
     // The worker of a database; it keeps its round-robin position.

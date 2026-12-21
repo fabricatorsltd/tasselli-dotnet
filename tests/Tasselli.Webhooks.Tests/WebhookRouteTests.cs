@@ -798,15 +798,33 @@ public sealed class WebhookRouteTests
     }
 
     [Fact]
-    public async Task TheReasonsOfTheGateAndOfAFinalAnswerHaveTheirWireNames()
+    public async Task TheReasonsOfDeliveryControlHaveTheirWireNames()
     {
         await using WebhookHttpFixture fixture =
             await WebhookHttpFixture.CreateAsync();
         foreach (
-            (WebhookDisableReason reason, string name) in new[]
+            (
+                WebhookDisableReason reason,
+                string name,
+                WebhookDeliveryState state,
+                WebhookDeliveryEndReason ended,
+                string endName
+            ) in new[]
             {
-                (WebhookDisableReason.Host, "host"),
-                (WebhookDisableReason.Rejected, "rejected"),
+                (
+                    WebhookDisableReason.Host,
+                    "host",
+                    WebhookDeliveryState.Failed,
+                    WebhookDeliveryEndReason.Refused,
+                    "refused"
+                ),
+                (
+                    WebhookDisableReason.Rejected,
+                    "rejected",
+                    WebhookDeliveryState.Delivered,
+                    WebhookDeliveryEndReason.Collapsed,
+                    "collapsed"
+                ),
             }
         )
         {
@@ -834,14 +852,10 @@ public sealed class WebhookRouteTests
                     .Set<WebhookDeliveryRecord>()
                     .ExecuteUpdateAsync(update =>
                         update
-                            .SetProperty(
-                                row => row.State,
-                                WebhookDeliveryState.Failed
-                            )
+                            .SetProperty(row => row.State, state)
                             .SetProperty(
                                 row => row.EndReason,
-                                (WebhookDeliveryEndReason?)
-                                    WebhookDeliveryEndReason.Refused
+                                (WebhookDeliveryEndReason?)ended
                             )
                     )
             );
@@ -859,7 +873,7 @@ public sealed class WebhookRouteTests
                 $"/webhooks/subscriptions/{id}/deliveries?scope={name}"
             );
             Assert.Contains(
-                "\"endReason\":\"refused\"",
+                "\"endReason\":\"" + endName + "\"",
                 await deliveries.Content.ReadAsStringAsync(),
                 StringComparison.Ordinal
             );

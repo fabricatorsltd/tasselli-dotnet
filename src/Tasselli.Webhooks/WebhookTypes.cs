@@ -109,7 +109,12 @@ public sealed class WebhookTypeRegistryBuilder
                 null
             )
         );
-        return new WebhookTypeRegistry(infos);
+        return new WebhookTypeRegistry(
+            infos,
+            _types
+                .Values.Where(type => type.IsCollapsing)
+                .Select(type => type.Key)
+        );
     }
 }
 
@@ -125,6 +130,8 @@ public sealed class WebhookTypeBuilder
     internal bool IsDeprecated { get; private set; }
 
     internal string? Replacement { get; private set; }
+
+    internal bool IsCollapsing { get; private set; }
 
     internal WebhookTypeBuilder(string key) => Key = key;
 
@@ -194,15 +201,27 @@ public sealed class WebhookTypeBuilder
         Replacement = replacedBy;
         return this;
     }
+
+    /// <summary>For a type that only signals that something changed: a 2xx to a delivery's first attempt also ends, unsent, up to 1,000 deliveries of the type that already waited for the same subscription. A consumer must have one subscription for the type, or deduplicate per subscription; otherwise a signal can be lost.</summary>
+    /// <returns>This builder.</returns>
+    public WebhookTypeBuilder CollapsePending()
+    {
+        IsCollapsing = true;
+        return this;
+    }
 }
 
 // The declared types, built once at registration.
 internal sealed class WebhookTypeRegistry(
-    IReadOnlyDictionary<string, WebhookTypeInfo> types
+    IReadOnlyDictionary<string, WebhookTypeInfo> types,
+    IEnumerable<string> collapsing
 )
 {
     private readonly FrozenDictionary<string, WebhookTypeInfo> _types =
         types.ToFrozenDictionary(StringComparer.Ordinal);
+    private readonly FrozenSet<string> _collapsing = collapsing.ToFrozenSet(
+        StringComparer.Ordinal
+    );
 
     // The types a product declared, in key order; the reserved ping is not one.
     public IReadOnlyList<WebhookTypeInfo> Declared { get; } =
@@ -214,4 +233,6 @@ internal sealed class WebhookTypeRegistry(
 
     public WebhookTypeInfo? Find(string key) =>
         _types.TryGetValue(key, out WebhookTypeInfo? info) ? info : null;
+
+    public bool Collapses(string key) => _collapsing.Contains(key);
 }
