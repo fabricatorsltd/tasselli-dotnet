@@ -57,10 +57,13 @@ internal sealed partial class NotificationDispatcher
                 cancellationToken
             );
             await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
+            // One candidate read serves the whole batch.
+            var candidates = new DigestCandidates();
             while (claimed < DigestBatch)
             {
                 DigestLease? lease = await ClaimDigestAsync(
                     context,
+                    candidates,
                     cancellationToken
                 );
                 if (lease is null)
@@ -100,27 +103,45 @@ internal sealed partial class NotificationDispatcher
 
     // One guarded statement from Pending (or Leased with an expired lease)
     // to Leased, adding one attempt, for a digest due now.
-    internal async Task<DigestLease?> ClaimDigestAsync(
+    internal Task<DigestLease?> ClaimDigestAsync(
         DbContext context,
+        CancellationToken cancellationToken
+    ) => ClaimDigestAsync(context, new DigestCandidates(), cancellationToken);
+
+    // The candidates come from one read of the first call; a later call
+    // takes the next one and a lost claim moves on to the one after it. A
+    // read that came back short means nothing else is due, so the batch ends
+    // without asking again.
+    private async Task<DigestLease?> ClaimDigestAsync(
+        DbContext context,
+        DigestCandidates candidates,
         CancellationToken cancellationToken
     )
     {
         long now = Now();
         DbSet<NotificationDigestRecord> set =
             context.Set<NotificationDigestRecord>();
-        Guid[] candidates = await set.AsNoTracking()
-            .Where(row =>
-                row.State == NotificationDigestState.Pending
-                    && row.DueUtcTicks <= now
-                || row.State == NotificationDigestState.Leased
-                    && row.LeaseExpiresUtcTicks <= now
-            )
-            .OrderBy(row => row.DueUtcTicks)
-            .ThenBy(row => row.Id)
-            .Select(row => row.Id)
-            .Take(8)
-            .ToArrayAsync(cancellationToken);
-        foreach (Guid id in candidates)
+        if (candidates.Ids.Count == 0 && !candidates.Complete)
+        {
+            Guid[] read = await set.AsNoTracking()
+                .Where(row =>
+                    row.State == NotificationDigestState.Pending
+                        && row.DueUtcTicks <= now
+                    || row.State == NotificationDigestState.Leased
+                        && row.LeaseExpiresUtcTicks <= now
+                )
+                .OrderBy(row => row.DueUtcTicks)
+                .ThenBy(row => row.Id)
+                .Select(row => row.Id)
+                .Take(DigestBatch)
+                .ToArrayAsync(cancellationToken);
+            candidates.Complete = read.Length < DigestBatch;
+            foreach (Guid id in read)
+            {
+                candidates.Ids.Enqueue(id);
+            }
+        }
+        while (candidates.Ids.TryDequeue(out Guid id))
         {
             var token = Guid.NewGuid();
             long until = now + _options.Lease.Ticks;
@@ -1240,6 +1261,13 @@ internal sealed partial class NotificationDispatcher
             );
 
     internal sealed record DigestLease(Guid Id, Guid Token);
+
+    private sealed class DigestCandidates
+    {
+        public Queue<Guid> Ids { get; } = new();
+
+        public bool Complete { get; set; }
+    }
 
     // One Pending recipient row of a digest with its notification.
     private sealed record DigestItem(

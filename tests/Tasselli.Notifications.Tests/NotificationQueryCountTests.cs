@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -172,6 +173,45 @@ public sealed class NotificationQueryCountTests
                 .Distinct(StringComparer.Ordinal),
         ];
         Assert.Single(shapes);
+    }
+
+    [Fact]
+    public async Task ADigestBatchReadsItsCandidatesOnce()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        await using (DbContext context = fixture.Open(0))
+        {
+            for (int number = 1; number <= 5; number++)
+            {
+                AuthenticationSubject subject = Subject(number);
+                context.Add(
+                    new NotificationDigestRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        SubjectKey = NotificationSubjects.Key(subject),
+                        Scope = "a/1",
+                        PeriodKey = "d:2026-12-03",
+                        DueUtcTicks = fixture.Clock.Now.UtcTicks - number,
+                        State = NotificationDigestState.Pending,
+                        SubjectAuthority = subject.Authority,
+                        SubjectUserId = subject.UserId,
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+        fixture.Commands.Recording = true;
+
+        Assert.Equal(5, await dispatcher.SendDigestsAsync(Database, default));
+
+        Assert.Single(
+            Reads(fixture, "notification_digests"),
+            text =>
+                text.Contains("ORDER BY", StringComparison.Ordinal)
+                && !text.Contains("Attempts", StringComparison.Ordinal)
+        );
     }
 
     private static string[] Counts(NotificationStoreFixture fixture) =>
