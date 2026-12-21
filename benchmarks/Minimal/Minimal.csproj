@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+    <PropertyGroup>
+        <AssemblyName>bench-minimal</AssemblyName>
+        <RootNamespace>Tasselli.Benchmarks.Minimal</RootNamespace>
+    </PropertyGroup>
+    <ItemGroup>
+        <Compile Include="../Common/*.cs" LinkBase="Common" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="Tasselli.Authentication" Version="0.37.0" />
+        <PackageReference Include="Tasselli.Authentication.AspNetCore" Version="0.37.0" />
+        <PackageReference Include="Tasselli.Authentication.EntityFrameworkCore" Version="0.37.0" />
+        <PackageReference Include="Tasselli.Infrastructure" Version="0.37.0" />
+        <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
+    </ItemGroup>
+</Project>

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+    <PropertyGroup>
+        <AssemblyName>bench-baseline</AssemblyName>
+        <RootNamespace>Tasselli.Benchmarks.Baseline</RootNamespace>
+    </PropertyGroup>
+    <ItemGroup>
+        <Compile Include="../Common/BenchHost.cs" Link="Common/BenchHost.cs" />
+    </ItemGroup>
+</Project>

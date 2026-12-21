@@ -1,0 +1,29 @@
+#!/bin/sh
+# One measured run, driven from a controller that only needs ssh. It records
+# the app host's idle state, resets the app's run state, snapshots the app's
+# counters, samples its CPU and RSS every second, runs the generator pinned to
+# its CPU set, then snapshots the counters again.
+#   run.sh <results-dir> <label> [loadgen options...]
+# Environment: MINI, NODE (ssh targets), CPUS (generator CPU list),
+# IDLE_WAIT (seconds to wait for an idle host), IDLE_MIN (idle percent).
+set -eu
+. "$(dirname "$0")/hosts.sh"
+CPUS=${CPUS:-0-5,12-17}
+IDLE_WAIT=${IDLE_WAIT:-300}
+IDLE_MIN=${IDLE_MIN:-85}
+dir=$1; label=$2; shift 2
+
+ssh "$MINI" "mkdir -p tasselli-bench/results/$dir && cd tasselli-bench &&
+    sh src/scripts/mini.sh idle results/$dir/$label.idle.txt $IDLE_WAIT $IDLE_MIN >/dev/null &&
+    (curl -sf -o /dev/null http://127.0.0.1:5081/bench/metrics || exit 0) &&
+    sh src/scripts/mini.sh reset results/$dir/$label.reset.json &&
+    sh src/scripts/mini.sh metrics results/$dir/$label.before.json &&
+    (nohup sh src/scripts/mini.sh sample 7200 results/$dir/$label.samples.csv >/dev/null 2>&1 & echo \$! > results/$dir/.sampler)"
+
+ssh "$NODE" "mkdir -p tasselli-bench/results/$dir && cd tasselli-bench &&
+    DOTNET_ROOT=\$HOME/.dotnet taskset -c $CPUS \$HOME/.dotnet/dotnet loadgen/loadgen.dll \
+    --url $APP_URL --cpus $CPUS --label $label --out results/$dir/$label.json $*"
+
+ssh "$MINI" "cd tasselli-bench && kill \$(cat results/$dir/.sampler) 2>/dev/null; rm -f results/$dir/.sampler;
+    (curl -sf -o /dev/null http://127.0.0.1:5081/bench/metrics || exit 0) &&
+    sh src/scripts/mini.sh metrics results/$dir/$label.after.json"
