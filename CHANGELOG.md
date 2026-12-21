@@ -227,6 +227,16 @@
   change and needs no migration; code that switches over `WebhookDisableReason`
   or `WebhookDeliveryEndReason` needs the new values, which clients of the
   routes see as `host`, `rejected` and `refused` (RFC 0015).
+- Webhooks: `CollapsePending()` on a declared type is for signals that only say
+  that something changed. When the first attempt of a delivery gets a 2xx, up to
+  1,000 deliveries of the type that already waited for the same subscription end
+  without a request, `Delivered` with the new end reason `Collapsed`. Their
+  payloads are never sent. It bounds requests, not rows: every message still
+  writes its deliveries. Use it only when each consumer has one subscription for
+  the type or deduplicates per subscription, since a `webhook-id` is the same
+  for every subscription; otherwise a signal can be lost. A type without the
+  flag runs the same queries as before, and no migration is needed. Clients of
+  the routes see `collapsed`, on deliveries that are `delivered` (RFC 0015).
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to

@@ -3011,7 +3011,7 @@
   "It outlived MaximumAge.",
   "The stored payload did not open.",
   "The subscription URL changed after the message was created.",
-  "The receiver answered 2xx.",
+  "The receiver answered 2xx, or the delivery ended with Collapsed.",
   "Ended without a 2xx; see the end reason.",
   "A dispatcher holds it.",
   "Waits for its due time.",
@@ -3093,7 +3093,7 @@
   "The class of one delivery attempt.",
   "One attempt of a delivery.",
   "A delivery and its attempts.",
-  "Why a delivery ended Failed.",
+  "Why a delivery ended Failed or, for Collapsed, Delivered without a request of its own.",
   "Filters the delivery log.",
   "A page of the delivery log, newest first.",
   "The state of one delivery.",
@@ -3244,5 +3244,8 @@
   "The attempt a delivery gate is asked about.",
   "Asked before every delivery attempt, test messages included, in the process that dispatches. Optional: register one singleton to use it. It has 5 seconds and holds a sending slot meanwhile, so answer from memory or one indexed read.",
   "Decides one attempt. Answer Skip for what will not heal, and throw only for a passing failure: after an exception, a timeout or an undefined value nothing is sent, and the delivery is asked about again later until it is older than MaximumAge. A test message ends at once instead.",
-  "Answers true for a non-2xx status that disables the subscription at once, with Rejected, or Gone for a 410; null by default. Never asked for a test message, a timeout or an unreachable endpoint. An exception counts as false."
+  "Answers true for a non-2xx status that disables the subscription at once, with Rejected, or Gone for a 410; null by default. Never asked for a test message, a timeout or an unreachable endpoint. An exception counts as false.",
+  "An endpoint verification answered 2xx without the expected echo; no delivery ends with it yet.",
+  "Ended Delivered with no request of its own: it waited while another delivery of its CollapsePending type got a 2xx. Attempts and the last status are those it had before.",
+  "For a type that only signals that something changed: a 2xx to a delivery's first attempt also ends, unsent, up to 1,000 deliveries of the type that already waited for the same subscription. A consumer must have one subscription for the type, or deduplicate per subscription; otherwise a signal can be lost."
 ]

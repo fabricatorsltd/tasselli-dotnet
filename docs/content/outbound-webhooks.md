@@ -226,6 +226,55 @@ internal sealed class TenantWebhookGate(ITenantDirectory tenants) : IWebhookDeli
 - A request that left before a revocation is not stopped: the gate is asked
   right before the POST, not during it.
 
+### Collapse signals
+
+A type such as `feed.changed` only tells the receiver to read a feed. After a
+night of downtime it needs one such message, not a thousand. Mark the type with
+`CollapsePending()`:
+
+```csharp
+webhooks.Type("feed.changed", type => type
+    .Describe("New entries are in the feed.")
+    .CollapsePending());
+```
+
+When the receiver answers 2xx to the first attempt of a delivery, the other
+deliveries of that type that were already waiting for the same subscription end
+too, without a request: the receiver was told after all of them happened.
+
+**Two requirements.** A type that does not meet both must not use the flag:
+
+- **The receiver needs to know that something happened, not what.** The payloads
+  of collapsed deliveries are never sent. A type whose `data` the receiver
+  processes, such as `invoice.paid`, loses events with it.
+- **Each consumer has one subscription for the type, or deduplicates per
+  subscription.** Every subscription of a scope sends a message with the same
+  `webhook-id`. A consumer that receives the type through two subscriptions and
+  deduplicates across them answers 200 to an id it knows without reading the
+  feed again, and that 2xx ends deliveries it was never told about: a signal is
+  lost. Give such a consumer one subscription for the type, or let its receiver
+  deduplicate per subscription; with
+  [Tasselli's receiver](doc:inbound-webhooks), give each subscription its own
+  partition.
+
+What to expect:
+
+- **It bounds requests, not rows.** Every message still writes one delivery for
+  each subscription, kept until `Retention`. A 2xx ends at most 1,000 waiting
+  deliveries, earliest due first; the next first attempt that gets a 2xx ends
+  more.
+- **Only a first attempt collapses.** A receiver answers 2xx to a repeated
+  `webhook-id` without acting on it, so a retry, an expired lease, and the
+  redelivery or recovery of a delivery attempted before end nothing. Any answer
+  other than 2xx ends nothing either.
+- A collapsed delivery is `Delivered` with the end reason `Collapsed` and gets
+  no attempt; one that failed before keeps its attempts and its last status.
+  Recovery skips it. Sent again by hand, one that was never attempted counts as
+  a first attempt and collapses what waits then.
+- A database failure costs a spare request, never a signal: when the waiting
+  deliveries cannot be read within 2 seconds, or cannot be ended after the 2xx,
+  they stay and are sent.
+
 ### Retries
 
 | Class | Outcome | Next |
@@ -338,7 +387,8 @@ erasure work as before, and their rows wait for a process that dispatches.
   resolved, normally at start: a configuration reload changes nothing until the
   process restarts.
 
-The delivery gate and `DisableOnStatus` run in the dispatching process only.
+The delivery gate, `DisableOnStatus` and `CollapsePending()` act in the
+dispatching process only.
 The attempt and completion counters, `tasselli.webhook.address-refused` and the
 `IWebhookSubscriptionObserver` calls come from the dispatching process, and
 `HostOptions.ShutdownTimeout` matters only there.
@@ -670,7 +720,8 @@ audited; it is recommended.
 - `tasselli.webhooks.attempts{class}`: `delivered`, `gone`, `status`, `timeout`,
   `unreachable`;
 - `tasselli.webhooks.deliveries.completed{reason}`: `delivered`, `expired`,
-  `disabled`, `url-changed`, `attempted`, `unreadable`, `refused`;
+  `disabled`, `url-changed`, `attempted`, `unreadable`, `refused`,
+  `collapsed`;
 - `tasselli.webhooks.subscriptions.disabled{reason}`: `person`, `failing`,
   `gone`, `host`, `rejected`;
 - `tasselli.webhooks.gate{decision}`: `send`, `skip`, `disable`, `failed`; alert

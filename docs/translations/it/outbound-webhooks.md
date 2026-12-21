@@ -233,6 +233,56 @@ internal sealed class TenantWebhookGate(ITenantDirectory tenants) : IWebhookDeli
 - Una richiesta partita prima di una revoca non viene fermata: il gate è
   interpellato subito prima del POST, non durante.
 
+### Raggruppare i segnali
+
+Un tipo come `feed.changed` dice al ricevente soltanto di leggere un feed. Dopo
+una notte di inattività gli serve un solo messaggio così, non mille. Marca il
+tipo con `CollapsePending()`:
+
+```csharp
+webhooks.Type("feed.changed", type => type
+    .Describe("New entries are in the feed.")
+    .CollapsePending());
+```
+
+Quando il ricevente risponde 2xx al primo tentativo di una consegna, finiscono
+anche le altre consegne di quel tipo che erano già in attesa per la stessa
+sottoscrizione, senza una richiesta: il ricevente è stato avvisato dopo che
+tutte erano avvenute.
+
+**Due requisiti.** Un tipo che non li soddisfa entrambi non deve usare il flag:
+
+- **Al ricevente serve sapere che qualcosa è successo, non che cosa.** I payload
+  delle consegne raggruppate non partono mai. Un tipo di cui il ricevente
+  elabora `data`, come `invoice.paid`, con il flag perde eventi.
+- **Ogni consumatore ha una sola sottoscrizione per il tipo, o deduplica per
+  sottoscrizione.** Tutte le sottoscrizioni di uno scope inviano un messaggio
+  con lo stesso `webhook-id`. Un consumatore che riceve il tipo da due
+  sottoscrizioni e deduplica fra loro risponde 200 a un id che conosce senza
+  rileggere il feed, e quel 2xx fa finire consegne di cui non è mai stato
+  avvisato: un segnale va perso. Dai a quel consumatore una sola sottoscrizione
+  per il tipo, o fai deduplicare il suo ricevente per sottoscrizione; con il
+  [ricevente di Tasselli](doc:inbound-webhooks), dai a ogni sottoscrizione una
+  partizione sua.
+
+Che cosa aspettarsi:
+
+- **Limita le richieste, non le righe.** Ogni messaggio scrive ancora una
+  consegna per ogni sottoscrizione, tenuta fino a `Retention`. Un 2xx fa finire
+  al massimo 1.000 consegne in attesa, a partire da quelle con la scadenza più
+  vicina; il successivo primo tentativo che riceve un 2xx ne fa finire altre.
+- **Raggruppa solo un primo tentativo.** Un ricevente risponde 2xx a un
+  `webhook-id` ripetuto senza agire, quindi un nuovo tentativo, un lease scaduto
+  e la riconsegna o il recupero di una consegna già tentata non fanno finire
+  nulla. Nemmeno una risposta diversa da 2xx fa finire nulla.
+- Una consegna raggruppata è `Delivered` con il motivo di fine `Collapsed` e non
+  riceve tentativi; una che era già fallita conserva i suoi tentativi e il suo
+  ultimo stato. Il recupero la salta. Inviata di nuovo a mano, una mai tentata
+  vale come primo tentativo e raggruppa ciò che è in attesa in quel momento.
+- Un errore del database costa una richiesta in più, mai un segnale: quando le
+  consegne in attesa non si possono leggere entro 2 secondi, o non si possono
+  chiudere dopo il 2xx, restano e vengono inviate.
+
 ### Nuovi tentativi
 
 | Classe | Esito | Poi |
@@ -353,7 +403,8 @@ le loro righe aspettano un processo che consegna.
   sono risolti per la prima volta, di norma all'avvio: una configurazione
   ricaricata non cambia nulla finché il processo non riparte.
 
-Il gate delle consegne e `DisableOnStatus` girano solo nel processo che consegna.
+Il gate delle consegne, `DisableOnStatus` e `CollapsePending()` agiscono solo
+nel processo che consegna.
 I contatori dei tentativi e dei completamenti, `tasselli.webhook.address-refused`
 e le chiamate a `IWebhookSubscriptionObserver` arrivano dal processo che
 consegna, e `HostOptions.ShutdownTimeout` conta solo lì.
@@ -702,7 +753,8 @@ Senza l'audit trail nulla è registrato; è consigliato.
 - `tasselli.webhooks.attempts{class}`: `delivered`, `gone`, `status`, `timeout`,
   `unreachable`;
 - `tasselli.webhooks.deliveries.completed{reason}`: `delivered`, `expired`,
-  `disabled`, `url-changed`, `attempted`, `unreadable`, `refused`;
+  `disabled`, `url-changed`, `attempted`, `unreadable`, `refused`,
+  `collapsed`;
 - `tasselli.webhooks.subscriptions.disabled{reason}`: `person`, `failing`,
   `gone`, `host`, `rejected`;
 - `tasselli.webhooks.gate{decision}`: `send`, `skip`, `disable`, `failed`; metti

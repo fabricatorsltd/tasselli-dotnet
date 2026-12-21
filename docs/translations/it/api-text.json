@@ -3041,7 +3041,7 @@
   "It outlived MaximumAge.": "Ha superato MaximumAge.",
   "The stored payload did not open.": "Il payload salvato non si è aperto.",
   "The subscription URL changed after the message was created.": "L'URL della sottoscrizione è cambiato dopo la creazione del messaggio.",
-  "The receiver answered 2xx.": "Il ricevente ha risposto 2xx.",
+  "The receiver answered 2xx, or the delivery ended with Collapsed.": "Il ricevente ha risposto 2xx, o la consegna è finita con Collapsed.",
   "Ended without a 2xx; see the end reason.": "Terminata senza un 2xx; vedi il motivo di fine.",
   "A dispatcher holds it.": "Un dispatcher la tiene.",
   "Waits for its due time.": "Attende la sua scadenza.",
@@ -3123,7 +3123,7 @@
   "The class of one delivery attempt.": "La classe di un tentativo di consegna.",
   "One attempt of a delivery.": "Un tentativo di una consegna.",
   "A delivery and its attempts.": "Una consegna e i suoi tentativi.",
-  "Why a delivery ended Failed.": "Perché una consegna è finita Failed.",
+  "Why a delivery ended Failed or, for Collapsed, Delivered without a request of its own.": "Perché una consegna è finita Failed o, per Collapsed, Delivered senza una richiesta propria.",
   "Filters the delivery log.": "Filtra il log delle consegne.",
   "A page of the delivery log, newest first.": "Una pagina del log delle consegne, dalla più recente.",
   "The state of one delivery.": "Lo stato di una consegna.",
@@ -3283,5 +3283,8 @@
   "The attempt a delivery gate is asked about.": "Il tentativo su cui è interpellato un gate delle consegne.",
   "Asked before every delivery attempt, test messages included, in the process that dispatches. Optional: register one singleton to use it. It has 5 seconds and holds a sending slot meanwhile, so answer from memory or one indexed read.": "Interpellato prima di ogni tentativo di consegna, messaggi di prova inclusi, nel processo che consegna. Facoltativo: registra un singleton per usarlo. Ha 5 secondi e intanto occupa uno slot di invio, quindi rispondi dalla memoria o con una sola lettura indicizzata.",
   "Decides one attempt. Answer Skip for what will not heal, and throw only for a passing failure: after an exception, a timeout or an undefined value nothing is sent, and the delivery is asked about again later until it is older than MaximumAge. A test message ends at once instead.": "Decide un tentativo. Rispondi Skip per ciò che non si risolverà e lancia un'eccezione solo per un errore passeggero: dopo un'eccezione, un timeout o un valore non definito non parte nulla, e si chiede di nuovo della consegna più tardi, finché non supera MaximumAge. Un messaggio di prova invece finisce subito.",
-  "Answers true for a non-2xx status that disables the subscription at once, with Rejected, or Gone for a 410; null by default. Never asked for a test message, a timeout or an unreachable endpoint. An exception counts as false.": "Risponde true per uno stato non 2xx che disabilita subito la sottoscrizione, con Rejected, o con Gone per un 410; null per impostazione predefinita. Mai interpellata per un messaggio di prova, un timeout o un endpoint irraggiungibile. Un'eccezione vale false."
+  "Answers true for a non-2xx status that disables the subscription at once, with Rejected, or Gone for a 410; null by default. Never asked for a test message, a timeout or an unreachable endpoint. An exception counts as false.": "Risponde true per uno stato non 2xx che disabilita subito la sottoscrizione, con Rejected, o con Gone per un 410; null per impostazione predefinita. Mai interpellata per un messaggio di prova, un timeout o un endpoint irraggiungibile. Un'eccezione vale false.",
+  "An endpoint verification answered 2xx without the expected echo; no delivery ends with it yet.": "La verifica di un endpoint ha risposto 2xx senza l'eco atteso; per ora nessuna consegna finisce così.",
+  "Ended Delivered with no request of its own: it waited while another delivery of its CollapsePending type got a 2xx. Attempts and the last status are those it had before.": "Finita Delivered senza una richiesta propria: era in attesa mentre un'altra consegna del suo tipo CollapsePending riceveva un 2xx. I tentativi e l'ultimo stato sono quelli che aveva prima.",
+  "For a type that only signals that something changed: a 2xx to a delivery's first attempt also ends, unsent, up to 1,000 deliveries of the type that already waited for the same subscription. A consumer must have one subscription for the type, or deduplicate per subscription; otherwise a signal can be lost.": "Per un tipo che segnala soltanto che qualcosa è cambiato: un 2xx al primo tentativo di una consegna fa finire anche, senza inviarle, fino a 1.000 consegne del tipo già in attesa per la stessa sottoscrizione. Un consumatore deve avere una sola sottoscrizione per il tipo, o deduplicare per sottoscrizione; altrimenti un segnale può andare perso."
 }
