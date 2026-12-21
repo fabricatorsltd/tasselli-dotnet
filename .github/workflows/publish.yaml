@@ -132,6 +132,7 @@ jobs:
           if-no-files-found: error
 
       - name: Push to GitHub Packages
+        if: ${{ contains(needs.release.outputs.tag, '-') }}
         env:
           GITHUB_PACKAGES_TOKEN: ${{ github.token }}
           NuGetPackageSourceCredentials_github: Username=${{ github.repository_owner }};Password=${{ github.token }}

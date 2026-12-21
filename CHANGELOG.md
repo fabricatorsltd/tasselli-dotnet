@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Stable releases are published to nuget.org only. GitHub Packages, which also
+  received every stable version until 0.37.0, gets prereleases only. A project
+  that restores stable packages from GitHub Packages must map `Tasselli.*` to
+  nuget.org.
+
 ## 0.37.0 (2026-12-21)
 
 - Search and usage memory (RFC 0007), both opt-in. `AddTasselliSearch`
