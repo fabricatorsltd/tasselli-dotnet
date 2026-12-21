@@ -332,7 +332,10 @@ public static class MailMessageComposer
                 new MimePart("image", subtypes[index])
                 {
                     Content = new MimeContent(
-                        new MemoryStream([.. image.Content], false)
+                        new MemoryStream(
+                            ImmutableCollectionsMarshal.AsArray(image.Content)!,
+                            false
+                        )
                     ),
                     ContentId = image.ContentId,
                     ContentDisposition = disposition,
