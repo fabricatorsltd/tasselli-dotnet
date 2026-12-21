@@ -63,6 +63,52 @@ public sealed class TemplateCacheTests
         );
     }
 
+    // The model limit counts characters, not bytes, as the raw text has them.
+    [Theory]
+    [InlineData("a")]
+    [InlineData("\u00e8")]
+    [InlineData("\u20ac")]
+    [InlineData("\ud83d\ude80")]
+    public async Task TheModelLimitCountsCharacters(string item)
+    {
+        string json =
+            "{\"value\":\""
+            + string.Concat(Enumerable.Repeat(item, 5_000))
+            + "\"}";
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal(json.Length, document.RootElement.GetRawText().Length);
+        using ScribanTemplateRenderer exact = Limited(json.Length);
+        Assert.Equal(
+            "ok",
+            await exact.RenderAsync(
+                "ok",
+                document.RootElement,
+                TemplateOutputKind.Text
+            )
+        );
+        using ScribanTemplateRenderer below = Limited(json.Length - 1);
+        TemplateLimitException error =
+            await Assert.ThrowsAsync<TemplateLimitException>(() =>
+                below.RenderAsync(
+                    "ok",
+                    document.RootElement,
+                    TemplateOutputKind.Text
+                )
+            );
+        Assert.Equal(TemplateLimit.Model, error.Limit);
+
+        static ScribanTemplateRenderer Limited(int characters) =>
+            new(
+                Options.Create(new TemplateCacheOptions()),
+                Options.Create(
+                    new TemplateRenderOptions
+                    {
+                        MaximumModelCharacters = characters,
+                    }
+                )
+            );
+    }
+
     [Fact]
     public async Task CancellingMidRenderThrowsOperationCanceled()
     {

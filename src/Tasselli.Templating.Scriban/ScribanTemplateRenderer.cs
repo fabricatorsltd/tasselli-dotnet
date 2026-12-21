@@ -105,7 +105,11 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
         {
             throw new TemplateLimitException(TemplateLimit.Source);
         }
-        if (data.GetRawText().Length > _modelLimit)
+        // The characters GetRawText would return, without building the string.
+        if (
+            Encoding.UTF8.GetCharCount(JsonMarshal.GetRawUtf8Value(data))
+            > _modelLimit
+        )
         {
             throw new TemplateLimitException(TemplateLimit.Model);
         }
