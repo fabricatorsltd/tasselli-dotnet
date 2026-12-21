@@ -14,7 +14,10 @@ internal sealed unsafe partial class SodiumArgon2 : IArgon2Native
     private const int Argon2i = 1;
     private const int Argon2id = 2;
 
-    /// <summary>The version Directory.Packages.props pins.</summary>
+    /// <summary>
+    /// What the library of the package that Directory.Packages.props pins
+    /// reports: three numbers, also when the package version has four.
+    /// </summary>
     public static readonly Version MinimumVersion = new(1, 0, 22);
 
     public int Initialize(out int error)
