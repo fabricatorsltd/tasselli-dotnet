@@ -192,27 +192,19 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         foreach (var row in rows)
         {
             if (
-                row is
-                {
-                    HasTotp: { } totp,
-                    PasskeyCount: { } count,
-                    HasRecovery: { } recovery,
-                    CredentialVersion: { } version,
-                }
+                StoredSummary(
+                    keys[row.Key],
+                    row.HasTotp,
+                    row.PasskeyCount,
+                    row.HasRecovery,
+                    row.CredentialVersion,
+                    row.DeviceKeyCount,
+                    row.PasswordChangeRequiredUtcTicks
+                ) is
+                { } summary
             )
             {
-                found[row.Key] = new(
-                    keys[row.Key],
-                    totp,
-                    count,
-                    recovery,
-                    version
-                )
-                {
-                    PasswordChangeRequired =
-                        row.PasswordChangeRequiredUtcTicks is not null,
-                    DeviceKeyCount = row.DeviceKeyCount ?? 0,
-                };
+                found[row.Key] = summary;
             }
         }
         string[] legacy =
@@ -475,6 +467,28 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         }
         return ([.. keys], failed);
     }
+
+    // Null for a row without a stored summary, whose payload is decoded.
+    private static AuthenticationFactorSummary? StoredSummary(
+        Guid userId,
+        bool? hasTotp,
+        int? passkeyCount,
+        bool? hasRecovery,
+        long? credentialVersion,
+        int? deviceKeyCount,
+        long? passwordChangeRequiredUtcTicks
+    ) =>
+        hasTotp is { } totp
+        && passkeyCount is { } count
+        && hasRecovery is { } recovery
+        && credentialVersion is { } version
+            ? new(userId, totp, count, recovery, version)
+            {
+                PasswordChangeRequired =
+                    passwordChangeRequiredUtcTicks is not null,
+                DeviceKeyCount = deviceKeyCount ?? 0,
+            }
+            : null;
 
     private static AuthenticationFactorSummary Summary(
         Guid userId,

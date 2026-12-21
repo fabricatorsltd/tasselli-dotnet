@@ -584,6 +584,25 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         SessionClient client,
         DateTimeOffset now,
         CancellationToken cancellationToken
+    ) =>
+        (
+            await ((ISessionShortcuts)this).ReadSessionWithFactorsAsync(
+                tokenHash,
+                refresh,
+                applicationId,
+                client,
+                now,
+                cancellationToken
+            )
+        )?.State;
+
+    async Task<SessionRead?> ISessionShortcuts.ReadSessionWithFactorsAsync(
+        string tokenHash,
+        bool refresh,
+        string applicationId,
+        SessionClient client,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
     )
     {
         await using TContext context = await factory.CreateDbContextAsync(
@@ -617,23 +636,46 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 family,
                 token.ExpiresUtcTicks,
                 account.CredentialVersion,
+                account.HasTotp,
+                account.PasskeyCount,
+                account.HasRecovery,
+                account.DeviceKeyCount,
+                account.PasswordChangeRequiredUtcTicks,
             }
         )
             .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
         // Only impersonation rows pay the extra read of the staff account.
-        return
+        if (
             session is null
             || !await ActorCurrentAsync(
                 context,
                 session.family,
                 cancellationToken
             )
-            ? null
-            : DecodeSession(session.family, session.CredentialVersion) with
-            {
-                TokenExpiresAt = Instant(session.ExpiresUtcTicks),
-            };
+        )
+        {
+            return null;
+        }
+        SessionState state = DecodeSession(
+            session.family,
+            session.CredentialVersion
+        ) with
+        {
+            TokenExpiresAt = Instant(session.ExpiresUtcTicks),
+        };
+        return new(
+            state,
+            StoredSummary(
+                state.Authentication.Subject.UserId,
+                session.HasTotp,
+                session.PasskeyCount,
+                session.HasRecovery,
+                session.CredentialVersion,
+                session.DeviceKeyCount,
+                session.PasswordChangeRequiredUtcTicks
+            )
+        );
     }
 
     public Task RevokeSessionAsync(

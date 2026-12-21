@@ -10,7 +10,11 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 public sealed partial class EfStrongAuthenticationStore<TContext>(
     IDbContextFactory<TContext> factory,
     IAuthenticationStateProtector protector
-) : IStrongAuthenticationStore, IInteractiveSessionStore, IAccountCommitStore
+)
+    : IStrongAuthenticationStore,
+        IInteractiveSessionStore,
+        IAccountCommitStore,
+        ISessionShortcuts
     where TContext : DbContext
 {
     private const string DeviceKeyIndexPrefix = "device-key:";
@@ -30,6 +34,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
             return SessionsMapped(context);
         }
     }
+
+    object IAccountSource.AccountSource => factory;
 
     public async Task<AuthenticationAccount?> ReadAsync(
         AuthenticationSubject subject,

@@ -712,13 +712,14 @@ public sealed class AuthenticationPolicyEvaluator
         return facts;
     }
 
-    /// <summary>From the summary columns, or the decoded account when the store has no summaries; cached for the scope unless fresh. The device key owners are read for a native client or when owners is set.</summary>
+    /// <summary>From the summary columns, or the decoded account when the store has no summaries; cached for the scope unless fresh. The device key owners are read for a native client or when owners is set. A seed stands in for the summary read of a fresh call when it is of this subject and of the evaluator's own store.</summary>
     internal async Task<AuthenticationFactorState> FactorsAsync(
         AuthenticationSubject subject,
         CancellationToken cancellationToken,
         bool fresh = false,
         string? clientId = null,
-        bool owners = false
+        bool owners = false,
+        FactorSeed? seed = null
     )
     {
         owners |= clientId is not null;
@@ -738,7 +739,19 @@ public sealed class AuthenticationPolicyEvaluator
             return cached;
         }
         AuthenticationFactorState state = Listed(
-            await ReadFactorsAsync(_store, subject, owners, cancellationToken)
+            await ReadFactorsAsync(
+                _store,
+                subject,
+                owners,
+                cancellationToken,
+                fresh
+                && seed is not null
+                && seed.Subject == subject
+                && _store is IAccountSource own
+                && ReferenceEquals(own.AccountSource, seed.AccountSource)
+                    ? seed.Summary
+                    : null
+            )
         );
         _factors[subject] = state;
         return state;
@@ -751,14 +764,13 @@ public sealed class AuthenticationPolicyEvaluator
         IStrongAuthenticationStore store,
         AuthenticationSubject subject,
         bool deviceKeyClients,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        AuthenticationFactorSummary? known = null
     )
     {
-        AuthenticationFactorState state = await ReadFactorsAsync(
-            store,
-            subject,
-            cancellationToken
-        );
+        AuthenticationFactorState state = known is not null
+            ? State(known)
+            : await ReadFactorsAsync(store, subject, cancellationToken);
         if (!deviceKeyClients || state.DeviceKeyCount == 0)
         {
             return state;
@@ -792,19 +804,9 @@ public sealed class AuthenticationPolicyEvaluator
                     [subject.UserId],
                     cancellationToken
                 );
-            AuthenticationFactorSummary? summary = summaries.FirstOrDefault(
-                item => item.UserId == subject.UserId
+            return State(
+                summaries.FirstOrDefault(item => item.UserId == subject.UserId)
             );
-            return new(
-                summary?.HasTotp ?? false,
-                summary?.PasskeyCount ?? 0,
-                summary?.HasRecovery ?? false
-            )
-            {
-                PasswordChangeRequired = summary?.PasswordChangeRequired
-                    ?? false,
-                DeviceKeyCount = summary?.DeviceKeyCount ?? 0,
-            };
         }
         catch (NotSupportedException)
         {
@@ -888,6 +890,19 @@ public sealed class AuthenticationPolicyEvaluator
                     ),
                 ],
             };
+
+    private static AuthenticationFactorState State(
+        AuthenticationFactorSummary? summary
+    ) =>
+        new(
+            summary?.HasTotp ?? false,
+            summary?.PasskeyCount ?? 0,
+            summary?.HasRecovery ?? false
+        )
+        {
+            PasswordChangeRequired = summary?.PasswordChangeRequired ?? false,
+            DeviceKeyCount = summary?.DeviceKeyCount ?? 0,
+        };
 
     private static bool InForce(DateTimeOffset? from, DateTimeOffset now) =>
         from is not { } value || now >= value;
@@ -1067,10 +1082,22 @@ public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
     ) => ResolveAsync(subject, applicationId, null, cancellationToken);
 
     /// <summary>For a session of the native client clientId. A device key of that client counts for compliance when AllowedFactors includes it, and under required MFA it is then what a login must have taken; on another client it counts for neither, and the subject gets the setup restriction a subject with no factor gets.</summary>
-    public async Task<SessionPrincipal?> ResolveAsync(
+    public Task<SessionPrincipal?> ResolveAsync(
         AuthenticationSubject subject,
         string applicationId,
         string? clientId,
+        CancellationToken cancellationToken
+    ) =>
+        ResolveAsync(subject, applicationId, clientId, null, cancellationToken);
+
+    // seed: the factor summary read with the session a moment ago, in place
+    // of the read below. Only the first resolution after that read gets it,
+    // so a later one in the same request reads the store.
+    internal async Task<SessionPrincipal?> ResolveAsync(
+        AuthenticationSubject subject,
+        string applicationId,
+        string? clientId,
+        FactorSeed? seed,
         CancellationToken cancellationToken
     )
     {
@@ -1100,7 +1127,8 @@ public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
             subject,
             cancellationToken,
             fresh: true,
-            clientId: clientId
+            clientId: clientId,
+            seed: seed
         );
         MfaPolicy mfa = await _evaluator.MfaPolicyAsync(
             subject,

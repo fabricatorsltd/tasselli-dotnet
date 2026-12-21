@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -268,5 +270,47 @@ public sealed partial class StrongAuthenticationTests
             AuthenticationOperation operation,
             CancellationToken cancellationToken
         ) => Task.FromResult(Policy);
+    }
+}
+
+// Every command text a context sends, in order.
+internal sealed class StoreCommands : DbCommandInterceptor
+{
+    private readonly ConcurrentQueue<string> _texts = new();
+
+    public int Count => _texts.Count;
+
+    public int Of(string verb, string table) =>
+        _texts.Count(text =>
+            text.TrimStart().StartsWith(verb, StringComparison.Ordinal)
+            && text.Contains(table, StringComparison.Ordinal)
+        );
+
+    public void Clear() => _texts.Clear();
+
+    public override string ToString() => string.Join("\n---\n", _texts);
+
+    public override ValueTask<
+        InterceptionResult<DbDataReader>
+    > ReaderExecutingAsync(
+        DbCommand command,
+        CommandEventData eventData,
+        InterceptionResult<DbDataReader> result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        _texts.Enqueue(command.CommandText);
+        return ValueTask.FromResult(result);
+    }
+
+    public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+        DbCommand command,
+        CommandEventData eventData,
+        InterceptionResult<int> result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        _texts.Enqueue(command.CommandText);
+        return ValueTask.FromResult(result);
     }
 }

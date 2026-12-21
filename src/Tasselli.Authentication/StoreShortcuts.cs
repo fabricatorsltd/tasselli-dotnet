@@ -38,3 +38,39 @@ internal interface ILoginContinuationShortcuts
         CancellationToken cancellationToken
     );
 }
+
+// The EF session store, for InteractiveSessionService. AccountSource is the
+// context factory of the store: the factor summary it reads stands in for
+// the account store's own read only when both name the same one.
+internal interface ISessionShortcuts : IAccountSource
+{
+    // ReadSessionAsync with the factor summary of the same account row, null
+    // when the row has none stored. The summary is handed to one principal
+    // read and never kept.
+    Task<SessionRead?> ReadSessionWithFactorsAsync(
+        string tokenHash,
+        bool refresh,
+        string applicationId,
+        SessionClient client,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    );
+}
+
+internal interface IAccountSource
+{
+    object AccountSource { get; }
+}
+
+internal sealed record SessionRead(
+    SessionState State,
+    AuthenticationFactorSummary? Factors
+);
+
+// A factor summary read with the session, for one principal read of that
+// subject.
+internal sealed record FactorSeed(
+    AuthenticationSubject Subject,
+    AuthenticationFactorSummary Summary,
+    object AccountSource
+);

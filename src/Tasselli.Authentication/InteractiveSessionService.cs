@@ -422,18 +422,17 @@ public sealed partial class InteractiveSessionService(
     )
     {
         ValidateClient(client);
-        SessionState state = await store.ReadSessionAsync(
+        (SessionState state, FactorSeed? factors) = await ReadAsync(
             SecretHash(token),
             false,
-            _options.ApplicationId,
             client,
-            clock.GetUtcNow(),
             cancellationToken
-        ) ?? throw Invalid();
+        );
         SessionPrincipal principal = await PrincipalAsync(
             state.Authentication.Subject,
             NativeClientId(client),
-            cancellationToken
+            cancellationToken,
+            factors
         );
         if (state.Actor is { } actor)
         {
@@ -1077,18 +1076,17 @@ public sealed partial class InteractiveSessionService(
     {
         ValidateClient(client);
         string hash = SecretHash(token);
-        SessionState state = await store.ReadSessionAsync(
+        (SessionState state, FactorSeed? factors) = await ReadAsync(
             hash,
             true,
-            _options.ApplicationId,
             client,
-            clock.GetUtcNow(),
             cancellationToken
-        ) ?? throw Invalid();
+        );
         SessionPrincipal principal = await PrincipalAsync(
             state.Authentication.Subject,
             NativeClientId(client),
-            cancellationToken
+            cancellationToken,
+            factors
         );
         DateTimeOffset? limit = null;
         ImmutableArray<string> actorRoles = [];
@@ -1736,23 +1734,79 @@ public sealed partial class InteractiveSessionService(
     private static string? NativeClientId(SessionClient client) =>
         client.Profile == SessionProfile.Native ? client.ClientId : null;
 
+    // The session, with the factor summary of its account when the EF store
+    // and the default principal source are the registered ones. The summary
+    // goes to the one PrincipalAsync call that follows, never on the state.
+    private async Task<(SessionState State, FactorSeed? Factors)> ReadAsync(
+        string tokenHash,
+        bool refresh,
+        SessionClient client,
+        CancellationToken token
+    )
+    {
+        if (
+            store is ISessionShortcuts shortcuts
+            && principals is TasselliSessionPrincipalSource
+        )
+        {
+            SessionRead read = await shortcuts.ReadSessionWithFactorsAsync(
+                tokenHash,
+                refresh,
+                _options.ApplicationId,
+                client,
+                clock.GetUtcNow(),
+                token
+            ) ?? throw Invalid();
+            return (
+                read.State,
+                read.Factors is { } factors
+                    ? new(
+                        read.State.Authentication.Subject,
+                        factors,
+                        shortcuts.AccountSource
+                    )
+                    : null
+            );
+        }
+        SessionState state = await store.ReadSessionAsync(
+            tokenHash,
+            refresh,
+            _options.ApplicationId,
+            client,
+            clock.GetUtcNow(),
+            token
+        ) ?? throw Invalid();
+        return (state, null);
+    }
+
     // clientId: the native client the session is on, for a device key.
     private async Task<SessionPrincipal> PrincipalAsync(
         AuthenticationSubject subject,
         string? clientId,
-        CancellationToken token
+        CancellationToken token,
+        FactorSeed? factors = null
     )
     {
         if (subject.Authority != _options.Authority)
         {
             throw Invalid();
         }
-        SessionPrincipal? value = await principals.ResolveAsync(
-            subject,
-            _options.ApplicationId,
-            clientId,
-            token
-        );
+        SessionPrincipal? value =
+            factors is not null
+            && principals is TasselliSessionPrincipalSource source
+                ? await source.ResolveAsync(
+                    subject,
+                    _options.ApplicationId,
+                    clientId,
+                    factors,
+                    token
+                )
+                : await principals.ResolveAsync(
+                    subject,
+                    _options.ApplicationId,
+                    clientId,
+                    token
+                );
         if (
             value is null
             || value.Subject != subject
