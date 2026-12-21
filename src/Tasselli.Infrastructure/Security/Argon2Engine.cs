@@ -120,12 +120,8 @@ internal sealed class Argon2Engine(IArgon2Native native)
         ReadOnlySpan<byte> encoded,
         ReadOnlySpan<byte> password
     ) =>
-        native.Verify(
-            encoded,
-            password,
-            (ulong)password.Length,
-            out int error
-        ) == 0
+        native.Verify(encoded, password, (ulong)password.Length, out int error)
+            == 0
         || (error == InvalidArgument ? false : throw Fault(error));
 
     private void EnsureReady()
@@ -164,15 +160,16 @@ internal sealed class Argon2Engine(IArgon2Native native)
                 throw Fault(error);
             }
             string? version = native.Version();
-            return
-                !Version.TryParse(version?.Split('-')[0], out Version? number)
+            return !Version.TryParse(
+                    version?.Split('-')[0],
+                    out Version? number
+                )
                 || number < SodiumArgon2.MinimumVersion
                     ? new(
                         $"Argon2idPasswordHasher needs libsodium {SodiumArgon2.MinimumVersion} or later and found {version ?? "no version"} on {RuntimeInformation.RuntimeIdentifier}. Deploy the file of the libsodium package Tasselli references. To run without libsodium, register your own IPasswordHasher instead of Argon2idPasswordHasher.",
                         null
                     )
-                : KnownHashes()
-                    ? null
+                : KnownHashes() ? null
                 : new(
                     $"libsodium {version} gave a wrong answer to a known Argon2 hash on {RuntimeInformation.RuntimeIdentifier}, so Argon2idPasswordHasher does not use it. Deploy the file of the libsodium package Tasselli references. To run without libsodium, register your own IPasswordHasher instead of Argon2idPasswordHasher.",
                     null
@@ -201,10 +198,38 @@ internal sealed class Argon2Engine(IArgon2Native native)
         ReadOnlySpan<byte> salt = "0123456789abcdef"u8;
         ReadOnlySpan<byte> expected =
         [
-            0xaf, 0x68, 0x30, 0x3f, 0x33, 0x06, 0x18, 0xef,
-            0xe3, 0x8c, 0x86, 0x91, 0xde, 0x40, 0x66, 0xaf,
-            0xf5, 0x9f, 0x8e, 0x07, 0x5c, 0x48, 0x60, 0x9c,
-            0x0d, 0xf5, 0xf2, 0x57, 0x41, 0x9e, 0x08, 0x09,
+            0xaf,
+            0x68,
+            0x30,
+            0x3f,
+            0x33,
+            0x06,
+            0x18,
+            0xef,
+            0xe3,
+            0x8c,
+            0x86,
+            0x91,
+            0xde,
+            0x40,
+            0x66,
+            0xaf,
+            0xf5,
+            0x9f,
+            0x8e,
+            0x07,
+            0x5c,
+            0x48,
+            0x60,
+            0x9c,
+            0x0d,
+            0xf5,
+            0xf2,
+            0x57,
+            0x41,
+            0x9e,
+            0x08,
+            0x09,
         ];
         Span<byte> computed = stackalloc byte[32];
         return Direct(

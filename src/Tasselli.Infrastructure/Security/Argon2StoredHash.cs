@@ -68,7 +68,8 @@ internal sealed class Argon2StoredHash
         }
         ReadOnlySpan<char> rest = value;
         bool argon2id = Skip(ref rest, "$argon2id$v=");
-        return (argon2id || Skip(ref rest, "$argon2i$v="))
+        return
+            (argon2id || Skip(ref rest, "$argon2i$v="))
             && Number(ref rest) == Version
             && Skip(ref rest, "$m=")
             && Number(ref rest)
