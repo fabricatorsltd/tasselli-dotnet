@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -19,6 +20,12 @@ public sealed class PasswordCredentialOptions
     public const int VerifyMaximumLength = 1024;
 
     private const int MaximumDummyLength = 2048;
+
+    // Null until the host sets it, so the default follows DummyHash.
+    private int? _maximumConcurrentVerifications;
+
+    // The default as last read.
+    private int? _computedVerifications;
 
     /// <summary>Applied on set and reset only, in Unicode scalar values; the default policy for subjects without an allowed second factor.</summary>
     public int MinimumLength { get; set; } = 12;
@@ -63,9 +70,38 @@ public sealed class PasswordCredentialOptions
     /// </summary>
     public string? DummyHash { get; set; }
 
-    /// <summary>Process-wide cap on concurrent hash computations; a caller waits at most 5 seconds.</summary>
-    public int MaximumConcurrentVerifications { get; set; } =
-        Math.Clamp(Environment.ProcessorCount, 1, 64);
+    /// <summary>
+    /// Process-wide cap on concurrent hash computations, 1 to 64; a caller
+    /// waits at most 5 seconds. The default is the smaller of the processor
+    /// count and what fits in an eighth of the memory .NET reports, at 19 MiB
+    /// per computation or the memory of DummyHash when that is larger, and at
+    /// least 1. A value that does not fit is kept, with a warning at start.
+    /// </summary>
+    public int MaximumConcurrentVerifications
+    {
+        get =>
+            _maximumConcurrentVerifications
+            ?? (
+                _computedVerifications = PasswordGate.Default(
+                    Environment.ProcessorCount,
+                    PasswordGate.Budget(),
+                    PasswordGate.Slot(DummyHash)
+                )
+            ).Value;
+        set
+        {
+            // The configuration binder reads every property and writes the
+            // same value back, also without a configured one: still not set.
+            if (
+                _maximumConcurrentVerifications is not null
+                || value != _computedVerifications
+            )
+            {
+                _maximumConcurrentVerifications = value;
+            }
+            _computedVerifications = null;
+        }
+    }
 
     /// <summary>Enables PasswordResetService; it then needs its dependencies at start.</summary>
     public bool ResetEnabled { get; set; }
@@ -115,7 +151,9 @@ public sealed class PasswordCredentialOptions
         && ValidLimit(LoginPairLimit)
         && ValidLimits(LoginNameLimits)
         && ValidLimit(NetworkLimit)
-        && MaximumConcurrentVerifications is >= 1 and <= 64
+        && MaximumConcurrentVerifications
+            is >= 1
+                and <= PasswordGate.MaximumSlots
         && DummyHash is null or { Length: > 0 and <= MaximumDummyLength }
         && ResetLifetime >= TimeSpan.FromMinutes(5)
         && ResetLifetime <= TimeSpan.FromHours(24)
@@ -140,7 +178,8 @@ public sealed class PasswordCredentialOptions
         target.LoginPairLimit = LoginPairLimit;
         target.LoginNameLimits = LoginNameLimits;
         target.NetworkLimit = NetworkLimit;
-        target.MaximumConcurrentVerifications = MaximumConcurrentVerifications;
+        target._maximumConcurrentVerifications =
+            _maximumConcurrentVerifications;
         target.DummyHash = DummyHash;
         target.ResetEnabled = ResetEnabled;
         target.ResetLifetime = ResetLifetime;
@@ -220,7 +259,11 @@ public static class PasswordCredentialRegistration
                 _ => AccountResolverCheck.Registered(services),
                 AccountResolverCheck.StartMessage
             )
+            .Validate<IServiceProvider>(PasswordGate.Report)
             .ValidateOnStart();
+        services.TryAddSingleton(_ => new PasswordGateNotice(
+            PasswordGate.Budget
+        ));
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<AuthenticationActorScope>();
         services.TryAddSingleton(provider => new PasswordVerifier(
@@ -363,8 +406,17 @@ internal sealed class PasswordVerifier(
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
 
-    private readonly SemaphoreSlim _gate = new(
-        options.MaximumConcurrentVerifications,
+    // A diagnostic failure the caller must not see; the host collects it
+    // through the "Tasselli.Authentication" meter. No tag names the account.
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
+
+    private static readonly Counter<long> UnsupportedHashes =
+        Telemetry.CreateCounter<long>(
+            "tasselli.password_login.unsupported_hashes",
+            description: "Verifications of an account whose stored hash the hasher does not support; each answered as a wrong password."
+        );
+
+    private readonly SemaphoreSlim _gate = Gate(
         options.MaximumConcurrentVerifications
     );
 
@@ -398,6 +450,10 @@ internal sealed class PasswordVerifier(
             // One IsSupportedHash and one Verify on every path, so a missing
             // hash costs what a stored one at the dummy's parameters does.
             bool supported = hasher.IsSupportedHash(storedHash ?? _dummy);
+            if (storedHash is not null && !supported)
+            {
+                UnsupportedHashes.Add(1);
+            }
             if (password.Length > PasswordCredentialOptions.VerifyMaximumLength)
             {
                 hasher.Verify(
@@ -438,4 +494,7 @@ internal sealed class PasswordVerifier(
             _gate.Release();
         }
     }
+
+    // One read: the default can change between two.
+    private static SemaphoreSlim Gate(int slots) => new(slots, slots);
 }
