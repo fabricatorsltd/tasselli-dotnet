@@ -54,6 +54,36 @@ only in the integration layer that actually needs it.
 Consult the
 [compiled reference](doc:api-reference) for exact public contracts.
 
+## Ship the native library
+
+`Tasselli.Infrastructure` depends on the `libsodium` package, which
+`Argon2idPasswordHasher` uses. Every host that references it ships a native
+file, with or without passwords. See the
+[supported platforms](doc:passwords#run-the-hasher-on-your-platform).
+
+- **Publish.** A publish for one platform adds one file: 583 KB on linux-x64,
+  463 KB on win-x64, 1.7 MB on macOS. A portable publish adds the files of all
+  platforms, 17.1 MB.
+- **Single file.** The library stays beside the executable. Ship both, or set
+  `IncludeNativeLibrariesForSelfExtract`, which puts it inside the executable
+  and extracts it to disk at start.
+- **Trimming.** The hasher works in a trimmed single file, tried on osx-arm64
+  only. The [limits on trimming](doc:production#not-supported) for the rest of
+  the host still apply.
+- **Licence.** libsodium has the ISC licence, which asks for its copyright and
+  permission notice in every copy. The Tasselli packages do not contain the
+  file, but your application does: include the `LICENSE` file of the `libsodium`
+  package in your notices. Visual Studio may ask you to accept the licence.
+- **Security fixes.** The version Tasselli declares is a minimum. To take a
+  fixed libsodium without waiting for a Tasselli release, reference a later
+  version of the package. The hasher checks the library it loads. Follow the
+  libsodium releases yourself: on 2026-12-21 the OSV database had no advisory
+  for this package, although CVE-2025-69277 exists for the library, so an audit
+  that relies on such a database can miss a flaw.
+- **NSec.** The host gets one version of libsodium. NSec 25.4 allows only
+  1.0.20.x, so restore reports NU1608, an error where warnings are errors. Move
+  to NSec 26.4 or later.
+
 ## Keep product ownership visible
 
 Tasselli does not own your customer directory, Company/Party model, accounting,

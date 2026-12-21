@@ -55,6 +55,38 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 Consulta il [riferimento generato dagli assembly compilati](doc:api-reference)
 per i contratti pubblici esatti.
 
+## Distribuisci la libreria nativa
+
+`Tasselli.Infrastructure` dipende dal pacchetto `libsodium`, usato da
+`Argon2idPasswordHasher`. Ogni host che lo referenzia distribuisce un file
+nativo, con o senza password. Consulta le
+[piattaforme supportate](doc:passwords#run-the-hasher-on-your-platform).
+
+- **Pubblicazione.** Una pubblicazione per una sola piattaforma aggiunge un
+  file: 583 KB su linux-x64, 463 KB su win-x64, 1,7 MB su macOS. Una
+  pubblicazione portabile aggiunge i file di tutte le piattaforme, 17,1 MB.
+- **File singolo.** La libreria resta accanto all'eseguibile. Distribuisci
+  entrambi, oppure imposta `IncludeNativeLibrariesForSelfExtract`, che la mette
+  dentro l'eseguibile e la estrae su disco all'avvio.
+- **Trimming.** L'hasher funziona in un file singolo con trimming, provato solo
+  su osx-arm64. Per il resto dell'host valgono ancora i
+  [limiti del trimming](doc:production#not-supported).
+- **Licenza.** libsodium ha la licenza ISC, che chiede di riportare la nota di
+  copyright e di permesso in ogni copia. I pacchetti Tasselli non contengono il
+  file, ma la tua applicazione sì: includi il file `LICENSE` del pacchetto
+  `libsodium` nelle tue note di licenza. Visual Studio può chiederti di
+  accettare la licenza.
+- **Correzioni di sicurezza.** La versione che Tasselli dichiara è un minimo.
+  Per avere una libsodium corretta senza aspettare una release di Tasselli,
+  referenzia una versione successiva del pacchetto. L'hasher controlla la
+  libreria che carica. Segui tu le release di libsodium: il 2026-12-21 il
+  database OSV non aveva avvisi per questo pacchetto, anche se per la libreria
+  esiste CVE-2025-69277, quindi un controllo basato su un database di questo
+  tipo può non vedere una falla.
+- **NSec.** L'host riceve una sola versione di libsodium. NSec 25.4 ammette solo
+  1.0.20.x, quindi il restore segnala NU1608, un errore dove gli avvisi sono
+  errori. Passa a NSec 26.4 o successivo.
+
 ## Responsabilità del prodotto
 
 La directory dei clienti, il modello Company/Party, la contabilità, le licenze,

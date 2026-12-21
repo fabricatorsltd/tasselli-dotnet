@@ -55,6 +55,51 @@ This is the default when no production disclosure/authorization policy is suppli
 Configure the actual policy and authenticate the caller; do not bypass it for a
 documentation widget. The same protection must cover the OpenAPI document itself.
 
+## A host with passwords does not start
+
+`AddTasselliPasswords` tries the hasher at start. When `Argon2idPasswordHasher`
+cannot use libsodium, start fails with an `InvalidOperationException`:
+
+| Message | Meaning and fix |
+| --- | --- |
+| `Argon2idPasswordHasher could not load the native library libsodium on ...` | The [platform](doc:passwords#run-the-hasher-on-your-platform) has no file, the file did not reach the deployment, or on Windows the Visual C++ Redistributable is missing. After a [single-file publish](doc:packages#ship-the-native-library), copy the library too. The inner exception has the error of the loader |
+| `Argon2idPasswordHasher needs libsodium ... or later and found ...` | The deployment or a resolver of the host supplies an older file. Deploy the one of the package Tasselli references |
+| `libsodium ... gave a wrong answer to a known Argon2 hash on ...` | The file is damaged or is not a correct build. Deploy the one of the package |
+
+A host that uses the hasher without `AddTasselliPasswords` gets the same
+messages at the first login. Restart the process after the fix: it does not try
+again. A copy of libsodium installed in the system is never used.
+
+## A password check fails with an exception
+
+These are faults, not wrong passwords, and the next check tries again:
+
+- `libsodium could not allocate the work memory of Argon2.`, an
+  `OutOfMemoryException`: the process has no native memory left. Size the
+  [container memory](doc:production#container-memory).
+- `libsodium could not compute Argon2 (errno ...).`, an
+  `InvalidOperationException`: any other error of the library, with its code.
+
+A Linux container that is killed during a burst of logins has the first problem
+without the exception.
+
+## Logins answer 429 under load
+
+A 429 with `Retry-After: 1` usually comes from the verification gate and not
+from an attempt limit. The default of the gate follows the memory of the
+process, so a small container runs few checks at a time. Give it more memory or
+set `MaximumConcurrentVerifications`, and check for the
+[warning at start](doc:production#container-memory). Unknown logins fill the
+gate too, so also check that the host passes the
+[client network](doc:passwords#limits-and-the-client-ip).
+
+## A correct password is refused after an upgrade
+
+If `tasselli.password_login.unsupported_hashes` grows, the hasher refuses the
+stored hash of some accounts and answers as for a wrong password. Those accounts
+need a password reset. See
+[check hashes before an upgrade](doc:passwords#check-hashes-before-an-upgrade).
+
 ## A scheduled task ran twice
 
 Cron calculation is not a durable scheduler. Verify product-owned occurrence IDs,

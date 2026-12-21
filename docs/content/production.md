@@ -23,16 +23,70 @@ default. Leave the rest for thread stacks, native libraries and TLS.
 
 Password hashing is the largest single user of memory in Tasselli. One Argon2id
 verification takes 19 MiB, and an [imported hash](doc:passwords#import-existing-hashes)
-may ask for up to four times that. `MaximumConcurrentVerifications` caps how
-many run at once in a process and defaults to the processor count, so plan for:
+may ask for up to four times that. This memory is native: the .NET heap limit
+does not count it, so it has to fit in what the heap leaves free.
+`MaximumConcurrentVerifications` caps how many run at once in a process, so plan
+for:
 
 ```text
 MaximumConcurrentVerifications x 19 MiB        (x 4 with imported hashes)
 ```
 
-With 8 processors that is 152 MiB, or 608 MiB in the worst case. Lower the
-option on a small instance: more callers then wait at the
-[verification gate](doc:passwords#storage-and-hashing).
+When you do not set the option, Tasselli allows as many as fit in an eighth of
+the memory .NET reports, which is the heap limit, or the physical memory when
+there is no limit:
+
+```text
+slot    = 19 MiB, or the memory of DummyHash when that is larger
+default = reported memory / 8 / slot, rounded down
+          at least 1, at most the processor count and 64
+```
+
+These defaults are computed, not measured, for a container with the default heap
+limit and enough processors:
+
+| Container | Reported memory | Default | Native memory |
+| --- | --- | --- | --- |
+| 256 MiB | 192 MiB | 1 | 19 MiB |
+| 512 MiB | 384 MiB | 2 | 38 MiB |
+| 1 GiB | 768 MiB | 5 | 95 MiB |
+| 4 GiB | 3 GiB | 20 | 380 MiB |
+
+The default is an estimate. Set the option yourself, or give the container more
+memory, in these cases:
+
+- Imported hashes cost their own memory, up to 76 MiB each. The default counts
+  it only when [`DummyHash`](doc:passwords#verify-a-login) has their parameters.
+- Other processes in the container leave less room.
+- Your own `IPasswordHasher` needs more than 19 MiB.
+- Code that calls the hasher directly does not pass through the gate.
+- You raised the heap limit. The default rises with it, and above about 89% of
+  the container its share is more than what is left.
+
+On Linux, a container that passes its memory limit is usually killed, without a
+.NET exception.
+
+A value you set is kept, also when it does not fit. With `AddTasselliPasswords`
+the host then starts and logs one warning in the category
+`Tasselli.Authentication.Passwords`:
+
+- `PasswordCredentialOptions.MaximumConcurrentVerifications is ...`: the value
+  is higher than what fits. Set it to the number in the message or less, or give
+  the container more memory.
+- `One password check takes ... MiB of native memory, which does not fit ...`:
+  not even one check fits, which can also happen with the default. Give the
+  container more memory.
+
+When you bind the options from configuration, a value equal to the default of
+that moment counts as not set, and still follows a `DummyHash` you set later. To
+fix the number, assign it in code after the binding.
+
+More callers wait at the [verification gate](doc:passwords#storage-and-hashing)
+when the number is small, and a caller that waits 5 seconds gets a 429. An
+unknown login costs a full verification too, so a small gate is easier to keep
+full on purpose. The limit per network slows this down only when the host passes
+the [client network](doc:passwords#limits-and-the-client-ip), as the Tasselli
+login route does.
 
 ## Not supported
 

@@ -89,16 +89,80 @@ loses every factor.
 `Argon2idPasswordHasher` hashes with Argon2id at m=19456 KiB, t=2 and p=1.
 `IsSupportedHash` accepts argon2id and argon2i at version 19 with memory from
 4096 KiB to four times the current value, t and p from 1 to 4, a hash of 16 to
-64 bytes, a salt of at least 8 bytes and a string of at most 512 characters.
-These ceilings keep an imported value from making one verification arbitrarily
-expensive. A supported value weaker than the current parameters verifies, and a
-successful login or reauthentication replaces it with a new hash under a
-compare-and-swap on the row version; a concurrent password change wins.
+64 bytes, a salt of at least 8 bytes and a string of at most 512 characters. It
+refuses a string with a `data=` parameter or with characters outside ASCII, and
+`Verify` answers `Failed` for every value it refuses. These ceilings keep an
+imported value from making one verification arbitrarily expensive. A supported
+value weaker than the current parameters verifies, and a successful login or
+reauthentication replaces it with a new hash under a compare-and-swap on the row
+version; a concurrent password change wins.
 
 A process-wide gate caps concurrent hash computations at
-`MaximumConcurrentVerifications`, the processor count by default (1 to 64). A
-caller waits at most 5 seconds; then login answers `Throttled` and the other
-operations throw `Authentication.AttemptsExceeded` with a retry of 1 second.
+`MaximumConcurrentVerifications`, 1 to 64. The default is the number that fits
+in the memory of the process, up to the processor count (see
+[container memory](doc:production#container-memory)). A caller waits at most 5
+seconds; then login answers `Throttled` and the other operations throw
+`Authentication.AttemptsExceeded` with a retry of 1 second.
+
+## Run the hasher on your platform
+
+`Argon2idPasswordHasher` computes Argon2 with
+[libsodium](https://libsodium.org), a native library that comes with
+`Tasselli.Infrastructure`. It runs on these platforms:
+
+| System | Architectures | Needs | Tested in CI |
+| --- | --- | --- | --- |
+| Linux with glibc | x64, arm64, arm | glibc 2.14 on x64, 2.17 on arm64 | x64, arm64 |
+| Linux with musl, such as Alpine | x64, arm64, arm | Nothing else | x64 |
+| macOS | arm64, x64 | macOS 11 | arm64 |
+| Windows | x64, x86, arm64 | Microsoft Visual C++ Redistributable | x64 |
+
+There is no managed fallback. On any other platform, or to run without
+libsodium, register your own hasher in place of `Argon2idPasswordHasher`. Do it
+before `AddTasselliUserSessions`, which adds `Argon2idPasswordHasher` when it
+finds no hasher:
+
+```csharp
+services.AddSingleton<IPasswordHasher, MyPasswordHasher>();
+```
+
+On Windows, install the Visual C++ Redistributable, which provides
+`VCRUNTIME140.dll`. Development machines usually have it, because it comes with
+Visual Studio and the .NET SDK. A clean server or a small container image may
+not.
+
+The first `Hash` or `Verify` of the process loads the library from the folders
+of the application, never from those of the system, and checks its version and
+its answers to known hashes. With `AddTasselliPasswords` this happens at start,
+so a library that is missing, too old or wrong stops the host with a message
+that says which (see
+[troubleshooting](doc:troubleshooting#a-host-with-passwords-does-not-start)). A
+host that uses the hasher without `AddTasselliPasswords` finds out at the first
+login. Call it once at start to find out earlier:
+
+```csharp
+app.Services.GetRequiredService<IPasswordHasher>().Hash("start check");
+```
+
+A host without passwords ships the file and never loads it.
+
+A fault of the library is never reported as a wrong password. `Hash` and
+`Verify` throw `OutOfMemoryException` when libsodium cannot get its work memory
+and `InvalidOperationException` for any other fault. The next call tries again,
+except after a library that is missing, too old or wrong: fix the deployment and
+restart the process.
+
+libsodium neither locks nor wipes the work memory of a check. Whoever reads that
+memory, from swap, a core dump or a container checkpoint, can test guesses of
+that password without paying the memory cost. Encrypt or disable swap, and
+protect dumps and checkpoints. The password itself, a .NET `string`, needs the
+same care.
+
+The parameters and the format of the hashes are the same as in the earlier
+versions of Tasselli, which used a managed library. An upgrade needs no
+migration or rehash, old and new nodes can run together, and after a rollback
+the earlier version verifies every hash the new one wrote. Before you upgrade,
+[check imported hashes](doc:passwords#check-hashes-before-an-upgrade).
 
 ## Verify a login
 
@@ -595,7 +659,29 @@ Imported hashes keep their own parameters until the next successful login, so
 during the import window set `DummyHash` to a hash at the imported parameters,
 as described under "Verify a login" above. A host whose user table holds hashes at
 older parameters sets it to a hash at those parameters until most accounts
-have signed in again.
+have signed in again. The default of the
+[verification gate](doc:production#container-memory) then counts the memory of
+that hash too.
+
+### Check hashes before an upgrade
+
+Earlier versions of Tasselli accepted some values that the hasher now refuses:
+
+- `IsSupportedHash` accepted a string with a `data=` parameter, or with some
+  characters outside ASCII.
+- `Verify`, when your own code called it directly, also computed hashes outside
+  the ceilings, such as m=1024, m=80000 or t=5.
+
+An account with such a hash can no longer sign in with its password, and the
+answer looks like a wrong password. If you keep hashes in your own table, run
+`IsSupportedHash` of the new version over them before you upgrade, for example
+in a small console program: it does not load libsodium. Reset the passwords it
+refuses, or verify them with other code.
+
+The rows Tasselli stores are encrypted, so you cannot search them. Only the first
+change affects them, because the Tasselli services always ask `IsSupportedHash`
+before `Verify`. After the upgrade, watch the counter in
+[audit and telemetry](doc:passwords#audit-and-telemetry).
 
 ## Reset a password
 
@@ -896,6 +982,13 @@ whose link could not be issued or handed to the mailer, and
 `tasselli.password_reset.overruns` records, in milliseconds, requests that
 took longer than `ResetMinimumDuration`. A growing overrun count means the
 padding no longer hides the known-login path; move work out of the mailer.
+
+`tasselli.password_login.unsupported_hashes` on the same meter counts the
+password checks, at login, reauthentication or password change, of an account
+whose stored hash the hasher refuses. Each was answered as a wrong password,
+whatever the user typed. When it grows, some accounts need a
+[password reset](doc:passwords#reset-a-password), which stores a new hash. It
+has no tags and writes no log line, so it does not say which accounts.
 
 The same meter also carries
 `tasselli.password_login.recheck_failures` and

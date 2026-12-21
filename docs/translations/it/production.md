@@ -25,17 +25,73 @@ native e a TLS.
 L'hashing delle password è l'operazione di Tasselli che usa più memoria. Una
 verifica Argon2id occupa 19 MiB, e un
 [hash importato](doc:passwords#import-existing-hashes) può chiederne fino a
-quattro volte tanto. `MaximumConcurrentVerifications` limita quante verifiche
-girano insieme in un processo e vale per impostazione predefinita il numero di
-processori, quindi prevedi:
+quattro volte tanto. Questa memoria è nativa: il limite dell'heap .NET non la
+conta, quindi deve entrare in ciò che l'heap lascia libero.
+`MaximumConcurrentVerifications` limita quante verifiche girano insieme in un
+processo, quindi prevedi:
 
 ```text
 MaximumConcurrentVerifications x 19 MiB        (x 4 con hash importati)
 ```
 
-Con 8 processori sono 152 MiB, o 608 MiB nel caso peggiore. Abbassa l'opzione su
-un'istanza piccola: più chiamanti aspetteranno al
-[limite delle verifiche](doc:passwords#storage-and-hashing).
+Quando non imposti l'opzione, Tasselli ne ammette quante ne entrano in un ottavo
+della memoria che .NET riporta, cioè il limite dell'heap, o la memoria fisica
+quando non c'è un limite:
+
+```text
+posto       = 19 MiB, o la memoria di DummyHash quando è maggiore
+predefinito = memoria riportata / 8 / posto, arrotondato per difetto
+              almeno 1, al massimo il numero di processori e 64
+```
+
+Questi valori predefiniti sono calcolati, non misurati, per un container con il
+limite dell'heap predefinito e abbastanza processori:
+
+| Container | Memoria riportata | Predefinito | Memoria nativa |
+| --- | --- | --- | --- |
+| 256 MiB | 192 MiB | 1 | 19 MiB |
+| 512 MiB | 384 MiB | 2 | 38 MiB |
+| 1 GiB | 768 MiB | 5 | 95 MiB |
+| 4 GiB | 3 GiB | 20 | 380 MiB |
+
+Il valore predefinito è una stima. Imposta tu l'opzione, o dai più memoria al
+container, in questi casi:
+
+- Gli hash importati costano la propria memoria, fino a 76 MiB ciascuno. Il
+  valore predefinito la conta solo quando
+  [`DummyHash`](doc:passwords#verify-a-login) ha i loro parametri.
+- Altri processi nel container lasciano meno spazio.
+- Il tuo `IPasswordHasher` richiede più di 19 MiB.
+- Il codice che chiama direttamente l'hasher non passa dal gate.
+- Hai alzato il limite dell'heap. Il valore predefinito sale con esso, e oltre
+  circa l'89% del container la sua quota supera ciò che resta.
+
+Su Linux un container che supera il proprio limite di memoria di solito viene
+terminato, senza un'eccezione .NET.
+
+Un valore che imposti viene mantenuto, anche quando non entra. Con
+`AddTasselliPasswords` l'host allora si avvia e registra un solo avviso nella
+categoria `Tasselli.Authentication.Passwords`:
+
+- `PasswordCredentialOptions.MaximumConcurrentVerifications is ...`: il valore è
+  più alto di quello che entra. Impostalo al numero indicato nel messaggio o
+  meno, o dai più memoria al container.
+- `One password check takes ... MiB of native memory, which does not fit ...`:
+  non entra nemmeno una verifica, cosa che può succedere anche con il valore
+  predefinito. Dai più memoria al container.
+
+Quando leggi le opzioni dalla configurazione con il binder, un valore uguale al
+predefinito di quel momento vale come non impostato, e segue ancora un
+`DummyHash` che imposti dopo. Per fissare il numero, assegnalo nel codice dopo
+il binding.
+
+Quando il numero è piccolo, più chiamanti aspettano al
+[gate di verifica](doc:passwords#storage-and-hashing), e chi aspetta 5 secondi
+riceve un 429. Anche un login sconosciuto costa una verifica completa, quindi un
+gate piccolo è più facile da tenere pieno di proposito. Il limite per rete
+rallenta questo abuso solo quando l'host passa la
+[rete del client](doc:passwords#limits-and-the-client-ip), come fa la route di
+login di Tasselli.
 
 ## Non supportato
 

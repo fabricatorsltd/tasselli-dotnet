@@ -10,6 +10,9 @@ check, with exact central versions and regenerated lockfiles. Transitive pinning
 remains enabled. This does not force every indirect dependency to its newest major
 version independently of the owning package's compatibility requirements.
 
+libsodium was added on 2026-12-21 for the password hasher. It replaces
+Isopoh.Cryptography.Argon2, which now serves the tests only.
+
 | Package | Pin |
 | --- | --- |
 | Microsoft.EntityFrameworkCore | 10.0.15 |
@@ -17,7 +20,7 @@ version independently of the owning package's compatibility requirements.
 | Microsoft.Extensions.Hosting.Abstractions | 10.0.15 |
 | Microsoft.Extensions.Logging.Abstractions | 10.0.15 |
 | ZiggyCreatures.FusionCache | 2.9.0 |
-| Isopoh.Cryptography.Argon2 | 2.0.0 |
+| libsodium | 1.0.22 |
 | System.Security.Cryptography.Pkcs | 10.0.15 |
 | Microsoft.Extensions.Options.ConfigurationExtensions | 10.0.15 |
 | Microsoft.EntityFrameworkCore.Relational | 10.0.15 |
@@ -44,6 +47,7 @@ version independently of the owning package's compatibility requirements.
 | Scrutor | 7.0.0 |
 | ModelContextProtocol | 2.4.0 |
 | ModelContextProtocol.AspNetCore | 2.4.0 |
+| Isopoh.Cryptography.Argon2 (test-only) | 2.0.0 |
 | Npgsql.EntityFrameworkCore.PostgreSQL | 10.0.3 |
 | Microsoft.AspNetCore.TestHost | 10.0.15 |
 | Microsoft.EntityFrameworkCore.InMemory | 10.0.15 |
