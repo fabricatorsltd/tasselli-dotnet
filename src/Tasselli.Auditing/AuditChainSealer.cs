@@ -230,6 +230,33 @@ public sealed class AuditChainSealer(
             cancellationToken
         );
 
+    // For a scan: refused is called when this call refused the chain.
+    internal Task<AuditCheckpoint?> CheckpointAsync(
+        IAuditChainSource source,
+        string chainId,
+        int database,
+        Action refused,
+        CancellationToken cancellationToken
+    ) =>
+        CheckpointAsync(
+            source,
+            chainId,
+            database,
+            false,
+            null,
+            refused,
+            cancellationToken
+        );
+
+    // The refused chains of a database that are not due another attempt.
+    internal IEnumerable<string> Held(int database)
+    {
+        long now = clock.GetUtcNow().UtcTicks;
+        return _refused
+            .Where(item => item.Key.Database == database && now < item.Value)
+            .Select(item => item.Key.Chain);
+    }
+
     // The checkpoint that closes a legacy chain: signed at the head whatever
     // the due rule, or the last one when it already covers the head, and
     // anchored when it has no receipt yet. Null when none can be signed.

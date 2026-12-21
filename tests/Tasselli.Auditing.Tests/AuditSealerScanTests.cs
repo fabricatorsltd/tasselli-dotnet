@@ -232,25 +232,103 @@ public sealed partial class AuditChainTests
     }
 
     [Fact]
-    public async Task AFullScanPageOfRefusedChainsIsNotRepeated()
+    public async Task RefusedChainsAreEachVerifiedOncePerScan()
     {
         await using AuditFixture f = await QuietAsync(3);
-        await using (AuditTestContext db = f.CreateDbContext())
+        await ForgeHeadsAsync(f, "t0", "t1", "t2");
+        // A refusal is held for one tick and every read takes longer, so only
+        // the scan remembers it.
+        var counting = new ScanCountingSource(
+            new EfRecordsChainSource<AuditTestContext>(_ =>
+            {
+                f.Clock.Advance(TimeSpan.FromMilliseconds(1));
+                return ValueTask.FromResult<DbContext>(f.CreateDbContext());
+            })
+        );
+        using AuditSealer hosted = Sealer(
+            f,
+            new AuditSealerOptions
+            {
+                PollInterval = TimeSpan.FromMilliseconds(10),
+                ChainsPerPass = 2,
+                CheckpointInterval = TimeSpan.FromTicks(1),
+            },
+            [counting]
+        );
+
+        await RunAsync(hosted, async timeout =>
         {
-            string forged = new('0', 64);
-            await db.Set<AuditChainHeadRecord>()
-                .ExecuteUpdateAsync(update =>
-                    update.SetProperty(head => head.ChainHash, forged)
-                );
-        }
+            await PassesAsync(counting, 10, timeout);
+            Assert.Equal(3, counting.Scans);
+            Assert.Equal(2, counting.Lists);
+        });
+    }
+
+    // The refused chains were never signed, so they sort first and fill a page.
+    [Fact]
+    public async Task RefusedChainsDoNotKeepTheHostedScanFromTheChainsBehind()
+    {
+        await using AuditFixture f = await QuietAsync(5);
+        await ForgeHeadsAsync(f, "t0", "t1");
         var counting = new ScanCountingSource(f.Source);
         using AuditSealer hosted = Hosted(f, 2, counting);
 
         await RunAsync(hosted, async timeout =>
         {
-            await PassesAsync(counting, 5, timeout);
-            Assert.Equal(1, counting.Lists);
+            await PassesAsync(counting, 10, timeout);
+            Assert.Equal(
+                ["Records:t0", "Records:t1"],
+                await UnsignedIdsAsync(f)
+            );
+            Assert.Equal(3, counting.Lists);
+            Assert.Equal(5, counting.Scans);
         });
+    }
+
+    [Fact]
+    public async Task RefusedChainsDoNotKeepSealPendingFromTheChainsBehind()
+    {
+        await using AuditFixture f = await QuietAsync(5);
+        await ForgeHeadsAsync(f, "t0", "t1");
+        var counting = new ScanCountingSource(f.Source);
+        using AuditSealer sealer = Sealer(
+            f,
+            new AuditSealerOptions { ChainsPerPass = 2 },
+            [counting]
+        );
+
+        // One page per call: the refused chains, then two and one more.
+        foreach (int unsigned in new[] { 5, 3, 2, 2 })
+        {
+            await sealer.SealPendingAsync();
+            Assert.Equal(unsigned, await UnsignedAsync(f));
+        }
+        Assert.Equal(["Records:t0", "Records:t1"], await UnsignedIdsAsync(f));
+        Assert.Equal(5, counting.Scans);
+    }
+
+    [Fact]
+    public async Task ARefusedChainThatIsGoneDoesNotLengthenThePage()
+    {
+        await using AuditFixture f = await QuietAsync(5);
+        await ForgeHeadsAsync(f, "t0", "t1");
+        using AuditSealer sealer = Sealer(
+            f,
+            new AuditSealerOptions { ChainsPerPass = 2 },
+            [f.Source]
+        );
+        await sealer.SealPendingAsync();
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            await db.Set<AuditChainHeadRecord>()
+                .Where(head =>
+                    head.ChainId == "Records:t0" || head.ChainId == "Records:t1"
+                )
+                .ExecuteDeleteAsync();
+        }
+
+        await sealer.SealPendingAsync();
+        Assert.Equal(1, await UnsignedAsync(f));
     }
 
     [Theory]
@@ -410,6 +488,28 @@ public sealed partial class AuditChainTests
 
     private static async Task<int> UnsignedAsync(AuditFixture f) =>
         (await f.Source.ListUncheckpointedChainsAsync(100, default)).Count;
+
+    private static async Task<IEnumerable<string>> UnsignedIdsAsync(
+        AuditFixture f
+    ) =>
+        (await f.Source.ListUncheckpointedChainsAsync(100, default)).Order(
+            StringComparer.Ordinal
+        );
+
+    private static async Task ForgeHeadsAsync(
+        AuditFixture f,
+        params string[] tenants
+    )
+    {
+        string[] chains = [.. tenants.Select(tenant => "Records:" + tenant)];
+        string forged = new('0', 64);
+        await using AuditTestContext db = f.CreateDbContext();
+        await db.Set<AuditChainHeadRecord>()
+            .Where(head => chains.Contains(head.ChainId))
+            .ExecuteUpdateAsync(update =>
+                update.SetProperty(head => head.ChainHash, forged)
+            );
+    }
 
     private static async Task<long?> SignedToAsync(AuditFixture f) =>
         (await f.Source.LastCheckpointAsync(Chain, default))?.Sequence;

@@ -396,10 +396,13 @@ internal sealed class AuditRecordsMaintenance(
 // One pass over the registered sealing targets, for both hosted sealers.
 internal static class SealingTargets
 {
+    // The most skipped chains a page makes room for.
+    private const int MostSkipped = 10_000;
+
     // Seals the pending chains of every target, then scans it for idle chains
     // due a checkpoint: always without scans, else when the target's gate is
-    // due. A target that fails keeps its gate open and does not stop the
-    // others; the first failure is thrown at the end.
+    // due. A target that fails does not stop the others; the first failure is
+    // thrown at the end.
     public static async Task<long> PassAsync(
         AuditSealingTarget[] targets,
         AuditChainSealer sealer,
@@ -434,25 +437,21 @@ internal static class SealingTargets
                         cancellationToken
                     );
                 }
-                long now = clock.GetUtcNow().UtcTicks;
-                if (
-                    scans is not null
-                    && !scans[position].Due(now, scanInterval.Ticks)
-                )
-                {
-                    continue;
-                }
-                bool more = await ScanAsync(
-                    source,
-                    sealer,
-                    database,
-                    chainsPerPass,
-                    cancellationToken
+                CheckpointScanGate scan = scans?[position] ?? new();
+                await scan.RunAsync(
+                    () =>
+                        ScanAsync(
+                            source,
+                            sealer,
+                            database,
+                            chainsPerPass,
+                            scan,
+                            null,
+                            cancellationToken
+                        ),
+                    scanInterval,
+                    clock
                 );
-                if (!more)
-                {
-                    scans?[position].Close(now, scanInterval.Ticks);
-                }
             }
             catch (Exception error)
                 when (!cancellationToken.IsCancellationRequested)
@@ -464,47 +463,126 @@ internal static class SealingTargets
         return total;
     }
 
-    // A chain that went quiet still gets its interval checkpoint, so its last
-    // entries do not stay unsigned. True when the page was full and a
-    // checkpoint was written: more chains may be due. A page of refused
-    // chains writes none, so it is not repeated.
-    private static async Task<bool> ScanAsync(
+    // One page of a scan: a chain that went quiet still gets its interval
+    // checkpoint, so its last entries do not stay unsigned. Refused chains,
+    // and those not owned, stay listed and may sort first: the page is
+    // longer by their number and passes over them. True when more chains may
+    // be due: the page was full and signed a chain or found one to skip.
+    public static async Task<bool> ScanAsync(
         IAuditChainSource source,
         AuditChainSealer sealer,
         int database,
         int chainsPerPass,
+        CheckpointScanGate scan,
+        Func<string, bool>? owned,
         CancellationToken cancellationToken
     )
     {
+        HashSet<string> skipped = scan.Skipped();
+        skipped.UnionWith(sealer.Held(database));
+        int limit = chainsPerPass + Math.Min(skipped.Count, MostSkipped);
         IReadOnlyList<string> chains =
             await source.ListUncheckpointedChainsAsync(
-                chainsPerPass,
+                limit,
                 cancellationToken
             );
-        bool written = false;
+        bool progress = false;
+        int visited = 0;
         foreach (string chain in chains)
         {
+            if (skipped.Contains(chain))
+            {
+                continue;
+            }
+            if (owned is not null && !owned(chain))
+            {
+                scan.Skip(chain);
+                progress = true;
+                continue;
+            }
+            if (visited == chainsPerPass)
+            {
+                return progress;
+            }
+            visited++;
             AuditCheckpoint? checkpoint = await sealer.CheckpointAsync(
                 source,
                 chain,
                 database,
+                () =>
+                {
+                    scan.Skip(chain);
+                    progress = true;
+                },
                 cancellationToken
             );
-            written |= checkpoint is not null;
+            progress |= checkpoint is not null;
         }
-        return written && chains.Count >= chainsPerPass;
+        return progress && chains.Count >= limit;
     }
 }
 
-// Due once per interval after the scan that closed it; the first call is due,
-// so a restart scans at once. Used by the one loop of a hosted sealer.
+// When a database is scanned for idle chains: once per interval after the
+// scan that closed the gate, page by page while it stays open. The first call
+// is due, so a restart scans at once.
 internal sealed class CheckpointScanGate
 {
+    private readonly Lock _gate = new();
+    private readonly HashSet<string> _skipped = new(StringComparer.Ordinal);
     private long _next;
 
-    // A next time further away than one interval means the clock was set back.
-    public bool Due(long now, long interval) =>
-        now >= _next || _next - now > interval;
+    // Runs one page when due; true when another one follows.
+    public async Task<bool> RunAsync(
+        Func<Task<bool>> page,
+        TimeSpan scanInterval,
+        TimeProvider clock
+    )
+    {
+        long now = clock.GetUtcNow().UtcTicks;
+        if (!Due(now, scanInterval.Ticks))
+        {
+            return false;
+        }
+        bool more = await page();
+        if (!more)
+        {
+            Close(now, scanInterval.Ticks);
+        }
+        return more;
+    }
 
-    public void Close(long now, long interval) => _next = now + interval;
+    // A next time further away than one interval means the clock was set back.
+    public bool Due(long now, long interval)
+    {
+        lock (_gate)
+        {
+            return now >= _next || _next - now > interval;
+        }
+    }
+
+    public void Close(long now, long interval)
+    {
+        lock (_gate)
+        {
+            _next = now + interval;
+            _skipped.Clear();
+        }
+    }
+
+    // A chain the rest of this scan passes over.
+    public void Skip(string chain)
+    {
+        lock (_gate)
+        {
+            _skipped.Add(chain);
+        }
+    }
+
+    public HashSet<string> Skipped()
+    {
+        lock (_gate)
+        {
+            return new HashSet<string>(_skipped, StringComparer.Ordinal);
+        }
+    }
 }
