@@ -312,7 +312,7 @@ public sealed class AuditTenantSealer : BackgroundService
     /// <summary>Seals every chain with pending entries of the registered sealing targets, such as the access chain; returns entries sealed.</summary>
     public Task<long> SealTargetsAsync(
         CancellationToken cancellationToken = default
-    ) => SealTargetsPassAsync(true, cancellationToken);
+    ) => SealTargetsPassAsync(null, cancellationToken);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -323,49 +323,20 @@ public sealed class AuditTenantSealer : BackgroundService
         await Task.WhenAll(Passes.RunAsync(stoppingToken), targets);
     }
 
-    // The hosted loop scans for idle chains every CheckpointScanInterval only.
-    private async Task<long> SealTargetsPassAsync(
-        bool scan,
+    private Task<long> SealTargetsPassAsync(
+        CheckpointScanGate[]? scans,
         CancellationToken cancellationToken
-    )
-    {
-        long total = 0;
-        foreach (AuditSealingTarget target in _targets)
-        {
-            foreach (
-                string chain in await target.Source.ListPendingChainsAsync(
-                    _options.ChainsPerPass,
-                    cancellationToken
-                )
-            )
-            {
-                total += await _sealer.SealAsync(
-                    target.Source,
-                    chain,
-                    Owner,
-                    cancellationToken
-                );
-            }
-            if (!scan)
-            {
-                continue;
-            }
-            foreach (
-                string chain in await target.Source.ListUncheckpointedChainsAsync(
-                    _options.ChainsPerPass,
-                    cancellationToken
-                )
-            )
-            {
-                await _sealer.CheckpointAsync(
-                    target.Source,
-                    chain,
-                    cancellationToken
-                );
-            }
-        }
-        return total;
-    }
+    ) =>
+        SealingTargets.PassAsync(
+            _targets,
+            _sealer,
+            Owner,
+            _options.ChainsPerPass,
+            scans,
+            _options.CheckpointScanInterval,
+            _clock,
+            cancellationToken
+        );
 
     private static KeyValuePair<string, object?> Tag(short index) =>
         new("tasselli.database", index);
@@ -537,7 +508,10 @@ public sealed class AuditTenantSealer : BackgroundService
     private async Task RunTargetsAsync(CancellationToken stoppingToken)
     {
         long maintenance = Now() + _options.OrphanAge.Ticks;
-        CheckpointScanGate targetScan = new();
+        CheckpointScanGate[] scans =
+        [
+            .. _targets.Select(_ => new CheckpointScanGate()),
+        ];
         using PeriodicTimer timer = new(_options.PollInterval, _clock);
         try
         {
@@ -545,13 +519,7 @@ public sealed class AuditTenantSealer : BackgroundService
             {
                 try
                 {
-                    await SealTargetsPassAsync(
-                        targetScan.Take(
-                            Now(),
-                            _options.CheckpointScanInterval.Ticks
-                        ),
-                        stoppingToken
-                    );
+                    await SealTargetsPassAsync(scans, stoppingToken);
                     if (Now() >= maintenance)
                     {
                         maintenance =

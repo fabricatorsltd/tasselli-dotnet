@@ -7,8 +7,8 @@ using Tasselli.Auditing.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
-// Which checkpoints the sealers sign: several databases with one chain id and
-// deleted checkpoints.
+// Which checkpoints the sealers sign: several databases with one chain id,
+// deleted checkpoints, full scan pages and scans that fail.
 public sealed partial class AuditChainTests
 {
     [Theory]
@@ -82,6 +82,23 @@ public sealed partial class AuditChainTests
     }
 
     [Fact]
+    public async Task ARefusedChainOfOneTargetDoesNotHoldTheSameChainIdOfAnother()
+    {
+        await using AuditFixture a = await SealedAsync(false, 6);
+        await using var b = new AuditFixture();
+        await b.InitializeAsync();
+        await b.AddBatchesAsync("a");
+        await RewriteFromAsync(a, 2);
+        await DeleteCheckpointsAsync(a, 3);
+        using AuditSealer sealer = Manual(a, a.Source, b.Source);
+
+        await sealer.SealPendingAsync();
+
+        Assert.Equal(3, await SignedToAsync(a));
+        Assert.Equal(1, await SignedToAsync(b));
+    }
+
+    [Fact]
     public async Task ACheckpointDeletedFromAQuietChainIsSignedAgain()
     {
         await using var f = new AuditFixture();
@@ -148,6 +165,104 @@ public sealed partial class AuditChainTests
         Assert.Equal(refusals, refused);
     }
 
+    [Fact]
+    public async Task AFullScanPageThatSignedIsFollowedByTheNextAtTheNextPoll()
+    {
+        await using AuditFixture f = await QuietAsync(5);
+        var counting = new ScanCountingSource(f.Source);
+        using AuditSealer hosted = Hosted(f, 2, counting);
+
+        await RunAsync(hosted, async timeout =>
+        {
+            // The clock never moves: every page belongs to one scan.
+            while (await UnsignedAsync(f) > 0)
+            {
+                await Task.Delay(10, timeout);
+            }
+            await PassesAsync(counting, 5, timeout);
+            Assert.Equal(3, counting.Lists);
+        });
+    }
+
+    [Fact]
+    public async Task AFullScanPageOfRefusedChainsIsNotRepeated()
+    {
+        await using AuditFixture f = await QuietAsync(3);
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            string forged = new('0', 64);
+            await db.Set<AuditChainHeadRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(head => head.ChainHash, forged)
+                );
+        }
+        var counting = new ScanCountingSource(f.Source);
+        using AuditSealer hosted = Hosted(f, 2, counting);
+
+        await RunAsync(hosted, async timeout =>
+        {
+            await PassesAsync(counting, 5, timeout);
+            Assert.Equal(1, counting.Lists);
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailedScanRunsAgainAtTheNextPollAndLeavesTheOtherTargetAlone(
+        bool failingFirst
+    )
+    {
+        await using AuditFixture failing = await QuietAsync(1);
+        await using AuditFixture healthy = await QuietAsync(1);
+        bool down = true;
+        int attempts = 0;
+        var broken = new EfRecordsChainSource<AuditTestContext>(_ =>
+        {
+            Interlocked.Increment(ref attempts);
+            return Volatile.Read(ref down)
+                ? throw new InvalidOperationException("Database down.")
+                : ValueTask.FromResult<DbContext>(failing.CreateDbContext());
+        });
+        var counting = new ScanCountingSource(healthy.Source);
+        using AuditSealer hosted = failingFirst
+            ? Hosted(healthy, 100, broken, counting)
+            : Hosted(healthy, 100, counting, broken);
+
+        await RunAsync(hosted, async timeout =>
+        {
+            while (Volatile.Read(ref attempts) < 5)
+            {
+                await Task.Delay(10, timeout);
+            }
+            // The healthy target was signed and is not scanned on every poll.
+            await PassesAsync(counting, 5, timeout);
+            Assert.Equal(0, await UnsignedAsync(healthy));
+            Assert.Equal(1, counting.Lists);
+
+            Volatile.Write(ref down, false);
+            while (await UnsignedAsync(failing) > 0)
+            {
+                await Task.Delay(10, timeout);
+            }
+        });
+    }
+
+    [Fact]
+    public void AScanGateIsDueOncePerIntervalAndAfterTheClockWasSetBack()
+    {
+        var gate = new CheckpointScanGate();
+        Assert.True(gate.Due(1_000, 10));
+        // Only a finished scan closes it.
+        Assert.True(gate.Due(1_000, 10));
+        gate.Close(1_000, 10);
+        Assert.False(gate.Due(1_000, 10));
+        Assert.False(gate.Due(1_009, 10));
+        Assert.True(gate.Due(1_010, 10));
+        Assert.True(gate.Due(999, 10));
+        Assert.True(gate.Due(5, 10));
+    }
+
     // A sealer for hosts with their own scheduler.
     private static AuditSealer Manual(
         AuditFixture f,
@@ -156,6 +271,21 @@ public sealed partial class AuditChainTests
         Sealer(
             f,
             new AuditSealerOptions { BatchSize = 3, CheckpointEvery = 3 },
+            sources
+        );
+
+    private static AuditSealer Hosted(
+        AuditFixture f,
+        int chainsPerPass,
+        params IAuditChainSource[] sources
+    ) =>
+        Sealer(
+            f,
+            new AuditSealerOptions
+            {
+                PollInterval = TimeSpan.FromMilliseconds(10),
+                ChainsPerPass = chainsPerPass,
+            },
             sources
         );
 
@@ -173,6 +303,66 @@ public sealed partial class AuditChainTests
             f.Clock,
             NullLogger<AuditSealer>.Instance
         );
+
+    private static async Task RunAsync(
+        AuditSealer hosted,
+        Func<CancellationToken, Task> check
+    )
+    {
+        await hosted.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(10)
+            );
+            await check(timeout.Token);
+        }
+        finally
+        {
+            await hosted.StopAsync(default);
+        }
+    }
+
+    private static async Task PassesAsync(
+        ScanCountingSource source,
+        int more,
+        CancellationToken cancellationToken
+    )
+    {
+        int seen = source.Passes;
+        while (source.Passes < seen + more)
+        {
+            await Task.Delay(10, cancellationToken);
+        }
+    }
+
+    // A database whose chains, one per tenant, are sealed and never signed.
+    private static async Task<AuditFixture> QuietAsync(int chains)
+    {
+        var f = new AuditFixture(tenants: true);
+        await f.InitializeAsync();
+        var unsigned = new AuditChainSealer(f.Settings, null, [], f.Clock);
+        using (f.Scope.RunAs(new AuditActor("job-1", AuditActorKind.Service)))
+        {
+            for (int index = 0; index < chains; index++)
+            {
+                await using AuditTestContext db = f.CreateDbContext();
+                db.Add(new AuditBatch { Tenant = "t" + index, Name = "a" });
+                await db.SaveChangesAsync();
+                await unsigned.SealAsync(
+                    f.Source,
+                    "Records:t" + index,
+                    "sealer-a",
+                    default
+                );
+            }
+        }
+        Assert.Equal(chains, await UnsignedAsync(f));
+        return f;
+    }
+
+    private static async Task<int> UnsignedAsync(AuditFixture f) =>
+        (await f.Source.ListUncheckpointedChainsAsync(100, default)).Count;
 
     private static async Task<long?> SignedToAsync(AuditFixture f) =>
         (await f.Source.LastCheckpointAsync(Chain, default))?.Sequence;

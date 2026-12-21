@@ -52,8 +52,9 @@ public sealed class AuditChainSealer(
     // Chains whose head was refused, with the time of the next attempt: a
     // refused chain is not rescanned on every pass. Keyed by database and
     // chain id, since an unprefixed legacy chain id such as Records:default
-    // exists in several tenant databases: a tenant database is its index, and
-    // every source a caller supplies is 0.
+    // exists in several tenant databases: a tenant database is its index, a
+    // sealing target the negative number of TargetDatabase, and every source
+    // a caller supplies is 0.
     private readonly ConcurrentDictionary<
         (int Database, string Chain),
         long
@@ -89,6 +90,10 @@ public sealed class AuditChainSealer(
         string chainId,
         CancellationToken cancellationToken
     ) => CheckpointAsync(source, chainId, null, cancellationToken);
+
+    // The database key of a registered sealing target, apart from the
+    // indexes of the tenant databases.
+    internal static int TargetDatabase(int position) => -1 - position;
 
     internal async Task<long> SealAsync(
         IAuditChainSource source,

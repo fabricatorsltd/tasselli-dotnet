@@ -748,7 +748,12 @@ A chain that went quiet gets its interval checkpoint from a scan that the
 hosted sealers run every `CheckpointScanInterval` (5 minutes by default, and on
 `AuditSealerOptions` as well as `AuditTenantSealerOptions`; the first scan runs
 at start). The checkpoint of a quiet chain can therefore arrive up to
-`CheckpointInterval` plus `CheckpointScanInterval` after its last one.
+`CheckpointInterval` plus `CheckpointScanInterval` after its last one. A scan
+takes `ChainsPerPass` chains (100 by default). When it was full and wrote a
+checkpoint, the next poll scans again, so many chains that go quiet together are
+signed page by page; a scan that fails also runs again at the next poll. The
+scan of a tenant database takes one page every `CheckpointScanInterval`, so
+raise `ChainsPerPass` there when more chains than that go quiet together.
 `SealPendingAsync` and `SealTargetsAsync` scan on every call.
 
 For change-log chains, set `CheckpointInterval` to 24 hours. A host with a

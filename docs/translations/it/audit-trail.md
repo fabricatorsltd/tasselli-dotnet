@@ -803,7 +803,14 @@ che i sealer ospitati eseguono ogni `CheckpointScanInterval` (5 minuti per
 impostazione predefinita, sia su `AuditSealerOptions` sia su
 `AuditTenantSealerOptions`; la prima scansione avviene all'avvio). Il
 checkpoint di una chain inattiva può quindi arrivare fino a
-`CheckpointInterval` più `CheckpointScanInterval` dopo l'ultimo.
+`CheckpointInterval` più `CheckpointScanInterval` dopo l'ultimo. Una scansione
+prende `ChainsPerPass` chain (100 per impostazione predefinita). Se era piena e
+ha scritto un checkpoint, il polling successivo esegue un'altra scansione,
+quindi molte chain che diventano inattive insieme sono firmate una pagina alla
+volta; anche una scansione fallita viene ripetuta al polling successivo. La
+scansione di un database tenant prende una pagina ogni
+`CheckpointScanInterval`, quindi lì aumenta `ChainsPerPass` se diventano
+inattive insieme più chain di così.
 `SealPendingAsync` e `SealTargetsAsync` eseguono la scansione a ogni chiamata.
 
 Per le chain dei registri delle modifiche, imposta `CheckpointInterval` a 24
