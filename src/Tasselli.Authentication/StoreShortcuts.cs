@@ -1,0 +1,16 @@
+using Tasselli.Application.Security.StrongAuthentication;
+
+namespace Tasselli.Authentication;
+
+// The EF account store's commit, for the services of this package.
+// credentialsUnchanged: the commit keeps the passkey and device key ids of
+// the account stored at its expected version, so the credential index rows
+// already match and are not read or rewritten.
+internal interface IAccountCommitStore
+{
+    Task<bool> TryCommitAsync(
+        AuthenticationCommit commit,
+        bool credentialsUnchanged,
+        CancellationToken cancellationToken
+    );
+}

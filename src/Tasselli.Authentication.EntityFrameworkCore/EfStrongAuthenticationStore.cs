@@ -10,7 +10,7 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 public sealed partial class EfStrongAuthenticationStore<TContext>(
     IDbContextFactory<TContext> factory,
     IAuthenticationStateProtector protector
-) : IStrongAuthenticationStore, IInteractiveSessionStore
+) : IStrongAuthenticationStore, IInteractiveSessionStore, IAccountCommitStore
     where TContext : DbContext
 {
     private const string DeviceKeyIndexPrefix = "device-key:";
@@ -267,18 +267,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
             : null;
     }
 
-    public async Task<bool> TryCommitAsync(
+    public Task<bool> TryCommitAsync(
         AuthenticationCommit commit,
         CancellationToken cancellationToken
-    )
-    {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
-        return await context
-            .Database.CreateExecutionStrategy()
-            .ExecuteAsync(() => TryCommitCoreAsync(commit, cancellationToken));
-    }
+    ) => TryCommitAsync(commit, false, cancellationToken);
+
+    Task<bool> IAccountCommitStore.TryCommitAsync(
+        AuthenticationCommit commit,
+        bool credentialsUnchanged,
+        CancellationToken cancellationToken
+    ) => TryCommitAsync(commit, credentialsUnchanged, cancellationToken);
 
     public async Task RegisterFailureAsync(
         AuthenticationChallenge challenge,
@@ -307,8 +305,29 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
             context.Model.FindEntityType(typeof(InteractiveSessionRecord))
                 is not null;
 
+    private async Task<bool> TryCommitAsync(
+        AuthenticationCommit commit,
+        bool credentialsUnchanged,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await context
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(() =>
+                TryCommitCoreAsync(
+                    commit,
+                    credentialsUnchanged,
+                    cancellationToken
+                )
+            );
+    }
+
     private async Task<bool> TryCommitCoreAsync(
         AuthenticationCommit commit,
+        bool credentialsUnchanged,
         CancellationToken cancellationToken
     )
     {
@@ -506,12 +525,17 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
                     cancellationToken
                 );
             }
-            await SynchronizeIndexAsync(
-                context,
-                key,
-                changed,
-                cancellationToken
-            );
+            // Under the version CAS above, unchanged ids mean the rows
+            // already match the account this commit replaced.
+            if (!credentialsUnchanged || commit.ExpectedAccountVersion == -1)
+            {
+                await SynchronizeIndexAsync(
+                    context,
+                    key,
+                    changed,
+                    cancellationToken
+                );
+            }
             await AddAuditAsync(
                 context,
                 Audit(

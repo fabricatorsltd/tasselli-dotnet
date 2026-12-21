@@ -1040,7 +1040,8 @@ public sealed partial class StrongAuthenticationService(
             static fresh => fresh,
             cancellationToken,
             consumeChallenge: false,
-            authenticatedAt: actor.AuthenticatedAt
+            authenticatedAt: actor.AuthenticatedAt,
+            stored: account
         );
     }
 
@@ -1900,7 +1901,8 @@ public sealed partial class StrongAuthenticationService(
 
     // account is the change built on the read at expectedVersion; rebuild
     // makes the same change on a fresh read when the commit loses only to
-    // another completion or factor-usage write (RetryReadAsync).
+    // another completion or factor-usage write (RetryReadAsync). stored,
+    // when given, is that read itself.
     private async Task<AuthenticationTicket> TicketAsync(
         AuthenticationAccount account,
         long expectedVersion,
@@ -1916,7 +1918,8 @@ public sealed partial class StrongAuthenticationService(
         RememberedFactorGrant? remembered = null,
         string? actionChallengeId = null,
         string? eventCode = null,
-        string? factorId = null
+        string? factorId = null,
+        AuthenticationAccount? stored = null
     )
     {
         AuthenticationAccount read = account;
@@ -1978,7 +1981,8 @@ public sealed partial class StrongAuthenticationService(
                                 ? "Authentication.VerifiedRecentSession"
                                 : "Authentication.Verified"
                         ),
-                    cancellationToken
+                    cancellationToken,
+                    stored: stored
                 )
             )
             {
@@ -1994,6 +1998,7 @@ public sealed partial class StrongAuthenticationService(
             );
             account = rebuild(fresh);
             expectedVersion = fresh.Version;
+            stored = fresh;
         }
     }
 
@@ -2623,7 +2628,9 @@ public sealed partial class StrongAuthenticationService(
 
     // Every factor commit runs here, so every caller is covered. A commit
     // at expectedVersion replaced the account read at that version, so
-    // priorSecurityVersion is the stored value it moved from.
+    // priorSecurityVersion is the stored value it moved from. stored, when
+    // given, is that read, so the EF store can tell its credential index
+    // rows still match.
     private async Task<bool> TryCommitAsync(
         AuthenticationAccount account,
         long expectedVersion,
@@ -2632,24 +2639,32 @@ public sealed partial class StrongAuthenticationService(
         string eventCode,
         CancellationToken token,
         Guid? keepSession = null,
-        ImmutableArray<string> followedBy = default
+        ImmutableArray<string> followedBy = default,
+        AuthenticationAccount? stored = null
     )
     {
-        bool committed = await store.TryCommitAsync(
-            new(
-                account,
-                expectedVersion,
-                challenge,
-                clock.GetUtcNow(),
-                _options.MaximumAttempts,
-                eventCode
-            )
-            {
-                KeepSessionId = keepSession,
-                FollowedBy = followedBy.IsDefault ? [] : followedBy,
-            },
-            token
-        );
+        AuthenticationCommit commit = new(
+            account,
+            expectedVersion,
+            challenge,
+            clock.GetUtcNow(),
+            _options.MaximumAttempts,
+            eventCode
+        )
+        {
+            KeepSessionId = keepSession,
+            FollowedBy = followedBy.IsDefault ? [] : followedBy,
+        };
+        bool committed =
+            stored is not null
+            && stored.Version == expectedVersion
+            && store is IAccountCommitStore commits
+                ? await commits.TryCommitAsync(
+                    commit,
+                    SameCredentials(stored, account),
+                    token
+                )
+                : await store.TryCommitAsync(commit, token);
         if (
             committed
             && (
@@ -3069,6 +3084,24 @@ public sealed partial class StrongAuthenticationService(
         : store.SupportsRevokeOthers && context.Actor.SessionId is { } id
             ? (id, false)
         : (null, true);
+
+    // The ids the credential index rows stand for.
+    private static bool SameCredentials(
+        AuthenticationAccount stored,
+        AuthenticationAccount changed
+    ) =>
+        Ids(stored.Passkeys, passkey => passkey.Id)
+            .SetEquals(Ids(changed.Passkeys, passkey => passkey.Id))
+        && Ids(stored.DeviceKeys, key => key.Id)
+            .SetEquals(Ids(changed.DeviceKeys, key => key.Id));
+
+    private static HashSet<string> Ids<T>(
+        ImmutableArray<T> items,
+        Func<T, string> id
+    ) =>
+        items.IsDefaultOrEmpty
+            ? []
+            : new(items.Select(id), StringComparer.Ordinal);
 
     private static AuthenticationAccount Bumped(
         AuthenticationAccount account,
