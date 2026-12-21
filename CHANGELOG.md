@@ -32,6 +32,95 @@
   given, so that context's `SaveChanges` overrides and interceptors run on
   every acquisition. `IStrongAuthenticationStore.TryCommitAsync` documents
   that a commit changing a factor must raise `CredentialVersion`.
+- `AddTasselliCache` uses the default `IFusionCache` the host registered with
+  `AddFusionCache` and adds a local one only when there is none. Before, a host
+  that registered its own cache first lost its configuration (default duration,
+  distributed cache, backplane) without an error.
+- A chain the audit sealer refuses to sign no longer keeps other chains
+  unsigned: the scan passes over it and goes on with the chains behind it, and a
+  refusal in a source passed to `SealAsync` or `CheckpointAsync` no longer holds
+  back the same chain id of another database. Such a chain is verified again on
+  every call.
+- A logout whose session was pruned meanwhile succeeds and clears the browser
+  cookies instead of answering 500. A session pruned meanwhile that tries to end
+  another is refused with `Authentication.InvalidSession`.
+- An authenticated request with the default principal source and the EF stores
+  sends one Tasselli query instead of two: the session query also reads the
+  factor summary of the account. Every request still reads the store, so a
+  revocation, a block or a factor change applies to the next one. A session
+  refresh sends 5 commands instead of 8, and a logout one fewer.
+- A second factor, a passkey step-up, a device key and the redemption of a proof
+  no longer rewrite the credential index when the account's passkey and device
+  key ids stay the same. A discoverable passkey login finds its account in one
+  query, and a password reset or email login link is read once.
+- `PruneSessionsAsync` clears the retry window of a used refresh token with its
+  stored response, so later passes no longer walk it. A refresh then derives the
+  window from the use of the token: a retry inside it is refused and the session
+  stays, and a replay after it still revokes the session.
+- `EfActionLimiter.PurgeAsync` and `EfOneTimeIntentStore.PurgeAsync` delete in
+  batches of 500; a cancellation keeps the batches already deleted. The session,
+  access context and access source prunes send no statement for an empty batch.
+- `PasswordCredentialService.HasPasswordAsync` no longer decrypts the hash with
+  the EF store, so a stored hash that cannot be decrypted counts as a password
+  there instead of failing. Unlinking a login provider still reads it.
+- A write of a tenant's access policy applies at once on the node that took it,
+  instead of after up to 30 seconds. Other nodes still follow within 30 seconds,
+  and a failing zone source still keeps the last good snapshot.
+- `AuditSealerOptions.CheckpointScanInterval` (5 minutes by default): the hosted
+  audit sealers scan the registered sealing targets for idle chains due a
+  checkpoint once per interval instead of on every poll, so the checkpoint of a
+  quiet chain can arrive up to that much later. A scan takes `ChainsPerPass`
+  chains per poll and goes on at the next poll while a full page signed or
+  refused a chain; the scan of a tenant database, which took one page per
+  interval, does the same. A scan that fails runs again after `PollInterval`, a
+  delay that doubles up to `CheckpointScanInterval`.
+- The audit save interceptor detects changes once and asks the database guard,
+  the context match and the capture policy once per partition in a save. The
+  sealer reads the head and the last checkpoint of a chain again only when one
+  is due.
+- The security alert dispatcher polls less often while it has nothing to
+  deliver: the wait starts at 1 second and doubles up to 15 seconds, or ends at
+  the next retry or lease expiry when that comes sooner. An alert committed by
+  the same node wakes it at once; one committed by another node waits at most 15
+  seconds.
+- Webhooks: a claim stops reading scopes once enough of them have rows, and the
+  scopes left out come first in a later pass; a delivery loads its subscription
+  and message in one read, and a failed attempt sets the pause in the same
+  statement as its counters; a fan-out pass reads the subscriptions of its
+  messages once and marks a message with no delivery to add without a
+  transaction. Maintenance also ends the pending deliveries of a subscription
+  that no longer exists.
+- The notification mail fan-out writes each batch of up to 50 recipients to the
+  EF mail outbox in one transaction, with one read of the deduplication markers.
+  When a batch fails for any reason but cancellation, its recipients are
+  enqueued one by one, and the markers settle a batch that did commit. With your
+  own `IMailOutbox` or `IMailOutboxWriter`, each recipient is still enqueued and
+  marked before the next.
+- The hosted mail outbox dispatchers look for expired leases and expired
+  submissions every 30 seconds per database instead of on every poll, so a
+  recovery can start up to 30 seconds later than the next poll. While a backlog
+  of expired rows is left they look again with every batch, and expired leases
+  are claimed before pending items. A failed look is retried at the next poll,
+  then every 30 seconds while it keeps failing. `DispatchOnceAsync` always
+  looks.
+- Notifications send fewer commands: a mandatory type reads no preferences or
+  digest settings, a list page and a mark read take the read flag from the same
+  query as the page, and due digests are claimed from one candidate read per
+  batch of 20. The retention skips the child deletes when no notification has
+  expired, and purges the read rows covered by a read-all watermark once a day
+  per database and node instead of at every maintenance.
+- `NotificationCatalogCache` holds at most 1,024 entries and drops idle ones
+  first. A dropped entry has no last good snapshot to serve if its source then
+  fails.
+- The API key snapshot loads only unrevoked keys of enabled consumers, and a
+  first presence join reads the rows of its session once. `IN` lists of up to
+  256 values are padded to a power of two in the inbox and mail outbox queries,
+  so one query shape serves any count.
+- EF no longer adds its savepoints inside the transactions that the audit,
+  access chain, detection, webhook, mail outbox and notification stores open.
+  They stay where host code gets the context: your own `IMailOutboxWriter` and
+  an `IMailOutboxObserver` call. A host context that turned
+  `AutoSavepointsEnabled` off keeps it off.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
