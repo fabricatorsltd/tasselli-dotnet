@@ -8,7 +8,8 @@ using Tasselli.Application.Security.StrongAuthentication;
 namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed partial class EfStrongAuthenticationStore<TContext>
-    : IPasswordCredentialStore
+    : IPasswordCredentialStore,
+        IPasswordPresence
     where TContext : DbContext
 {
     private const int MaximumHashLength = 512;
@@ -42,6 +43,20 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 row.Version,
                 Instant(row.UpdatedUtcTicks)
             );
+    }
+
+    async Task<bool> IPasswordPresence.HasPasswordAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.SubjectKey(subject);
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await context
+            .Set<AuthenticationPasswordRecord>()
+            .AnyAsync(value => value.AccountKey == key, cancellationToken);
     }
 
     public async Task<PasswordWriteStatus> WriteAsync(

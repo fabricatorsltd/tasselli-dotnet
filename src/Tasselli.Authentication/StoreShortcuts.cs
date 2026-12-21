@@ -15,6 +15,18 @@ internal interface IAccountCommitStore
     );
 }
 
+// The EF password store: whether a subject has a password, without reading
+// or decrypting its hash. For what the UI shows; a check that protects the
+// last login method reads the credential, so a hash that cannot be decrypted
+// never counts as one there.
+internal interface IPasswordPresence
+{
+    Task<bool> HasPasswordAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    );
+}
+
 // The EF login continuation store, for the login flow. accountExists: the
 // flow read the subject's account through the registered account store, so
 // the create skips its own existence read. TryReserveAsync is

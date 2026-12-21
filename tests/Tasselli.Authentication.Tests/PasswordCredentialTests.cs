@@ -732,6 +732,26 @@ public sealed class PasswordCredentialTests
     }
 
     [Fact]
+    public async Task HavingAPasswordIsAnsweredWithoutReadingTheHash()
+    {
+        var commands = new StoreCommands();
+        await using var f = new PasswordFixture(interceptors: [commands]);
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        commands.Clear();
+
+        Assert.True(await f.Passwords.HasPasswordAsync(f.Subject));
+        Assert.False(
+            await f.Passwords.HasPasswordAsync(
+                new("cloud", TestUserIds.Of("user-2"))
+            )
+        );
+
+        Assert.Equal(2, commands.Count);
+        Assert.Equal(0, commands.Of("SELECT", "ProtectedHash"));
+    }
+
+    [Fact]
     public async Task OptionsAreBoundedAndTheHasherIsProbedAtStart()
     {
         Assert.True(new PasswordCredentialOptions().IsValid());

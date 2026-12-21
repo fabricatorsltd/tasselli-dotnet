@@ -467,8 +467,10 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     )
     {
         CheckSubject(subject);
-        return await _passwords.ReadAsync(subject, cancellationToken)
-            is not null;
+        return _passwords is IPasswordPresence presence
+            ? await presence.HasPasswordAsync(subject, cancellationToken)
+            : await _passwords.ReadAsync(subject, cancellationToken)
+                is not null;
     }
 
     /// <summary>
