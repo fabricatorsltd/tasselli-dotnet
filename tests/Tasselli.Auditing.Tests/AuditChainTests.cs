@@ -411,6 +411,7 @@ public sealed partial class AuditChainTests
                 new AuditSealerOptions
                 {
                     PollInterval = TimeSpan.FromMilliseconds(10),
+                    IdleInterval = TimeSpan.FromMilliseconds(10),
                 }
             ),
             f.Signer,
@@ -546,6 +547,7 @@ public sealed partial class AuditChainTests
                 new AuditSealerOptions
                 {
                     PollInterval = TimeSpan.FromMilliseconds(10),
+                    IdleInterval = TimeSpan.FromMilliseconds(10),
                 }
             ),
             f.Signer,
@@ -2546,6 +2548,17 @@ public sealed partial class AuditChainTests
                             TimeSpan.FromMilliseconds(10) - tick,
                     false
                 ),
+                (options => options.IdleInterval = options.PollInterval, true),
+                (
+                    options =>
+                        options.IdleInterval = options.PollInterval - tick,
+                    false
+                ),
+                // A longer poll without an idle interval of its own.
+                (
+                    options => options.PollInterval = TimeSpan.FromMinutes(1),
+                    true
+                ),
                 (
                     options =>
                         options.MaintenanceInterval = TimeSpan.FromMinutes(1),
@@ -3626,6 +3639,8 @@ public sealed partial class AuditChainTests
         : IAuditChainSource
     {
         private volatile bool _refusesCheckpoints;
+        private volatile bool _fails;
+        private int _listed;
 
         public bool RefusesCheckpoints
         {
@@ -3637,6 +3652,14 @@ public sealed partial class AuditChainTests
 
         public int Passes { get; private set; }
 
+        // Passes whose pending chains were read, or refused by Fails.
+        public int Listed => Volatile.Read(ref _listed);
+
+        public bool Fails
+        {
+            set => _fails = value;
+        }
+
         public int Lists { get; private set; }
 
         public int Heads { get; private set; }
@@ -3645,13 +3668,25 @@ public sealed partial class AuditChainTests
 
         public AuditStream Stream => inner.Stream;
 
-        public Task<IReadOnlyList<string>> ListPendingChainsAsync(
+        public async Task<IReadOnlyList<string>> ListPendingChainsAsync(
             int limit,
             CancellationToken cancellationToken
         )
         {
             Passes++;
-            return inner.ListPendingChainsAsync(limit, cancellationToken);
+            try
+            {
+                return _fails
+                    ? throw new InvalidOperationException("down")
+                    : await inner.ListPendingChainsAsync(
+                        limit,
+                        cancellationToken
+                    );
+            }
+            finally
+            {
+                Interlocked.Increment(ref _listed);
+            }
         }
 
         public Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(

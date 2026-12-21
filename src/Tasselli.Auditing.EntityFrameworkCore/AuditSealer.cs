@@ -9,9 +9,28 @@ namespace Tasselli.Auditing.EntityFrameworkCore;
 
 public sealed class AuditSealerOptions
 {
+    internal static readonly TimeSpan DefaultIdleInterval =
+        TimeSpan.FromSeconds(5);
+
+    private TimeSpan? _idleInterval;
+
     public int BatchSize { get; set; } = 500;
 
+    /// <summary>Interval after a pass that found entries to seal, or that failed; default 1 second.</summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Ceiling of the doubling interval while no target has entries to seal, so the longest a new entry waits for a pass; default 5 seconds, or PollInterval when that is longer.</summary>
+    public TimeSpan IdleInterval
+    {
+        get =>
+            _idleInterval
+            ?? (
+                PollInterval > DefaultIdleInterval
+                    ? PollInterval
+                    : DefaultIdleInterval
+            );
+        set => _idleInterval = value;
+    }
 
     public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromSeconds(30);
 
@@ -49,6 +68,7 @@ public sealed class AuditSealerOptions
     public bool IsValid() =>
         Settings().IsValid()
         && PollInterval >= TimeSpan.FromMilliseconds(10)
+        && IdleInterval >= PollInterval
         && CheckpointScanInterval >= TimeSpan.FromSeconds(1)
         && MaintenanceInterval >= TimeSpan.FromMinutes(1)
         && OrphanAge >= TimeSpan.FromMinutes(1)
@@ -111,9 +131,9 @@ public sealed class AuditSealer(
         + Guid.NewGuid().ToString("N");
 
     /// <summary>Seals every chain with pending entries in every target; returns entries sealed.</summary>
-    public Task<long> SealPendingAsync(
+    public async Task<long> SealPendingAsync(
         CancellationToken cancellationToken = default
-    ) => SealPassAsync(null, cancellationToken);
+    ) => (await SealPassAsync(null, cancellationToken)).Sealed;
 
     /// <summary>Seals one chain of the given source (database per tenant: one source per tenant factory).</summary>
     public Task<long> SealAsync(
@@ -166,9 +186,10 @@ public sealed class AuditSealer(
         {
             do
             {
+                bool idle = false;
                 try
                 {
-                    await SealPassAsync(scans, stoppingToken);
+                    (_, bool work) = await SealPassAsync(scans, stoppingToken);
                     if (clock.GetUtcNow().UtcTicks >= maintenance)
                     {
                         maintenance =
@@ -176,6 +197,7 @@ public sealed class AuditSealer(
                             + settings.MaintenanceInterval.Ticks;
                         await MaintainAsync(stoppingToken);
                     }
+                    idle = !work;
                 }
                 catch (Exception error)
                     when (error is not OperationCanceledException
@@ -187,6 +209,12 @@ public sealed class AuditSealer(
                         error.GetType().Name
                     );
                 }
+                SealingTargets.Pace(
+                    timer,
+                    idle,
+                    settings.PollInterval,
+                    settings.IdleInterval
+                );
             } while (await timer.WaitForNextTickAsync(stoppingToken));
         }
         catch (OperationCanceledException)
@@ -196,7 +224,7 @@ public sealed class AuditSealer(
         }
     }
 
-    private Task<long> SealPassAsync(
+    private Task<(long Sealed, bool Work)> SealPassAsync(
         CheckpointScanGate[]? scans,
         CancellationToken cancellationToken
     ) =>
@@ -403,8 +431,9 @@ internal static class SealingTargets
     // Seals the pending chains of every target, then scans it for idle chains
     // due a checkpoint: always without scans, else when the target's gate is
     // due. A target that fails does not stop the others; the first failure is
-    // thrown at the end.
-    public static async Task<long> PassAsync(
+    // thrown at the end. Work: a chain had pending entries, sealed here or
+    // not, or another scan page follows.
+    public static async Task<(long Sealed, bool Work)> PassAsync(
         AuditSealingTarget[] targets,
         AuditChainSealer sealer,
         string owner,
@@ -417,6 +446,7 @@ internal static class SealingTargets
     )
     {
         long total = 0;
+        bool work = false;
         ExceptionDispatchInfo? failure = null;
         for (int position = 0; position < targets.Length; position++)
         {
@@ -431,6 +461,7 @@ internal static class SealingTargets
                     )
                 )
                 {
+                    work = true;
                     total += await sealer.SealAsync(
                         source,
                         chain,
@@ -440,7 +471,7 @@ internal static class SealingTargets
                     );
                 }
                 CheckpointScanGate scan = scans?[position] ?? new();
-                await scan.RunAsync(
+                work |= await scan.RunAsync(
                     () =>
                         ScanAsync(
                             source,
@@ -464,7 +495,27 @@ internal static class SealingTargets
             }
         }
         failure?.Throw();
-        return total;
+        return (total, work);
+    }
+
+    // The wait before the next pass: twice the last one after an idle pass, up
+    // to the idle interval, else the poll interval. An unchanged period keeps
+    // its ticks.
+    public static void Pace(
+        PeriodicTimer timer,
+        bool idle,
+        TimeSpan pollInterval,
+        TimeSpan idleInterval
+    )
+    {
+        TimeSpan next =
+            !idle ? pollInterval
+            : timer.Period > idleInterval / 2 ? idleInterval
+            : timer.Period * 2;
+        if (next != timer.Period)
+        {
+            timer.Period = next;
+        }
     }
 
     // One page of a scan: a chain that went quiet still gets its interval

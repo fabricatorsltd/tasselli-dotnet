@@ -27,7 +27,7 @@ public sealed class AuditTenantSealerOptions
     /// <summary>Interval of a database whose last pass sealed entries, or after a work hint; default 2 seconds.</summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(2);
 
-    /// <summary>Ceiling of the doubling interval of a database without entries to seal; default 60 seconds.</summary>
+    /// <summary>Ceiling of the doubling interval of a database without entries to seal; default 60 seconds. The registered sealing targets double up to 5 seconds, or to this interval when it is shorter.</summary>
     public TimeSpan IdleInterval { get; set; } = TimeSpan.FromSeconds(60);
 
     /// <summary>How often a database is scanned for idle chains due a checkpoint and legacy chains to close; default 5 minutes.</summary>
@@ -216,9 +216,9 @@ public sealed class AuditTenantSealer : BackgroundService
     }
 
     /// <summary>Seals every chain with pending entries of the registered sealing targets, such as the access chain; returns entries sealed.</summary>
-    public Task<long> SealTargetsAsync(
+    public async Task<long> SealTargetsAsync(
         CancellationToken cancellationToken = default
-    ) => SealTargetsPassAsync(null, cancellationToken);
+    ) => (await SealTargetsPassAsync(null, cancellationToken)).Sealed;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -334,7 +334,7 @@ public sealed class AuditTenantSealer : BackgroundService
         return (total, more);
     }
 
-    private Task<long> SealTargetsPassAsync(
+    private Task<(long Sealed, bool Work)> SealTargetsPassAsync(
         CheckpointScanGate[]? scans,
         CancellationToken cancellationToken
     ) =>
@@ -525,14 +525,27 @@ public sealed class AuditTenantSealer : BackgroundService
         [
             .. _targets.Select(_ => new CheckpointScanGate()),
         ];
+        // No hint reports an entry of a target, so its ceiling is lower than
+        // that of a database.
+        var idleInterval = TimeSpan.FromTicks(
+            Math.Clamp(
+                AuditSealerOptions.DefaultIdleInterval.Ticks,
+                _options.PollInterval.Ticks,
+                _options.IdleInterval.Ticks
+            )
+        );
         using PeriodicTimer timer = new(_options.PollInterval, _clock);
         try
         {
             do
             {
+                bool idle = false;
                 try
                 {
-                    await SealTargetsPassAsync(scans, stoppingToken);
+                    (_, bool work) = await SealTargetsPassAsync(
+                        scans,
+                        stoppingToken
+                    );
                     if (Now() >= maintenance)
                     {
                         maintenance =
@@ -542,6 +555,7 @@ public sealed class AuditTenantSealer : BackgroundService
                             await item.MaintainAsync(stoppingToken);
                         }
                     }
+                    idle = !work;
                 }
                 catch (Exception error)
                     when (error is not OperationCanceledException
@@ -553,6 +567,12 @@ public sealed class AuditTenantSealer : BackgroundService
                         error.GetType().Name
                     );
                 }
+                SealingTargets.Pace(
+                    timer,
+                    idle,
+                    _options.PollInterval,
+                    idleInterval
+                );
             } while (await timer.WaitForNextTickAsync(stoppingToken));
         }
         catch (OperationCanceledException)

@@ -448,7 +448,7 @@ TenantDatabaseAccess.Sealer)`. In ogni passata:
 | --- | --- | --- |
 | `Parallelism` | 4 | database sigillati contemporaneamente (da 1 a 256) |
 | `PollInterval` | 2 s | intervallo di un database dopo che ha sigillato voci o dopo un suggerimento di lavoro |
-| `IdleInterval` | 60 s | tetto dell'intervallo, che raddoppia finché un database non ha nulla da sigillare |
+| `IdleInterval` | 60 s | tetto dell'intervallo, che raddoppia finché un database non ha nulla da sigillare; i target di sigillo registrati si fermano a 5 s, o a questo intervallo se è più breve |
 | `CheckpointScanInterval` | 5 min | ricerca delle chain inattive che devono ricevere un checkpoint e delle chain legacy |
 | `PrefixedPartitionsOnly` | false | obbligatorio: nessun nodo scrive più partizioni senza prefisso |
 
@@ -744,6 +744,13 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   (500) voci pending per passata ogni `PollInterval` (1 secondo), ricalcola ogni
   hash di contenuto e scrive un checkpoint ogni `CheckpointEvery` voci (10.000)
   o `CheckpointInterval` (1 ora).
+- Finché nessuna chain ha voci pending, il sealer raddoppia l'attesa dopo ogni
+  passata, fino a `IdleInterval` (5 secondi, o `PollInterval` se è più lungo).
+  Una voce scritta dopo un periodo di inattività può quindi restare non
+  sigillata fino a 5 secondi prima che una passata la trovi. Una passata che
+  trova voci, o che fallisce, ripristina `PollInterval`. Imposta `IdleInterval`
+  uguale a `PollInterval` per un polling a ritmo costante; un valore più breve
+  fa fallire l'avvio.
 - Se l'hash salvato di una voce differisce da quello ricalcolato, il sealer la
   sigilla comunque, la marca `ContentMismatch`, collega l'hash ricalcolato e
   incrementa `tasselli.audit.content_mismatches`. Lo stato del sigillo fa

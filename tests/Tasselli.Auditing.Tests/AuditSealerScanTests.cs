@@ -75,6 +75,7 @@ public sealed partial class AuditChainTests
             new AuditSealerOptions
             {
                 PollInterval = TimeSpan.FromMilliseconds(10),
+                IdleInterval = TimeSpan.FromMilliseconds(10),
                 CheckpointScanInterval = TimeSpan.FromDays(1),
             },
             [first, second]
@@ -270,6 +271,7 @@ public sealed partial class AuditChainTests
             new AuditSealerOptions
             {
                 PollInterval = TimeSpan.FromMilliseconds(10),
+                IdleInterval = TimeSpan.FromMilliseconds(10),
                 ChainsPerPass = 2,
                 CheckpointInterval = TimeSpan.FromTicks(1),
             },
@@ -495,6 +497,7 @@ public sealed partial class AuditChainTests
             new AuditSealerOptions
             {
                 PollInterval = TimeSpan.FromMilliseconds(10),
+                IdleInterval = TimeSpan.FromMilliseconds(10),
                 ChainsPerPass = chainsPerPass,
             },
             sources

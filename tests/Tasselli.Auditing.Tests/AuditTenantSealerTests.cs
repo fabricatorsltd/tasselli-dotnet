@@ -636,6 +636,7 @@ public sealed class AuditTenantSealerTests
                 {
                     PrefixedPartitionsOnly = true,
                     PollInterval = TimeSpan.FromMilliseconds(10),
+                    IdleInterval = TimeSpan.FromMilliseconds(10),
                 }
             ),
             tenants.Signer,
@@ -983,6 +984,7 @@ public sealed class AuditTenantSealerTests
                 {
                     PrefixedPartitionsOnly = true,
                     PollInterval = TimeSpan.FromMilliseconds(10),
+                    IdleInterval = TimeSpan.FromMilliseconds(10),
                 }
             ),
             tenants.Signer,

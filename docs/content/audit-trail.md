@@ -415,7 +415,7 @@ TenantDatabaseAccess.Sealer)`. In each pass it:
 | --- | --- | --- |
 | `Parallelism` | 4 | databases sealed at the same time (1 to 256) |
 | `PollInterval` | 2 s | interval of a database after it sealed entries or after a work hint |
-| `IdleInterval` | 60 s | ceiling of the interval, which doubles while a database has nothing to seal |
+| `IdleInterval` | 60 s | ceiling of the interval, which doubles while a database has nothing to seal; the registered sealing targets stop at 5 s, or at this interval when it is shorter |
 | `CheckpointScanInterval` | 5 min | scan for idle chains due a checkpoint and for legacy chains |
 | `PrefixedPartitionsOnly` | false | required: no node writes unprefixed partitions any more |
 
@@ -696,6 +696,12 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   per pass every `PollInterval` (1 second), recomputes every content hash and
   writes a checkpoint every `CheckpointEvery` entries (10,000) or
   `CheckpointInterval` (1 hour).
+- While no chain has pending entries, the sealer doubles its wait after each
+  pass, up to `IdleInterval` (5 seconds, or `PollInterval` when that is
+  longer). An entry written after a quiet period can therefore stay unsealed
+  for up to 5 seconds before a pass finds it. A pass that finds entries, or
+  that fails, brings `PollInterval` back. Set `IdleInterval` to `PollInterval`
+  to poll at a constant pace; a shorter value fails at startup.
 - If an entry's stored hash differs from the recomputed one, the sealer still
   seals it, flags it `ContentMismatch`, links the recomputed hash and increments
   `tasselli.audit.content_mismatches`. The seal status is part of the chain
