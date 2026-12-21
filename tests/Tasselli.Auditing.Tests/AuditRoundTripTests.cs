@@ -31,6 +31,37 @@ public sealed class AuditRoundTripTests
         Assert.Equal(0, savepoints.Created);
     }
 
+    [Fact]
+    public async Task ASaveDetectsChangesOnceForEntriesAndOnceForEf()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        int detections = 0;
+        await using var context = new AuditTestContext(
+            new DbContextOptionsBuilder<AuditTestContext>()
+                .UseSqlite(
+                    "Data Source="
+                        + f.Path
+                        + ";Pooling=False;Default Timeout=30"
+                )
+                .UseTasselliAuditTrail(f.Services)
+                .LogTo(
+                    _ => Interlocked.Increment(ref detections),
+                    [CoreEventId.DetectChangesStarting]
+                )
+                .Options
+        );
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            context.Add(new AuditBatch { Name = "a" });
+            await context.SaveChangesAsync();
+        }
+
+        // The interceptor reads Entries, which detects, and EF detects once
+        // more before it writes.
+        Assert.Equal(2, detections);
+    }
+
     private sealed class InterceptedFactory(
         AuditFixture fixture,
         params IInterceptor[] interceptors

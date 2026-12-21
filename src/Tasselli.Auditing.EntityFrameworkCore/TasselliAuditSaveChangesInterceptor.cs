@@ -165,13 +165,10 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         }
 
         // EF detects changes only after this interceptor ran, so a
-        // snapshot-tracked change would otherwise still read Unchanged. With
+        // snapshot-tracked change would otherwise still read Unchanged. Roots
+        // reads Entries, which detects them under the same flag; with
         // automatic detection off, the tracker state is exactly what EF
         // writes, and detecting here would save changes the product left out.
-        if (context.ChangeTracker.AutoDetectChangesEnabled)
-        {
-            context.ChangeTracker.DetectChanges();
-        }
         List<Root> roots = Roots(context, model);
         if (roots.Count == 0)
         {
@@ -636,22 +633,37 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
     private static List<Root> Roots(DbContext context, AuditModel model)
     {
         List<EntityEntry> all = [.. context.ChangeTracker.Entries()];
-        var byKey = new Dictionary<(IEntityType, string), EntityEntry>();
-        foreach (EntityEntry entry in all)
+        if (
+            !all.Exists(entry =>
+                entry.State
+                    is EntityState.Added
+                        or EntityState.Modified
+                        or EntityState.Deleted
+            )
+        )
         {
-            if (entry.Metadata.FindPrimaryKey() is { } primary)
+            return [];
+        }
+        // The key map serves the owned entries only.
+        var byKey = new Dictionary<(IEntityType, string), EntityEntry>();
+        if (all.Exists(entry => entry.Metadata.IsOwned()))
+        {
+            foreach (EntityEntry entry in all)
             {
-                byKey.TryAdd(
-                    (
-                        entry.Metadata.GetRootType(),
-                        Index(
-                            primary.Properties.Select(key =>
-                                entry.Property(key).CurrentValue
+                if (entry.Metadata.FindPrimaryKey() is { } primary)
+                {
+                    byKey.TryAdd(
+                        (
+                            entry.Metadata.GetRootType(),
+                            Index(
+                                primary.Properties.Select(key =>
+                                    entry.Property(key).CurrentValue
+                                )
                             )
-                        )
-                    ),
-                    entry
-                );
+                        ),
+                        entry
+                    );
+                }
             }
         }
         var roots = new Dictionary<object, Root>(
