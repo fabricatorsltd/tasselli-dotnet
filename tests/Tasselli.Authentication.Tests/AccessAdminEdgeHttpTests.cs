@@ -704,6 +704,12 @@ public sealed partial class SessionHttpTests
         source.Mode = SlowSource.Abort;
         int before = metrics.Seen.Count(seen => seen.Name == ZoneErrors);
         await Assert.ThrowsAnyAsync<Exception>(TestAsync);
+        // The client sees the abort before the server counts the failure.
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (metrics.Seen.Count(seen => seen.Name == ZoneErrors) == before)
+        {
+            await Task.Delay(10, limit.Token);
+        }
         Assert.Equal(
             before + 1,
             metrics.Seen.Count(seen => seen.Name == ZoneErrors)
