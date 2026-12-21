@@ -76,6 +76,34 @@ public sealed class AccessTenantSnapshotTests
     public Task PostgresAWriteOnThisNodeAppliesToTheNextRead() =>
         WriteAsync(postgres: true);
 
+    // The commit lands and its acknowledgement is lost: the caller sees a
+    // failure, the next read sees the policy.
+    [Fact]
+    public async Task AWriteWhoseCommitLostItsAcknowledgementApplies()
+    {
+        var commit = new FailingCommit();
+        await using var f = new AccessStoreFixture(false, interceptors: commit);
+        await f.InitializeAsync();
+        EfAccessPolicyStore<AccessStoreContext> store = f.Store();
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots = Snapshots(
+            f,
+            store: store
+        );
+        Assert.Empty((await snapshots.GetAsync(Tenant, default))!.Zones);
+
+        commit.Arm(afterCommit: true);
+        await Assert.ThrowsAsync<TransientCommitException>(() =>
+            store.PutZoneAsync(
+                Tenant,
+                TenantZone("banned", "203.0.113.0/24", deny: true),
+                f.ByStaff,
+                default
+            )
+        );
+
+        Assert.Single((await snapshots.GetAsync(Tenant, default))!.Zones);
+    }
+
     // The load reads the stored policy, then waits for the source; a write
     // commits meanwhile. The caller that waited gets the policy it read, and
     // the next one does not.
@@ -745,13 +773,11 @@ public sealed class AccessTenantSnapshotTests
         );
         Assert.Empty(empty!.Zones);
 
-        // A write that rolls back leaves the snapshot in place, unread.
+        // A write that rolls back leaves the policy as it was.
         f.FailCommit = true;
         await Assert.ThrowsAnyAsync<Exception>(() => PutAsync());
         f.FailCommit = false;
-        int reads = f.Creates;
-        Assert.Same(empty, await snapshots.GetAsync(Tenant, default));
-        Assert.Equal(reads, f.Creates);
+        Assert.Empty((await snapshots.GetAsync(Tenant, default))!.Zones);
 
         await PutAsync();
         TenantNetworkZone zone = Assert.Single(

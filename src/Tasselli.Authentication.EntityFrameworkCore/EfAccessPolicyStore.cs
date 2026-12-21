@@ -64,9 +64,9 @@ internal sealed class EfAccessPolicyStore<TContext>
     private readonly TimeSpan _sourceRetention;
     private readonly AccessIpPrecision _ipPrecision;
 
-    // Raised with the tenant id after a write of its policy committed: the
-    // snapshots of this node drop what they hold. Never on a rollback.
-    internal event Action<string>? TenantCommitted;
+    // Raised with the tenant id when a write of its policy ends, however it
+    // ends: the snapshots of this node read the tenant again.
+    internal event Action<string>? TenantWritten;
 
     // True when the access context captures client addresses, so the hourly
     // refusal rows get their source partition side rows.
@@ -1431,20 +1431,27 @@ internal sealed class EfAccessPolicyStore<TContext>
         CancellationToken cancellationToken
     )
     {
-        T result = await _audit.AccessPolicyTransactionAsync(
-            async context =>
-            {
-                DateTimeOffset now = _time.GetUtcNow();
-                await ClaimAsync(context, tenantId, now, cancellationToken);
-                return await body(context, now);
-            },
-            cancellationToken
-        );
-        if (tenantId.Length > 0)
+        try
         {
-            TenantCommitted?.Invoke(tenantId);
+            return await _audit.AccessPolicyTransactionAsync(
+                async context =>
+                {
+                    DateTimeOffset now = _time.GetUtcNow();
+                    await ClaimAsync(context, tenantId, now, cancellationToken);
+                    return await body(context, now);
+                },
+                cancellationToken
+            );
         }
-        return result;
+        finally
+        {
+            // Also after a failure: a commit whose acknowledgement was lost,
+            // or whose caller went away, may have landed.
+            if (tenantId.Length > 0)
+            {
+                TenantWritten?.Invoke(tenantId);
+            }
+        }
     }
 
     // A no-op update of the scope's reserved row locks it until the commit,

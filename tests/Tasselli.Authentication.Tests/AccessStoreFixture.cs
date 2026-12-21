@@ -134,7 +134,8 @@ internal sealed class AccessStoreFixture
         bool postgres,
         bool chain = false,
         NetworkZone[]? hostZones = null,
-        bool accessContext = false
+        bool accessContext = false,
+        params IInterceptor[] interceptors
     )
     {
         Postgres = postgres;
@@ -142,6 +143,7 @@ internal sealed class AccessStoreFixture
         _accessContext = accessContext;
         var options = new DbContextOptionsBuilder<AccessStoreContext>();
         options.AddInterceptors(new CommitFailure(this), new CommandLog(this));
+        options.AddInterceptors(interceptors);
         if (postgres)
         {
             TestServer.Use(options, "access");

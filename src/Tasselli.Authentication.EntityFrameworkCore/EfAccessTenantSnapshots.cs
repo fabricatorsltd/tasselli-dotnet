@@ -11,9 +11,9 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 // The tenant policy the evaluator reads, cached per tenant.
 //
 // A snapshot is good for 30 seconds. After that the next caller reloads it.
-// A write of the tenant's policy through this node's store ends it at once,
-// after its commit; a load that began before that commit is not kept. Other
-// nodes wait for the 30 seconds.
+// A write of the tenant's policy through this node's store ends it when the
+// write does, a failed one included, since its commit may have landed; a load
+// that began before then is not kept. Other nodes wait for the 30 seconds.
 // A failed read of the Tasselli store fails the tenant closed at once (null),
 // as does a stored policy that does not validate, such as a rule that names
 // a zone that no longer resolves. With an IAccessZoneSource the zones come
@@ -67,7 +67,7 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
         _time = time ?? TimeProvider.System;
         _logger = logger ?? NullLogger.Instance;
         _signals = signals;
-        store.TenantCommitted += Evict;
+        store.TenantWritten += Evict;
     }
 
     public async ValueTask<AccessTenantSnapshot?> GetAsync(
