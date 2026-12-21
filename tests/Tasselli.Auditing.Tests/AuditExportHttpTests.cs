@@ -205,13 +205,19 @@ public sealed partial class SessionHttpTests
         Assert.Equal(1, await chain.CountAsync(AuditInspection.Verified));
 
         // Access events have no protected values, and partitions are
-        // restricted to [a-z0-9._-].
+        // restricted to [a-z0-9._-]. A range given without a value is refused:
+        // read as absent, it would export more than the caller asked for.
         foreach (
             string path in new[]
             {
                 "/audit/access/export?partition=default&protected=true",
                 "/audit/access/export?partition=Default",
                 "/audit/other/export?partition=default",
+                "/audit/access/export?partition=default&from=",
+                "/audit/access/export?partition=default&to=",
+                "/audit/access/export?partition=default&fromUtc=",
+                "/audit/access/export?partition=default&toUtc=",
+                "/audit/access/export?partition=default&database=",
             }
         )
         {
