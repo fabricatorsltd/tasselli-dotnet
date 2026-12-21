@@ -204,19 +204,22 @@ internal sealed class EfNotificationInbox(
         );
         foreach (Store store in reading.Stores)
         {
-            bool visible = await Visible(reading, store)
-                .AnyAsync(row => row.Id == id, cancellationToken);
-            if (!visible)
+            string key = reading.Key;
+            IQueryable<NotificationReadRecord> reads = store
+                .Context.Set<NotificationReadRecord>()
+                .Where(read => read.SubjectKey == key);
+            // Null when the notification is not visible; else its own read row.
+            bool? marked = await Visible(reading, store)
+                .Where(row => row.Id == id)
+                .Select(row =>
+                    (bool?)reads.Any(read => read.NotificationId == row.Id)
+                )
+                .FirstOrDefaultAsync(cancellationToken);
+            if (marked is null)
             {
                 continue;
             }
-            string key = reading.Key;
-            bool stored = await store
-                .Context.Set<NotificationReadRecord>()
-                .AnyAsync(
-                    row => row.SubjectKey == key && row.NotificationId == id,
-                    cancellationToken
-                );
+            bool stored = marked.Value;
             if (!stored)
             {
                 store
@@ -460,6 +463,30 @@ internal sealed class EfNotificationInbox(
         await context.SaveChangesAsync(cancellationToken);
     }
 
+    // The list grown to the next power of two by repeating its last item, so
+    // equal-meaning queries share a few shapes instead of one per count.
+    internal static IReadOnlyList<TItem> Padded<TItem>(
+        IReadOnlyList<TItem> items
+    )
+    {
+        int size = 1;
+        while (size < items.Count)
+        {
+            size <<= 1;
+        }
+        if (size == items.Count || items.Count == 0)
+        {
+            return items;
+        }
+        var padded = new List<TItem>(size);
+        padded.AddRange(items);
+        while (padded.Count < size)
+        {
+            padded.Add(items[^1]);
+        }
+        return padded;
+    }
+
     // Equality disjunction as a balanced tree of captured parameters, so no
     // provider needs a collection parameter and the expression stays shallow.
     internal static Expression<Func<T, bool>> In<T, TValue>(
@@ -469,7 +496,7 @@ internal sealed class EfNotificationInbox(
         Expression.Lambda<Func<T, bool>>(
             Balanced(
                 [
-                    .. values.Select(value =>
+                    .. Padded(values).Select(value =>
                         (Expression)
                             Expression.Equal(property.Body, Captured.Of(value))
                     ),
@@ -866,7 +893,7 @@ internal sealed class EfNotificationInbox(
         {
             Expression group = Balanced(
                 [
-                    .. groups.Select(item =>
+                    .. Padded(groups).Select(item =>
                         (Expression)
                             Expression.AndAlso(
                                 Expression.Equal(

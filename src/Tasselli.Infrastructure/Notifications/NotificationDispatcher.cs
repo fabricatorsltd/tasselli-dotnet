@@ -572,40 +572,56 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         string[] keys = [.. allowed.Select(NotificationSubjects.Key)];
         string scope = notification.Scope;
         string typeKey = notification.Type;
-        Dictionary<string, InboxSetting> stored = (
-            await context
-                .Set<NotificationPreferenceRecord>()
-                .AsNoTracking()
-                .Where(row =>
-                    row.Scope == scope
-                    && row.Type == typeKey
-                    && row.Channel == InboxChannel.Mail
-                )
-                .Where(
-                    EfNotificationInbox.In<
-                        NotificationPreferenceRecord,
-                        string
-                    >(row => row.SubjectKey, keys)
-                )
-                .Select(row => new { row.SubjectKey, row.Setting })
-                .ToArrayAsync(cancellationToken)
-        ).ToDictionary(row => row.SubjectKey, row => row.Setting);
-        Dictionary<string, InboxDigestSettings> digests = (
-            await context
-                .Set<NotificationDigestSettingRecord>()
-                .AsNoTracking()
-                .Where(row => row.Scope == scope)
-                .Where(
-                    EfNotificationInbox.In<
-                        NotificationDigestSettingRecord,
-                        string
-                    >(row => row.SubjectKey, keys)
-                )
-                .ToArrayAsync(cancellationToken)
-        ).ToDictionary(
-            row => row.SubjectKey,
-            row => new InboxDigestSettings(row.Enabled, row.Hour, row.Weekday)
-        );
+        // A mandatory type ignores preferences and digest settings.
+        Dictionary<string, InboxSetting> stored = type.Mandatory
+            ? []
+            : (
+                await context
+                    .Set<NotificationPreferenceRecord>()
+                    .AsNoTracking()
+                    .Where(row =>
+                        row.Scope == scope
+                        && row.Type == typeKey
+                        && row.Channel == InboxChannel.Mail
+                    )
+                    .Where(
+                        EfNotificationInbox.In<
+                            NotificationPreferenceRecord,
+                            string
+                        >(row => row.SubjectKey, keys)
+                    )
+                    .Select(row => new { row.SubjectKey, row.Setting })
+                    .ToArrayAsync(cancellationToken)
+            ).ToDictionary(row => row.SubjectKey, row => row.Setting);
+        string[] digestKeys =
+        [
+            .. keys.Where(key =>
+                !type.Mandatory
+                && (
+                    stored.TryGetValue(key, out InboxSetting chosen)
+                        ? chosen
+                        : type.Default(InboxChannel.Mail)
+                ) is InboxSetting.Daily or InboxSetting.Weekly
+            ),
+        ];
+        Dictionary<string, InboxDigestSettings> digests = digestKeys.Length == 0
+            ? []
+            : (
+                await context
+                    .Set<NotificationDigestSettingRecord>()
+                    .AsNoTracking()
+                    .Where(row => row.Scope == scope)
+                    .Where(
+                        EfNotificationInbox.In<
+                            NotificationDigestSettingRecord,
+                            string
+                        >(row => row.SubjectKey, digestKeys)
+                    )
+                    .ToArrayAsync(cancellationToken)
+            ).ToDictionary(
+                row => row.SubjectKey,
+                row => new InboxDigestSettings(row.Enabled, row.Hour, row.Weekday)
+            );
         DateTimeOffset now = _clock.GetUtcNow();
         var plans = new List<RecipientPlan>();
         for (int index = 0; index < allowed.Length; index++)
@@ -829,16 +845,23 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     )
     {
         long now = Now();
-        NotificationDeliveryRecord? delivery = await context
-            .Set<NotificationDeliveryRecord>()
-            .AsNoTracking()
-            .FirstOrDefaultAsync(
-                row =>
-                    row.Id == lease.Id
-                    && row.LeaseToken == lease.Token
-                    && row.State == NotificationDeliveryState.Leased,
-                cancellationToken
-            );
+        // One joined read; the notification is null when it was deleted.
+        var read = await (
+            from candidate in context
+                .Set<NotificationDeliveryRecord>()
+                .AsNoTracking()
+            where
+                candidate.Id == lease.Id
+                && candidate.LeaseToken == lease.Token
+                && candidate.State == NotificationDeliveryState.Leased
+            join source in context.Set<NotificationRecord>().AsNoTracking()
+                on candidate.NotificationId equals source.Id
+                into sources
+            from source in sources.DefaultIfEmpty()
+            select new { Delivery = candidate, Notification = source }
+        ).FirstOrDefaultAsync(cancellationToken);
+        NotificationDeliveryRecord? delivery = read?.Delivery;
+        NotificationRecord? notification = read?.Notification;
         if (delivery is null)
         {
             NotificationTelemetry.LeasesLost.Add(1);
@@ -857,13 +880,6 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 false
             );
         }
-        NotificationRecord? notification = await context
-            .Set<NotificationRecord>()
-            .AsNoTracking()
-            .FirstOrDefaultAsync(
-                row => row.Id == delivery.NotificationId,
-                cancellationToken
-            );
         NotificationType? type = notification is null
             ? null
             : _registry.Find(notification.Type);
@@ -965,14 +981,21 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         IQueryable<NotificationRecipientRecord> prior = context
             .Set<NotificationRecipientRecord>()
             .Where(row => row.DeliveryId == lease.Id);
-        int reached = await prior.CountAsync(cancellationToken);
-        if (subjects.Count > 0)
+        // A single-subject delivery only ever has its own rows, and an empty
+        // page needs no room.
+        int reached = 0;
+        if (cursor.Subject is null && subjects.Count > 0)
         {
-            reached -= await prior
+            Expression<Func<NotificationRecipientRecord, bool>> inPage =
+                EfNotificationInbox.In<NotificationRecipientRecord, string>(
+                    row => row.SubjectKey,
+                    [.. subjects.Select(NotificationSubjects.Key)]
+                );
+            reached = await prior
                 .Where(
-                    EfNotificationInbox.In<NotificationRecipientRecord, string>(
-                        row => row.SubjectKey,
-                        [.. subjects.Select(NotificationSubjects.Key)]
+                    Expression.Lambda<Func<NotificationRecipientRecord, bool>>(
+                        Expression.Not(inPage.Body),
+                        inPage.Parameters
                     )
                 )
                 .CountAsync(cancellationToken);
@@ -1078,13 +1101,23 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             .ExecuteAsync(async () =>
             {
                 context.ChangeTracker.Clear();
-                return await WriteRecipientsOnceAsync(
-                    context,
-                    lease,
-                    plans,
-                    digests,
-                    cancellationToken
-                );
+                // A failed save ends the attempt; nothing resumes it.
+                bool automatic = context.Database.AutoSavepointsEnabled;
+                context.Database.AutoSavepointsEnabled = false;
+                try
+                {
+                    return await WriteRecipientsOnceAsync(
+                        context,
+                        lease,
+                        plans,
+                        digests,
+                        cancellationToken
+                    );
+                }
+                finally
+                {
+                    context.Database.AutoSavepointsEnabled = automatic;
+                }
             });
     }
 

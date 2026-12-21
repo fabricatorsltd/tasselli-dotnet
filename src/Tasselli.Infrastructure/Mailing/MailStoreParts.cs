@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Tasselli.Infrastructure.Notifications;
 
 namespace Tasselli.Infrastructure.Mailing;
 
@@ -107,7 +108,8 @@ internal static class MailStoreParts
         IEnumerable<TValue> values
     )
     {
-        Expression body = values
+        Expression body = EfNotificationInbox
+            .Padded(values.ToList())
             .Select(value =>
                 (Expression)
                     Expression.Equal(

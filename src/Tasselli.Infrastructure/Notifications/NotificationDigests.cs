@@ -969,6 +969,8 @@ internal sealed partial class NotificationDispatcher
                 notification.AudienceKey,
                 notification.CreatedUtcTicks,
                 notification.ExpiresUtcTicks,
+                notification.Link,
+                notification.Tone,
                 reads.Any(read =>
                     read.SubjectKey == key
                     && read.NotificationId == notification.Id
@@ -1024,26 +1026,10 @@ internal sealed partial class NotificationDispatcher
                     )
                     .ToArrayAsync(cancellationToken)
             ).ToLookup(row => row.NotificationId);
-            Dictionary<Guid, NotificationRecord> notifications = (
-                await context
-                    .Set<NotificationRecord>()
-                    .AsNoTracking()
-                    .Where(
-                        EfNotificationInbox.In<NotificationRecord, Guid>(
-                            row => row.Id,
-                            ids
-                        )
-                    )
-                    .ToArrayAsync(cancellationToken)
-            ).ToDictionary(row => row.Id);
             foreach (DigestItem item in chunk)
             {
                 if (
-                    !notifications.TryGetValue(
-                        item.NotificationId,
-                        out NotificationRecord? notification
-                    )
-                    || PickText(
+                    PickText(
                         texts[item.NotificationId]
                             .ToDictionary(
                                 row => row.Locale,
@@ -1061,8 +1047,8 @@ internal sealed partial class NotificationDispatcher
                     {
                         ["Title"] = text.Title,
                         ["Text"] = text.Text,
-                        ["Link"] = MailLink(notification.Link),
-                        ["Tone"] = ToneName(notification.Tone),
+                        ["Link"] = MailLink(item.Link),
+                        ["Tone"] = ToneName(item.Tone),
                     }
                 );
                 sent.Add(item.RecipientId);
@@ -1264,6 +1250,8 @@ internal sealed partial class NotificationDispatcher
         string AudienceKey,
         long CreatedUtcTicks,
         long ExpiresUtcTicks,
+        string? Link,
+        InboxTone Tone,
         bool Read
     );
 }
