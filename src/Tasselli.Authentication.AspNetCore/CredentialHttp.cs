@@ -148,6 +148,13 @@ public static class CredentialHttpExtensions
         string path = "/oauth/token"
     )
     {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        RouteServices.Require(
+            endpoints,
+            nameof(MapTasselliClientCredentials),
+            typeof(CredentialService),
+            typeof(TimeProvider)
+        );
         CredentialHttpOptions options = endpoints
             .ServiceProvider.GetRequiredService<
                 IOptionsMonitor<CredentialHttpOptions>

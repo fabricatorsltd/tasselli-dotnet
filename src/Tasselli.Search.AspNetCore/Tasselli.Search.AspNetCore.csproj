@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
     <Description>Optional ASP.NET Core routes for Tasselli search and usage memory.</Description>
   </PropertyGroup>
   <ItemGroup>

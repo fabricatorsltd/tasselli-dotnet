@@ -104,6 +104,13 @@ public static partial class IdentityEndpoints
             ?? throw new InvalidOperationException(
                 "Call AddTasselliSessionAssertions before MapTasselliSessionContext."
             );
+        RouteServices.Require(
+            endpoints,
+            nameof(MapTasselliSessionContext),
+            typeof(InteractiveSessionService),
+            typeof(SessionHttpTransport),
+            typeof(SessionAssertionIssuer)
+        );
         RouteGroupBuilder group = endpoints
             .MapGroup(prefix)
             .RequireCors(InteractiveSessionDefaults.IdentityCors)

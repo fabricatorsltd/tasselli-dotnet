@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
     <Description>Optional ASP.NET Core routes and realtime hub for the Tasselli notification inbox.</Description>
   </PropertyGroup>
   <ItemGroup>

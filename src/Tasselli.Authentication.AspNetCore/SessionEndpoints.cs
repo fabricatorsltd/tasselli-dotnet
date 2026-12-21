@@ -149,6 +149,13 @@ public static class SessionEndpoints
         string prefix = "/auth/session"
     )
     {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        RouteServices.Require(
+            endpoints,
+            nameof(MapTasselliSessions),
+            typeof(InteractiveSessionService),
+            typeof(SessionHttpTransport)
+        );
         RouteGroupBuilder group = endpoints
             .MapGroup(prefix)
             .RequireCors(InteractiveSessionDefaults.ReadCors);

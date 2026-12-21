@@ -107,6 +107,19 @@ public static class SecurityDrillRegistration
         {
             throw DrillGate.Refused();
         }
+        // The request delegate generator treats an unregistered service as the
+        // request body and fails on each request, not at start.
+        IServiceProviderIsService services =
+            endpoints.ServiceProvider.GetRequiredService<IServiceProviderIsService>();
+        if (
+            !services.IsService(typeof(ISecurityDrill))
+            || !services.IsService(typeof(DrillLoopback))
+        )
+        {
+            throw new InvalidOperationException(
+                "MapTasselliSecurityDrill requires AddTasselliSecurityDrill."
+            );
+        }
         endpoints
             .MapPost(RoutePath, DrillRoute.RunAsync)
             .AllowAnonymous()

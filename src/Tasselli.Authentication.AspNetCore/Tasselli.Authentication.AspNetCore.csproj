@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
     <Description>Native ASP.NET Core WebAuthn and protected-state adapters.</Description>
   </PropertyGroup>
   <ItemGroup>

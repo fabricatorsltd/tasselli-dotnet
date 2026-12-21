@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Credentials;
@@ -256,6 +257,41 @@ public sealed class SecurityDrillTests
         // Nothing of the drill is registered, so nothing can run.
         Assert.Null(host.App.Services.GetService<ISecurityDrill>());
         Assert.Null(host.App.Services.GetService<DrillReplayMemory>());
+    }
+
+    // The generated route code would read a missing service from the request
+    // body, so mapping the route refuses it.
+    [Theory]
+    [InlineData(typeof(ISecurityDrill))]
+    [InlineData(typeof(DrillLoopback))]
+    public async Task MappingTheRouteRefusesAMissingHandlerService(Type service)
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder(
+            new WebApplicationOptions { EnvironmentName = "Development" }
+        );
+        builder.WebHost.UseTestServer();
+        builder.Host.UseDefaultServiceProvider(options =>
+            options.ValidateOnBuild = false
+        );
+        builder.Services.AddSingleton<ISecuritySignalWriter>(
+            new UnusedWriter()
+        );
+        builder.Services.AddTasselliSecurityDrill(options =>
+        {
+            options.Enabled = true;
+            options.Key = Key;
+        });
+        builder.Services.RemoveAll(service);
+        await using WebApplication app = builder.Build();
+
+        Assert.Equal(
+            "MapTasselliSecurityDrill requires AddTasselliSecurityDrill.",
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    app.MapTasselliSecurityDrill()
+                )
+                .Message
+        );
     }
 
     [Fact]
@@ -1937,6 +1973,12 @@ public sealed class SecurityDrillTests
     ) : IDbContextFactory<DrillContext>
     {
         public DrillContext CreateDbContext() => new(options);
+    }
+
+    private sealed class UnusedWriter : ISecuritySignalWriter
+    {
+        public bool TryWrite(SecuritySignal signal) =>
+            throw new NotSupportedException();
     }
 
     // The alert stack over SQLite with the real clock and a recording sink,

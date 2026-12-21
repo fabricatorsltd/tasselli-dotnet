@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <!-- No EnableRequestDelegateGenerator: generated code reads an empty query
+         value as absent, so an export with "from=" would return more than the
+         caller asked for instead of answering 400. -->
     <Description>Optional ASP.NET Core routes for audit trail export, verification, reads and reveals.</Description>
   </PropertyGroup>
   <ItemGroup>

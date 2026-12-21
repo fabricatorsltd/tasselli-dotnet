@@ -210,6 +210,21 @@ public static partial class IdentityEndpoints
                 "StrongAuthenticationOptions.Methods lists Passkey, but no IPasskeyVerifier is registered: call AddNativePasskeys, register a verifier, or remove Passkey from Methods."
             );
         }
+        RouteServices.Require(
+            endpoints,
+            nameof(MapTasselliIdentity),
+            typeof(AuthenticationStateService),
+            typeof(InteractiveSessionService),
+            typeof(SessionHttpTransport)
+        );
+        if (registration.Passwords)
+        {
+            RouteServices.Require(
+                endpoints,
+                nameof(MapTasselliIdentity),
+                typeof(PasswordCredentialService)
+            );
+        }
         RouteGroupBuilder group = endpoints
             .MapGroup(prefix)
             .RequireCors(InteractiveSessionDefaults.IdentityCors)

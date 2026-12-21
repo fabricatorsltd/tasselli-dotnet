@@ -339,6 +339,27 @@ public sealed class PresenceHttpTests
         );
     }
 
+    // The generated route code would read a missing IPresence from the request
+    // body, so mapping the routes refuses it.
+    [Fact]
+    public void MappingRefusesAHostWithoutPresence()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton<IPresenceScopeSource>(_ =>
+            throw new NotSupportedException()
+        );
+        using WebApplication app = builder.Build();
+        Assert.Contains(
+            "AddTasselliPresence",
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    app.MapTasselliPresence("/presence", "app-user", "presence")
+                )
+                .Message,
+            StringComparison.Ordinal
+        );
+    }
+
     [Fact]
     public void TheCallerKeysMatchTheSessionHandler()
     {

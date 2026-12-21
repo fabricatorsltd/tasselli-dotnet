@@ -63,6 +63,12 @@ public static partial class IdentityEndpoints
                 "MapTasselliImpersonation needs an IImpersonationAuthorizer."
             );
         }
+        RouteServices.Require(
+            endpoints,
+            nameof(MapTasselliImpersonation),
+            typeof(InteractiveSessionService),
+            typeof(SessionHttpTransport)
+        );
         RouteGroupBuilder group = endpoints
             .MapGroup(prefix)
             .RequireCors(InteractiveSessionDefaults.IdentityCors)

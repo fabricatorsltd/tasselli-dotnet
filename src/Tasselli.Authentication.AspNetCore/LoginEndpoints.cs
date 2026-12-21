@@ -105,6 +105,28 @@ public static partial class IdentityEndpoints
                 "Tasselli email link login needs an IAuthenticationAccountResolver, AddTasselliOneTimeIntents with an IOneTimeIntentStore and an ISessionPrincipalSource."
             );
         }
+        RouteServices.Require(
+            endpoints,
+            nameof(MapTasselliLogin),
+            typeof(SessionHttpTransport),
+            typeof(LoginFlowService)
+        );
+        if (registration.Passwords)
+        {
+            RouteServices.Require(
+                endpoints,
+                nameof(MapTasselliLogin),
+                typeof(PasswordCredentialService)
+            );
+        }
+        if (emailLink)
+        {
+            RouteServices.Require(
+                endpoints,
+                nameof(MapTasselliLogin),
+                typeof(EmailLinkLoginService)
+            );
+        }
         RouteGroupBuilder group = Group(endpoints, prefix);
         MapLogin(group, "browser", SessionProfile.Browser, registration);
         MapLogin(group, "native", SessionProfile.Native, registration);
@@ -253,6 +275,12 @@ public static partial class IdentityEndpoints
                 "Call AddTasselliIdentity with passwords before MapTasselliPasswordRoutes."
             );
         }
+        RouteServices.Require(
+            endpoints,
+            nameof(MapTasselliPasswordRoutes),
+            typeof(PasswordCredentialService),
+            typeof(PasswordPolicyChecker)
+        );
         RouteGroupBuilder group = Group(endpoints, prefix);
         group.MapGet("/password-policy", PasswordPolicyAsync).AllowAnonymous();
         group
@@ -269,6 +297,12 @@ public static partial class IdentityEndpoints
                 .Value.ResetEnabled
         )
         {
+            RouteServices.Require(
+                endpoints,
+                nameof(MapTasselliPasswordRoutes),
+                typeof(SessionHttpTransport),
+                typeof(PasswordResetService)
+            );
             MapReset(group, "browser", SessionProfile.Browser);
             MapReset(group, "native", SessionProfile.Native);
         }
