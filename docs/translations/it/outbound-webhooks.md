@@ -177,13 +177,68 @@ manutenzione.
   poco tempo possono essere in corso fino a tante volte i limiti quanti sono i
   nodi.
 
+### Chiedere all'host prima di ogni tentativo
+
+La distribuzione decide chi riceve un messaggio, e un tentativo può partire fino
+a `MaximumAge` dopo, quando il tenant è stato sospeso o l'integrazione revocata.
+Registra un `IWebhookDeliveryGate`, un singleton, per decidere di nuovo subito
+prima di ogni tentativo. È facoltativo: senza, non viene chiesto nulla.
+
+```csharp
+builder.Services.AddSingleton<IWebhookDeliveryGate, TenantWebhookGate>();
+
+internal sealed class TenantWebhookGate(ITenantDirectory tenants) : IWebhookDeliveryGate
+{
+    public async ValueTask<WebhookGateDecision> CheckAsync(
+        WebhookDeliveryCheck check, CancellationToken cancellationToken)
+    {
+        TenantStatus status = await tenants.GetAsync(check.Scope, cancellationToken);
+        return status switch
+        {
+            TenantStatus.Active => WebhookGateDecision.Send,
+            TenantStatus.Suspended => WebhookGateDecision.Skip,
+            _ => WebhookGateDecision.Disable,
+        };
+    }
+}
+```
+
+| Risposta | Consegna | Sottoscrizione |
+| --- | --- | --- |
+| `Send` | Prosegue | Invariata |
+| `Skip` | Finisce `Failed` con `Refused`, nessun tentativo contato | Invariata: nessuna pausa, nessun fallimento |
+| `Disable` | Finisce `Failed` con `Refused`, nessun tentativo contato | Disabilitata con il motivo `Host` |
+| Un'eccezione, nessuna risposta in 5 secondi o un valore non definito | Non parte nulla; si chiede di nuovo dopo il suo lease, fino a `MaximumAge` | Invariata |
+
+- **Rispondi `Skip` per ciò che non si risolverà e lancia un'eccezione solo per
+  un errore passeggero.** Una consegna il cui controllo fallisce tiene il suo
+  lease, `Timeout` più 30 secondi, e intanto conta nei limiti delle consegne in
+  corso, poi va dietro alle altre della sua sottoscrizione e del suo scope. Un
+  gate che continua a fallire per un tipo di evento rallenta il resto di quel
+  tenant, anche di ore dietro un lungo arretrato di quel tipo.
+- **Rispondi in fretta.** Il gate gira per ogni tentativo, compresi nuovi
+  tentativi, riconsegne e messaggi di prova, e occupa uno slot di invio.
+  Rispondi dalla memoria o con una sola lettura indicizzata, e usa una factory
+  di contesti se legge un database.
+- Un messaggio di prova il cui controllo fallisce finisce subito con
+  `Attempted`, così non blocca la prova successiva. `Disable` per la prova di una
+  sottoscrizione già disabilitata rifiuta solo la prova.
+- `Disable` vale solo per la sottoscrizione come l'ha letta il dispatcher. Se
+  intanto una persona l'ha modificata, non cambia nulla e il gate è interpellato
+  di nuovo dopo il lease. Un tenant può riabilitare la sottoscrizione; il gate è
+  interpellato alla consegna successiva.
+- Le consegne `Refused` si possono riconsegnare e recuperare come ogni consegna
+  `Failed`, e il gate è interpellato di nuovo prima che partano.
+- Una richiesta partita prima di una revoca non viene fermata: il gate è
+  interpellato subito prima del POST, non durante.
+
 ### Nuovi tentativi
 
 | Classe | Esito | Poi |
 | --- | --- | --- |
 | `Delivered` | 2xx | Finita |
-| `Gone` | 410 | Ritentata; tre di fila nell'arco di almeno un'ora disabilitano la sottoscrizione |
-| `Status` | Qualsiasi altro stato, redirect inclusi | Ritentata |
+| `Gone` | 410 | Ritentata; tre di fila nell'arco di almeno un'ora disabilitano la sottoscrizione, o la prima quando [`DisableOnStatus`](doc:outbound-webhooks#stop-on-final-answers) la riconosce |
+| `Status` | Qualsiasi altro stato, redirect inclusi | Ritentata, a meno che `DisableOnStatus` la riconosca |
 | `Timeout` | Nessuna risposta entro `Timeout` | Ritentata |
 | `Unreachable` | Un indirizzo rifiutato, un errore DNS, di connessione o TLS | Ritentata |
 
@@ -211,6 +266,40 @@ A differenza del sink del rilevamento, anche un 4xx è ritentato: l'endpoint di
 un tenant risponde 401 mentre ruota il segreto e 404 durante un deploy, e
 fallire subito queste risposte perde eventi che il tenant non può riavere.
 
+### Fermarsi alle risposte definitive
+
+Quando il tuo contratto con i riceventi dice che alcuni stati significano
+"basta", indicali con `WebhookOptions.DisableOnStatus`. È null per impostazione
+predefinita, e allora valgono i nuovi tentativi descritti sopra.
+
+```csharp
+options.DisableOnStatus = status =>
+    status is >= 300 and < 400
+    || status is >= 400 and < 500 and not (408 or 410 or 425 or 429);
+```
+
+La prima risposta che riconosce disabilita la sottoscrizione con il motivo
+`Rejected`, o `Gone` per un 410: la consegna finisce `Failed` con `Disabled`, il
+suo tentativo è registrato e `IWebhookSubscriptionObserver` è avvisato. Le altre
+consegne della sottoscrizione finiscono alla manutenzione successiva. La
+funzione è interpellata per ogni stato diverso da 2xx, mai per un messaggio di
+prova, un timeout o un endpoint irraggiungibile. Un'eccezione vale false. Se una
+persona ha modificato la sottoscrizione mentre la richiesta era in corso, la
+risposta è un fallimento ordinario ed è ritentata.
+
+**Basta un 404 isolato.** Se la funzione riconosce il 404, uno solo, come una
+risposta durante un deploy o da un proxy mal configurato, disabilita la
+sottoscrizione, e nulla la raggiunge finché una persona non la riabilita.
+Riconosci solo gli stati che i tuoi riceventi inviano di proposito, e avvisa il
+tenant dall'observer.
+
+Sistemato l'endpoint, il tenant riabilita la sottoscrizione e recupera ciò che
+ha perso. Il recupero sceglie in base alla creazione del messaggio, che viene
+prima del fallimento, quindi fallo partire da `FailingSince - MaximumAge`. Leggi
+`FailingSince` prima di riabilitare, che lo azzera, o prendilo dall'avviso
+dell'observer. Partire troppo presto non fa danni: i messaggi già consegnati
+sono saltati.
+
 ### Manutenzione e retention
 
 Ogni `MaintenanceInterval` per database: una sottoscrizione che fallisce da
@@ -223,8 +312,9 @@ sono eliminati; e i messaggi più vecchi di `Retention` (14 giorni) sono
 eliminati con soggetti, consegne e tentativi, a meno che il messaggio non sia
 ancora distribuito o una consegna sia ancora in attesa.
 `IWebhookSubscriptionObserver` è avvisato una volta quando una sottoscrizione
-fallisce da `WarnAfter` e una volta quando è disabilitata; l'observer gira dopo
-il commit, con un budget di 10 secondi, e un errore è registrato, non ritentato.
+fallisce da `WarnAfter` e una volta quando è disabilitata, anche dal gate o da
+una risposta definitiva. L'observer gira dopo il commit, con un budget di 10
+secondi, e un errore è registrato, non ritentato.
 
 ### Gestire in un processo, consegnare in un altro
 
@@ -262,6 +352,7 @@ le loro righe aspettano un processo che consegna.
   sono risolti per la prima volta, di norma all'avvio: una configurazione
   ricaricata non cambia nulla finché il processo non riparte.
 
+Il gate delle consegne e `DisableOnStatus` girano solo nel processo che consegna.
 I contatori dei tentativi e dei completamenti, `tasselli.webhook.address-refused`
 e le chiamate a `IWebhookSubscriptionObserver` arrivano dal processo che
 consegna, e `HostOptions.ShutdownTimeout` conta solo lì.
@@ -323,8 +414,9 @@ route (o il tuo codice) chiedono prima a `IWebhookAccess`.
   segreto da un altro sistema con `ImportSecretAsync`; l'importazione non è una
   route.
 - **Abilitare e disabilitare.** Una persona disabilita (`Person`); la
-  manutenzione disabilita (`Failing`, `Gone`). Abilitare azzera lo stato di
-  fallimento e la pausa.
+  manutenzione disabilita (`Failing`, `Gone`), e così il gate delle consegne
+  (`Host`) e una risposta definitiva (`Rejected`, `Gone`). Abilitare azzera lo
+  stato di fallimento e la pausa.
 - **Cambio di URL.** In una transazione cambiano l'URL, `UrlChangedAt` e la
   versione, e le consegne in attesa e in lease della sottoscrizione finiscono
   `Failed` con `UrlChanged`. Una consegna presa prima del cambio e rinnovata
@@ -588,7 +680,8 @@ codice motivo: `webhooks.subscription-created`, `-updated`, `webhooks.url-change
 `webhooks.secrets-resealed`, `webhooks.test-sent`,
 `webhooks.redelivered`, `webhooks.recovered`,
 `webhooks.recovered-across-url-change`, `webhooks.scope-purged`, e
-`webhooks.subscription-auto-disabled` con un attore di sistema. Le modifiche ai
+`webhooks.subscription-auto-disabled` con un attore di sistema e il motivo
+(`failing`, `gone`, `host` o `rejected`). Le modifiche ai
 campi registrano l'origine dell'URL (schema, host, porta), mai il percorso né la
 query, che possono contenere un token, e mai un segreto. La chiave dell'autore in
 `created_by` e `updated_by` viene dall'`IAuditActorSource` dell'host quando ne è
@@ -608,9 +701,11 @@ Senza l'audit trail nulla è registrato; è consigliato.
 - `tasselli.webhooks.attempts{class}`: `delivered`, `gone`, `status`, `timeout`,
   `unreachable`;
 - `tasselli.webhooks.deliveries.completed{reason}`: `delivered`, `expired`,
-  `disabled`, `url-changed`, `attempted`, `unreadable`;
+  `disabled`, `url-changed`, `attempted`, `unreadable`, `refused`;
 - `tasselli.webhooks.subscriptions.disabled{reason}`: `person`, `failing`,
-  `gone`;
+  `gone`, `host`, `rejected`;
+- `tasselli.webhooks.gate{decision}`: `send`, `skip`, `disable`, `failed`; metti
+  un allarme su `failed`, perché un gate guasto trattiene le consegne;
 - `tasselli.webhooks.attempt.duration`, un istogramma in secondi, per ogni classe
   tranne `unreachable`.
 

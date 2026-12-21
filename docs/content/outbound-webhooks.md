@@ -173,13 +173,66 @@ maintenance.
   dispatcher nodes, up to the caps times the number of nodes can be in flight
   for a short while.
 
+### Ask the host before every attempt
+
+Fan-out decides who gets a message, and an attempt can run up to `MaximumAge`
+later, after the tenant was suspended or the integration revoked. Register an
+`IWebhookDeliveryGate`, a singleton, to decide again right before each attempt.
+It is optional: without one nothing is asked.
+
+```csharp
+builder.Services.AddSingleton<IWebhookDeliveryGate, TenantWebhookGate>();
+
+internal sealed class TenantWebhookGate(ITenantDirectory tenants) : IWebhookDeliveryGate
+{
+    public async ValueTask<WebhookGateDecision> CheckAsync(
+        WebhookDeliveryCheck check, CancellationToken cancellationToken)
+    {
+        TenantStatus status = await tenants.GetAsync(check.Scope, cancellationToken);
+        return status switch
+        {
+            TenantStatus.Active => WebhookGateDecision.Send,
+            TenantStatus.Suspended => WebhookGateDecision.Skip,
+            _ => WebhookGateDecision.Disable,
+        };
+    }
+}
+```
+
+| Answer | Delivery | Subscription |
+| --- | --- | --- |
+| `Send` | Goes on | Unchanged |
+| `Skip` | Ends `Failed` with `Refused`, no attempt counted | Unchanged: no pause, no failure |
+| `Disable` | Ends `Failed` with `Refused`, no attempt counted | Disabled with the reason `Host` |
+| An exception, no answer in 5 seconds or an undefined value | Nothing is sent; it is asked about again after its lease, until `MaximumAge` | Unchanged |
+
+- **Answer `Skip` for what will not heal and throw only for a passing failure.**
+  A delivery whose check fails keeps its lease, `Timeout` plus 30 seconds, and
+  counts against the in-flight caps meanwhile, then goes behind the others of
+  its subscription and scope. A gate that keeps failing for one event type
+  slows the rest of that tenant, by hours behind a long backlog of that type.
+- **Answer fast.** The gate runs for every attempt, retries, redeliveries and
+  test messages included, and holds a sending slot. Answer from memory or with
+  one indexed read, and take a context factory if it reads a database.
+- A test message whose check fails ends at once with `Attempted`, so the next
+  test is not held. `Disable` for a test of a subscription that is already
+  disabled only refuses the test.
+- `Disable` applies only to the subscription as the dispatcher read it. When a
+  person changed it meanwhile, nothing changes and the gate is asked again after
+  the lease. A tenant can enable the subscription again; the gate is asked at
+  its next delivery.
+- `Refused` deliveries can be redelivered and recovered like any `Failed` one,
+  and the gate is asked again before they leave.
+- A request that left before a revocation is not stopped: the gate is asked
+  right before the POST, not during it.
+
 ### Retries
 
 | Class | Outcome | Next |
 | --- | --- | --- |
 | `Delivered` | 2xx | Done |
-| `Gone` | 410 | Retried; three in a row over at least an hour disable the subscription |
-| `Status` | Any other status, redirects included | Retried |
+| `Gone` | 410 | Retried; three in a row over at least an hour disable the subscription, or the first one when [`DisableOnStatus`](doc:outbound-webhooks#stop-on-final-answers) matches it |
+| `Status` | Any other status, redirects included | Retried, unless `DisableOnStatus` matches it |
 | `Timeout` | No answer within `Timeout` | Retried |
 | `Unreachable` | A refused address, a DNS, connect or TLS failure | Retried |
 
@@ -206,6 +259,38 @@ Unlike the detection sink, a 4xx is retried too: a tenant's endpoint answers
 401 while it rotates its secret and 404 during a deploy, and failing those at
 once loses events the tenant cannot get back.
 
+### Stop on final answers
+
+When your contract with the receivers says that some statuses mean "stop", name
+them with `WebhookOptions.DisableOnStatus`. It is null by default, which keeps
+the retries above.
+
+```csharp
+options.DisableOnStatus = status =>
+    status is >= 300 and < 400
+    || status is >= 400 and < 500 and not (408 or 410 or 425 or 429);
+```
+
+The first answer it matches disables the subscription with the reason
+`Rejected`, or `Gone` for a 410: the delivery ends `Failed` with `Disabled`, its
+attempt is logged and `IWebhookSubscriptionObserver` is told. The other
+deliveries of the subscription end at the next maintenance. It is asked for
+every status other than 2xx, never for a test message, a timeout or an
+unreachable endpoint. An exception counts as false. When a person changed the
+subscription while the request ran, the answer is an ordinary failure and is
+retried.
+
+**One stray 404 is enough.** If the callback matches 404, a single one, such as
+an answer during a deploy or from a misrouted proxy, disables the subscription,
+and nothing reaches it until a person enables it. Match only statuses your
+receivers send on purpose, and tell the tenant from the observer.
+
+After the endpoint is fixed, the tenant enables the subscription and recovers
+what it missed. Recovery selects by the creation of the message, which comes
+before the failure, so start it at `FailingSince - MaximumAge`. Read
+`FailingSince` before enabling, which clears it, or take it from the observer's
+notice. An early start is harmless: delivered messages are skipped.
+
 ### Maintenance and retention
 
 Every `MaintenanceInterval` per database: a subscription failing for
@@ -218,8 +303,9 @@ messages older than `Retention` (14 days) are deleted with their subjects,
 deliveries and attempts, unless the message is not fanned out yet or a
 delivery still waits. `IWebhookSubscriptionObserver` is told once when a
 subscription has been failing for `WarnAfter` and once when it is disabled;
-the observer runs after the change committed, with a 10 second budget, and a
-failure is logged, not retried.
+that includes a disable by the gate or by a final answer. The observer runs
+after the change committed, with a 10 second budget, and a failure is logged,
+not retried.
 
 ### Manage in one process, deliver in another
 
@@ -252,6 +338,7 @@ erasure work as before, and their rows wait for a process that dispatches.
   resolved, normally at start: a configuration reload changes nothing until the
   process restarts.
 
+The delivery gate and `DisableOnStatus` run in the dispatching process only.
 The attempt and completion counters, `tasselli.webhook.address-refused` and the
 `IWebhookSubscriptionObserver` calls come from the dispatching process, and
 `HostOptions.ShutdownTimeout` matters only there.
@@ -309,7 +396,8 @@ routes (or your own code) ask `IWebhookAccess` first.
   and refuses the last live one with `Webhooks.LastSecret`. A host can bring a
   secret from another system with `ImportSecretAsync`; importing is not a route.
 - **Enable and disable.** A person disables (`Person`); maintenance disables
-  (`Failing`, `Gone`). Enabling clears the failure state and the pause.
+  (`Failing`, `Gone`), and so do the delivery gate (`Host`) and a final answer
+  (`Rejected`, `Gone`). Enabling clears the failure state and the pause.
 - **URL change.** In one transaction the URL changes, `UrlChangedAt` moves, the
   version goes up and the subscription's pending and leased deliveries end
   `Failed` with `UrlChanged`. A delivery claimed before the change and renewed
@@ -561,7 +649,8 @@ the subscription id (the scope for a purge), and a reason code:
 `webhooks.secrets-resealed`, `webhooks.test-sent`,
 `webhooks.redelivered`, `webhooks.recovered`,
 `webhooks.recovered-across-url-change`, `webhooks.scope-purged`, and
-`webhooks.subscription-auto-disabled` with a system actor. Field changes record
+`webhooks.subscription-auto-disabled` with a system actor and the reason
+(`failing`, `gone`, `host` or `rejected`). Field changes record
 the URL origin (scheme, host, port), never the path or query, which can carry a
 token, and never a secret. The author's key in `created_by` and `updated_by`
 comes from the host's `IAuditActorSource` when one is registered; it is the
@@ -581,9 +670,11 @@ audited; it is recommended.
 - `tasselli.webhooks.attempts{class}`: `delivered`, `gone`, `status`, `timeout`,
   `unreachable`;
 - `tasselli.webhooks.deliveries.completed{reason}`: `delivered`, `expired`,
-  `disabled`, `url-changed`, `attempted`, `unreadable`;
+  `disabled`, `url-changed`, `attempted`, `unreadable`, `refused`;
 - `tasselli.webhooks.subscriptions.disabled{reason}`: `person`, `failing`,
-  `gone`;
+  `gone`, `host`, `rejected`;
+- `tasselli.webhooks.gate{decision}`: `send`, `skip`, `disable`, `failed`; alert
+  on `failed`, since a broken gate holds deliveries back;
 - `tasselli.webhooks.attempt.duration`, a histogram in seconds, for every class
   except `unreachable`.
 

@@ -213,6 +213,20 @@
 - `FusionCacheService` reuses the entry options of its last duration, so a
   change made to `DefaultEntryOptions` after the first call may not apply to a
   duration already in use.
+- Webhooks: a host can decide again right before each attempt with an
+  `IWebhookDeliveryGate`, a singleton it registers. `Send` lets the attempt
+  leave, `Skip` ends the delivery with the new end reason `Refused`, and
+  `Disable` also disables the subscription with the new reason `Host`. A gate
+  that throws, takes more than 5 seconds or answers an undefined value sends
+  nothing, and the delivery is asked about again after its lease, until
+  `MaximumAge`. `WebhookOptions.DisableOnStatus`, null by default, names the
+  answers that disable a subscription at once, with the new reason `Rejected`,
+  or `Gone` for a 410. Both tell `IWebhookSubscriptionObserver`, append
+  `webhooks.subscription-auto-disabled` and count in the webhook metrics, with a
+  new `tasselli.webhooks.gate{decision}`. A host that uses neither sees no
+  change and needs no migration; code that switches over `WebhookDisableReason`
+  or `WebhookDeliveryEndReason` needs the new values, which clients of the
+  routes see as `host`, `rejected` and `refused` (RFC 0015).
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
