@@ -160,7 +160,8 @@ internal sealed partial class WebhookWorker(
     public async Task<int> FanOutAsync(CancellationToken cancellationToken)
     {
         long now = Now();
-        string[] candidates;
+        Candidate[] candidates;
+        ILookup<string, Subscriber> subscribers;
         await using (DbContext context = await open(cancellationToken))
         {
             candidates = await context
@@ -173,19 +174,59 @@ internal sealed partial class WebhookWorker(
                 )
                 .OrderBy(row => row.CreatedUtcTicks)
                 .Take(FanOutBatch)
-                .Select(row => row.Id)
+                .Select(row => new Candidate(
+                    row.Id,
+                    row.Scope,
+                    row.Type,
+                    row.CreatedUtcTicks
+                ))
                 .ToArrayAsync(cancellationToken);
+            // Read once for the page, after its messages: a subscription
+            // created before one of them is committed by now.
+            string[] scopes =
+            [
+                .. candidates.Select(item => item.Scope).Distinct(),
+            ];
+            subscribers =
+                scopes.Length == 0
+                    ? Array.Empty<Subscriber>().ToLookup(item => item.Scope)
+                    : (
+                        await context
+                            .Set<WebhookSubscriptionRecord>()
+                            .AsNoTracking()
+                            .Where(row =>
+                                scopes.Contains(row.Scope)
+                                && row.State == WebhookSubscriptionState.Enabled
+                            )
+                            .Select(row => new Subscriber(
+                                row.Id,
+                                row.Scope,
+                                row.AllTypes,
+                                row.Types,
+                                row.CreatedUtcTicks
+                            ))
+                            .ToArrayAsync(cancellationToken)
+                    ).ToLookup(item => item.Scope);
         }
         int fanned = 0;
-        foreach (string id in candidates)
+        foreach (Candidate candidate in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var token = Guid.NewGuid();
             try
             {
                 if (
-                    await ClaimMessageAsync(id, token, cancellationToken)
-                    && await FanOutOneAsync(id, token, cancellationToken)
+                    await ClaimMessageAsync(
+                        candidate.Id,
+                        token,
+                        cancellationToken
+                    )
+                    && await FanOutOneAsync(
+                        candidate,
+                        subscribers[candidate.Scope],
+                        token,
+                        cancellationToken
+                    )
                 )
                 {
                     fanned++;
@@ -199,7 +240,7 @@ internal sealed partial class WebhookWorker(
                 // message only.
                 runtime.Logger.LogError(
                     "Webhook message {MessageId} on database {Index} failed to fan out with {ErrorType}.",
-                    id,
+                    candidate.Id,
                     databaseIndex,
                     error.GetType().Name
                 );
@@ -571,34 +612,22 @@ internal sealed partial class WebhookWorker(
     }
 
     // One transaction: the deliveries, then the mark to FannedOut under the
-    // lease token. A mark that changes no row rolls the inserts back.
+    // lease token. A mark that changes no row rolls the inserts back. A
+    // message with no delivery to add takes the mark alone, which is atomic.
     private async Task<bool> FanOutOneAsync(
-        string id,
+        Candidate message,
+        IEnumerable<Subscriber> subscribers,
         Guid token,
         CancellationToken cancellationToken
     )
     {
+        string id = message.Id;
         await using DbContext context = await open(cancellationToken);
         // A failed save rolls the attempt back, so no savepoint is needed.
         context.Database.AutoSavepointsEnabled = false;
         return await WebhookStrategy.RunAsync(context, async () =>
         {
             context.ChangeTracker.Clear();
-            var message = await context
-                .Set<WebhookMessageRecord>()
-                .AsNoTracking()
-                .Where(row => row.Id == id && row.LeaseToken == token)
-                .Select(row => new
-                {
-                    row.Scope,
-                    row.Type,
-                    row.CreatedUtcTicks,
-                })
-                .FirstOrDefaultAsync(cancellationToken);
-            if (message is null)
-            {
-                return false;
-            }
             var matches = new List<Guid>();
             if (!WebhookKeys.IsReservedType(message.Type))
             {
@@ -614,38 +643,41 @@ internal sealed partial class WebhookWorker(
                     );
                 if (visible)
                 {
-                    var candidates = await context
-                        .Set<WebhookSubscriptionRecord>()
-                        .AsNoTracking()
-                        .Where(row =>
-                            row.Scope == message.Scope
-                            && row.State == WebhookSubscriptionState.Enabled
-                            && row.CreatedUtcTicks <= message.CreatedUtcTicks
-                        )
-                        .Select(row => new
-                        {
-                            row.Id,
-                            row.AllTypes,
-                            row.Types,
-                        })
-                        .ToArrayAsync(cancellationToken);
                     matches.AddRange(
-                        candidates
+                        subscribers
                             .Where(row =>
-                                row.AllTypes
-                                || row.Types.Split(' ').Contains(message.Type)
+                                row.CreatedUtcTicks <= message.CreatedUtcTicks
+                                && (
+                                    row.AllTypes
+                                    || row.Types.Split(' ')
+                                        .Contains(message.Type)
+                                )
                             )
                             .Select(row => row.Id)
                     );
                 }
             }
-            Guid[] existing = await context
-                .Set<WebhookDeliveryRecord>()
-                .AsNoTracking()
-                .Where(row => row.MessageId == id)
-                .Select(row => row.SubscriptionId)
-                .ToArrayAsync(cancellationToken);
-            foreach (Guid subscription in matches.Except(existing))
+            Guid[] added = [];
+            if (matches.Count > 0)
+            {
+                Guid[] existing = await context
+                    .Set<WebhookDeliveryRecord>()
+                    .AsNoTracking()
+                    .Where(row => row.MessageId == id)
+                    .Select(row => row.SubscriptionId)
+                    .ToArrayAsync(cancellationToken);
+                added = [.. matches.Except(existing)];
+            }
+            if (added.Length == 0)
+            {
+                return await MarkFannedOutAsync(
+                        context,
+                        id,
+                        token,
+                        cancellationToken
+                    ) == 1;
+            }
+            foreach (Guid subscription in added)
             {
                 context
                     .Set<WebhookDeliveryRecord>()
@@ -668,27 +700,12 @@ internal sealed partial class WebhookWorker(
             try
             {
                 await context.SaveChangesAsync(cancellationToken);
-                int marked = await context
-                    .Set<WebhookMessageRecord>()
-                    .Where(row =>
-                        row.Id == id
-                        && row.LeaseToken == token
-                        && row.State == WebhookMessageState.FanningOut
-                    )
-                    .ExecuteUpdateAsync(
-                        update =>
-                            update
-                                .SetProperty(
-                                    row => row.State,
-                                    WebhookMessageState.FannedOut
-                                )
-                                .SetProperty(row => row.LeaseToken, (Guid?)null)
-                                .SetProperty(
-                                    row => row.LeaseExpiresUtcTicks,
-                                    (long?)null
-                                ),
-                        cancellationToken
-                    );
+                int marked = await MarkFannedOutAsync(
+                    context,
+                    id,
+                    token,
+                    cancellationToken
+                );
                 if (marked != 1)
                 {
                     await transaction.RollbackAsync(cancellationToken);
@@ -705,6 +722,34 @@ internal sealed partial class WebhookWorker(
             }
         });
     }
+
+    private static Task<int> MarkFannedOutAsync(
+        DbContext context,
+        string id,
+        Guid token,
+        CancellationToken cancellationToken
+    ) =>
+        context
+            .Set<WebhookMessageRecord>()
+            .Where(row =>
+                row.Id == id
+                && row.LeaseToken == token
+                && row.State == WebhookMessageState.FanningOut
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(
+                            row => row.State,
+                            WebhookMessageState.FannedOut
+                        )
+                        .SetProperty(row => row.LeaseToken, (Guid?)null)
+                        .SetProperty(
+                            row => row.LeaseExpiresUtcTicks,
+                            (long?)null
+                        ),
+                cancellationToken
+            );
 
     // ---- Claim and send --------------------------------------------------
 
@@ -1376,6 +1421,21 @@ internal sealed partial class WebhookWorker(
             }
         }
     }
+
+    private sealed record Candidate(
+        string Id,
+        string Scope,
+        string Type,
+        long CreatedUtcTicks
+    );
+
+    private sealed record Subscriber(
+        Guid Id,
+        string Scope,
+        bool AllTypes,
+        string Types,
+        long CreatedUtcTicks
+    );
 
     private sealed record Loaded(
         WebhookSubscriptionState State,

@@ -63,6 +63,50 @@ public sealed class WebhookRoundTripTests
     }
 
     [Fact]
+    public async Task AFanOutPageReadsItsSubscriptionsOnceAndNeedsNoTransactionForAnUnsubscribedMessage()
+    {
+        var commands = new CommandCounter();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(interceptors: [commands]);
+        for (int index = 0; index < 5; index++)
+        {
+            await fixture.PublishAsync("scope" + index);
+        }
+
+        commands.Reset();
+        Assert.Equal(5, await fixture.Worker().FanOutAsync(default));
+
+        // The page of messages and the subscriptions of its scopes, then a
+        // claim and a mark for each message: no message and no delivery read,
+        // and no transaction around a mark that adds nothing.
+        Assert.Equal(2, commands.Reads);
+        Assert.Equal(10, commands.Writes);
+        Assert.Empty(await fixture.DeliveriesAsync());
+    }
+
+    [Fact]
+    public async Task ASubscriptionCreatedBeforeAMessageAndCommittedAfterItGetsIt()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        DateTimeOffset before = fixture.Clock.GetUtcNow();
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await fixture.PublishAsync();
+        await fixture.SubscribeAsync(createdAt: before);
+        await fixture.SubscribeAsync(
+            "other",
+            createdAt: fixture.Clock.GetUtcNow().AddMinutes(1)
+        );
+
+        Assert.Equal(1, await fixture.Worker().FanOutAsync(default));
+
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal("tenant", delivery.Scope);
+    }
+
+    [Fact]
     public async Task AClaimStopsReadingScopesOnceEnoughHaveRows()
     {
         var commands = new CommandCounter();
