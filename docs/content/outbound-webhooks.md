@@ -139,8 +139,10 @@ maintenance.
 - **Fan-out.** Publishing writes one message row and reads no subscription.
   The dispatcher claims the message with a lease, inserts one delivery for each
   enabled subscription of the scope that was created before the message and
-  selects its type, and marks it fanned out in the same transaction. A
-  message with no match is kept until retention, so recovery can reach it.
+  selects its type, and marks it fanned out in the same transaction. A pass
+  reads the enabled subscriptions of its messages' scopes once, after it read
+  the messages. A message with no match is marked fanned out by one statement
+  and kept until retention, so recovery can reach it.
 - **Sending.** Every delivery goes through the
   [guarded client](doc:guarded-http) built from your options: no proxy, no
   redirects, every connect checked. The request carries `webhook-id`,
@@ -162,7 +164,9 @@ maintenance.
   deliveries in flight first, so a tenant with a thousand due rows or a slow
   endpoint never holds every sending slot. `BatchSize` (50) caps the scopes a
   claim reads and the rows it takes; the free slots, at most `Parallelism`,
-  usually take fewer. The sender keeps up to 256 connections per host, so
+  usually take fewer, and the claim stops reading scopes once that many have
+  rows. The scopes it left out go first in a later pass, as the start moves by
+  one scope and the chosen ones gain deliveries in flight. The sender keeps up to 256 connections per host, so
   tenants whose endpoints share a host do not queue behind each other's slow
   requests. The caps are read from the database before each claim, so nodes
   passing one database at the same moment can each fill them: with several

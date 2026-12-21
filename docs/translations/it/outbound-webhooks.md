@@ -140,8 +140,10 @@ manutenzione.
   sottoscrizione. Il dispatcher prende il messaggio con un lease, inserisce una
   consegna per ogni sottoscrizione abilitata dello scope creata prima del
   messaggio che ne seleziona il tipo, e lo segna distribuito nella stessa
-  transazione. Un messaggio senza corrispondenze resta fino alla retention, così
-  il recupero può raggiungerlo.
+  transazione. Una passata legge una sola volta le sottoscrizioni abilitate
+  degli scope dei suoi messaggi, dopo aver letto i messaggi. Un messaggio senza
+  corrispondenze è segnato distribuito da una sola istruzione e resta fino alla
+  retention, così il recupero può raggiungerlo.
 - **Invio.** Ogni consegna passa dal [client protetto](doc:guarded-http) costruito
   dalle tue opzioni: nessun proxy, nessun redirect, ogni connessione
   controllata. La richiesta porta `webhook-id`, `webhook-timestamp`,
@@ -164,7 +166,10 @@ manutenzione.
   consegne in corso, quindi un tenant con mille righe in scadenza o un endpoint
   lento non occupa mai tutti gli slot di invio. `BatchSize` (50) limita gli
   scope che una presa legge e le righe che prende; gli slot liberi, al massimo
-  `Parallelism`, di solito ne prendono meno. Il mittente tiene fino a 256
+  `Parallelism`, di solito ne prendono meno, e la presa smette di leggere scope
+  quando altrettanti hanno righe. Gli scope esclusi vengono per primi in una
+  passata successiva, perché la partenza si sposta di uno scope e quelli scelti
+  hanno consegne in corso. Il mittente tiene fino a 256
   connessioni per host, quindi i tenant i cui endpoint condividono un host non
   si mettono in coda dietro le richieste lente degli altri. I limiti sono letti
   dal database prima di ogni presa, quindi nodi che passano lo stesso database
