@@ -145,7 +145,9 @@
   many secrets were resealed and how many did not open, can be repeated, and
   writes a `webhooks.secrets-resealed` audit entry per changed subscription.
   Payloads and response excerpts are not resealed: keep the old key for
-  `Retention` plus `MaximumAge`, as the outbound webhooks guide describes.
+  `Retention` plus `MaximumAge`, as the outbound webhooks guide describes, and
+  for as long as audit values, provider grants or queued mail sealed with it are
+  needed.
 - A webhook delivery whose node cannot reach the key store of Data Protection
   waits for its lease and is tried again, as documented. It ended as
   `Unreadable` for good before, because Data Protection reports that failure

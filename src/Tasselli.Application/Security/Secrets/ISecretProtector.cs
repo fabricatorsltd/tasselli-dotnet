@@ -16,7 +16,12 @@ public interface ISecretProtector
 {
     string Protect(SecretProtectionScope scope, string plaintext);
 
-    /// <summary>Rejects tampered, wrong-scope or unknown-key data; never returns plaintext fallback.</summary>
+    /// <summary>
+    /// Rejects tampered, wrong-scope or unknown-key data; never returns
+    /// plaintext fallback. Report such a value with a CryptographicException
+    /// whose inner exceptions, if any, are cryptographic or format errors; any
+    /// other failure, such as an unreachable key store, is taken as temporary.
+    /// </summary>
     string Unprotect(SecretProtectionScope scope, string ciphertext);
 }
 
@@ -35,7 +40,12 @@ public interface IBinarySecretProtector
         int maximumPlaintextBytes
     );
 
-    /// <summary>Rejects tampered, wrong-scope, unknown-key or oversized data.</summary>
+    /// <summary>
+    /// Rejects tampered, wrong-scope, unknown-key or oversized data. Report
+    /// such a value with a CryptographicException whose inner exceptions, if
+    /// any, are cryptographic or format errors; any other failure, such as an
+    /// unreachable key store, is taken as temporary.
+    /// </summary>
     byte[] Unprotect(
         SecretProtectionScope scope,
         byte[] ciphertext,

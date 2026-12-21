@@ -408,6 +408,13 @@ WebhookSecretReseal done = await resealer.ResealAsync(tenant.Scope, ct);
 4. Conserva la vecchia chiave finché i payload che ha sigillato non sono spariti,
    come descritto sotto.
 
+Questi passi riguardano solo i dati dei webhook. Gli stessi protettori sigillano
+anche i valori di audit protetti, le autorizzazioni dei provider, le email in
+coda e ciò che l'host sigilla da sé. Conserva la vecchia chiave finché serve a
+uno di questi: eliminarla li rende illeggibili per sempre, e i valori di audit
+non si possono sigillare di nuovo perché la loro forma sigillata fa parte della
+catena di hash.
+
 I valori non cambiano, quindi i riceventi vedono le stesse firme. Ogni
 sottoscrizione ha il proprio commit, con una voce di audit
 `webhooks.secrets-resealed` che contiene i due conteggi; una in cui nulla è stato

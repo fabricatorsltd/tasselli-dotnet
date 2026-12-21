@@ -388,6 +388,12 @@ WebhookSecretReseal done = await resealer.ResealAsync(tenant.Scope, ct);
    again, or rotate it with the receiver.
 4. Keep the old key until the payloads it sealed are gone, as described below.
 
+These steps cover webhook data only. The same protectors also seal protected
+audit values, provider grants, queued mail and whatever the host seals itself.
+Keep the old key for as long as any of those need it: deleting it makes them
+unreadable for good, and audit values cannot be sealed again because their
+sealed form is part of the hash chain.
+
 The values do not change, so receivers see the same signatures. Each
 subscription commits on its own with one `webhooks.secrets-resealed` audit
 entry that holds the two counts; one where nothing was resealed records

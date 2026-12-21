@@ -130,6 +130,8 @@ internal sealed partial class EfWebhookSubscriptions : IWebhookSecretResealer
         }
         if (resealed > 0)
         {
+            // A rerun after a commit whose acknowledgement was lost seals the
+            // subscription again and records a second entry.
             await WebhookAudit.AppendAsync(
                 runtime.Ports,
                 context,
