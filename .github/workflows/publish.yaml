@@ -121,7 +121,7 @@ jobs:
       - name: Restore and pack the verified release source
         run: |
           dotnet restore --locked-mode
-          dotnet pack --configuration Release --no-restore --output artifacts/platform-feed
+          dotnet pack --configuration Release --no-restore --output artifacts/platform-feed -p:ContinuousIntegrationBuild=true
 
       - name: Preserve the packed release artifacts
         id: packages
