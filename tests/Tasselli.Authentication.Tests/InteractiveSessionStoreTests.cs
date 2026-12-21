@@ -1226,6 +1226,17 @@ public sealed class InteractiveSessionStoreTests
             )
         ).Elevation!;
         Assert.Equal(StrongAuthenticationMethods.DeviceKey, elevation.Method);
+
+        // The next request reads the elevated session back.
+        SessionState read = (
+            await ReadAsync(
+                f,
+                grant,
+                AuthenticationRules.Hash(grant.AccessToken),
+                now
+            )
+        )!;
+        Assert.Equal(elevation, read.Elevation);
     }
 
     [Fact]

@@ -2349,6 +2349,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         StrongAuthenticationMethods.Passkey
                         or StrongAuthenticationMethods.Totp
                         or StrongAuthenticationMethods.Primary
+                        or StrongAuthenticationMethods.DeviceKey
                     )
                 || !Enum.IsDefined(elevation.Assurance)
                 || elevation.ExpiresAt.UtcTicks > row.AbsoluteExpiresUtcTicks

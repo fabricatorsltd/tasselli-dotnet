@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix the sessions elevated with a device key (since 0.35.0): the store saved
+  the elevation but refused to read it back, so every later request, refresh
+  and logout of that session failed. Sessions already elevated this way are
+  readable again after the upgrade.
 - Fix the signal store and the webhook store under a retrying execution strategy
   (`EnableRetryOnFailure` on Npgsql or SQL Server): the signal flush, the alert
   window close, the webhook fan-out, the mark of an attempt, auto-disable, test
