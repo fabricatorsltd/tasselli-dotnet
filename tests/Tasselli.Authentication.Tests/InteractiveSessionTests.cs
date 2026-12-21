@@ -488,6 +488,71 @@ public sealed class InteractiveSessionTests
         await f.Sessions.RefreshAsync(grant.RefreshToken, id, f.Client(grant));
     }
 
+    // A node whose clock runs 2 seconds ahead prunes 29 seconds into the
+    // window of 30: a retry is refused, not taken for a replay. After the
+    // window the same request is one.
+    [Theory]
+    [InlineData(true, "Authentication.InvalidSession")]
+    [InlineData(false, "Authentication.RefreshConflict")]
+    public async Task ARetryAfterAnEarlyPruneIsRefusedAndOnlyAReplayRevokes(
+        bool sameRequest,
+        string refusal
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync();
+        SessionClient client = f.Client(first);
+        string request = InteractiveSessionService.NewRequestId();
+        SessionGrant next = await f.Sessions.RefreshAsync(
+            first.RefreshToken,
+            request,
+            client
+        );
+        string again = sameRequest
+            ? request
+            : InteractiveSessionService.NewRequestId();
+        f.Base.Clock.Advance(TimeSpan.FromSeconds(29));
+        await f.Base.Store.PruneSessionsAsync(
+            f.Base.Clock.GetUtcNow().AddSeconds(2),
+            1000,
+            default
+        );
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        InteractiveSessionTokenRecord used =
+            await db.Set<InteractiveSessionTokenRecord>()
+                .AsNoTracking()
+                .SingleAsync(row => row.Kind == 1 && row.UsedUtcTicks != null);
+        Assert.Null(used.ProtectedResponse);
+        Assert.Null(used.RetryUntilUtcTicks);
+
+        Assert.Equal(refusal, await RefusalAsync());
+        await f.Sessions.AuthenticateAsync(next.AccessToken, client);
+        Assert.Equal(0, await ReplaysAsync());
+
+        // The window ends 30 seconds after the use.
+        f.Base.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal("Authentication.InvalidSession", await RefusalAsync());
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(next.AccessToken, client)
+        );
+        Assert.Equal(1, await ReplaysAsync());
+
+        async Task<string> RefusalAsync() =>
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    f.Sessions.RefreshAsync(first.RefreshToken, again, client)
+                )
+            ).Code;
+
+        Task<int> ReplaysAsync() =>
+            db.Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.SessionReplayRevoked"
+                );
+    }
+
     [Fact]
     public async Task CurrentRolesDisabledUsersAndPolicyChangesAreAuthoritative()
     {

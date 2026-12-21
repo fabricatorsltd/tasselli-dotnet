@@ -477,9 +477,15 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     request.Policy,
                     request.Now
                 );
-                if (token.UsedUtcTicks is not null)
+                if (token.UsedUtcTicks is { } used)
                 {
-                    if (token.RetryUntilUtcTicks > request.Now.UtcTicks)
+                    // A prune on a node whose clock runs ahead clears the
+                    // window with the response: its end then follows from the
+                    // use, so a retry inside it is refused, never answered
+                    // with a grant and never taken for a replay.
+                    long retryUntil = token.RetryUntilUtcTicks
+                        ?? used + request.RetryWindow.Ticks;
+                    if (retryUntil > request.Now.UtcTicks)
                     {
                         if (token.RequestHash != request.RequestHash)
                         {
@@ -883,8 +889,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 .Where(value => receipts.Contains(value.Hash))
                 .ExecuteUpdateAsync(
                     // The end of the window goes with the response, so the next
-                    // pass does not walk the row again. A used token without one
-                    // is past its window: a replay still revokes the family.
+                    // pass does not walk the row again. A refresh derives it
+                    // from the use: a replay after it still revokes the family.
                     update =>
                         update
                             .SetProperty(
