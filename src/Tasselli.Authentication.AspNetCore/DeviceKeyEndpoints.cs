@@ -25,25 +25,26 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/factors/device-keys/enrollment",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        RequireDeviceKeyClient(http, feature);
-                        DeviceKeyEnrollmentInput input =
-                            await SessionEndpoints.ReadAsync<DeviceKeyEnrollmentInput>(
-                                http,
-                                DeviceKeyBodyBytes
-                            );
-                        return Ok(
-                            DeviceKeyChallengeAnswer(
-                                await service.BeginDeviceKeyEnrollmentAsync(
-                                    input.Name,
-                                    input.Replaces,
-                                    http.RequestAborted
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, feature) =>
+                        {
+                            RequireDeviceKeyClient(http, feature);
+                            DeviceKeyEnrollmentInput input =
+                                await SessionEndpoints.ReadAsync<DeviceKeyEnrollmentInput>(
+                                    http,
+                                    DeviceKeyBodyBytes
+                                );
+                            return Ok(
+                                DeviceKeyChallengeAnswer(
+                                    await service.BeginDeviceKeyEnrollmentAsync(
+                                        input.Name,
+                                        input.Replaces,
+                                        http.RequestAborted
+                                    )
                                 )
-                            )
-                        );
-                    }
+                            );
+                        })
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -54,63 +55,64 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/factors/device-keys/enrollment/complete",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        DeviceKeyOptions options = http
-                            .RequestServices.GetRequiredService<
-                                IOptions<DeviceKeyOptions>
-                            >()
-                            .Value;
-                        RequireDeviceKeyClient(http, feature);
-                        // The evidence travels as base64url, a third larger
-                        // than the bytes the option bounds.
-                        DeviceKeyEnrollmentCompleteInput input =
-                            await SessionEndpoints.ReadAsync<DeviceKeyEnrollmentCompleteInput>(
-                                http,
-                                DeviceKeyBodyBytes
-                                    + (options.MaximumAttestationBytes + 2)
-                                        / 3
-                                        * 4
-                            );
-                        ChallengeStepUp? begun =
-                            await service.RecordedStepUpAsync(
-                                input.ChallengeId,
-                                AuthenticationPurpose.DeviceKeyEnrollment,
-                                StrongAuthenticationMethods.DeviceKey,
-                                http.RequestAborted
-                            );
-                        DeviceKeyEnrolled enrolled =
-                            await service.CompleteDeviceKeyEnrollmentAsync(
-                                input.ChallengeId,
-                                input.PublicKey,
-                                input.Signature,
-                                Evidence(input.Attestation),
-                                http.RequestAborted
-                            );
-                        var value = (JsonObject)
-                            JsonSerializer.SerializeToNode(
-                                await EnrolledAsync(
-                                    http,
-                                    feature,
-                                    StrongAuthenticationMethods.DeviceKey,
-                                    begun
-                                ),
-                                Json
-                            )!;
-                        value.Add("keyId", enrolled.KeyId);
-                        if (!enrolled.RecoveryCodes.IsDefaultOrEmpty)
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, feature) =>
                         {
-                            value.Add(
-                                "recoveryCodes",
+                            DeviceKeyOptions options = http
+                                .RequestServices.GetRequiredService<
+                                    IOptions<DeviceKeyOptions>
+                                >()
+                                .Value;
+                            RequireDeviceKeyClient(http, feature);
+                            // The evidence travels as base64url, a third larger
+                            // than the bytes the option bounds.
+                            DeviceKeyEnrollmentCompleteInput input =
+                                await SessionEndpoints.ReadAsync<DeviceKeyEnrollmentCompleteInput>(
+                                    http,
+                                    DeviceKeyBodyBytes
+                                        + (options.MaximumAttestationBytes + 2)
+                                            / 3
+                                            * 4
+                                );
+                            ChallengeStepUp? begun =
+                                await service.RecordedStepUpAsync(
+                                    input.ChallengeId,
+                                    AuthenticationPurpose.DeviceKeyEnrollment,
+                                    StrongAuthenticationMethods.DeviceKey,
+                                    http.RequestAborted
+                                );
+                            DeviceKeyEnrolled enrolled =
+                                await service.CompleteDeviceKeyEnrollmentAsync(
+                                    input.ChallengeId,
+                                    input.PublicKey,
+                                    input.Signature,
+                                    Evidence(input.Attestation),
+                                    http.RequestAborted
+                                );
+                            var value = (JsonObject)
                                 JsonSerializer.SerializeToNode(
-                                    enrolled.RecoveryCodes,
+                                    await EnrolledAsync(
+                                        http,
+                                        feature,
+                                        StrongAuthenticationMethods.DeviceKey,
+                                        begun
+                                    ),
                                     Json
-                                )
-                            );
-                        }
-                        return Ok(value);
-                    }
+                                )!;
+                            value.Add("keyId", enrolled.KeyId);
+                            if (!enrolled.RecoveryCodes.IsDefaultOrEmpty)
+                            {
+                                value.Add(
+                                    "recoveryCodes",
+                                    JsonSerializer.SerializeToNode(
+                                        enrolled.RecoveryCodes,
+                                        Json
+                                    )
+                                );
+                            }
+                            return Ok(value);
+                        })
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -121,32 +123,33 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/step-up/device-key",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        RequireDeviceKeyClient(http, feature);
-                        DeviceKeyStepUpInput input =
-                            await SessionEndpoints.ReadAsync<DeviceKeyStepUpInput>(
-                                http,
-                                DeviceKeyBodyBytes
-                            );
-                        bool accountChange =
-                            await AccountChangeAccess.RequestedAsync(
-                                http,
-                                feature,
-                                input.Purpose
-                            );
-                        return Ok(
-                            DeviceKeyChallengeAnswer(
-                                await service.BeginDeviceKeyStepUpAsync(
-                                    input.KeyId,
-                                    input.ActionChallengeId,
-                                    accountChange,
-                                    http.RequestAborted
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, feature) =>
+                        {
+                            RequireDeviceKeyClient(http, feature);
+                            DeviceKeyStepUpInput input =
+                                await SessionEndpoints.ReadAsync<DeviceKeyStepUpInput>(
+                                    http,
+                                    DeviceKeyBodyBytes
+                                );
+                            bool accountChange =
+                                await AccountChangeAccess.RequestedAsync(
+                                    http,
+                                    feature,
+                                    input.Purpose
+                                );
+                            return Ok(
+                                DeviceKeyChallengeAnswer(
+                                    await service.BeginDeviceKeyStepUpAsync(
+                                        input.KeyId,
+                                        input.ActionChallengeId,
+                                        accountChange,
+                                        http.RequestAborted
+                                    )
                                 )
-                            )
-                        );
-                    }
+                            );
+                        })
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -156,26 +159,27 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/step-up/device-key/complete",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        RequireDeviceKeyClient(http, feature);
-                        await StepUpAccess.RequireMintAsync(http, feature);
-                        DeviceKeyStepUpCompleteInput input =
-                            await SessionEndpoints.ReadAsync<DeviceKeyStepUpCompleteInput>(
-                                http,
-                                DeviceKeyBodyBytes
-                            );
-                        return Ok(
-                            Proof(
-                                await service.CompleteDeviceKeyStepUpAsync(
-                                    input.ChallengeId,
-                                    input.Signature,
-                                    http.RequestAborted
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, feature) =>
+                        {
+                            RequireDeviceKeyClient(http, feature);
+                            await StepUpAccess.RequireMintAsync(http, feature);
+                            DeviceKeyStepUpCompleteInput input =
+                                await SessionEndpoints.ReadAsync<DeviceKeyStepUpCompleteInput>(
+                                    http,
+                                    DeviceKeyBodyBytes
+                                );
+                            return Ok(
+                                Proof(
+                                    await service.CompleteDeviceKeyStepUpAsync(
+                                        input.ChallengeId,
+                                        input.Signature,
+                                        http.RequestAborted
+                                    )
                                 )
-                            )
-                        );
-                    }
+                            );
+                        })
                 )
             )
             .RequireAuthorization(SessionScheme)

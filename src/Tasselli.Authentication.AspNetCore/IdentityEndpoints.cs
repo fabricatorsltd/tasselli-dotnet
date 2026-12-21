@@ -586,39 +586,39 @@ public static partial class IdentityEndpoints
         group
             .MapGet(
                 "/factors",
-                Session(
-                    async (http, service, _) =>
-                        Ok(
-                            (
-                                await service.ListFactorsAsync(
-                                    http.RequestAborted
-                                )
-                            ).Select(factor =>
-                                factor.Method
-                                == StrongAuthenticationMethods.DeviceKey
-                                    // The owning client and the attestation
-                                    // verdict belong to device keys only.
-                                    ? (object)
-                                        new
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, _) => Ok(
+                                (
+                                    await service.ListFactorsAsync(
+                                        http.RequestAborted
+                                    )
+                                ).Select(factor =>
+                                    factor.Method
+                                    == StrongAuthenticationMethods.DeviceKey
+                                        // The owning client and the attestation
+                                        // verdict belong to device keys only.
+                                        ? (object)
+                                            new
+                                            {
+                                                factor.Id,
+                                                factor.Name,
+                                                method = Name(factor.Method),
+                                                factor.CreatedAt,
+                                                factor.LastUsedAt,
+                                                factor.ClientId,
+                                                factor.Attestation,
+                                            }
+                                        : new
                                         {
                                             factor.Id,
                                             factor.Name,
                                             method = Name(factor.Method),
                                             factor.CreatedAt,
                                             factor.LastUsedAt,
-                                            factor.ClientId,
-                                            factor.Attestation,
                                         }
-                                    : new
-                                    {
-                                        factor.Id,
-                                        factor.Name,
-                                        method = Name(factor.Method),
-                                        factor.CreatedAt,
-                                        factor.LastUsedAt,
-                                    }
-                            )
-                        )
+                                )
+                            ))
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -626,33 +626,36 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/factors/totp/enrollment",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        NameInput input =
-                            await SessionEndpoints.ReadAsync<NameInput>(http);
-                        await RequireAllowedFactorAsync(
-                            http,
-                            feature,
-                            StrongAuthenticationMethods.Totp
-                        );
-                        TotpEnrollment enrollment =
-                            await service.BeginTotpEnrollmentAsync(
-                                input.Name,
-                                http.RequestAborted
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, feature) =>
+                        {
+                            NameInput input =
+                                await SessionEndpoints.ReadAsync<NameInput>(
+                                    http
+                                );
+                            await RequireAllowedFactorAsync(
+                                http,
+                                feature,
+                                StrongAuthenticationMethods.Totp
                             );
-                        return Ok(
-                            new
-                            {
-                                enrollment.ChallengeId,
-                                enrollment.SharedSecret,
-                                provisioningUri = enrollment
-                                    .ProvisioningUri
-                                    .AbsoluteUri,
-                                enrollment.ExpiresAt,
-                            }
-                        );
-                    }
+                            TotpEnrollment enrollment =
+                                await service.BeginTotpEnrollmentAsync(
+                                    input.Name,
+                                    http.RequestAborted
+                                );
+                            return Ok(
+                                new
+                                {
+                                    enrollment.ChallengeId,
+                                    enrollment.SharedSecret,
+                                    provisioningUri = enrollment
+                                        .ProvisioningUri
+                                        .AbsoluteUri,
+                                    enrollment.ExpiresAt,
+                                }
+                            );
+                        })
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -663,32 +666,35 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/factors/totp/enrollment/complete",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        CodeInput input =
-                            await SessionEndpoints.ReadAsync<CodeInput>(http);
-                        ChallengeStepUp? begun =
-                            await service.RecordedStepUpAsync(
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, feature) =>
+                        {
+                            CodeInput input =
+                                await SessionEndpoints.ReadAsync<CodeInput>(
+                                    http
+                                );
+                            ChallengeStepUp? begun =
+                                await service.RecordedStepUpAsync(
+                                    input.ChallengeId,
+                                    AuthenticationPurpose.TotpEnrollment,
+                                    StrongAuthenticationMethods.Totp,
+                                    http.RequestAborted
+                                );
+                            await service.CompleteTotpEnrollmentAsync(
                                 input.ChallengeId,
-                                AuthenticationPurpose.TotpEnrollment,
-                                StrongAuthenticationMethods.Totp,
+                                input.Code,
                                 http.RequestAborted
                             );
-                        await service.CompleteTotpEnrollmentAsync(
-                            input.ChallengeId,
-                            input.Code,
-                            http.RequestAborted
-                        );
-                        return Ok(
-                            await EnrolledAsync(
-                                http,
-                                feature,
-                                StrongAuthenticationMethods.Totp,
-                                begun
-                            )
-                        );
-                    }
+                            return Ok(
+                                await EnrolledAsync(
+                                    http,
+                                    feature,
+                                    StrongAuthenticationMethods.Totp,
+                                    begun
+                                )
+                            );
+                        })
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -699,24 +705,30 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/factors/passkeys/enrollment",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        await SessionEndpoints.ReadAsync<EmptyInput>(http);
-                        await RequireAllowedFactorAsync(
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(
                             http,
-                            feature,
-                            StrongAuthenticationMethods.Passkey
-                        );
-                        return Ok(
-                            Options(
-                                await service.BeginPasskeyEnrollmentAsync(
-                                    http.RequestAborted
-                                )
-                            )
-                        );
-                    },
-                    passkeys: true
+                            async (service, feature) =>
+                            {
+                                await SessionEndpoints.ReadAsync<EmptyInput>(
+                                    http
+                                );
+                                await RequireAllowedFactorAsync(
+                                    http,
+                                    feature,
+                                    StrongAuthenticationMethods.Passkey
+                                );
+                                return Ok(
+                                    Options(
+                                        await service.BeginPasskeyEnrollmentAsync(
+                                            http.RequestAborted
+                                        )
+                                    )
+                                );
+                            },
+                            passkeys: true
+                        )
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -727,37 +739,41 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/factors/passkeys/enrollment/complete",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        PasskeyEnrollmentInput input =
-                            await SessionEndpoints.ReadAsync<PasskeyEnrollmentInput>(
-                                http,
-                                PasskeyBodyBytes
-                            );
-                        ChallengeStepUp? begun =
-                            await service.RecordedStepUpAsync(
-                                input.ChallengeId,
-                                AuthenticationPurpose.PasskeyEnrollment,
-                                StrongAuthenticationMethods.Passkey,
-                                http.RequestAborted
-                            );
-                        await service.CompletePasskeyEnrollmentAsync(
-                            input.ChallengeId,
-                            Credential(input.Credential),
-                            input.Name,
-                            http.RequestAborted
-                        );
-                        return Ok(
-                            await EnrolledAsync(
-                                http,
-                                feature,
-                                StrongAuthenticationMethods.Passkey,
-                                begun
-                            )
-                        );
-                    },
-                    passkeys: true
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(
+                            http,
+                            async (service, feature) =>
+                            {
+                                PasskeyEnrollmentInput input =
+                                    await SessionEndpoints.ReadAsync<PasskeyEnrollmentInput>(
+                                        http,
+                                        PasskeyBodyBytes
+                                    );
+                                ChallengeStepUp? begun =
+                                    await service.RecordedStepUpAsync(
+                                        input.ChallengeId,
+                                        AuthenticationPurpose.PasskeyEnrollment,
+                                        StrongAuthenticationMethods.Passkey,
+                                        http.RequestAborted
+                                    );
+                                await service.CompletePasskeyEnrollmentAsync(
+                                    input.ChallengeId,
+                                    Credential(input.Credential),
+                                    input.Name,
+                                    http.RequestAborted
+                                );
+                                return Ok(
+                                    await EnrolledAsync(
+                                        http,
+                                        feature,
+                                        StrongAuthenticationMethods.Passkey,
+                                        begun
+                                    )
+                                );
+                            },
+                            passkeys: true
+                        )
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -815,19 +831,20 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/factors/recovery-codes",
-                Session(
-                    async (http, service, _) =>
-                    {
-                        await SessionEndpoints.ReadAsync<EmptyInput>(http);
-                        return Ok(
-                            new
-                            {
-                                codes = await service.RegenerateRecoveryCodesAsync(
-                                    http.RequestAborted
-                                ),
-                            }
-                        );
-                    }
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, _) =>
+                        {
+                            await SessionEndpoints.ReadAsync<EmptyInput>(http);
+                            return Ok(
+                                new
+                                {
+                                    codes = await service.RegenerateRecoveryCodesAsync(
+                                        http.RequestAborted
+                                    ),
+                                }
+                            );
+                        })
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -872,31 +889,38 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/step-up/totp",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        StepUpInput input =
-                            await SessionEndpoints.ReadAsync<StepUpInput>(http);
-                        bool accountChange =
-                            await AccountChangeAccess.RequestedAsync(
-                                http,
-                                feature,
-                                input.Purpose
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, feature) =>
+                        {
+                            StepUpInput input =
+                                await SessionEndpoints.ReadAsync<StepUpInput>(
+                                    http
+                                );
+                            bool accountChange =
+                                await AccountChangeAccess.RequestedAsync(
+                                    http,
+                                    feature,
+                                    input.Purpose
+                                );
+                            AuthenticationOptions challenge = accountChange
+                                ? await service.BeginAccountChangeAsync(
+                                    StrongAuthenticationMethods.Totp,
+                                    http.RequestAborted
+                                )
+                                : await service.BeginVerificationAsync(
+                                    StrongAuthenticationMethods.Totp,
+                                    AuthenticationPurpose.StepUp,
+                                    http.RequestAborted
+                                );
+                            return Ok(
+                                new
+                                {
+                                    challenge.ChallengeId,
+                                    challenge.ExpiresAt,
+                                }
                             );
-                        AuthenticationOptions challenge = accountChange
-                            ? await service.BeginAccountChangeAsync(
-                                StrongAuthenticationMethods.Totp,
-                                http.RequestAborted
-                            )
-                            : await service.BeginVerificationAsync(
-                                StrongAuthenticationMethods.Totp,
-                                AuthenticationPurpose.StepUp,
-                                http.RequestAborted
-                            );
-                        return Ok(
-                            new { challenge.ChallengeId, challenge.ExpiresAt }
-                        );
-                    }
+                        })
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -906,23 +930,26 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/step-up/totp/complete",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        await StepUpAccess.RequireMintAsync(http, feature);
-                        CodeInput input =
-                            await SessionEndpoints.ReadAsync<CodeInput>(http);
-                        return Ok(
-                            Proof(
-                                await service.CompleteVerificationAsync(
-                                    input.ChallengeId,
-                                    input.Code,
-                                    AuthenticationPurpose.StepUp,
-                                    http.RequestAborted
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, feature) =>
+                        {
+                            await StepUpAccess.RequireMintAsync(http, feature);
+                            CodeInput input =
+                                await SessionEndpoints.ReadAsync<CodeInput>(
+                                    http
+                                );
+                            return Ok(
+                                Proof(
+                                    await service.CompleteVerificationAsync(
+                                        input.ChallengeId,
+                                        input.Code,
+                                        AuthenticationPurpose.StepUp,
+                                        http.RequestAborted
+                                    )
                                 )
-                            )
-                        );
-                    }
+                            );
+                        })
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -932,33 +959,39 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/step-up/passkey",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        StepUpInput input =
-                            await SessionEndpoints.ReadAsync<StepUpInput>(http);
-                        bool accountChange =
-                            await AccountChangeAccess.RequestedAsync(
-                                http,
-                                feature,
-                                input.Purpose
-                            );
-                        return Ok(
-                            Options(
-                                accountChange
-                                    ? await service.BeginAccountChangeAsync(
-                                        StrongAuthenticationMethods.Passkey,
-                                        http.RequestAborted
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(
+                            http,
+                            async (service, feature) =>
+                            {
+                                StepUpInput input =
+                                    await SessionEndpoints.ReadAsync<StepUpInput>(
+                                        http
+                                    );
+                                bool accountChange =
+                                    await AccountChangeAccess.RequestedAsync(
+                                        http,
+                                        feature,
+                                        input.Purpose
+                                    );
+                                return Ok(
+                                    Options(
+                                        accountChange
+                                            ? await service.BeginAccountChangeAsync(
+                                                StrongAuthenticationMethods.Passkey,
+                                                http.RequestAborted
+                                            )
+                                            : await service.BeginVerificationAsync(
+                                                StrongAuthenticationMethods.Passkey,
+                                                AuthenticationPurpose.StepUp,
+                                                http.RequestAborted
+                                            )
                                     )
-                                    : await service.BeginVerificationAsync(
-                                        StrongAuthenticationMethods.Passkey,
-                                        AuthenticationPurpose.StepUp,
-                                        http.RequestAborted
-                                    )
-                            )
-                        );
-                    },
-                    passkeys: true
+                                );
+                            },
+                            passkeys: true
+                        )
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -968,26 +1001,33 @@ public static partial class IdentityEndpoints
         group
             .MapPost(
                 "/step-up/passkey/complete",
-                Session(
-                    async (http, service, feature) =>
-                    {
-                        await StepUpAccess.RequireMintAsync(http, feature);
-                        PasskeyInput input =
-                            await SessionEndpoints.ReadAsync<PasskeyInput>(
-                                http,
-                                PasskeyBodyBytes
-                            );
-                        return Ok(
-                            Proof(
-                                await service.CompletePasskeyStepUpAsync(
-                                    input.ChallengeId,
-                                    Credential(input.Credential),
-                                    http.RequestAborted
-                                )
-                            )
-                        );
-                    },
-                    passkeys: true
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(
+                            http,
+                            async (service, feature) =>
+                            {
+                                await StepUpAccess.RequireMintAsync(
+                                    http,
+                                    feature
+                                );
+                                PasskeyInput input =
+                                    await SessionEndpoints.ReadAsync<PasskeyInput>(
+                                        http,
+                                        PasskeyBodyBytes
+                                    );
+                                return Ok(
+                                    Proof(
+                                        await service.CompletePasskeyStepUpAsync(
+                                            input.ChallengeId,
+                                            Credential(input.Credential),
+                                            http.RequestAborted
+                                        )
+                                    )
+                                );
+                            },
+                            passkeys: true
+                        )
                 )
             )
             .RequireAuthorization(SessionScheme)
@@ -1426,24 +1466,6 @@ public static partial class IdentityEndpoints
             return null;
         }
     }
-
-    private static Delegate Session(
-        Func<
-            HttpContext,
-            StrongAuthenticationService,
-            SessionHttpIdentityFeature,
-            Task<IResult>
-        > action,
-        bool passkeys = false
-    ) =>
-        (Func<HttpContext, Task<IResult>>)(
-            http =>
-                SessionAsync(
-                    http,
-                    (service, feature) => action(http, service, feature),
-                    passkeys
-                )
-        );
 
     private static Task<IResult> SessionAsync(
         HttpContext http,
