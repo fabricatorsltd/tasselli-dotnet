@@ -251,39 +251,38 @@ internal sealed class GraphLargeMail(
         FormatOptions format = FormatOptions.Default.Clone();
         format.NewLineFormat = NewLineFormat.Dos;
         format.HiddenHeaders.Remove(HeaderId.Bcc);
-        MemoryStream? wire = null;
+        (MimeMessage Mime, long Bytes)? fitting = null;
         try
         {
             foreach (int index in order)
             {
                 included.Add(index);
-                MemoryStream? candidate = await TryComposeAsync(
-                    included,
-                    format,
-                    cancellationToken
-                );
+                (MimeMessage Mime, long Bytes)? candidate =
+                    await TryMeasureAsync(included, format, cancellationToken);
                 if (candidate is null)
                 {
                     included.Remove(index);
                     break;
                 }
-                if (wire is not null)
-                {
-                    await wire.DisposeAsync();
-                }
-                wire = candidate;
+                fitting?.Mime.Dispose();
+                fitting = candidate;
             }
-            wire ??= await TryComposeAsync(included, format, cancellationToken)
-                ?? throw await TooLargeAsync(format, cancellationToken);
+            fitting ??= await TryMeasureAsync(
+                included,
+                format,
+                cancellationToken
+            ) ?? throw await TooLargeAsync(format, cancellationToken);
+            (MimeMessage mime, long bytes) = fitting.Value;
             using HttpRequestMessage request = await AuthorizedAsync(
                 HttpMethod.Post,
                 _messages,
                 cancellationToken
             );
-            request.Content = new StringContent(
-                Convert.ToBase64String(wire.GetBuffer(), 0, (int)wire.Length),
-                Encoding.ASCII,
-                "text/plain"
+            request.Content = await GraphMimeContent.CreateAsync(
+                mime,
+                format,
+                bytes,
+                cancellationToken
             );
             using HttpResponseMessage response = await SendEarlyAsync(
                 request,
@@ -298,20 +297,19 @@ internal sealed class GraphLargeMail(
         }
         finally
         {
-            if (wire is not null)
-            {
-                await wire.DisposeAsync();
-            }
+            fitting?.Mime.Dispose();
         }
     }
 
-    private async Task<MemoryStream?> TryComposeAsync(
+    // The message with these files and its size, or null when it does not fit
+    // one request. Only measured here: the one that is sent is written once.
+    private async Task<(MimeMessage Mime, long Bytes)?> TryMeasureAsync(
         SortedSet<int> included,
         FormatOptions format,
         CancellationToken cancellationToken
     )
     {
-        using MimeMessage mime = MailMessageComposer.Create(
+        MimeMessage mime = MailMessageComposer.Create(
             message with
             {
                 Attachments = [.. included.Select(i => message.Attachments[i])],
@@ -322,21 +320,27 @@ internal sealed class GraphLargeMail(
         long raw = Math.Max(1, maximumRequestBytes / 4 * 3);
         try
         {
-            await MailMimeSize.MeasureAsync(
+            return (
                 mime,
-                format,
-                new(raw, MailSizeLimitKind.ProviderRequest),
-                cancellationToken
+                await MailMimeSize.MeasureAsync(
+                    mime,
+                    format,
+                    new(raw, MailSizeLimitKind.ProviderRequest),
+                    cancellationToken
+                )
             );
         }
         catch (MailSubmissionException error)
             when (error.Failure == MailFailure.MessageTooLarge)
         {
+            mime.Dispose();
             return null;
         }
-        var wire = new MemoryStream();
-        await mime.WriteToAsync(format, wire, cancellationToken);
-        return wire;
+        catch
+        {
+            mime.Dispose();
+            throw;
+        }
     }
 
     // The body alone does not fit one request: report its measured size.
@@ -363,7 +367,7 @@ internal sealed class GraphLargeMail(
             SizeViolation = new(
                 MailSizeLimitKind.ProviderRequest,
                 maximumRequestBytes,
-                checked(4 * ((raw + 2) / 3))
+                GraphMimeContent.EncodedBytes(raw)
             ),
         };
     }

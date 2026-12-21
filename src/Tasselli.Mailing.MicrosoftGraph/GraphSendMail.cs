@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using MimeKit;
 using Tasselli.Application.Mailing;
@@ -65,7 +64,7 @@ internal static class GraphSendMail
             mimeLimit,
             cancellationToken
         );
-        long requestBytes = checked(4 * ((mimeBytes + 2) / 3));
+        long requestBytes = GraphMimeContent.EncodedBytes(mimeBytes);
         if (requestBytes > maximumRequestBytes && large is not null)
         {
             return await new GraphLargeMail(
@@ -86,8 +85,6 @@ internal static class GraphSendMail
             new(maximumRequestBytes, MailSizeLimitKind.ProviderRequest)
         );
         string bearer = await authorize(cancellationToken);
-        using var wire = new MemoryStream();
-        await mime.WriteToAsync(format, wire, cancellationToken);
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
             new Uri(
@@ -99,10 +96,11 @@ internal static class GraphSendMail
             "Bearer",
             bearer
         );
-        request.Content = new StringContent(
-            Convert.ToBase64String(wire.GetBuffer(), 0, (int)wire.Length),
-            Encoding.ASCII,
-            "text/plain"
+        request.Content = await GraphMimeContent.CreateAsync(
+            mime,
+            format,
+            mimeBytes,
+            cancellationToken
         );
         await admit(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
