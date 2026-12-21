@@ -362,7 +362,10 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
 
     private static bool IsMaintenance(string text) =>
         text.StartsWith("DELETE", StringComparison.Ordinal)
-        || text.Contains("OFFSET", StringComparison.Ordinal);
+        || text.Contains("OFFSET", StringComparison.Ordinal)
+        // The probe that skips the retention deletes when nothing expired.
+        || text.Contains("EXISTS", StringComparison.Ordinal)
+            && text.Contains("notifications", StringComparison.Ordinal);
 
     private static string Shorten(string text)
     {
