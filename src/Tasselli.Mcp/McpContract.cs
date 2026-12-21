@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Tasselli.Mcp.Contracts;
 
@@ -6,6 +8,8 @@ namespace Tasselli.Mcp;
 
 public static class McpContract
 {
+    private static readonly UTF8Encoding Strict = new(false, true);
+
     public static string Hash(ToolDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
@@ -27,6 +31,23 @@ public static class McpContract
                 )
             )
         );
+    }
+
+    // GetRawText().Length without the string: the limits count characters.
+    // Bytes that are no UTF-8 fail as they do there.
+    internal static int RawTextLength(JsonElement element)
+    {
+        try
+        {
+            return Strict.GetCharCount(JsonMarshal.GetRawUtf8Value(element));
+        }
+        catch (DecoderFallbackException error)
+        {
+            throw new InvalidOperationException(
+                "The JSON value is not valid UTF-8.",
+                error
+            );
+        }
     }
 
     internal static ToolDescriptor Snapshot(ToolDescriptor descriptor)

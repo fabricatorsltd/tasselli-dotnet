@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -51,19 +52,13 @@ public sealed class McpDispatcher(
                 StringSplitOptions.RemoveEmptyEntries
                     | StringSplitOptions.TrimEntries
             );
-            var visible = new List<ToolDescriptor>();
-            foreach (IMcpTool tool in catalog.Tools)
+            var visible = new List<McpSearchEntry>();
+            foreach (McpSearchEntry entry in catalog.SearchEntries)
             {
-                ToolDescriptor descriptor = tool.Descriptor;
-                string searchable = descriptor.Id + " " + descriptor.Summary;
+                ToolDescriptor descriptor = entry.Descriptor;
                 if (
                     (owner is null || descriptor.Owner == owner)
-                    && terms.All(term =>
-                        searchable.Contains(
-                            term,
-                            StringComparison.OrdinalIgnoreCase
-                        )
-                    )
+                    && Matches(entry.Searchable, terms)
                     && await authorization.AllowsAsync(
                         caller,
                         descriptor,
@@ -71,7 +66,7 @@ public sealed class McpDispatcher(
                     )
                 )
                 {
-                    visible.Add(descriptor);
+                    visible.Add(entry);
                 }
             }
             string revision = Convert.ToHexStringLower(
@@ -87,7 +82,7 @@ public sealed class McpDispatcher(
                             + "\0"
                             + string.Join(
                                 ':',
-                                visible.Select(x => x.ContractHash)
+                                visible.Select(x => x.Descriptor.ContractHash)
                             )
                     )
                 )
@@ -104,14 +99,12 @@ public sealed class McpDispatcher(
                 length = 0;
             for (; position < visible.Count && page.Count < limit; position++)
             {
-                int itemLength = JsonSerializer
-                    .Serialize(visible[position])
-                    .Length;
+                int itemLength = visible[position].SerializedLength;
                 if (length + itemLength > 250000)
                 {
                     break;
                 }
-                page.Add(visible[position]);
+                page.Add(visible[position].Descriptor);
                 length += itemLength;
             }
             var result = new ToolSearchResult(
@@ -205,7 +198,7 @@ public sealed class McpDispatcher(
                         || operationKey.Any(char.IsControl)
                     )
                 || arguments.ValueKind != JsonValueKind.Object
-                || arguments.GetRawText().Length > 65536
+                || McpContract.RawTextLength(arguments) > 65536
             )
             {
                 throw new McpDispatchException("Mcp.InvalidArguments");
@@ -249,11 +242,11 @@ public sealed class McpDispatcher(
                 services,
                 cancellationToken
             );
-            string raw = result.GetRawText();
+            int length = McpContract.RawTextLength(result);
             if (McpTelemetry.ResultSize.Enabled)
             {
                 McpTelemetry.ResultSize.Record(
-                    Encoding.UTF8.GetByteCount(raw),
+                    JsonMarshal.GetRawUtf8Value(result).Length,
                     new KeyValuePair<string, object?>(
                         McpTelemetry.ToolTag,
                         name
@@ -264,7 +257,7 @@ public sealed class McpDispatcher(
                     )
                 );
             }
-            if (raw.Length > 262144)
+            if (length > 262144)
             {
                 throw new McpDispatchException("Mcp.ResultTooLarge");
             }
@@ -324,5 +317,17 @@ public sealed class McpDispatcher(
                 Stopwatch.GetElapsedTime(started).TotalSeconds
             );
         }
+    }
+
+    private static bool Matches(string searchable, string[] terms)
+    {
+        foreach (string term in terms)
+        {
+            if (!searchable.Contains(term, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 }

@@ -103,7 +103,7 @@ public sealed class TypedMcpTool<TInput, TOutput> : IMcpTool
         ArgumentNullException.ThrowIfNull(services);
         if (
             arguments.ValueKind != JsonValueKind.Object
-            || arguments.GetRawText().Length > 65536
+            || McpContract.RawTextLength(arguments) > 65536
         )
         {
             throw new McpDispatchException("Mcp.InvalidArguments");
@@ -128,7 +128,7 @@ public sealed class TypedMcpTool<TInput, TOutput> : IMcpTool
             result,
             Json
         );
-        if (serialized.GetRawText().Length > 262144)
+        if (McpContract.RawTextLength(serialized) > 262144)
         {
             throw new McpDispatchException("Mcp.ResultTooLarge");
         }

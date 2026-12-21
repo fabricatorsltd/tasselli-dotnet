@@ -258,6 +258,177 @@ public sealed class McpTests
         Assert.Equal("Mcp.ResultTooLarge", error.Code);
     }
 
+    // The limits count characters, not bytes: "é" is two bytes in UTF-8.
+    [Theory]
+    [InlineData('a')]
+    [InlineData('\u00e9')]
+    [InlineData('\u6f22')]
+    public async Task TheSizeLimitsCountCharactersOfTheRawText(char letter)
+    {
+        // Quotes and, for the arguments, {"name":""} around the letters.
+        const int Result = 262144 - 2;
+        const int Arguments = 65536 - 11;
+        int length = Result;
+        var typed = new TypedMcpTool<Input, JsonElement>(
+            "maker.app.large",
+            "maker.app",
+            "1.0.0",
+            "Bounded result",
+            true,
+            false,
+            [],
+            (_, _, _, _) => Task.FromResult(Raw(length))
+        );
+        var custom = new Forwarding(typed.Descriptor, () => Raw(length));
+        using ServiceProvider services =
+            new ServiceCollection().BuildServiceProvider();
+
+        foreach (IMcpTool tool in new IMcpTool[] { typed, custom })
+        {
+            McpDispatcher dispatcher = Dispatcher(new([tool]), new(), services);
+            // A typed tool writes other letters as escapes of six characters.
+            if (letter == 'a' || tool == custom)
+            {
+                length = Result;
+                JsonElement answer = await CallAsync(dispatcher, tool, "x");
+                Assert.Equal(262144, answer.GetRawText().Length);
+                length = Result + 1;
+                Assert.Equal(
+                    "Mcp.ResultTooLarge",
+                    await CodeAsync(() => CallAsync(dispatcher, tool, "x"))
+                );
+            }
+
+            length = 1;
+            await CallAsync(dispatcher, tool, new(letter, Arguments));
+            Assert.Equal(
+                "Mcp.InvalidArguments",
+                await CodeAsync(() =>
+                    CallAsync(dispatcher, tool, new(letter, Arguments + 1))
+                )
+            );
+        }
+        // The same limit without the dispatcher in front.
+        Assert.Equal(
+            "Mcp.InvalidArguments",
+            await CodeAsync(() =>
+                typed.InvokeAsync(
+                    new(new(), "tenant/company"),
+                    Named(new(letter, Arguments + 1)),
+                    services,
+                    default
+                )
+            )
+        );
+
+        JsonElement Raw(int count) =>
+            JsonElement.Parse("\"" + new string(letter, count) + "\"");
+
+        static JsonElement Named(string name) =>
+            JsonElement.Parse("{\"name\":\"" + name + "\"}");
+
+        static Task<JsonElement> CallAsync(
+            McpDispatcher dispatcher,
+            IMcpTool tool,
+            string name
+        ) =>
+            dispatcher.CallAsync(
+                new(),
+                tool.Descriptor.Id,
+                tool.Descriptor.Version,
+                tool.Descriptor.ContractHash,
+                Named(name)
+            );
+
+        static async Task<string> CodeAsync(Func<Task> action) =>
+            (await Assert.ThrowsAsync<McpDispatchException>(action)).Code;
+    }
+
+    // A search asks for each tool on every call, whatever the catalog keeps.
+    [Fact]
+    public async Task ASearchAuthorizesEachMatchOnEveryCall()
+    {
+        var policy = new Authority();
+        using ServiceProvider services =
+            new ServiceCollection().BuildServiceProvider();
+        McpDispatcher dispatcher = Dispatcher(Catalog(20), policy, services);
+        foreach (int calls in new[] { 11, 22 })
+        {
+            // tool_1 and tool_10 to tool_19.
+            Assert.Equal(
+                11,
+                (
+                    await dispatcher.SearchAsync(
+                        new(),
+                        query: "TOOL_1 operation",
+                        limit: 20
+                    )
+                )
+                    .Tools
+                    .Length
+            );
+            Assert.Equal(calls, policy.Asked);
+        }
+        await dispatcher.SearchAsync(new(), owner: "other");
+        Assert.Equal(22, policy.Asked);
+    }
+
+    // A page ends before its descriptors pass 250,000 characters, counted as
+    // they are serialized.
+    [Fact]
+    public async Task ASearchPageEndsAtTheSizeLimit()
+    {
+        IMcpTool[] tools =
+        [
+            .. Enumerable
+                .Range(0, 8)
+                .Select(i => new Forwarding(Large("maker.app.tool_" + i), () =>
+                    default
+                )),
+        ];
+        using ServiceProvider services =
+            new ServiceCollection().BuildServiceProvider();
+        var catalog = new McpToolCatalog(tools);
+        ToolSearchResult page = await Dispatcher(catalog, new(), services)
+            .SearchAsync(new());
+
+        int[] lengths =
+        [
+            .. catalog.Tools.Select(tool =>
+                JsonSerializer.Serialize(tool.Descriptor).Length
+            ),
+        ];
+        int expected = lengths
+            .Select((_, i) => lengths.Take(i + 1).Sum())
+            .Count(sum => sum <= 250000);
+        Assert.InRange(expected, 1, 7);
+        Assert.Equal(expected, page.Tools.Length);
+        Assert.Equal(expected, page.NextOffset);
+
+        // The escaped form counts: "é" is six characters there.
+        static ToolDescriptor Large(string id)
+        {
+            var descriptor = new ToolDescriptor(
+                id,
+                "maker.app",
+                "1.0.0",
+                "Large schema",
+                true,
+                false,
+                [],
+                "",
+                JsonElement.Parse(
+                    "{\"title\":\"" + new string('\u00e9', 10000) + "\"}"
+                ),
+                JsonElement.Parse("{}")
+            );
+            return descriptor with
+            {
+                ContractHash = McpContract.Hash(descriptor),
+            };
+        }
+    }
+
     private static McpToolCatalog Catalog(int count) =>
         new(
             Enumerable
@@ -305,9 +476,26 @@ public sealed class McpTests
         ) => tool.InvokeAsync(caller, arguments, services, cancellationToken);
     }
 
+    private sealed class Forwarding(
+        ToolDescriptor descriptor,
+        Func<JsonElement> answer
+    ) : IMcpTool
+    {
+        public ToolDescriptor Descriptor => descriptor;
+
+        public Task<JsonElement> InvokeAsync(
+            McpCaller caller,
+            JsonElement arguments,
+            IServiceProvider services,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(answer());
+    }
+
     private sealed class Authority : IMcpCallerBinder, IMcpToolAuthorization
     {
         public bool Deny { get; set; }
+
+        public int Asked { get; private set; }
 
         public Task<McpCaller> BindAsync(
             ClaimsPrincipal principal,
@@ -321,6 +509,10 @@ public sealed class McpTests
             McpCaller caller,
             ToolDescriptor tool,
             CancellationToken cancellationToken
-        ) => Task.FromResult(!Deny);
+        )
+        {
+            Asked++;
+            return Task.FromResult(!Deny);
+        }
     }
 }
