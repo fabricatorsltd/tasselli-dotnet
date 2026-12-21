@@ -49,6 +49,11 @@ chiseled .NET images do. Use an image that includes ICU, such as the chiseled
 is not supported with `PublishAot` or `PublishTrimmed`. EF Core and other
 dependencies need code that these modes remove.
 
+**HTTP JSON options without a type resolver.** Do not set
+`TypeInfoResolver = null` in `ConfigureHttpJsonOptions`: the host does not
+start. Leave the default, or set a `DefaultJsonTypeInfoResolver` or a
+source-generated `JsonSerializerContext`.
+
 ## Database connections
 
 Every instance has its own connection pool, and every distinct connection

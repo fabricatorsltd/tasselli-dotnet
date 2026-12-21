@@ -53,6 +53,11 @@ variabile a `false`.
 supportato con `PublishAot` o `PublishTrimmed`. EF Core e altre dipendenze hanno
 bisogno di codice che queste modalità rimuovono.
 
+**Opzioni JSON HTTP senza un resolver dei tipi.** Non impostare
+`TypeInfoResolver = null` in `ConfigureHttpJsonOptions`: l'host non si avvia.
+Lascia il valore predefinito, oppure imposta un `DefaultJsonTypeInfoResolver` o
+un `JsonSerializerContext` generato dai sorgenti.
+
 ## Connessioni al database
 
 Ogni istanza ha il proprio pool di connessioni, e ogni stringa di connessione

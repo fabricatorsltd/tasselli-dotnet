@@ -279,6 +279,25 @@
 - Documentation: a guide to run Tasselli in production, with runtime settings,
   container memory, unsupported modes, connection limits, pooled contexts,
   command timeouts and retries.
+- The packages `Tasselli.Authentication.AspNetCore`,
+  `Tasselli.Detection.AspNetCore`, `Tasselli.Notifications.AspNetCore`,
+  `Tasselli.Presence.AspNetCore`, `Tasselli.Search.AspNetCore` and
+  `Tasselli.Webhooks.AspNetCore` contain route code generated at build time
+  instead of at start. In a test host with 140 endpoints the start went down
+  from 236 to 207 ms and the first response from 74 to 31 ms. Routes, responses
+  and the OpenAPI document are the same, and a host needs no new setting.
+- Upgrade note: a host that maps routes of those six packages and sets
+  `TypeInfoResolver = null` in its HTTP JSON options no longer starts. Leave the
+  default, or set a `DefaultJsonTypeInfoResolver` or a source-generated
+  `JsonSerializerContext`.
+- Upgrade note: a missing service of a route of those six packages now always
+  stops the host at start, with an error that names the service or the
+  registration to add.
+  Before, a host started without `CredentialService`, `LoginFlowService`,
+  `PasswordCredentialService`, `PasswordResetService`, `EmailLinkLoginService`,
+  `ISecurityDrill`, `DrillLoopback` or, for the client credentials route,
+  `TimeProvider`, and the routes that need them failed when called. The `Add`
+  methods of Tasselli register all of them.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
