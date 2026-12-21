@@ -181,8 +181,9 @@ internal sealed partial class WebhookWorker(
                     row.CreatedUtcTicks
                 ))
                 .ToArrayAsync(cancellationToken);
-            // Read once for the page, after its messages: a subscription
-            // created before one of them is committed by now.
+            // Read once for the page, after its messages, so a subscription
+            // committed before one of them is seen. One created earlier but
+            // committed after this read is missed; recovery can add it.
             string[] scopes =
             [
                 .. candidates.Select(item => item.Scope).Distinct(),
