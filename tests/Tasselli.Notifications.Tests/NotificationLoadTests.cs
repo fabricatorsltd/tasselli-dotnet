@@ -365,7 +365,8 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
         || text.Contains("OFFSET", StringComparison.Ordinal)
         // The probe that skips the retention deletes when nothing expired.
         || text.Contains("EXISTS", StringComparison.Ordinal)
-            && text.Contains("notifications", StringComparison.Ordinal);
+            && text.Contains("notifications", StringComparison.Ordinal)
+            && text.Contains("ExpiresUtcTicks", StringComparison.Ordinal);
 
     private static string Shorten(string text)
     {
