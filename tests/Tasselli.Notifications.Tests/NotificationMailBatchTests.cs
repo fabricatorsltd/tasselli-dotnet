@@ -1,12 +1,15 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
+using Tasselli.Application.Security.Secrets;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Infrastructure.Mailing;
 using Tasselli.Infrastructure.Notifications;
 using Tasselli.Kernel.Common.Pagination;
+using Tasselli.Security.DataProtection;
 using Tasselli.Tenancy;
 using static Tasselli.Integrations.Tests.NotificationStoreFixture;
 
@@ -96,7 +99,9 @@ public sealed class NotificationMailBatchTests
         NotificationDispatcher dispatcher =
             fixture.Services.GetRequiredService<NotificationDispatcher>();
 
-        await dispatcher.FanOutAsync(Database, default);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            dispatcher.FanOutAsync(Database, crash.Stopping.Token)
+        );
 
         Assert.Equal(1, crash.Calls);
         Assert.Equal(5, await fixture.CountAsync<MailOutboxRecord>(0));
@@ -265,6 +270,60 @@ public sealed class NotificationMailBatchTests
         );
     }
 
+    [Fact]
+    public async Task ABatchThatCommittedButReportedAFailureIsMarkedByItsKeys()
+    {
+        var crash = new CrashOnce { LostCommit = true };
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            5,
+            real: true,
+            extra: services =>
+                services.AddSingleton<IMailOutbox>(provider =>
+                    crash.Wrap(
+                        ActivatorUtilities.CreateInstance<
+                            EfMailOutbox<TenantStoreContext>
+                        >(provider)
+                    )
+                )
+        );
+
+        await DrainAsync(fixture);
+
+        Assert.Equal(5, await fixture.CountAsync<MailOutboxRecord>(0));
+        Assert.All(await Recipients(fixture), row =>
+            Assert.Equal(NotificationRecipientState.Done, row.State)
+        );
+    }
+
+    [Fact]
+    public async Task AnItemTheProtectorCannotWriteLetsTheOthersOfItsChunkOut()
+    {
+        var protector = new FailingProtector();
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            5,
+            real: true,
+            extra: services =>
+                services.AddSingleton<IBinarySecretProtector>(protector)
+        );
+        // The fifth item fails in the batch and again on its own.
+        protector.Failing = call => call is 5 or 10;
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+
+        await dispatcher.FanOutAsync(Database, default);
+
+        Assert.Equal(4, await fixture.CountAsync<MailOutboxRecord>(0));
+        Assert.Equal(
+            4,
+            (await Recipients(fixture)).Count(row =>
+                row.State == NotificationRecipientState.Done
+            )
+        );
+        fixture.Clock.Advance(TimeSpan.FromMinutes(3));
+        await DrainAsync(fixture);
+        Assert.Equal(5, await fixture.CountAsync<MailOutboxRecord>(0));
+    }
+
     // Only the mail in flight can be sent twice when the writer ignores the
     // deduplication key and the node stops.
     [Fact]
@@ -373,6 +432,31 @@ public sealed class NotificationMailBatchTests
             .ToArrayAsync();
     }
 
+    private sealed class FailingProtector : IBinarySecretProtector
+    {
+        private readonly DataProtectionSecretProtector _inner = new(
+            new EphemeralDataProtectionProvider()
+        );
+        private int _calls;
+
+        public Func<int, bool> Failing { get; set; } = _ => false;
+
+        public byte[] Protect(
+            SecretProtectionScope scope,
+            ReadOnlySpan<byte> plaintext,
+            int maximumPlaintextBytes
+        ) =>
+            Failing(Interlocked.Increment(ref _calls))
+                ? throw new InvalidOperationException("key ring")
+                : _inner.Protect(scope, plaintext, maximumPlaintextBytes);
+
+        public byte[] Unprotect(
+            SecretProtectionScope scope,
+            byte[] ciphertext,
+            int maximumPlaintextBytes
+        ) => _inner.Unprotect(scope, ciphertext, maximumPlaintextBytes);
+    }
+
     private sealed class HostWriter(IMailOutboxWriter inner) : IMailOutboxWriter
     {
         public Func<Task>? OnEnqueue { get; set; }
@@ -403,14 +487,19 @@ public sealed class NotificationMailBatchTests
         ) => inner.ExistingMarkersAsync(keys, context, cancellationToken);
     }
 
-    // Lets the first batch commit and then fails, as a crash before the mark
-    // does; with Conflict it fails the batch with a DbUpdateException before
+    // Lets the first batch commit and then stops the node before the mark; with
+    // LostCommit only the acknowledgement of the commit is lost; with Conflict
+    // it fails the batch with a DbUpdateException before
     // anything is written, as a lost marker race does.
     private sealed class CrashOnce
     {
         private readonly int[] _count = [0];
 
         public bool Conflict { get; init; }
+
+        public bool LostCommit { get; init; }
+
+        public CancellationTokenSource Stopping { get; } = new();
 
         public int Calls => Volatile.Read(ref _count[0]);
 
@@ -439,9 +528,12 @@ public sealed class NotificationMailBatchTests
                 ).EnqueueManyAndSaveAsync(items, cancellationToken);
                 if (first)
                 {
-                    throw new InvalidOperationException(
-                        "crash before the mark"
-                    );
+                    if (owner.LostCommit)
+                    {
+                        throw new InvalidOperationException("lost commit");
+                    }
+                    await owner.Stopping.CancelAsync();
+                    throw new OperationCanceledException(owner.Stopping.Token);
                 }
                 return results;
             }

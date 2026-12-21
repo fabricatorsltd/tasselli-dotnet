@@ -1367,12 +1367,17 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                         cancellationToken
                     );
                 }
-                catch (DbUpdateException)
+                catch (Exception error)
+                    when (error is not OperationCanceledException
+                        || !cancellationToken.IsCancellationRequested
+                    )
                 {
-                    // A concurrent enqueue of a marker: each recipient
-                    // settles its own key below.
-                    _logger.LogInformation(
-                        "A mail outbox batch conflicted; its recipients are enqueued one by one."
+                    // A concurrent enqueue of a marker, or one item that
+                    // cannot be written: each recipient settles its own key
+                    // below, also when the failed commit did land.
+                    _logger.LogWarning(
+                        "A mail outbox batch failed with {ErrorType}; its recipients are enqueued one by one.",
+                        error.GetType().Name
                     );
                 }
             }
