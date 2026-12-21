@@ -33,11 +33,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- libsodium
 
-  # Also after a check that failed or timed out: a failed scheduled run may
-  # notify one person only.
+  # Also after a check that failed or timed out, since a failed scheduled run
+  # may notify one person only, and after one with nothing to do, which an open
+  # issue must record.
   issue:
     needs: check
-    if: always() && (needs.check.result != 'success' || needs.check.outputs.report != '')
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -49,8 +50,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/libsodium-issue.sh
           sparse-checkout-cone-mode: false
-      - name: Open the issue or leave the one already open
+      - name: Open the issue or add what changed to the open one
         env:
           GH_TOKEN: ${{ github.token }}
+          CHECK_RESULT: ${{ needs.check.result }}
           REPORT: ${{ needs.check.outputs.report }}
         run: bash scripts/libsodium-issue.sh
