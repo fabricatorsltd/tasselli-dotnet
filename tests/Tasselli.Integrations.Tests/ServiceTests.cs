@@ -11,6 +11,7 @@ using Tasselli.Observability;
 using Tasselli.Scheduling.Cronos;
 using Tasselli.Templating.Scriban;
 using Tasselli.Validation;
+using ZiggyCreatures.Caching.Fusion;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -55,6 +56,40 @@ public sealed class ServiceTests
         Assert.Null(await cache.GetOrDefaultAsync<string>(b));
         await cache.RemoveAsync(a);
         Assert.Null(await cache.GetOrDefaultAsync<string>(a));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CacheAdapterUsesTheHostFusionCacheRegisteredBeforeOrAfter(
+        bool hostFirst
+    )
+    {
+        var services = new ServiceCollection();
+        void AddHostCache() =>
+            services
+                .AddFusionCache()
+                .WithOptions(options => options.CacheKeyPrefix = "host:")
+                .WithDefaultEntryOptions(options =>
+                    options.Duration = TimeSpan.FromMinutes(7)
+                );
+        if (hostFirst)
+        {
+            AddHostCache();
+            services.AddTasselliCache();
+        }
+        else
+        {
+            services.AddTasselliCache();
+            AddHostCache();
+        }
+        using ServiceProvider provider = services.BuildServiceProvider();
+        IFusionCache fusion =
+            provider.GetRequiredService<IFusionCache>();
+        Assert.Equal(TimeSpan.FromMinutes(7), fusion.DefaultEntryOptions.Duration);
+        ICacheService cache = provider.GetRequiredService<ICacheService>();
+        await cache.SetAsync("probe", 5, TimeSpan.FromMinutes(1));
+        Assert.Equal(5, await fusion.GetOrDefaultAsync<int>("probe"));
     }
 
     [Fact]

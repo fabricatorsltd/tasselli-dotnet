@@ -51,7 +51,11 @@ public static class FusionCacheRegistration
     )
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.AddFusionCache();
+        // A second AddFusionCache call replaces the host's own configuration.
+        if (!services.Any(d => d.ServiceType == typeof(IFusionCache)))
+        {
+            services.AddFusionCache();
+        }
         services.TryAddSingleton<ICacheService, FusionCacheService>();
         return services;
     }
