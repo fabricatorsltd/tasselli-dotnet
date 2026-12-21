@@ -111,8 +111,8 @@ the subscription and recovers what it missed, as in RFC 0013.
 
 ## Reference-level explanation
 
-Not implemented. File references are to the source after RFC 0013. Mixed
-version fleets are out of scope, as there. `IWebhookSecretResealer` and
+Implemented except for the Kit slice. File references are to the source after
+RFC 0013. Mixed version fleets are out of scope, as there. `IWebhookSecretResealer` and
 `WebhookStoreOptions.Dispatch`, named below, are additions to RFC 0013 that are
 not released yet.
 
@@ -285,11 +285,11 @@ Any other answer leaves the rows alone.
   its last status, so clients show the end reason. `WebhookDeliveryEndReason`
   then no longer explains only `Failed` rows, and its documentation says so.
 - `tasselli.webhooks.deliveries.completed` counts these rows as `collapsed`.
-- Step 1 joins the message for its type and runs only for collapsing types. No
-  index is planned: it reads through (subscription, created) and (scope, state,
-  due). Its limit bounds the rows returned, not read, so slice 2 measures it on
-  both servers with a large backlog of another type in the same scope, and
-  adds an index and a migration if that is slow.
+- Step 1 joins the message for its type and runs only for collapsing types. Its
+  limit bounds the rows returned, not read. Behind 100,000 messages of another
+  type in the same scope it took 7 to 8 ms on PostgreSQL 15 and 33 to 36 ms on
+  SQL Server 2022 with fresh statistics (2026-12-21); the slowest first run was
+  695 ms, inside the budget of 2 seconds. So it has no index of its own.
 
 ### Endpoint verification
 
@@ -359,7 +359,8 @@ compressed body is not decoded, so it does not match.
   `Enabled` if it was `Unverified`, only while its `UrlChangedAt` is the one
   the worker sent to; then the delivery is marked `Delivered` under its lease.
   Either update changing nothing rolls both back. A challenge answered by an
-  old URL therefore never verifies a new one.
+  old URL therefore never verifies a new one. When the audit entry cannot be
+  written, the challenge ends `Failed` with `Attempted` and nothing is verified.
 - A 2xx without the right echo: `Failed` with `Unconfirmed`. The attempt keeps
   the class `Delivered`, which means "a 2xx answer".
 - Anything else: `Failed` with `Attempted`, as a test.
@@ -390,7 +391,8 @@ only when the option is on.
   attempt with its status. The failure counts as any other: `FailingSince` is
   set when it was null; no pause is set. If the version moved, the answer
   counts as an ordinary failure and is retried: a person may just have fixed
-  it.
+  it. The same happens when the audit entry of the disable cannot be written:
+  no disable is committed without its record.
 - The other deliveries end `Disabled` at the next maintenance pass, as for
   every disabled subscription, and recovery brings them back. Recovery selects
   by the creation of the message, which precedes the failure, normally by at
@@ -428,7 +430,7 @@ host with the Kit's component enables `VerifyEndpoints`.
 ### Migration notes
 
 Every host that maps the webhook tables generates a migration for one nullable
-column, and the index if slice 2 adds one, also when it uses none of the controls. Code that switches over the
+column, also when it uses none of the controls. Code that switches over the
 extended enums needs the new values.
 
 ### Test plan
@@ -473,8 +475,7 @@ extended enums needs the new values.
 4. Kit.
 
 Each slice has its guide changes, the Italian copies and a `CHANGELOG.md`
-entry ending with "(RFC 0015)". Slice 1 needs no migration, and
-slice 2 only if its measurement asks for an index.
+entry ending with "(RFC 0015)". Only slice 3 needs a migration.
 
 ## Security considerations
 
