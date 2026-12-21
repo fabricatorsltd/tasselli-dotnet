@@ -49,6 +49,15 @@ jobs:
         with:
           ref: ${{ needs.release.outputs.sha }}
           persist-credentials: false
+      # No cache: the build tool restores one project, and saving only its
+      # packages would replace the cache of the whole solution.
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+
+      # The scan below has no advisory for this package.
+      - name: Refuse a libsodium version with a known flaw
+        run: dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- libsodium --offline
 
       - name: Install EUProvGuard
         run: |
