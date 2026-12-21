@@ -714,8 +714,7 @@ internal sealed partial class WebhookWorker(
                                 row.CreatedUtcTicks <= message.CreatedUtcTicks
                                 && (
                                     row.AllTypes
-                                    || row.Types.Split(' ')
-                                        .Contains(message.Type)
+                                    || Lists(row.Types, message.Type)
                                 )
                             )
                             .Select(row => row.Id)
@@ -786,6 +785,19 @@ internal sealed partial class WebhookWorker(
                 return false;
             }
         });
+    }
+
+    // Whether the stored list, separated by spaces, holds the type.
+    private static bool Lists(ReadOnlySpan<char> types, string type)
+    {
+        foreach (Range item in types.Split(' '))
+        {
+            if (types[item].SequenceEqual(type))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Task<int> MarkFannedOutAsync(

@@ -46,10 +46,12 @@ internal sealed class WebhookSignals(WebhookPorts ports, TimeProvider clock)
     internal const string UrlRefused = "tasselli.webhook.url-refused";
 
     private static readonly long Hour = TimeSpan.FromHours(1).Ticks;
+    private static readonly long Minute = TimeSpan.FromMinutes(1).Ticks;
 
     private readonly ConcurrentDictionary<string, long> _last = new(
         StringComparer.Ordinal
     );
+    private long _pruned;
 
     public void AddressRefusedFor(Guid subscriptionId) =>
         Write(
@@ -86,8 +88,11 @@ internal sealed class WebhookSignals(WebhookPorts ports, TimeProvider clock)
         }
         DateTimeOffset now = clock.GetUtcNow();
         long ticks = now.UtcTicks;
-        if (_last.Count > 4096)
+        // At most once a minute, so many keys younger than an hour are not
+        // walked again by every signal. An old key counts as absent below.
+        if (ticks - Volatile.Read(ref _pruned) >= Minute && _last.Count > 4096)
         {
+            Volatile.Write(ref _pruned, ticks);
             foreach (
                 KeyValuePair<string, long> old in _last.Where(item =>
                     item.Value < ticks - Hour

@@ -90,6 +90,125 @@ public sealed class WebhookWriterTests
         );
     }
 
+    // The payload against the serializer's own bytes of the data.
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{ \"a\" : [ 1 , 2.50e3 , null , true ] ,\n \"b\" : {} }")]
+    [InlineData(
+        "{\"\u00e8 <&'+\":\"\ud83d\ude80 \\u003c \\/ \\n\",\"a\":\"1\",\"a\":\"2\"}"
+    )]
+    public async Task ThePayloadHoldsTheSerializedData(string json)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        PreparedWebhookEvent prepared = await PrepareAsync(fixture, json);
+        using var data = JsonDocument.Parse(json);
+        Assert.Equal(
+            "{\"type\":\"invoice.paid\",\"timestamp\":\"2026-12-18T10:00:00.123Z\",\"data\":"
+                + Encoding.UTF8.GetString(
+                    JsonSerializer.SerializeToUtf8Bytes(data.RootElement)
+                )
+                + "}",
+            Encoding.UTF8.GetString(prepared.Payload.Span)
+        );
+    }
+
+    // Counted as written: without white space, and with its escapes.
+    [Theory]
+    [InlineData("x", 1)]
+    [InlineData("<", 6)]
+    [InlineData("\u00e8", 6)]
+    public async Task TheDataLimitCountsTheWrittenBytes(string item, int bytes)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(configure: options =>
+                options.MaximumDataBytes = 8 + 6_000 * bytes
+            );
+        string fits =
+            "{ \"a\" : \""
+            + string.Concat(Enumerable.Repeat(item, 6_000))
+            + "\""
+            + new string(' ', 50_000)
+            + "}";
+        using var data = JsonDocument.Parse(fits);
+        Assert.Equal(
+            8 + 6_000 * bytes,
+            JsonSerializer.SerializeToUtf8Bytes(data.RootElement).Length
+        );
+        await PrepareAsync(fixture, fits);
+        ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(
+            () =>
+                PrepareAsync(fixture, fits.Replace("\"a\"", "\"ab\""))
+        );
+        Assert.StartsWith(
+            "Data is larger than MaximumDataBytes.",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    // Data the serializer refuses: nested past its depth, or with half of a
+    // surrogate pair.
+    [Fact]
+    public async Task DataTheSerializerRefusesIsRefusedTheSameWay()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        await PrepareAsync(fixture, Nested(64));
+        foreach (string json in new[] { Nested(65), "{\"a\":\"\\ud83d\"}" })
+        {
+            using var data = JsonDocument.Parse(
+                json,
+                new JsonDocumentOptions { MaxDepth = 200 }
+            );
+            Exception expected = Assert.ThrowsAny<Exception>(() =>
+                JsonSerializer.SerializeToUtf8Bytes(data.RootElement)
+            );
+            Exception actual = await Assert.ThrowsAnyAsync<Exception>(() =>
+                PrepareAsync(fixture, json)
+            );
+            Assert.Equal(expected.GetType(), actual.GetType());
+        }
+
+        static string Nested(int depth) =>
+            string.Concat(Enumerable.Repeat("{\"a\":", depth - 1))
+            + "{}"
+            + new string('}', depth - 1);
+    }
+
+    private static async Task<PreparedWebhookEvent> PrepareAsync(
+        WebhookStoreFixture fixture,
+        string json
+    )
+    {
+        using var data = JsonDocument.Parse(
+            json,
+            new JsonDocumentOptions { MaxDepth = 200 }
+        );
+        return await fixture
+            .Services.GetRequiredService<IWebhookWriter>()
+            .PrepareAsync(
+                new WebhookEvent(
+                    "tenant",
+                    WebhookStoreFixture.Type,
+                    data.RootElement,
+                    "k"
+                )
+                {
+                    OccurredAt = new DateTimeOffset(
+                        2026,
+                        12,
+                        18,
+                        10,
+                        0,
+                        0,
+                        123,
+                        TimeSpan.Zero
+                    ),
+                }
+            );
+    }
+
     private static async Task StoredAndSealedAsync(bool server)
     {
         await using WebhookStoreFixture fixture =

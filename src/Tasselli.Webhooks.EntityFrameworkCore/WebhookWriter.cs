@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -18,9 +19,12 @@ public sealed class PreparedWebhookEvent
     /// <summary>The event.</summary>
     public WebhookEvent Event { get; }
 
-    internal byte[] Payload { get; }
+    internal ReadOnlyMemory<byte> Payload { get; }
 
-    internal PreparedWebhookEvent(WebhookEvent webhookEvent, byte[] payload)
+    internal PreparedWebhookEvent(
+        WebhookEvent webhookEvent,
+        ReadOnlyMemory<byte> payload
+    )
     {
         Event = webhookEvent;
         Payload = payload;
@@ -154,6 +158,15 @@ internal sealed class EfWebhookWriter(
     TimeProvider clock
 ) : IWebhookWriter
 {
+    // The envelope around the data.
+    private const int BufferMargin = 256;
+
+    // The depth the serializer allows the data, inside the envelope.
+    private static readonly JsonWriterOptions PayloadWriter = new()
+    {
+        MaxDepth = 65,
+    };
+
     public Task<PreparedWebhookEvent> PrepareAsync(
         WebhookEvent webhookEvent,
         CancellationToken cancellationToken = default
@@ -211,14 +224,14 @@ internal sealed class EfWebhookWriter(
                 "Data is a JSON object and SubjectKeys holds at most 8 valid keys."
             );
         }
-        byte[] data = JsonSerializer.SerializeToUtf8Bytes(webhookEvent.Data);
-        if (data.Length > settings.MaximumDataBytes)
-        {
-            throw Invalid("Data is larger than MaximumDataBytes.");
-        }
         DateTimeOffset occurred = webhookEvent.OccurredAt ?? clock.GetUtcNow();
-        var buffer = new ArrayBufferWriter<byte>(data.Length + 128);
-        using (var writer = new Utf8JsonWriter(buffer))
+        // The raw text is about as long as what is written, and longer only by
+        // its white space, so one buffer usually takes the whole payload.
+        int raw = JsonMarshal.GetRawUtf8Value(webhookEvent.Data).Length;
+        var buffer = new ArrayBufferWriter<byte>(
+            Math.Min(raw, settings.MaximumDataBytes) + BufferMargin
+        );
+        using (var writer = new Utf8JsonWriter(buffer, PayloadWriter))
         {
             writer.WriteStartObject();
             writer.WriteString("type", webhookEvent.Type);
@@ -230,13 +243,27 @@ internal sealed class EfWebhookWriter(
                 )
             );
             writer.WritePropertyName("data");
-            writer.WriteRawValue(data, skipInputValidation: true);
+            long before = writer.BytesCommitted + writer.BytesPending;
+            try
+            {
+                webhookEvent.Data.WriteTo(writer);
+            }
+            catch (InvalidOperationException error)
+            {
+                // Too deep, or text that is not valid UTF-16: the error the
+                // serializer reports.
+                throw new JsonException(error.Message, error);
+            }
+            if (
+                writer.BytesCommitted + writer.BytesPending - before
+                > settings.MaximumDataBytes
+            )
+            {
+                throw Invalid("Data is larger than MaximumDataBytes.");
+            }
             writer.WriteEndObject();
         }
-        return new PreparedWebhookEvent(
-            webhookEvent,
-            buffer.WrittenSpan.ToArray()
-        );
+        return new PreparedWebhookEvent(webhookEvent, buffer.WrittenMemory);
     }
 
     // The stored or added message with this source key in the scope.
@@ -305,7 +332,7 @@ internal sealed class EfWebhookWriter(
                 database.Index,
                 id
             ),
-            prepared.Payload,
+            prepared.Payload.Span,
             WebhookProtection.MaximumPayload(settings)
         );
         context
