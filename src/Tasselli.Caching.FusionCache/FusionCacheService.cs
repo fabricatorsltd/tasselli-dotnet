@@ -7,18 +7,14 @@ namespace Tasselli.Caching.FusionCache;
 
 public class FusionCacheService(IFusionCache cache) : ICacheService
 {
+    private FusionCacheEntryOptions? _last;
+
     public async Task<T?> GetOrSetAsync<T>(
         string key,
         Func<CancellationToken, Task<T>> factory,
         TimeSpan duration,
         CancellationToken token = default
-    ) =>
-        await cache.GetOrSetAsync(
-            key,
-            factory,
-            options => options.SetDuration(duration),
-            token
-        );
+    ) => await cache.GetOrSetAsync(key, factory, Options(key, duration), token);
 
     public async Task<T?> GetOrDefaultAsync<T>(
         string key,
@@ -30,18 +26,20 @@ public class FusionCacheService(IFusionCache cache) : ICacheService
         T value,
         TimeSpan duration,
         CancellationToken token = default
-    ) =>
-        await cache.SetAsync(
-            key,
-            value,
-            options => options.SetDuration(duration),
-            token: token
-        );
+    ) => await cache.SetAsync(key, value, Options(key, duration), token: token);
 
     public async Task RemoveAsync(
         string key,
         CancellationToken token = default
     ) => await cache.RemoveAsync(key, token: token);
+
+    // The host's defaults with the caller's duration. FusionCache does not
+    // change options it is given, so the last ones serve the next call too.
+    private FusionCacheEntryOptions Options(string key, TimeSpan duration) =>
+        cache.DefaultEntryOptionsProvider is not null
+            ? cache.CreateEntryOptions(key, duration: duration)
+        : _last is { } last && last.Duration == duration ? last
+        : _last = cache.CreateEntryOptions(duration: duration);
 }
 
 public static class FusionCacheRegistration

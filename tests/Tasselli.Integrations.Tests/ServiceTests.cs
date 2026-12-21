@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentValidation;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
@@ -92,6 +93,53 @@ public sealed class ServiceTests
         ICacheService cache = provider.GetRequiredService<ICacheService>();
         await cache.SetAsync("probe", 5, TimeSpan.FromMinutes(1));
         Assert.Equal(5, await fusion.GetOrDefaultAsync<int>("probe"));
+    }
+
+    // The adapter keeps the options of its last duration: the host's defaults
+    // still apply, and so do another duration and defaults chosen by key.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CacheAdapterAppliesTheDefaultsAndEachDuration(bool byKey)
+    {
+        using var memory = new SeenEntries();
+        using var fusion = new FusionCache(
+            new FusionCacheOptions
+            {
+                DefaultEntryOptions = new() { Size = 7 },
+                DefaultEntryOptionsProvider = byKey ? new SizeOfKey() : null,
+            },
+            memory
+        );
+        var cache = new FusionCacheService(fusion);
+        int[] minutes = [1, 1, 5, 5, 1];
+        for (int i = 0; i < minutes.Length; i++)
+        {
+            string key = new('k', i + 1);
+            var duration = TimeSpan.FromMinutes(minutes[i]);
+            DateTimeOffset before = DateTimeOffset.UtcNow;
+            if (i % 2 == 0)
+            {
+                await cache.SetAsync(key, i, duration);
+            }
+            else
+            {
+                await cache.GetOrSetAsync(
+                    key,
+                    _ => Task.FromResult(i),
+                    duration
+                );
+            }
+
+            ICacheEntry entry = memory.Entries[key];
+            Assert.Equal(byKey ? key.Length : 7, entry.Size);
+            Assert.InRange(
+                entry.AbsoluteExpiration!.Value - before,
+                duration,
+                duration + TimeSpan.FromSeconds(30)
+            );
+        }
+        Assert.Equal(7, fusion.DefaultEntryOptions.Size);
     }
 
     [Fact]
@@ -317,5 +365,35 @@ public sealed class ServiceTests
     public sealed class PayloadValidator : AbstractValidator<Payload>
     {
         public PayloadValidator() => RuleFor(x => x.Name).NotEmpty();
+    }
+
+    private sealed class SizeOfKey : FusionCacheEntryOptionsProvider
+    {
+        public override FusionCacheEntryOptions? GetEntryOptions(
+            FusionCacheEntryOptionsProviderContext ctx,
+            string key,
+            out bool canMutate
+        )
+        {
+            canMutate = true;
+            return new() { Size = key.Length };
+        }
+    }
+
+    private sealed class SeenEntries : IMemoryCache
+    {
+        private readonly MemoryCache _inner = new(new MemoryCacheOptions());
+
+        public Dictionary<object, ICacheEntry> Entries { get; } = [];
+
+        public ICacheEntry CreateEntry(object key) =>
+            Entries[key] = _inner.CreateEntry(key);
+
+        public bool TryGetValue(object key, out object? value) =>
+            _inner.TryGetValue(key, out value);
+
+        public void Remove(object key) => _inner.Remove(key);
+
+        public void Dispose() => _inner.Dispose();
     }
 }
