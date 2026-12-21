@@ -206,6 +206,7 @@ public sealed class AuditSealer(
             Owner,
             options.Value.ChainsPerPass,
             scans,
+            options.Value.PollInterval,
             options.Value.CheckpointScanInterval,
             clock,
             cancellationToken
@@ -409,6 +410,7 @@ internal static class SealingTargets
         string owner,
         int chainsPerPass,
         CheckpointScanGate[]? scans,
+        TimeSpan pollInterval,
         TimeSpan scanInterval,
         TimeProvider clock,
         CancellationToken cancellationToken
@@ -449,8 +451,10 @@ internal static class SealingTargets
                             null,
                             cancellationToken
                         ),
+                    pollInterval,
                     scanInterval,
-                    clock
+                    clock,
+                    cancellationToken
                 );
             }
             catch (Exception error)
@@ -523,19 +527,23 @@ internal static class SealingTargets
 }
 
 // When a database is scanned for idle chains: once per interval after the
-// scan that closed the gate, page by page while it stays open. The first call
-// is due, so a restart scans at once.
+// scan that closed the gate, page by page while it stays open, and after a
+// failure with a delay that doubles up to the interval. The first call is
+// due, so a restart scans at once.
 internal sealed class CheckpointScanGate
 {
     private readonly Lock _gate = new();
     private readonly HashSet<string> _skipped = new(StringComparer.Ordinal);
     private long _next;
+    private long _delay;
 
     // Runs one page when due; true when another one follows.
     public async Task<bool> RunAsync(
         Func<Task<bool>> page,
+        TimeSpan pollInterval,
         TimeSpan scanInterval,
-        TimeProvider clock
+        TimeProvider clock,
+        CancellationToken cancellationToken
     )
     {
         long now = clock.GetUtcNow().UtcTicks;
@@ -543,8 +551,28 @@ internal sealed class CheckpointScanGate
         {
             return false;
         }
-        bool more = await page();
-        if (!more)
+        bool more;
+        try
+        {
+            more = await page();
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            Fail(
+                clock.GetUtcNow().UtcTicks,
+                pollInterval.Ticks,
+                scanInterval.Ticks
+            );
+            throw;
+        }
+        if (more)
+        {
+            lock (_gate)
+            {
+                _delay = 0;
+            }
+        }
+        else
         {
             Close(now, scanInterval.Ticks);
         }
@@ -565,7 +593,20 @@ internal sealed class CheckpointScanGate
         lock (_gate)
         {
             _next = now + interval;
+            _delay = 0;
             _skipped.Clear();
+        }
+    }
+
+    public void Fail(long now, long first, long interval)
+    {
+        lock (_gate)
+        {
+            _delay =
+                _delay > interval / 2
+                    ? interval
+                    : Math.Min(_delay == 0 ? first : _delay * 2, interval);
+            _next = now + _delay;
         }
     }
 

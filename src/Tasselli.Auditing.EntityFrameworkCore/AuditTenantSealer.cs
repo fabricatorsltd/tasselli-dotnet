@@ -333,6 +333,7 @@ public sealed class AuditTenantSealer : BackgroundService
             Owner,
             _options.ChainsPerPass,
             scans,
+            _options.PollInterval,
             _options.CheckpointScanInterval,
             _clock,
             cancellationToken

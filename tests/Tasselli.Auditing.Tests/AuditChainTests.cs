@@ -3625,6 +3625,14 @@ public sealed partial class AuditChainTests
     private sealed class ScanCountingSource(IAuditChainSource inner)
         : IAuditChainSource
     {
+        private volatile bool _refusesCheckpoints;
+
+        public bool RefusesCheckpoints
+        {
+            get => _refusesCheckpoints;
+            set => _refusesCheckpoints = value;
+        }
+
         public int Scans { get; private set; }
 
         public int Passes { get; private set; }
@@ -3713,7 +3721,10 @@ public sealed partial class AuditChainTests
         public Task<bool> AddCheckpointAsync(
             AuditCheckpoint checkpoint,
             CancellationToken cancellationToken
-        ) => inner.AddCheckpointAsync(checkpoint, cancellationToken);
+        ) =>
+            RefusesCheckpoints
+                ? throw new InvalidOperationException("Database down.")
+                : inner.AddCheckpointAsync(checkpoint, cancellationToken);
 
         public Task SetCheckpointReceiptAsync(
             Guid checkpointId,

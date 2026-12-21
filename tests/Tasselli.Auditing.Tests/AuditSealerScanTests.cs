@@ -334,42 +334,48 @@ public sealed partial class AuditChainTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AFailedScanRunsAgainAtTheNextPollAndLeavesTheOtherTargetAlone(
+    public async Task AFailedScanBacksOffAndLeavesTheOtherTargetAlone(
         bool failingFirst
     )
     {
         await using AuditFixture failing = await QuietAsync(1);
         await using AuditFixture healthy = await QuietAsync(1);
-        bool down = true;
-        int attempts = 0;
-        var broken = new EfRecordsChainSource<AuditTestContext>(_ =>
+        // The chain is verified, then its checkpoint cannot be written.
+        var broken = new ScanCountingSource(failing.Source)
         {
-            Interlocked.Increment(ref attempts);
-            return Volatile.Read(ref down)
-                ? throw new InvalidOperationException("Database down.")
-                : ValueTask.FromResult<DbContext>(failing.CreateDbContext());
-        });
+            RefusesCheckpoints = true,
+        };
         var counting = new ScanCountingSource(healthy.Source);
         using AuditSealer hosted = failingFirst
             ? Hosted(healthy, 100, broken, counting)
             : Hosted(healthy, 100, counting, broken);
+        var poll = TimeSpan.FromMilliseconds(10);
 
         await RunAsync(hosted, async timeout =>
         {
-            while (Volatile.Read(ref attempts) < 5)
+            // Failed at 0, 1 and 3 polls: the delay doubles.
+            for (int polls = 0; polls < 7; polls++)
             {
-                await Task.Delay(10, timeout);
+                await PassesAsync(broken, 3, timeout);
+                Assert.Equal(
+                    polls < 1 ? 1
+                        : polls < 3 ? 2
+                        : 3,
+                    broken.Scans
+                );
+                healthy.Clock.Advance(poll);
             }
-            // The healthy target was signed and is not scanned on every poll.
-            await PassesAsync(counting, 5, timeout);
+            await PassesAsync(counting, 3, timeout);
             Assert.Equal(0, await UnsignedAsync(healthy));
             Assert.Equal(1, counting.Lists);
+            // The one at 7 polls failed too; the next is at 15.
+            Assert.Equal(4, broken.Scans);
 
-            Volatile.Write(ref down, false);
-            while (await UnsignedAsync(failing) > 0)
-            {
-                await Task.Delay(10, timeout);
-            }
+            broken.RefusesCheckpoints = false;
+            healthy.Clock.Advance(8 * poll);
+            await PassesAsync(broken, 3, timeout);
+            Assert.Equal(0, await UnsignedAsync(failing));
+            Assert.Equal(5, broken.Scans);
         });
     }
 
@@ -386,6 +392,66 @@ public sealed partial class AuditChainTests
         Assert.True(gate.Due(1_010, 10));
         Assert.True(gate.Due(999, 10));
         Assert.True(gate.Due(5, 10));
+    }
+
+    [Fact]
+    public void AFailedScanClosesTheGateForADelayThatDoublesUpToTheInterval()
+    {
+        var gate = new CheckpointScanGate();
+        long now = 1_000;
+        foreach (long delay in new long[] { 3, 6, 10, 10 })
+        {
+            gate.Fail(now, 3, 10);
+            Assert.False(gate.Due(now + delay - 1, 10));
+            Assert.True(gate.Due(now + delay, 10));
+            now += delay;
+        }
+        gate.Close(now, 10);
+        gate.Fail(now, 3, 10);
+        Assert.False(gate.Due(now + 2, 10));
+        Assert.True(gate.Due(now + 3, 10));
+        // A poll interval above the scan interval.
+        gate.Close(now, 10);
+        gate.Fail(now, 30, 10);
+        Assert.False(gate.Due(now + 9, 10));
+        Assert.True(gate.Due(now + 10, 10));
+    }
+
+    [Fact]
+    public async Task ASignedPageEndsTheBackOffOfTheScan()
+    {
+        var gate = new CheckpointScanGate();
+        var clock = new TestClock(AuditFixture.Start);
+        var poll = TimeSpan.FromSeconds(1);
+        int pages = 0;
+
+        await FailAsync();
+        clock.Advance(poll);
+        await FailAsync();
+        clock.Advance(2 * poll);
+        Assert.True(await PageAsync(() => Task.FromResult(true)));
+        await FailAsync();
+        clock.Advance(poll);
+        Assert.False(await PageAsync(() => Task.FromResult(false)));
+        Assert.Equal(5, pages);
+
+        Task<bool> PageAsync(Func<Task<bool>> page) =>
+            gate.RunAsync(
+                () =>
+                {
+                    pages++;
+                    return page();
+                },
+                poll,
+                TimeSpan.FromMinutes(5),
+                clock,
+                default
+            );
+
+        async Task FailAsync() =>
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                PageAsync(() => throw new InvalidOperationException())
+            );
     }
 
     // A sealer for hosts with their own scheduler.
