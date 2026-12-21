@@ -98,20 +98,18 @@ sample)
     secs=$2; out=$3; pid=$(cat app.pid)
     : > "$out"
     # The database runs apart from the app; its container's CPU and memory
-    # go to a side file (docker stats refreshes about every 2 s).
-    dbpid=
-    if [ -f "$BENCH/pg-container" ]; then
-        docker stats --format '{{.CPUPerc}} {{.MemUsage}}' "$(cat "$BENCH/pg-container")" 2>/dev/null |
-            perl -pe 'BEGIN { $| = 1 } s/\e\[[0-9;]*[A-Za-z]//g' |
-            while read -r line; do [ -n "$line" ] && echo "$(ms) $line"; done > "${out%.jsonl}.db.txt" &
-        dbpid=$!
-    fi
-    trap '[ -n "$dbpid" ] && pkill -P "$dbpid" 2>/dev/null; [ -n "$dbpid" ] && kill "$dbpid" 2>/dev/null; exit 0' TERM INT EXIT
+    # go to a side file every 2 s (one short docker stats call each).
+    pg=
+    [ -f "$BENCH/pg-container" ] && pg=$(cat "$BENCH/pg-container")
     i=0
     while [ $i -lt "$secs" ] && kill -0 "$pid" 2>/dev/null; do
         rss=$(ps -o rss= -p "$pid" | tr -d ' ')
         m=$(curl -sf http://127.0.0.1:5081/bench/metrics || echo null)
         echo "{\"epochMs\":$(ms),\"rssKb\":${rss:-0},\"metrics\":$m}" >> "$out"
+        if [ -n "$pg" ] && [ $((i % 2)) -eq 0 ]; then
+            (line=$(docker stats --no-stream --format '{{.CPUPerc}} {{.MemUsage}}' "$pg" 2>/dev/null) &&
+                echo "$(ms) $line" >> "${out%.jsonl}.db.txt") &
+        fi
         sleep 1
         i=$((i + 1))
     done
