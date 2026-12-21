@@ -121,7 +121,8 @@ public sealed partial class MailStoreShapeTests
             context
         );
         Assert.Equal(2, recorder.Commands.Count);
-        Assert.Equal([64, 6], recorder.Parameters);
+        // The last chunk of 6 keys is padded to 8, one query shape per size.
+        Assert.Equal([64, 8], recorder.Parameters);
         Assert.DoesNotContain(
             "OPENJSON",
             string.Join("\n", recorder.Commands),
