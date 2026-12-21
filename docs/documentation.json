@@ -795,6 +795,23 @@
       ]
     },
     {
+      "id": "production",
+      "title": "Run Tasselli in production",
+      "summary": "Choose runtime settings, size container memory and database connections, and know where a pooled context is safe.",
+      "group": "Operate",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/production.md",
+      "keywords": [
+        "production",
+        "ReadyToRun",
+        "garbage collector",
+        "connection pool",
+        "AddPooledDbContextFactory",
+        "Native AOT"
+      ]
+    },
+    {
       "id": "troubleshooting",
       "title": "Diagnose an integration failure",
       "summary": "Resolve restore, SDK, documentation, security and scheduling failures.",
