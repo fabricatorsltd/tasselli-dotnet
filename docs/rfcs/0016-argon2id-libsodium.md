@@ -1,10 +1,10 @@
 # RFC 0016: Argon2id through libsodium
 
-- Status: Proposed
+- Status: Accepted
 - Target version: 0.38.0
 - Created: 2026-12-21
 - Discussion: [#43](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/43)
-- Tracking issue: None
+- Tracking issue: [#44](https://github.com/fabricatorsltd/tasselli-dotnet/issues/44)
 - Supersedes: None
 - Superseded by: None
 
@@ -788,6 +788,10 @@ An unauthenticated caller reaches nothing new. Audit entries do not change.
   here.
 
 ## Unresolved questions
+
+Accepted on 2026-12-21 with the recommendation of each question below. The
+author of the package has not answered question 2 yet; if they object, only the
+way we get the native files changes.
 
 1. **Can we accept that the work memory is not locked or wiped?** Isopoh does
    both for that memory and libsodium does neither, so a dump or swap taken
