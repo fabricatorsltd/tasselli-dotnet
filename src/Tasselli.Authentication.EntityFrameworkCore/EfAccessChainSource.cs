@@ -19,7 +19,7 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 /// </summary>
 public sealed class EfAccessChainSource<TContext>(
     IDbContextFactory<TContext> factory
-) : IAuditChainSource, IAccessChainProbe
+) : IAuditChainSource, IAuditHashSource, IAccessChainProbe
     where TContext : DbContext
 {
     private const int PageSize = 500;
@@ -450,115 +450,33 @@ public sealed class EfAccessChainSource<TContext>(
             );
     }
 
-    public async IAsyncEnumerable<AuditChainItem> ReadSealedAsync(
+    public IAsyncEnumerable<AuditChainItem> ReadSealedAsync(
         string chainId,
         long fromSequence,
         long toSequence,
-        [EnumeratorCancellation] CancellationToken cancellationToken
-    )
-    {
-        await using TContext context = await factory.CreateDbContextAsync(
+        CancellationToken cancellationToken
+    ) =>
+        ReadSealedAsync(
+            chainId,
+            fromSequence,
+            toSequence,
+            true,
             cancellationToken
         );
-        long next = Math.Max(1, fromSequence);
-        while (next <= toSequence)
-        {
-            long start = next;
-            var page = await context
-                .Set<AccessSealRecord>()
-                .AsNoTracking()
-                .Where(seal =>
-                    seal.ChainId == chainId
-                    && seal.Sequence >= start
-                    && seal.Sequence <= toSequence
-                )
-                .OrderBy(seal => seal.Sequence)
-                .Take(PageSize)
-                .GroupJoin(
-                    context
-                        .Set<AuthenticationAuditChainRecord>()
-                        .AsNoTracking(),
-                    seal => seal.AuditId,
-                    chain => chain.AuditId,
-                    (seal, chains) => new { seal, chains }
-                )
-                .SelectMany(
-                    row => row.chains.DefaultIfEmpty(),
-                    (row, chain) => new { row.seal, chain }
-                )
-                .GroupJoin(
-                    context.Set<AuthenticationAuditRecord>().AsNoTracking(),
-                    row => row.seal.AuditId,
-                    audit => audit.Id,
-                    (row, audits) =>
-                        new
-                        {
-                            row.seal,
-                            row.chain,
-                            audits,
-                        }
-                )
-                .SelectMany(
-                    row => row.audits.DefaultIfEmpty(),
-                    (row, audit) =>
-                        new
-                        {
-                            row.seal,
-                            row.chain,
-                            audit,
-                        }
-                )
-                .OrderBy(row => row.seal.Sequence)
-                .ToListAsync(cancellationToken);
-            Guid[] ids = [.. page.Select(row => row.seal.AuditId)];
-            Dictionary<Guid, AuthenticationAuditInspectionRecord> inspections =
-                await InspectionsAsync(context, ids, cancellationToken);
-            Dictionary<Guid, AuthenticationAuditActionRecord> actions =
-                await ActionsAsync(context, ids, cancellationToken);
-            Dictionary<Guid, AuthenticationAuditAccessRecord> accesses =
-                await AccessesAsync(context, ids, cancellationToken);
-            foreach (var row in page)
-            {
-                AuditSeal seal = row.seal.ToSeal();
-                AuthenticationAuditInspectionRecord? inspection =
-                    inspections.GetValueOrDefault(row.seal.AuditId);
-                AuthenticationAuditActionRecord? action =
-                    actions.GetValueOrDefault(row.seal.AuditId);
-                AuthenticationAuditAccessRecord? access =
-                    accesses.GetValueOrDefault(row.seal.AuditId);
-                if (row.audit is null || row.chain is null)
-                {
-                    yield return new AuditChainItem(seal);
-                    continue;
-                }
-                yield return new AuditChainItem(seal)
-                {
-                    StoredContentHash = row.chain.ContentHash,
-                    RecomputedContentHash = Recompute(
-                        row.audit,
-                        row.chain,
-                        inspection,
-                        action,
-                        access
-                    ),
-                    RecordedUtcTicks = row.audit.OccurredUtcTicks,
-                    Content = Content(
-                            row.audit,
-                            row.chain,
-                            inspection,
-                            action,
-                            access
-                        )
-                        .ToJson(row.chain.ContentHash),
-                };
-            }
-            if (page.Count < PageSize)
-            {
-                yield break;
-            }
-            next = page[^1].seal.Sequence + 1;
-        }
-    }
+
+    IAsyncEnumerable<AuditChainItem> IAuditHashSource.ReadSealedHashesAsync(
+        string chainId,
+        long fromSequence,
+        long toSequence,
+        CancellationToken cancellationToken
+    ) =>
+        ReadSealedAsync(
+            chainId,
+            fromSequence,
+            toSequence,
+            false,
+            cancellationToken
+        );
 
     public async IAsyncEnumerable<AuditCheckpoint> ReadCheckpointsAsync(
         string chainId,
@@ -732,6 +650,120 @@ public sealed class EfAccessChainSource<TContext>(
 
     // Inspection details are part of an inspection event's content; a
     // deleted or edited details row changes the recomputed hash.
+    // Without content, for the walks that compare hashes only.
+    private async IAsyncEnumerable<AuditChainItem> ReadSealedAsync(
+        string chainId,
+        long fromSequence,
+        long toSequence,
+        bool content,
+        [EnumeratorCancellation] CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        long next = Math.Max(1, fromSequence);
+        while (next <= toSequence)
+        {
+            long start = next;
+            var page = await context
+                .Set<AccessSealRecord>()
+                .AsNoTracking()
+                .Where(seal =>
+                    seal.ChainId == chainId
+                    && seal.Sequence >= start
+                    && seal.Sequence <= toSequence
+                )
+                .OrderBy(seal => seal.Sequence)
+                .Take(PageSize)
+                .GroupJoin(
+                    context
+                        .Set<AuthenticationAuditChainRecord>()
+                        .AsNoTracking(),
+                    seal => seal.AuditId,
+                    chain => chain.AuditId,
+                    (seal, chains) => new { seal, chains }
+                )
+                .SelectMany(
+                    row => row.chains.DefaultIfEmpty(),
+                    (row, chain) => new { row.seal, chain }
+                )
+                .GroupJoin(
+                    context.Set<AuthenticationAuditRecord>().AsNoTracking(),
+                    row => row.seal.AuditId,
+                    audit => audit.Id,
+                    (row, audits) =>
+                        new
+                        {
+                            row.seal,
+                            row.chain,
+                            audits,
+                        }
+                )
+                .SelectMany(
+                    row => row.audits.DefaultIfEmpty(),
+                    (row, audit) =>
+                        new
+                        {
+                            row.seal,
+                            row.chain,
+                            audit,
+                        }
+                )
+                .OrderBy(row => row.seal.Sequence)
+                .ToListAsync(cancellationToken);
+            Guid[] ids = [.. page.Select(row => row.seal.AuditId)];
+            Dictionary<Guid, AuthenticationAuditInspectionRecord> inspections =
+                await InspectionsAsync(context, ids, cancellationToken);
+            Dictionary<Guid, AuthenticationAuditActionRecord> actions =
+                await ActionsAsync(context, ids, cancellationToken);
+            Dictionary<Guid, AuthenticationAuditAccessRecord> accesses =
+                await AccessesAsync(context, ids, cancellationToken);
+            foreach (var row in page)
+            {
+                AuditSeal seal = row.seal.ToSeal();
+                AuthenticationAuditInspectionRecord? inspection =
+                    inspections.GetValueOrDefault(row.seal.AuditId);
+                AuthenticationAuditActionRecord? action =
+                    actions.GetValueOrDefault(row.seal.AuditId);
+                AuthenticationAuditAccessRecord? access =
+                    accesses.GetValueOrDefault(row.seal.AuditId);
+                if (row.audit is null || row.chain is null)
+                {
+                    yield return new AuditChainItem(seal);
+                    continue;
+                }
+                yield return new AuditChainItem(seal)
+                {
+                    StoredContentHash = row.chain.ContentHash,
+                    RecomputedContentHash = Recompute(
+                        row.audit,
+                        row.chain,
+                        inspection,
+                        action,
+                        access
+                    ),
+                    RecordedUtcTicks = row.audit.OccurredUtcTicks,
+                    Content = content
+                        ? Content(
+                                row.audit,
+                                row.chain,
+                                inspection,
+                                action,
+                                access
+                            )
+                            .ToJson(row.chain.ContentHash)
+                        : null,
+                };
+            }
+            if (page.Count < PageSize)
+            {
+                yield break;
+            }
+            next = page[^1].seal.Sequence + 1;
+        }
+    }
+
     private static async Task<
         Dictionary<Guid, AuthenticationAuditInspectionRecord>
     > InspectionsAsync(

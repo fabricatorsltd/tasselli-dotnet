@@ -546,7 +546,7 @@ public sealed class AuditChainSealer(
         string previous = last?.ChainHash ?? AuditHashes.Genesis(head.ChainId);
         long expected = (last?.Sequence ?? 0) + 1;
         await foreach (
-            AuditChainItem item in source.ReadSealedAsync(
+            AuditChainItem item in source.ReadHashesAsync(
                 head.ChainId,
                 expected,
                 head.Sequence,

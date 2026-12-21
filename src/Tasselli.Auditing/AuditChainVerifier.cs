@@ -454,7 +454,7 @@ public sealed class AuditChainVerifier
         }
         AuditVerificationReport report = await VerifyChainAsync(
             chainId,
-            source.ReadSealedAsync(
+            source.ReadHashesAsync(
                 chainId,
                 from,
                 options.ToSequence ?? long.MaxValue,

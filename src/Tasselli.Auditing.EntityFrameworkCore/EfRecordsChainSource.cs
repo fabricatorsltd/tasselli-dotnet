@@ -14,6 +14,7 @@ namespace Tasselli.Auditing.EntityFrameworkCore;
 /// </summary>
 public sealed class EfRecordsChainSource<TContext>
     : IAuditChainSource,
+        IAuditHashSource,
         IAuditRetirementMapping
     where TContext : DbContext
 {
@@ -194,7 +195,7 @@ public sealed class EfRecordsChainSource<TContext>
 
         // Inner join with a matching chain: a pending row pointing to a
         // missing entry, another chain or a sealed entry never enters a batch.
-        List<AuditEntryRecord> entries = await context
+        IAsyncEnumerable<AuditEntryRecord> entries = context
             .Set<AuditPendingRecord>()
             .Where(pending => pending.ChainId == chainId)
             .Join(
@@ -212,16 +213,25 @@ public sealed class EfRecordsChainSource<TContext>
             .Select(row => row.entry)
             .Take(batchSize)
             .AsNoTracking()
-            .ToListAsync(cancellationToken);
-        return
-        [
-            .. entries.Select(entry => new AuditChainCandidate(
-                entry.Id,
-                entry.RecordedUtcTicks,
-                entry.ContentHash,
-                Recompute(entry)
-            )),
-        ];
+            .AsAsyncEnumerable();
+        // Hashed as each row is read, so the batch keeps no payload.
+        var batch = new List<AuditChainCandidate>();
+        await foreach (
+            AuditEntryRecord entry in entries.WithCancellation(
+                cancellationToken
+            )
+        )
+        {
+            batch.Add(
+                new AuditChainCandidate(
+                    entry.Id,
+                    entry.RecordedUtcTicks,
+                    entry.ContentHash,
+                    Recompute(entry)
+                )
+            );
+        }
+        return batch;
     }
 
     public async Task<bool> CommitAsync(
@@ -405,51 +415,75 @@ public sealed class EfRecordsChainSource<TContext>
         while (next <= toSequence)
         {
             long start = next;
-            var page = await context
-                .Set<AuditSealRecord>()
-                .AsNoTracking()
-                .Where(seal =>
-                    seal.ChainId == chainId
-                    && seal.Sequence >= start
-                    && seal.Sequence <= toSequence
+            List<SealedRow> page = await SealedPage(
+                    context,
+                    chainId,
+                    start,
+                    toSequence
                 )
-                .OrderBy(seal => seal.Sequence)
-                .Take(PageSize)
-                .GroupJoin(
-                    context.Set<AuditEntryRecord>().AsNoTracking(),
-                    seal => seal.EntryId,
-                    entry => entry.Id,
-                    (seal, entries) => new { seal, entries }
-                )
-                .SelectMany(
-                    row => row.entries.DefaultIfEmpty(),
-                    (row, entry) => new { row.seal, entry }
-                )
-                .OrderBy(row => row.seal.Sequence)
                 .ToListAsync(cancellationToken);
-            foreach (var row in page)
+            foreach (SealedRow row in page)
             {
-                AuditSeal seal = row.seal.ToSeal();
-                if (row.entry is null)
+                AuditSeal seal = row.Seal.ToSeal();
+                if (row.Entry is null)
                 {
                     yield return new AuditChainItem(seal);
                     continue;
                 }
                 yield return new AuditChainItem(seal)
                 {
-                    StoredContentHash = row.entry.ContentHash,
-                    RecomputedContentHash = Recompute(row.entry),
-                    RecordedUtcTicks = row.entry.RecordedUtcTicks,
+                    StoredContentHash = row.Entry.ContentHash,
+                    RecomputedContentHash = Recompute(row.Entry),
+                    RecordedUtcTicks = row.Entry.RecordedUtcTicks,
                     Content = row
-                        .entry.ToContent()
-                        .ToJson(row.entry.ContentHash),
+                        .Entry.ToContent()
+                        .ToJson(row.Entry.ContentHash),
                 };
             }
             if (page.Count < PageSize)
             {
                 yield break;
             }
-            next = page[^1].seal.Sequence + 1;
+            next = page[^1].Seal.Sequence + 1;
+        }
+    }
+
+    // Each row is hashed as it is read: a page bounds how long the reader
+    // stays open, and one entry is held at a time.
+    async IAsyncEnumerable<AuditChainItem> IAuditHashSource.ReadSealedHashesAsync(
+        string chainId,
+        long fromSequence,
+        long toSequence,
+        [EnumeratorCancellation] CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        long next = Math.Max(1, fromSequence);
+        while (next <= toSequence)
+        {
+            int count = 0;
+            await foreach (
+                SealedRow row in SealedPage(context, chainId, next, toSequence)
+                    .AsAsyncEnumerable()
+                    .WithCancellation(cancellationToken)
+            )
+            {
+                count++;
+                next = row.Seal.Sequence + 1;
+                AuditSeal seal = row.Seal.ToSeal();
+                yield return row.Entry is null
+                    ? new AuditChainItem(seal)
+                    : new AuditChainItem(seal)
+                    {
+                        StoredContentHash = row.Entry.ContentHash,
+                        RecomputedContentHash = Recompute(row.Entry),
+                        RecordedUtcTicks = row.Entry.RecordedUtcTicks,
+                    };
+            }
+            if (count < PageSize)
+            {
+                yield break;
+            }
         }
     }
 
@@ -977,6 +1011,34 @@ public sealed class EfRecordsChainSource<TContext>
         }
     }
 
+    private static IQueryable<SealedRow> SealedPage(
+        DbContext context,
+        string chainId,
+        long fromSequence,
+        long toSequence
+    ) =>
+        context
+            .Set<AuditSealRecord>()
+            .AsNoTracking()
+            .Where(seal =>
+                seal.ChainId == chainId
+                && seal.Sequence >= fromSequence
+                && seal.Sequence <= toSequence
+            )
+            .OrderBy(seal => seal.Sequence)
+            .Take(PageSize)
+            .GroupJoin(
+                context.Set<AuditEntryRecord>().AsNoTracking(),
+                seal => seal.EntryId,
+                entry => entry.Id,
+                (seal, entries) => new { seal, entries }
+            )
+            .SelectMany(
+                row => row.entries.DefaultIfEmpty(),
+                (row, entry) => new SealedRow { Seal = row.seal, Entry = entry }
+            )
+            .OrderBy(row => row.Seal.Sequence);
+
     private static async Task<AuditChainHead?> ReadHeadAsync(
         DbContext context,
         string chainId,
@@ -998,6 +1060,14 @@ public sealed class EfRecordsChainSource<TContext>
                 head.ChainHash,
                 head.Version
             );
+    }
+
+    private sealed class SealedRow
+    {
+        public required AuditSealRecord Seal { get; init; }
+
+        // Null when the entry is gone.
+        public AuditEntryRecord? Entry { get; init; }
     }
 }
 
