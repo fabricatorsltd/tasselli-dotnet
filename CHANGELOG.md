@@ -12,6 +12,18 @@
   lost runs again, as a session commit does: a secret rotation can leave one
   more secret, which expires with the overlap, and a delete can answer
   `Webhooks.NotFound`.
+- A password login through the Tasselli login route sends fewer database
+  commands. The action limiter locks each row once, without locking a row it
+  has just inserted again, reads the locked rows in one query and writes them
+  in one `SaveChanges`; EF no longer adds its savepoints inside the
+  transactions Tasselli opens; a commit that keeps the account's passkey and
+  device key ids leaves the credential index alone; and the login flow reuses
+  the account read of the password check and builds the reserved continuation
+  instead of reading it back. On SQLite, a correct password with its limit
+  rows in place takes 31 commands instead of 41 and 8 transaction commands
+  instead of 12, and a first wrong password 15 and 6 instead of 23 and 14.
+  A provider that batches statements sends the limit writes as one batch. A
+  wrong password and an unknown login still send the same commands.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
