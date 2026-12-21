@@ -355,6 +355,16 @@ public sealed class SessionRoundTripTests
 
     private sealed class Harness : IAsyncDisposable
     {
+        public PasswordFixture Base { get; }
+        public StoreCommands Commands { get; } = new();
+        public IdentityFactsSource Facts { get; } = new();
+        public TasselliMfaOptions Mfa { get; } = new();
+        public AuthenticationSubject Subject { get; } =
+            new("cloud", TestUserIds.Of("user-1"));
+
+        // Runs once, inside the next read of the product facts.
+        public Func<Task>? Reading { get; set; }
+
         public Harness(bool postgres = false)
         {
             Facts.Principals[Subject] = new(Subject, []);
@@ -377,16 +387,6 @@ public sealed class SessionRoundTripTests
                 interceptors: [Commands]
             );
         }
-
-        public PasswordFixture Base { get; }
-        public StoreCommands Commands { get; } = new();
-        public IdentityFactsSource Facts { get; } = new();
-        public TasselliMfaOptions Mfa { get; } = new();
-        public AuthenticationSubject Subject { get; } =
-            new("cloud", TestUserIds.Of("user-1"));
-
-        // Runs once, inside the next read of the product facts.
-        public Func<Task>? Reading { get; set; }
 
         public Task InitializeAsync() => Base.InitializeAsync();
 

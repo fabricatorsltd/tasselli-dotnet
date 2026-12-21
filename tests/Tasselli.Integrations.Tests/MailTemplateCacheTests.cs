@@ -219,6 +219,12 @@ public sealed class MailTemplateCacheTests
         private readonly ServiceProvider _provider;
         private readonly AsyncServiceScope _scope;
 
+        public PrimitivesFixture Fixture { get; }
+
+        public SourceReads Reads { get; }
+
+        public IMailTemplateStore Store { get; }
+
         private Harness(
             PrimitivesFixture fixture,
             SourceReads reads,
@@ -232,12 +238,6 @@ public sealed class MailTemplateCacheTests
             Store =
                 _scope.ServiceProvider.GetRequiredService<IMailTemplateStore>();
         }
-
-        public PrimitivesFixture Fixture { get; }
-
-        public SourceReads Reads { get; }
-
-        public IMailTemplateStore Store { get; }
 
         public static async Task<Harness> CreateAsync(
             ICacheService? cache = null,

@@ -284,12 +284,6 @@ internal sealed class StoreCommands : DbCommandInterceptor
 
     public int Count => _texts.Count;
 
-    public int Of(string verb, string table) =>
-        _texts.Count(text =>
-            text.TrimStart().StartsWith(verb, StringComparison.Ordinal)
-            && text.Contains(table, StringComparison.Ordinal)
-        );
-
     // Runs before each write that is no SaveChanges.
     public Action<string>? Before { get; set; }
 
@@ -302,6 +296,12 @@ internal sealed class StoreCommands : DbCommandInterceptor
 
     // Revokes the session there instead, as another request does.
     public bool PruneRevokes { get; set; }
+
+    public int Of(string verb, string table) =>
+        _texts.Count(text =>
+            text.TrimStart().StartsWith(verb, StringComparison.Ordinal)
+            && text.Contains(table, StringComparison.Ordinal)
+        );
 
     public void Clear() => _texts.Clear();
 

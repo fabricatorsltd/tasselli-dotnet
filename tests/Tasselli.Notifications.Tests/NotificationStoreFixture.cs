@@ -889,17 +889,6 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             bool Automatic
         )> Flags { get; } = [];
 
-        public ValueTask<InterceptionResult> CreatingSavepointAsync(
-            DbTransaction transaction,
-            TransactionEventData eventData,
-            InterceptionResult result,
-            CancellationToken cancellationToken = default
-        )
-        {
-            Interlocked.Increment(ref _savepoints);
-            return ValueTask.FromResult(result);
-        }
-
         public bool Recording { get; set; }
 
         public ConcurrentQueue<(
@@ -913,6 +902,17 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         public ConcurrentQueue<string> Errors { get; } = [];
 
         public Func<DbCommand, Task>? AfterReader { get; set; }
+
+        public ValueTask<InterceptionResult> CreatingSavepointAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _savepoints);
+            return ValueTask.FromResult(result);
+        }
 
         public override async ValueTask<DbDataReader> ReaderExecutedAsync(
             DbCommand command,

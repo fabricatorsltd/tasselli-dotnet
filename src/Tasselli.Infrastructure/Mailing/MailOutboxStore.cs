@@ -20,6 +20,10 @@ internal sealed class MailOutboxStore(
 {
     public const int MaximumPageSize = 100;
 
+    // A host's own writer keeps one transaction per item, each marked before
+    // the next: it may ignore the deduplication key.
+    internal bool Batches => writer is EfMailOutboxWriter;
+
     public async Task<MailEnqueueResult> EnqueueAndSaveAsync(
         MailOutboxItem item,
         CancellationToken cancellationToken = default
@@ -76,10 +80,6 @@ internal sealed class MailOutboxStore(
             throw;
         }
     }
-
-    // A host's own writer keeps one transaction per item, each marked before
-    // the next: it may ignore the deduplication key.
-    internal bool Batches => writer is EfMailOutboxWriter;
 
     // The items of one chunk in one transaction, only when Batches: the markers
     // are read once and the rows are saved together. An entry is null for an

@@ -77,6 +77,10 @@ public sealed class EfActionLimiter<TContext>(
                 ["The action limit partition key needs at least 32 bytes."]
             );
 
+    // The rows one purge statement deletes at most, so a long backlog never
+    // holds its locks in one statement.
+    internal int PurgeBatchSize { get; init; } = 500;
+
     public async Task<Result> TryAcquireAsync(
         IReadOnlyList<ActionLimitKey> keys,
         DateTimeOffset now,
@@ -153,10 +157,6 @@ public sealed class EfActionLimiter<TContext>(
         await WriteAsync(writes, cancellationToken);
         return Result.Success();
     }
-
-    // The rows one purge statement deletes at most, so a long backlog never
-    // holds its locks in one statement.
-    internal int PurgeBatchSize { get; init; } = 500;
 
     /// <summary>Deletes rows whose every acquisition is outside its window.</summary>
     public async Task<int> PurgeAsync(

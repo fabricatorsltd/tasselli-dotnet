@@ -1510,46 +1510,6 @@ public sealed class WebhookManagementTests
         Assert.Null(await service.GetAsync("gone", gone.Id, default));
     }
 
-    // Keeps the audit codes of the transactions that committed.
-    private sealed class CommittedTrail : DbTransactionInterceptor, IAuditTrail
-    {
-        private readonly List<string> _pending = [];
-
-        public List<string> Committed { get; } = [];
-
-        public override ValueTask<DbTransaction> TransactionStartedAsync(
-            DbConnection connection,
-            TransactionEndEventData eventData,
-            DbTransaction result,
-            CancellationToken cancellationToken = default
-        )
-        {
-            _pending.Clear();
-            return ValueTask.FromResult(result);
-        }
-
-        public override Task TransactionCommittedAsync(
-            DbTransaction transaction,
-            TransactionEndEventData eventData,
-            CancellationToken cancellationToken = default
-        )
-        {
-            Committed.AddRange(_pending);
-            _pending.Clear();
-            return Task.CompletedTask;
-        }
-
-        public ValueTask AppendAsync(
-            DbContext context,
-            AuditEntryDraft draft,
-            CancellationToken cancellationToken
-        )
-        {
-            _pending.Add(draft.Reason?.Code ?? "");
-            return ValueTask.CompletedTask;
-        }
-    }
-
     private static IWebhookSubscriptions Service(WebhookStoreFixture fixture) =>
         fixture.Services.GetRequiredService<IWebhookSubscriptions>();
 
@@ -2822,6 +2782,46 @@ public sealed class WebhookManagementTests
             Assert.Equal(WebhookErrors.TestPending, outcome)
         );
         Assert.Single(await fixture.DeliveriesAsync());
+    }
+
+    // Keeps the audit codes of the transactions that committed.
+    private sealed class CommittedTrail : DbTransactionInterceptor, IAuditTrail
+    {
+        private readonly List<string> _pending = [];
+
+        public List<string> Committed { get; } = [];
+
+        public override ValueTask<DbTransaction> TransactionStartedAsync(
+            DbConnection connection,
+            TransactionEndEventData eventData,
+            DbTransaction result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            _pending.Clear();
+            return ValueTask.FromResult(result);
+        }
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction,
+            TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Committed.AddRange(_pending);
+            _pending.Clear();
+            return Task.CompletedTask;
+        }
+
+        public ValueTask AppendAsync(
+            DbContext context,
+            AuditEntryDraft draft,
+            CancellationToken cancellationToken
+        )
+        {
+            _pending.Add(draft.Reason?.Code ?? "");
+            return ValueTask.CompletedTask;
+        }
     }
 
     // Plays a deadlock victim on the subscription lock or the delivery insert

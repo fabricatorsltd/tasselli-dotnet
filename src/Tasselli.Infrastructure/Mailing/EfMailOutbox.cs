@@ -27,12 +27,12 @@ public sealed class EfMailOutbox<TContext>(
         clock
     );
 
+    bool IBatchMailOutbox.Batches => _store.Batches;
+
     public Task<MailEnqueueResult> EnqueueAndSaveAsync(
         MailOutboxItem item,
         CancellationToken cancellationToken = default
     ) => _store.EnqueueAndSaveAsync(item, cancellationToken);
-
-    bool IBatchMailOutbox.Batches => _store.Batches;
 
     Task<
         IReadOnlyList<MailEnqueueResult?>

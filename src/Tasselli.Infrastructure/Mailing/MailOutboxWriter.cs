@@ -121,17 +121,6 @@ internal sealed class EfMailOutboxWriter(
         CancellationToken cancellationToken = default
     ) => EnqueueCoreAsync(item, context, null, cancellationToken);
 
-    // What a batch reads once for all its items: the markers that already
-    // exist, by key without case like the tracked ones, and the database
-    // index of the context.
-    internal sealed class Batch
-    {
-        public Dictionary<string, MailOutboxMarkerRecord> Markers { get; } =
-            new(StringComparer.OrdinalIgnoreCase);
-
-        public short? Database { get; init; }
-    }
-
     internal async Task<Batch> BeginBatchAsync(
         IReadOnlyList<MailOutboxItem> items,
         DbContext context,
@@ -571,4 +560,15 @@ internal sealed class EfMailOutboxWriter(
         !values.IsDefault
         && values.Length <= maximum
         && values.All(value => Text(value, 320));
+
+    // What a batch reads once for all its items: the markers that already
+    // exist, by key without case like the tracked ones, and the database
+    // index of the context.
+    internal sealed class Batch
+    {
+        public Dictionary<string, MailOutboxMarkerRecord> Markers { get; } =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        public short? Database { get; init; }
+    }
 }

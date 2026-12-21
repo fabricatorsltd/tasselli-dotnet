@@ -45,6 +45,8 @@ public sealed class MailOutboxDispatcher<TContext>(
         new MailSenderPauses()
     );
 
+    private readonly MailOutboxRecovery _recovery = new(clock);
+
     /// <summary>Fails start when no IMailOutboxRenderer can be resolved.</summary>
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -163,10 +165,6 @@ public sealed class MailOutboxDispatcher<TContext>(
     internal static bool ValidVerdict(MailFailureVerdict? verdict) =>
         MailOutboxWorker.ValidVerdict(verdict);
 
-    private long Now() => clock.GetUtcNow().UtcTicks;
-
-    private readonly MailOutboxRecovery _recovery = new(clock);
-
     // One batch of the hosted loop.
     internal async Task<MailOutboxPass> HostedBatchAsync(
         CancellationToken stoppingToken = default
@@ -175,4 +173,6 @@ public sealed class MailOutboxDispatcher<TContext>(
         await _worker.RequireModelAsync(stoppingToken);
         return await _recovery.DispatchAsync(_worker, stoppingToken);
     }
+
+    private long Now() => clock.GetUtcNow().UtcTicks;
 }
