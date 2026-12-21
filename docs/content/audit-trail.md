@@ -417,8 +417,9 @@ TenantDatabaseAccess.Sealer)`. In each pass it:
 
 The batch, lease, checkpoint, maintenance and signing options are those of
 `AddTasselliAuditSealer`. A database whose pass seals entries is passed again
-at once; checkpoints and skipped chains do not count as work. A database
-whose model maps no audit tables is skipped with a warning.
+at once, after the databases already due, and so is one whose checkpoint scan
+has another page; other checkpoints and skipped chains do not count as work. A
+database whose model maps no audit tables is skipped with a warning.
 
 The registration also attaches a work hint to `TContext`'s options: when
 entries commit, the writing node seals that database at once instead of
@@ -749,12 +750,18 @@ hosted sealers run every `CheckpointScanInterval` (5 minutes by default, and on
 `AuditSealerOptions` as well as `AuditTenantSealerOptions`; the first scan runs
 at start). The checkpoint of a quiet chain can therefore arrive up to
 `CheckpointInterval` plus `CheckpointScanInterval` after its last one. A scan
-takes `ChainsPerPass` chains (100 by default). When it was full and wrote a
-checkpoint, the next poll scans again, so many chains that go quiet together are
-signed page by page; a scan that fails also runs again at the next poll. The
-scan of a tenant database takes one page every `CheckpointScanInterval`, so
-raise `ChainsPerPass` there when more chains than that go quiet together.
-`SealPendingAsync` and `SealTargetsAsync` scan on every call.
+takes `ChainsPerPass` chains (100 by default). When that page was full and at
+least one of its chains was signed or refused, the next poll takes another page,
+so many chains that go quiet together are signed page by page. Refused chains
+are skipped and take no place in the page. The scan of a tenant database works
+the same way: its next page follows at once, but after the databases already
+due, so one with many quiet chains does not hold up the others.
+
+A scan that fails runs again after `PollInterval`, and each further failure
+doubles that delay up to `CheckpointScanInterval`. After a failed pass, a tenant
+database also waits at least 30 seconds. `SealPendingAsync` and
+`SealTargetsAsync` scan one page on every call; `SealDatabaseAsync` takes one
+page per call while its scan is due.
 
 For change-log chains, set `CheckpointInterval` to 24 hours. A host with a
 database per tenant has one Records chain per company, and one more per

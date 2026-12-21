@@ -450,9 +450,10 @@ TenantDatabaseAccess.Sealer)`. In ogni passata:
 
 Le opzioni di batch, lease, checkpoint, manutenzione e firma sono quelle di
 `AddTasselliAuditSealer`. Un database la cui passata sigilla voci viene
-rielaborato subito; i checkpoint e le chain saltate non contano come lavoro.
-Un database il cui modello non mappa le tabelle di audit viene saltato con un
-avviso.
+rielaborato subito, dopo i database già in scadenza, e così uno la cui
+scansione dei checkpoint ha un'altra pagina; gli altri checkpoint e le chain
+saltate non contano come lavoro. Un database il cui modello non mappa le
+tabelle di audit viene saltato con un avviso.
 
 La registrazione aggiunge anche un suggerimento di lavoro alle opzioni di
 `TContext`: quando le voci vengono confermate, il nodo che scrive sigilla
@@ -805,13 +806,19 @@ impostazione predefinita, sia su `AuditSealerOptions` sia su
 checkpoint di una chain inattiva può quindi arrivare fino a
 `CheckpointInterval` più `CheckpointScanInterval` dopo l'ultimo. Una scansione
 prende `ChainsPerPass` chain (100 per impostazione predefinita). Se era piena e
-ha scritto un checkpoint, il polling successivo esegue un'altra scansione,
-quindi molte chain che diventano inattive insieme sono firmate una pagina alla
-volta; anche una scansione fallita viene ripetuta al polling successivo. La
-scansione di un database tenant prende una pagina ogni
-`CheckpointScanInterval`, quindi lì aumenta `ChainsPerPass` se diventano
-inattive insieme più chain di così.
-`SealPendingAsync` e `SealTargetsAsync` eseguono la scansione a ogni chiamata.
+almeno una delle sue chain è stata firmata o rifiutata, il polling successivo
+prende un'altra pagina, quindi molte chain che diventano inattive insieme sono
+firmate una pagina alla volta. Le chain rifiutate sono saltate e non occupano
+posto nella pagina. La scansione di un database tenant funziona allo stesso
+modo: la pagina successiva segue subito, ma dopo i database già in scadenza,
+quindi uno con molte chain inattive non trattiene gli altri.
+
+Una scansione fallita viene ripetuta dopo `PollInterval`, e ogni altro
+fallimento raddoppia l'attesa fino a `CheckpointScanInterval`. Dopo una passata
+fallita, un database tenant attende inoltre almeno 30 secondi.
+`SealPendingAsync` e `SealTargetsAsync` esaminano una pagina a ogni chiamata;
+`SealDatabaseAsync` prende una pagina per chiamata finché la sua scansione è
+dovuta.
 
 Per le chain dei registri delle modifiche, imposta `CheckpointInterval` a 24
 ore. Un host con un database per tenant ha una chain Records per azienda, e una
