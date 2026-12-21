@@ -3108,6 +3108,7 @@
   "The event.",
   "The most scopes a claim reads and deliveries it takes per pass and database; the free sending slots, at most Parallelism, usually take fewer; 1 to 500, default 50.",
   "Databases passed at the same time; times Parallelism, the most deliveries a node sends at once; 1 to 256, default 4.",
+  "Whether this process fans out, sends and maintains webhooks; default true. False keeps publishing, management and erasure and leaves their rows for a process that dispatches; read once, when the webhook services are first resolved.",
   "Ceiling of the doubling interval of an idle database; PollInterval to 1 day, default 30 seconds.",
   "How often a database runs the maintenance; 1 minute to 1 day, default 5 minutes.",
   "Interval of a database after a pass with work or a work hint, and the base of the idle doubling; 10 milliseconds to 1 minute, default 1 second.",

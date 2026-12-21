@@ -103,8 +103,17 @@ internal sealed class WebhookDispatcher : BackgroundService
     }
 
     // Host shutdown stops the passes, then waits for the sends that started.
+    // With Dispatch off the service still resolves at start, which checks
+    // what publishing and management need, and passes nothing.
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!_runtime.Dispatch)
+        {
+            _logger.LogInformation(
+                "Webhook dispatch is off: another process must fan out, send and maintain the webhooks."
+            );
+            return;
+        }
         await Passes.RunAsync(stoppingToken);
         await DrainAsync();
     }

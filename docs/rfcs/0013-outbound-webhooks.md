@@ -1025,6 +1025,11 @@ to match. The status stays Accepted until the Kit slice ships.
   (`DatabaseParallelism`, `PollInterval`, `IdleInterval`, `BatchSize`,
   `MaintenanceInterval`); the fan-out lease (2 minutes) and page (200) are
   constants.
+- **`WebhookStoreOptions.Dispatch`** (default true) turns the dispatcher off in
+  a process that only publishes and manages: the hosted service stays
+  registered, since the value is known only when the options resolve, and
+  still checks the services at start, but it runs no pass, builds no sender and
+  gets no work hint.
 - **Extra columns.** `webhook_deliveries.Ping`, because a test message is
   claimed whatever its subscription's state and the claim reads only the
   row, `webhook_subscriptions.GoneLastUtcTicks`, so "three 410s spanning

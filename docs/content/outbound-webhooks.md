@@ -221,6 +221,41 @@ subscription has been failing for `WarnAfter` and once when it is disabled;
 the observer runs after the change committed, with a 10 second budget, and a
 failure is logged, not retried.
 
+### Manage in one process, deliver in another
+
+When several processes of one application use the webhooks and only one may
+reach the tenants' endpoints, such as a worker on an isolated network, turn the
+dispatcher off in the others:
+
+```csharp
+builder.Services.AddTasselliWebhookStore<AppDbContext>(options => options.Dispatch = false);
+```
+
+That process claims, sends and maintains nothing, runs no polling query and
+builds no HTTP client. Publishing, `IWebhookSubscriptions` and the subject
+erasure work as before, and their rows wait for a process that dispatches.
+
+- **Keep one dispatching process** for every database. Without one nothing is
+  delivered, expired, disabled or deleted at the end of `Retention`, and the
+  messages pile up. A process with `Dispatch` off logs that at start.
+- **Delay.** The work hint reaches only the process that saved, so the
+  dispatching process finds the rows at its next poll: up to its
+  `IdleInterval`, 30 seconds by default. Lower it there if that is too long.
+- **Same configuration.** Give every process the same `AddTasselliWebhooks`
+  types and options and the same protection keys: a secret sealed with keys the
+  dispatching process does not have ends its deliveries `Unreadable`.
+- **URL check.** It runs in the process that serves the create or the change,
+  so that process needs DNS and your `AllowedDestinations` callback. The
+  binding check stays at every connect of the dispatching process.
+- **Start** still fails without the router, the protectors or with invalid
+  options. `Dispatch` is read once, when the webhook services are first
+  resolved, normally at start: a configuration reload changes nothing until the
+  process restarts.
+
+The attempt and completion counters, `tasselli.webhook.address-refused` and the
+`IWebhookSubscriptionObserver` calls come from the dispatching process, and
+`HostOptions.ShutdownTimeout` matters only there.
+
 ## Tenancy and erasure
 
 All rows of a scope live in the database the router names for it, and the

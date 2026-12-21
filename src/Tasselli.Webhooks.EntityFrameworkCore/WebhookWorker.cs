@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Secrets;
@@ -20,7 +21,7 @@ internal sealed class WebhookRuntime(
     WebhookTypeRegistry registry,
     ISecretProtector secrets,
     IBinarySecretProtector payloads,
-    WebhookSender sender,
+    IServiceProvider services,
     WebhookPorts ports,
     WebhookSignals signals,
     TimeProvider clock,
@@ -47,7 +48,16 @@ internal sealed class WebhookRuntime(
 
     public IBinarySecretProtector Payloads { get; } = payloads;
 
-    public WebhookSender Sender { get; } = sender;
+    // Built with the runtime, so a client that cannot be built fails the
+    // start; null in a process that does not dispatch.
+    public WebhookSender? Sender { get; } =
+        store.Value.Dispatch
+            ? services.GetRequiredService<WebhookSender>()
+            : null;
+
+    // Follows the sender, so a later change of the options object never
+    // starts a dispatcher without one.
+    public bool Dispatch => Sender is not null;
 
     public WebhookPorts Ports { get; } = ports;
 
@@ -492,7 +502,7 @@ internal sealed partial class WebhookWorker(
         }
         // The attempt the renewal counted; the marks number and space it.
         row.Attempts++;
-        WebhookSendOutcome outcome = await runtime.Sender.SendAsync(
+        WebhookSendOutcome outcome = await runtime.Sender!.SendAsync(
             new WebhookSend(
                 row.Scope,
                 row.SubscriptionId,

@@ -7,6 +7,9 @@ namespace Tasselli.Webhooks.EntityFrameworkCore;
 /// </summary>
 public sealed class WebhookStoreOptions
 {
+    /// <summary>Whether this process fans out, sends and maintains webhooks; default true. False keeps publishing, management and erasure and leaves their rows for a process that dispatches; read once, when the webhook services are first resolved.</summary>
+    public bool Dispatch { get; set; } = true;
+
     /// <summary>Databases passed at the same time; times Parallelism, the most deliveries a node sends at once; 1 to 256, default 4.</summary>
     public int DatabaseParallelism { get; set; } = 4;
 

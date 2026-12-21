@@ -133,6 +133,13 @@
   that bounds the rows it scans: a short or empty page then continues at the
   reached position with `HasMore` true. An empty window that does not move the
   cursor throws. The existing overload is unchanged.
+- `WebhookStoreOptions.Dispatch` (default true) turns the webhook dispatcher off
+  in a process that only publishes and manages webhooks. With false, publishing,
+  `IWebhookSubscriptions` and the subject erasure work as before, and the
+  process claims, sends and maintains nothing, runs no polling query and builds
+  no HTTP client. Another process over the same databases must dispatch; it
+  finds the rows at its next poll, within its `IdleInterval`. The value is read
+  once, when the webhook services are first resolved.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to

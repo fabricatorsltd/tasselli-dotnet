@@ -226,6 +226,46 @@ ancora distribuito o una consegna sia ancora in attesa.
 fallisce da `WarnAfter` e una volta quando è disabilitata; l'observer gira dopo
 il commit, con un budget di 10 secondi, e un errore è registrato, non ritentato.
 
+### Gestire in un processo, consegnare in un altro
+
+Quando più processi di un'applicazione usano i webhook e uno solo può
+raggiungere gli endpoint dei tenant, come un worker su una rete isolata, spegni
+il dispatcher negli altri:
+
+```csharp
+builder.Services.AddTasselliWebhookStore<AppDbContext>(options => options.Dispatch = false);
+```
+
+Quel processo non prende in carico, non invia e non mantiene nulla, non esegue
+query di polling e non crea alcun client HTTP. La pubblicazione,
+`IWebhookSubscriptions` e la cancellazione del soggetto funzionano come prima, e
+le loro righe aspettano un processo che consegna.
+
+- **Tieni un processo che consegna** per ogni database. Senza, nulla viene
+  consegnato, fatto scadere, disabilitato o eliminato alla fine di `Retention`, e
+  i messaggi si accumulano. Un processo con `Dispatch` spento lo scrive nel log
+  all'avvio.
+- **Ritardo.** Il suggerimento di lavoro raggiunge solo il processo che ha
+  salvato, quindi il processo che consegna trova le righe al polling successivo:
+  fino al suo `IdleInterval`, 30 secondi per impostazione predefinita. Abbassalo
+  lì se è troppo.
+- **Stessa configurazione.** Dai a ogni processo gli stessi tipi e le stesse
+  opzioni di `AddTasselliWebhooks` e le stesse chiavi di protezione: un segreto
+  sigillato con chiavi che il processo che consegna non ha fa finire le sue
+  consegne `Unreadable`.
+- **Controllo dell'URL.** Avviene nel processo che serve la creazione o il
+  cambio, che quindi ha bisogno del DNS e della tua callback
+  `AllowedDestinations`. Il controllo vincolante resta a ogni connessione del
+  processo che consegna.
+- **L'avvio** fallisce ancora senza il router, senza i protettori o con opzioni
+  non valide. `Dispatch` è letto una volta sola, quando i servizi dei webhook
+  sono risolti per la prima volta, di norma all'avvio: una configurazione
+  ricaricata non cambia nulla finché il processo non riparte.
+
+I contatori dei tentativi e dei completamenti, `tasselli.webhook.address-refused`
+e le chiamate a `IWebhookSubscriptionObserver` arrivano dal processo che
+consegna, e `HostOptions.ShutdownTimeout` conta solo lì.
+
 ## Tenancy e cancellazione
 
 Tutte le righe di uno scope stanno nel database che il router indica per esso, e

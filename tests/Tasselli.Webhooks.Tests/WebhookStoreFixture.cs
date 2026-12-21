@@ -32,6 +32,10 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
     private readonly Dictionary<short, Func<WebhookContext>> _openers = [];
     private readonly Dictionary<short, WebhookWorker> _workers = [];
 
+    private readonly DataProtectionSecretProtector _protector = new(
+        new EphemeralDataProtectionProvider()
+    );
+
     private IHost? _host;
 
     public static DateTimeOffset Start { get; } =
@@ -85,20 +89,29 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
             WebhookTestNetwork.PublicAddress,
         ];
         fixture.Router = new FixtureRouter(fixture);
+        fixture._host = fixture.BuildHost(configure, store, extra);
+        return fixture;
+    }
+
+    // Another process over the same databases, clock, network and keys; the
+    // caller disposes it.
+    public IHost BuildHost(
+        Action<WebhookOptions>? configure = null,
+        Action<WebhookStoreOptions>? store = null,
+        Action<IServiceCollection>? extra = null
+    )
+    {
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
             new HostApplicationBuilderSettings()
         );
         IServiceCollection services = builder.Services;
         services.AddLogging();
-        services.AddSingleton(fixture.Router);
-        services.AddSingleton<TimeProvider>(fixture.Clock);
-        var protector = new DataProtectionSecretProtector(
-            new EphemeralDataProtectionProvider()
-        );
-        services.AddSingleton<ISecretProtector>(protector);
-        services.AddSingleton<IBinarySecretProtector>(protector);
-        services.AddSingleton<IWebhookHttpClientSource>(fixture.Network);
-        services.AddSingleton<IWebhookNameResolver>(fixture.Network);
+        services.AddSingleton(Router);
+        services.AddSingleton<TimeProvider>(Clock);
+        services.AddSingleton<ISecretProtector>(_protector);
+        services.AddSingleton<IBinarySecretProtector>(_protector);
+        services.AddSingleton<IWebhookHttpClientSource>(Network);
+        services.AddSingleton<IWebhookNameResolver>(Network);
         services.AddTasselliWebhooks(
             webhooks =>
                 webhooks
@@ -115,8 +128,7 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         );
         services.AddTasselliWebhookStore<WebhookContext>(store);
         extra?.Invoke(services);
-        fixture._host = builder.Build();
-        return fixture;
+        return builder.Build();
     }
 
     // The worker of a database; it keeps its round-robin position.

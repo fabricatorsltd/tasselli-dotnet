@@ -127,15 +127,18 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
     : SaveChangesInterceptor,
         IDbTransactionInterceptor
 {
-    private readonly Lazy<WebhookHints> _inner = new(() =>
-        new WebhookHints(
-            services.GetRequiredService<
-                TenantDatabaseWorkHintInterceptor<WebhookMessageRecord>
-            >(),
-            services.GetRequiredService<
-                TenantDatabaseWorkHintInterceptor<WebhookDeliveryRecord>
-            >()
-        )
+    // Null when this process does not dispatch: no pass waits for a hint.
+    private readonly Lazy<WebhookHints?> _inner = new(() =>
+        services.GetRequiredService<WebhookRuntime>().Dispatch
+            ? new WebhookHints(
+                services.GetRequiredService<
+                    TenantDatabaseWorkHintInterceptor<WebhookMessageRecord>
+                >(),
+                services.GetRequiredService<
+                    TenantDatabaseWorkHintInterceptor<WebhookDeliveryRecord>
+                >()
+            )
+            : null
     );
 
     /// <inheritdoc/>
@@ -144,8 +147,12 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         InterceptionResult<int> result
     )
     {
-        _inner.Value.Messages.SavingChanges(eventData, result);
-        return _inner.Value.Deliveries.SavingChanges(eventData, result);
+        if (_inner.Value is not { } hints)
+        {
+            return result;
+        }
+        hints.Messages.SavingChanges(eventData, result);
+        return hints.Deliveries.SavingChanges(eventData, result);
     }
 
     /// <inheritdoc/>
@@ -155,12 +162,16 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         CancellationToken cancellationToken = default
     )
     {
-        await _inner.Value.Messages.SavingChangesAsync(
+        if (_inner.Value is not { } hints)
+        {
+            return result;
+        }
+        await hints.Messages.SavingChangesAsync(
             eventData,
             result,
             cancellationToken
         );
-        return await _inner.Value.Deliveries.SavingChangesAsync(
+        return await hints.Deliveries.SavingChangesAsync(
             eventData,
             result,
             cancellationToken
@@ -173,8 +184,12 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         int result
     )
     {
-        _inner.Value.Messages.SavedChanges(eventData, result);
-        return _inner.Value.Deliveries.SavedChanges(eventData, result);
+        if (_inner.Value is not { } hints)
+        {
+            return result;
+        }
+        hints.Messages.SavedChanges(eventData, result);
+        return hints.Deliveries.SavedChanges(eventData, result);
     }
 
     /// <inheritdoc/>
@@ -184,12 +199,16 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         CancellationToken cancellationToken = default
     )
     {
-        await _inner.Value.Messages.SavedChangesAsync(
+        if (_inner.Value is not { } hints)
+        {
+            return result;
+        }
+        await hints.Messages.SavedChangesAsync(
             eventData,
             result,
             cancellationToken
         );
-        return await _inner.Value.Deliveries.SavedChangesAsync(
+        return await hints.Deliveries.SavedChangesAsync(
             eventData,
             result,
             cancellationToken
@@ -199,8 +218,12 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
     /// <inheritdoc/>
     public override void SaveChangesFailed(DbContextErrorEventData eventData)
     {
-        _inner.Value.Messages.SaveChangesFailed(eventData);
-        _inner.Value.Deliveries.SaveChangesFailed(eventData);
+        if (_inner.Value is not { } hints)
+        {
+            return;
+        }
+        hints.Messages.SaveChangesFailed(eventData);
+        hints.Deliveries.SaveChangesFailed(eventData);
     }
 
     /// <inheritdoc/>
@@ -209,11 +232,15 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         CancellationToken cancellationToken = default
     )
     {
-        await _inner.Value.Messages.SaveChangesFailedAsync(
+        if (_inner.Value is not { } hints)
+        {
+            return;
+        }
+        await hints.Messages.SaveChangesFailedAsync(
             eventData,
             cancellationToken
         );
-        await _inner.Value.Deliveries.SaveChangesFailedAsync(
+        await hints.Deliveries.SaveChangesFailedAsync(
             eventData,
             cancellationToken
         );
@@ -225,8 +252,12 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         TransactionEndEventData eventData
     )
     {
-        _inner.Value.Messages.TransactionCommitted(transaction, eventData);
-        _inner.Value.Deliveries.TransactionCommitted(transaction, eventData);
+        if (_inner.Value is not { } hints)
+        {
+            return;
+        }
+        hints.Messages.TransactionCommitted(transaction, eventData);
+        hints.Deliveries.TransactionCommitted(transaction, eventData);
     }
 
     /// <inheritdoc/>
@@ -236,12 +267,16 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         CancellationToken cancellationToken = default
     )
     {
-        await _inner.Value.Messages.TransactionCommittedAsync(
+        if (_inner.Value is not { } hints)
+        {
+            return;
+        }
+        await hints.Messages.TransactionCommittedAsync(
             transaction,
             eventData,
             cancellationToken
         );
-        await _inner.Value.Deliveries.TransactionCommittedAsync(
+        await hints.Deliveries.TransactionCommittedAsync(
             transaction,
             eventData,
             cancellationToken
@@ -254,8 +289,12 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         TransactionEndEventData eventData
     )
     {
-        _inner.Value.Messages.TransactionRolledBack(transaction, eventData);
-        _inner.Value.Deliveries.TransactionRolledBack(transaction, eventData);
+        if (_inner.Value is not { } hints)
+        {
+            return;
+        }
+        hints.Messages.TransactionRolledBack(transaction, eventData);
+        hints.Deliveries.TransactionRolledBack(transaction, eventData);
     }
 
     /// <inheritdoc/>
@@ -265,12 +304,16 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         CancellationToken cancellationToken = default
     )
     {
-        await _inner.Value.Messages.TransactionRolledBackAsync(
+        if (_inner.Value is not { } hints)
+        {
+            return;
+        }
+        await hints.Messages.TransactionRolledBackAsync(
             transaction,
             eventData,
             cancellationToken
         );
-        await _inner.Value.Deliveries.TransactionRolledBackAsync(
+        await hints.Deliveries.TransactionRolledBackAsync(
             transaction,
             eventData,
             cancellationToken
@@ -283,8 +326,12 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         TransactionErrorEventData eventData
     )
     {
-        _inner.Value.Messages.TransactionFailed(transaction, eventData);
-        _inner.Value.Deliveries.TransactionFailed(transaction, eventData);
+        if (_inner.Value is not { } hints)
+        {
+            return;
+        }
+        hints.Messages.TransactionFailed(transaction, eventData);
+        hints.Deliveries.TransactionFailed(transaction, eventData);
     }
 
     /// <inheritdoc/>
@@ -294,12 +341,16 @@ public sealed class WebhookWorkHintForwarder(IServiceProvider services)
         CancellationToken cancellationToken = default
     )
     {
-        await _inner.Value.Messages.TransactionFailedAsync(
+        if (_inner.Value is not { } hints)
+        {
+            return;
+        }
+        await hints.Messages.TransactionFailedAsync(
             transaction,
             eventData,
             cancellationToken
         );
-        await _inner.Value.Deliveries.TransactionFailedAsync(
+        await hints.Deliveries.TransactionFailedAsync(
             transaction,
             eventData,
             cancellationToken
