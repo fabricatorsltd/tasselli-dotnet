@@ -209,12 +209,15 @@ public sealed class WebhookMaintenanceTests
         Guid paused = await fixture.SubscribeAsync();
         long old = now - TimeSpan.FromDays(10).Ticks;
         // Four deliveries of a disabled subscription: pending, a ping, a live
-        // lease and an expired one; one of a paused subscription, past its age.
+        // lease and an expired one; one of a paused subscription, past its age;
+        // two of a subscription that is gone, one of them a ping.
         var pending = Guid.NewGuid();
         var ping = Guid.NewGuid();
         var live = Guid.NewGuid();
         var expired = Guid.NewGuid();
         var stuck = Guid.NewGuid();
+        var orphan = Guid.NewGuid();
+        var orphanPing = Guid.NewGuid();
         await using (
             WebhookStoreFixture.WebhookContext context = fixture.Open()
         )
@@ -243,7 +246,9 @@ public sealed class WebhookMaintenanceTests
                     Row(ping, disabled, true),
                     Row(live, disabled),
                     Row(expired, disabled),
-                    Row(stuck, paused)
+                    Row(stuck, paused),
+                    Row(orphan, Guid.NewGuid()),
+                    Row(orphanPing, Guid.NewGuid(), true)
                 );
             await context.SaveChangesAsync();
             await context
@@ -300,6 +305,11 @@ public sealed class WebhookMaintenanceTests
         Assert.Equal(
             WebhookDeliveryEndReason.Disabled,
             rows[expired].EndReason
+        );
+        Assert.Equal(WebhookDeliveryEndReason.Disabled, rows[orphan].EndReason);
+        Assert.Equal(
+            WebhookDeliveryEndReason.Disabled,
+            rows[orphanPing].EndReason
         );
         Assert.Equal(WebhookDeliveryState.Pending, rows[ping].State);
         Assert.Equal(WebhookDeliveryState.Leased, rows[live].State);

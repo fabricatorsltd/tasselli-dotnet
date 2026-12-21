@@ -211,7 +211,8 @@ once loses events the tenant cannot get back.
 Every `MaintenanceInterval` per database: a subscription failing for
 `DisableAfter` with at least ten failed attempts is disabled with `Failing`,
 and one with a complete 410 streak with `Gone`; the pending deliveries of a
-disabled subscription end `Disabled`; deliveries past their age end `Expired`
+disabled subscription end `Disabled`, and so does one whose subscription was
+deleted while it was written; deliveries past their age end `Expired`
 even when their subscription is paused; expired secrets are deleted; and
 messages older than `Retention` (14 days) are deleted with their subjects,
 deliveries and attempts, unless the message is not fanned out yet or a

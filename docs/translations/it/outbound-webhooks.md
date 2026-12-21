@@ -216,7 +216,8 @@ fallire subito queste risposte perde eventi che il tenant non può riavere.
 Ogni `MaintenanceInterval` per database: una sottoscrizione che fallisce da
 `DisableAfter` con almeno dieci tentativi falliti è disabilitata con `Failing`, e
 una con una serie completa di 410 con `Gone`; le consegne in attesa di una
-sottoscrizione disabilitata finiscono `Disabled`; le consegne oltre la loro età
+sottoscrizione disabilitata finiscono `Disabled`, e così una consegna la cui
+sottoscrizione è stata eliminata mentre veniva scritta; le consegne oltre la loro età
 finiscono `Expired` anche se la sottoscrizione è in pausa; i segreti scaduti
 sono eliminati; e i messaggi più vecchi di `Retention` (14 giorni) sono
 eliminati con soggetti, consegne e tentativi, a meno che il messaggio non sia

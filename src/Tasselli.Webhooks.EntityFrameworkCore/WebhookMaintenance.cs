@@ -392,9 +392,11 @@ internal sealed partial class WebhookWorker
         }
     }
 
-    // The deliveries of a disabled subscription end Disabled. A test message
-    // is not one of them. Rows are ended by primary key in pages: a filtered
-    // multi-row update deadlocked on SQL Server in the notification store.
+    // The deliveries of a disabled subscription end Disabled, except a test
+    // message, and so does every delivery whose subscription is gone, which a
+    // fan-out or a test message leaves when it races the delete. Rows are
+    // ended by primary key in pages: a filtered multi-row update deadlocked on
+    // SQL Server in the notification store.
     private async Task EndDisabledAsync(CancellationToken cancellationToken)
     {
         long now = Now();
@@ -403,18 +405,20 @@ internal sealed partial class WebhookWorker
                 context
                     .Set<WebhookDeliveryRecord>()
                     .Where(row =>
-                        !row.Ping
-                        && (
+                        (
                             row.State == WebhookDeliveryState.Pending
                             || row.State == WebhookDeliveryState.Leased
                                 && row.LeaseExpiresUtcTicks <= now
                         )
-                        && context
+                        && !context
                             .Set<WebhookSubscriptionRecord>()
                             .Any(subscription =>
                                 subscription.Id == row.SubscriptionId
-                                && subscription.State
-                                    == WebhookSubscriptionState.Disabled
+                                && (
+                                    row.Ping
+                                    || subscription.State
+                                        == WebhookSubscriptionState.Enabled
+                                )
                             )
                     ),
             WebhookDeliveryEndReason.Disabled,
