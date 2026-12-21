@@ -228,6 +228,81 @@ public sealed partial class LoginContinuationTests
         Assert.Empty((await f.AccountAsync()).Completions);
     }
 
+    [Fact]
+    public async Task AReserveBuildsTheContinuationTheStoreWouldReadBack()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        var selects = new SelectCounter();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            new PasswordContextFactory(
+                new DbContextOptionsBuilder<PasswordContext>()
+                    .UseSqlite("Data Source=" + f.Path + ";Pooling=False")
+                    .AddInterceptors(selects)
+                    .Options
+            ),
+            f.StateProtector
+        );
+        ILoginContinuationShortcuts shortcut = store;
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        LoginContinuation created = Continuation(f.Subject, now);
+        await store.CreateAsync(created, default);
+        string requestHash = new('a', 64);
+        // A first reserve, then a release of its request digest, which
+        // moves no version.
+        Assert.True(
+            await shortcut.TryReserveAsync(
+                created.Id,
+                0,
+                "challenge-1",
+                requestHash,
+                now,
+                5,
+                default
+            )
+        );
+        Assert.True(await store.TryReleaseRequestAsync(created.Id, 1, default));
+        LoginContinuation current = (
+            await store.FindAsync(created.Id, default)
+        )!;
+        DateTimeOffset later = now.AddSeconds(30)
+            .ToOffset(TimeSpan.FromHours(2));
+
+        int before = selects.Count;
+        Assert.True(
+            await shortcut.TryReserveAsync(
+                current.Id,
+                current.Version,
+                "challenge-2",
+                requestHash,
+                later,
+                5,
+                default
+            )
+        );
+        Assert.Equal(before, selects.Count);
+        Assert.Equal(
+            await store.FindAsync(created.Id, default),
+            LoginFlowService.Reserved(
+                current,
+                "challenge-2",
+                requestHash,
+                later
+            )
+        );
+        // A stale version reserves nothing.
+        Assert.False(
+            await shortcut.TryReserveAsync(
+                current.Id,
+                current.Version,
+                "challenge-3",
+                null,
+                later,
+                5,
+                default
+            )
+        );
+    }
+
     private sealed class AccountReads : DbCommandInterceptor
     {
         private int _count;

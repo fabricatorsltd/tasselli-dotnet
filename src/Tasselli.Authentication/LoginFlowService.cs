@@ -982,6 +982,24 @@ public sealed class LoginFlowService
         }
     }
 
+    // The row as the reserve left it. Every other change moves Version,
+    // except a release of the request digest that the reserve overwrites,
+    // so the version it matched pins the rest of current.
+    internal static LoginContinuation Reserved(
+        LoginContinuation current,
+        string challengeId,
+        string? requestHash,
+        DateTimeOffset now
+    ) =>
+        current with
+        {
+            Version = checked(current.Version + 1),
+            Attempts = current.Attempts + 1,
+            ChallengeId = challengeId,
+            ReserveRequestHash = requestHash,
+            ReservedAt = new DateTimeOffset(now.UtcTicks, TimeSpan.Zero),
+        };
+
     private async Task<LoginStep> FinishCoreAsync(
         string continuation,
         LoginStart start,
@@ -2090,8 +2108,9 @@ public sealed class LoginFlowService
         CancellationToken ct
     )
     {
-        LoginContinuation? reserved = await Continuations()
-            .TryReserveAttemptAsync(
+        LoginContinuation? reserved = Continuations()
+            is ILoginContinuationShortcuts store
+            ? await store.TryReserveAsync(
                 current.Id,
                 current.Version,
                 challengeId,
@@ -2099,7 +2118,19 @@ public sealed class LoginFlowService
                 now,
                 MaximumAttempts,
                 ct
-            );
+            )
+                ? Reserved(current, challengeId, requestHash, now)
+                : null
+            : await Continuations()
+                .TryReserveAttemptAsync(
+                    current.Id,
+                    current.Version,
+                    challengeId,
+                    requestHash,
+                    now,
+                    MaximumAttempts,
+                    ct
+                );
         if (reserved is not null)
         {
             return reserved;

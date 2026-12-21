@@ -17,12 +17,24 @@ internal interface IAccountCommitStore
 
 // The EF login continuation store, for the login flow. accountExists: the
 // flow read the subject's account through the registered account store, so
-// the create skips its own existence read.
+// the create skips its own existence read. TryReserveAsync is
+// TryReserveAttemptAsync without the read back: the flow builds the
+// reserved continuation from the one it holds at that version.
 internal interface ILoginContinuationShortcuts
 {
     Task CreateAsync(
         LoginContinuation continuation,
         bool accountExists,
+        CancellationToken cancellationToken
+    );
+
+    Task<bool> TryReserveAsync(
+        Guid id,
+        long version,
+        string challengeId,
+        string? requestHash,
+        DateTimeOffset now,
+        int maximumAttempts,
         CancellationToken cancellationToken
     );
 }

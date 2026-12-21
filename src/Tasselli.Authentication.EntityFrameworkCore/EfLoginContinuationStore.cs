@@ -115,47 +115,37 @@ public sealed class EfLoginContinuationStore<TContext>(
         DateTimeOffset now,
         int maximumAttempts,
         CancellationToken cancellationToken
-    )
-    {
-        AuthenticationRules.Text(challengeId, 128);
-        if (requestHash is { Length: not 64 })
-        {
-            throw new ArgumentException(
-                "Invalid request digest.",
-                nameof(requestHash)
-            );
-        }
-        long ticks = now.UtcTicks;
-        await using TContext context = await factory.CreateDbContextAsync(
+    ) =>
+        await TryReserveAsync(
+            id,
+            version,
+            challengeId,
+            requestHash,
+            now,
+            maximumAttempts,
+            cancellationToken
+        )
+            ? await FindAsync(id, cancellationToken)
+            : null;
+
+    Task<bool> ILoginContinuationShortcuts.TryReserveAsync(
+        Guid id,
+        long version,
+        string challengeId,
+        string? requestHash,
+        DateTimeOffset now,
+        int maximumAttempts,
+        CancellationToken cancellationToken
+    ) =>
+        TryReserveAsync(
+            id,
+            version,
+            challengeId,
+            requestHash,
+            now,
+            maximumAttempts,
             cancellationToken
         );
-        int changed = await context
-            .Set<LoginContinuationRecord>()
-            .Where(row =>
-                row.Id == id
-                && row.Version == version
-                && row.ConsumedUtcTicks == null
-                && row.ExpiresUtcTicks > ticks
-                && row.Attempts < maximumAttempts
-            )
-            .ExecuteUpdateAsync(
-                update =>
-                    update
-                        .SetProperty(
-                            row => row.Attempts,
-                            row => row.Attempts + 1
-                        )
-                        .SetProperty(row => row.ChallengeId, challengeId)
-                        .SetProperty(row => row.ReserveRequestHash, requestHash)
-                        .SetProperty(row => row.ReserveUtcTicks, ticks)
-                        .SetProperty(
-                            row => row.Version,
-                            row => row.Version + 1
-                        ),
-                cancellationToken
-            );
-        return changed == 1 ? await FindAsync(id, cancellationToken) : null;
-    }
 
     public async Task<bool> TryReleaseRequestAsync(
         Guid id,
@@ -407,6 +397,56 @@ public sealed class EfLoginContinuationStore<TContext>(
             }
         );
         await context.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<bool> TryReserveAsync(
+        Guid id,
+        long version,
+        string challengeId,
+        string? requestHash,
+        DateTimeOffset now,
+        int maximumAttempts,
+        CancellationToken cancellationToken
+    )
+    {
+        AuthenticationRules.Text(challengeId, 128);
+        if (requestHash is { Length: not 64 })
+        {
+            throw new ArgumentException(
+                "Invalid request digest.",
+                nameof(requestHash)
+            );
+        }
+        long ticks = now.UtcTicks;
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        int changed = await context
+            .Set<LoginContinuationRecord>()
+            .Where(row =>
+                row.Id == id
+                && row.Version == version
+                && row.ConsumedUtcTicks == null
+                && row.ExpiresUtcTicks > ticks
+                && row.Attempts < maximumAttempts
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(
+                            row => row.Attempts,
+                            row => row.Attempts + 1
+                        )
+                        .SetProperty(row => row.ChallengeId, challengeId)
+                        .SetProperty(row => row.ReserveRequestHash, requestHash)
+                        .SetProperty(row => row.ReserveUtcTicks, ticks)
+                        .SetProperty(
+                            row => row.Version,
+                            row => row.Version + 1
+                        ),
+                cancellationToken
+            );
+        return changed == 1;
     }
 
     private string Protect(Guid id, Payload payload)
