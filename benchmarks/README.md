@@ -6,9 +6,11 @@ The focus is Argon2id password login and the padded routes, whose latency is
 deliberate.
 
 The apps reference the published Tasselli 0.37.0 packages from nuget.org, not
-the source in this repository. The folder has its own `Directory.Build.props`,
-`Directory.Packages.props` and `global.json`, is not part of `Tasselli.slnx`,
-and is not built by `scripts/verify.sh` or CI.
+the source in this repository. To measure another build, pack it into a folder
+and publish with `-p:TasselliVersion=<version> -p:TasselliFeed=<folder>`. The
+folder has its own `Directory.Build.props`, `Directory.Packages.props` and
+`global.json`, is not part of `Tasselli.slnx`, and is not built by
+`scripts/verify.sh` or CI.
 
 ## Layout
 

@@ -10,5 +10,9 @@
         <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
         <IsPackable>false</IsPackable>
         <InvariantGlobalization>true</InvariantGlobalization>
+        <!-- Another version, such as a build of main packed into a local
+             folder: -p:TasselliVersion=... -p:TasselliFeed=/path/to/folder -->
+        <TasselliVersion Condition="'$(TasselliVersion)' == ''">0.37.0</TasselliVersion>
+        <RestoreAdditionalProjectSources Condition="'$(TasselliFeed)' != ''">$(TasselliFeed)</RestoreAdditionalProjectSources>
     </PropertyGroup>
 </Project>

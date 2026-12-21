@@ -8,6 +8,10 @@
 # shipped     the shipped limits from one client address: the login path a
 #             single-address flood gets (429 after the network limit)
 # soak        SOAK_SCENARIO at SOAK_RATE for SOAK_SECONDS (default 30 min)
+# knee        login between 50 and 100 per second, where the baseline started
+#             to time out, RUNS runs each
+# warm        login at 50 per second right after a run of wrong passwords,
+#             without a reset, so the limiter rows already exist
 #
 # The padded routes (reset, email-link) answer after their 400 ms minimum
 # duration by design; report them separately from the work routes.
@@ -75,6 +79,28 @@ shipped)
     # One address, shipped limits: password.network admits 300 per 15
     # minutes, then 429.
     XFF=0 DURATION=300 run "shipped-login-r1" login 2 64 16
+    ;;
+knee)
+    start raised
+    for rate in 60 70 80 90; do
+        i=1
+        while [ $i -le "$RUNS" ]; do
+            run "knee-login-$rate-r$i" login "$rate" 1024 256
+            i=$((i + 1))
+        done
+    done
+    ;;
+warm)
+    start raised
+    i=1
+    while [ $i -le "$RUNS" ]; do
+        export KEEP_STATE=0
+        run "warm-fill-r$i" login-wrong 50 1024 256
+        export KEEP_STATE=1
+        run "warm-login-50-r$i" login 50 1024 256
+        i=$((i + 1))
+    done
+    export KEEP_STATE=0
     ;;
 soak)
     start raised

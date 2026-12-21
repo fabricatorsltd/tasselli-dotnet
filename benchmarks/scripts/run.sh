@@ -6,6 +6,8 @@
 #   run.sh <results-dir> <label> [loadgen options...]
 # Environment: MINI, NODE (ssh targets), CPUS (generator CPU list),
 # IDLE_WAIT (seconds to wait for an idle host), IDLE_MIN (idle percent).
+# KEEP_STATE=1 skips the reset, so the run starts with the limiter rows and
+# sessions the run before it left.
 set -eu
 . "$(dirname "$0")/hosts.sh"
 CPUS=${CPUS:-0-5,12-17}
@@ -25,7 +27,7 @@ trap finish EXIT
 ssh "$MINI" "mkdir -p tasselli-bench/results/$dir && cd tasselli-bench &&
     sh src/scripts/mini.sh idle results/$dir/$label.idle.txt $IDLE_WAIT $IDLE_MIN >/dev/null &&
     if curl -sf -o /dev/null http://127.0.0.1:5081/bench/metrics; then
-        sh src/scripts/mini.sh reset results/$dir/$label.reset.json &&
+        if [ \"${KEEP_STATE:-0}\" != 1 ]; then sh src/scripts/mini.sh reset results/$dir/$label.reset.json; fi &&
         sh src/scripts/mini.sh metrics results/$dir/$label.before.json; fi &&
     (nohup sh src/scripts/mini.sh sample 7200 results/$dir/$label.samples.jsonl </dev/null >/dev/null 2>&1 & echo \$! > results/$dir/.sampler)"
 
