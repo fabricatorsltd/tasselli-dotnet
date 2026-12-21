@@ -265,6 +265,39 @@ public sealed class NotificationMailBatchTests
         );
     }
 
+    // Only the mail in flight can be sent twice when the writer ignores the
+    // deduplication key and the node stops.
+    [Fact]
+    public async Task AHostWriterIsCalledAndMarkedOneRecipientAtATime()
+    {
+        HostWriter? writer = null;
+        await using NotificationStoreFixture fixture = await GroupAsync(
+            5,
+            real: true,
+            extra: services =>
+                services.AddSingleton<IMailOutboxWriter>(provider =>
+                    writer = new HostWriter(
+                        ActivatorUtilities.CreateInstance<EfMailOutboxWriter>(
+                            provider
+                        )
+                    )
+                )
+        );
+        var done = new List<int>();
+        fixture.Services.GetRequiredService<IMailOutbox>();
+        writer!.OnEnqueue = async () =>
+            done.Add(
+                (await Recipients(fixture)).Count(row =>
+                    row.State == NotificationRecipientState.Done
+                )
+            );
+
+        await DrainAsync(fixture);
+
+        Assert.Equal([0, 1, 2, 3, 4], done);
+        Assert.Equal(5, await fixture.CountAsync<MailOutboxRecord>(0));
+    }
+
     private static async Task<NotificationStoreFixture> GroupAsync(
         int count,
         bool real = false,
@@ -340,6 +373,36 @@ public sealed class NotificationMailBatchTests
             .ToArrayAsync();
     }
 
+    private sealed class HostWriter(IMailOutboxWriter inner) : IMailOutboxWriter
+    {
+        public Func<Task>? OnEnqueue { get; set; }
+
+        public async Task<MailOutboxEnqueueResult> EnqueueAsync(
+            MailOutboxItem item,
+            DbContext context,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (OnEnqueue is { } hook)
+            {
+                await hook();
+            }
+            return await inner.EnqueueAsync(item, context, cancellationToken);
+        }
+
+        public Task<bool> AddMarkerAsync(
+            string key,
+            DbContext context,
+            CancellationToken cancellationToken = default
+        ) => inner.AddMarkerAsync(key, context, cancellationToken);
+
+        public Task<IReadOnlySet<string>> ExistingMarkersAsync(
+            IReadOnlyList<string> keys,
+            DbContext context,
+            CancellationToken cancellationToken = default
+        ) => inner.ExistingMarkersAsync(keys, context, cancellationToken);
+    }
+
     // Lets the first batch commit and then fails, as a crash before the mark
     // does; with Conflict it fails the batch with a DbUpdateException before
     // anything is written, as a lost marker race does.
@@ -357,6 +420,8 @@ public sealed class NotificationMailBatchTests
             : IMailOutbox,
                 IBatchMailOutbox
         {
+            public bool Batches => ((IBatchMailOutbox)inner).Batches;
+
             public async Task<
                 IReadOnlyList<MailEnqueueResult?>
             > EnqueueManyAndSaveAsync(

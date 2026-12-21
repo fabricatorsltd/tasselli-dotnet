@@ -32,6 +32,8 @@ public sealed class EfMailOutbox<TContext>(
         CancellationToken cancellationToken = default
     ) => _store.EnqueueAndSaveAsync(item, cancellationToken);
 
+    bool IBatchMailOutbox.Batches => _store.Batches;
+
     Task<
         IReadOnlyList<MailEnqueueResult?>
     > IBatchMailOutbox.EnqueueManyAndSaveAsync(
@@ -68,12 +70,14 @@ public sealed class EfMailOutbox<TContext>(
 
 /// <summary>
 /// What the notification fan-out uses when the registered outbox is the EF
-/// one: a chunk of items in one transaction. An entry is null for an item the
-/// outbox refused, and a DbUpdateException means the caller enqueues the
-/// items one by one.
+/// one: a chunk of items in one transaction. Batches is false when the host
+/// registered its own IMailOutboxWriter. An entry is null for an item the
+/// outbox refused, and a throw means the caller enqueues the items one by one.
 /// </summary>
 internal interface IBatchMailOutbox
 {
+    bool Batches { get; }
+
     Task<IReadOnlyList<MailEnqueueResult?>> EnqueueManyAndSaveAsync(
         IReadOnlyList<MailOutboxItem> items,
         CancellationToken cancellationToken

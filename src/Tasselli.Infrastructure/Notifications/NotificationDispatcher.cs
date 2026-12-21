@@ -1350,12 +1350,15 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 }
                 ready.Add((row, item));
             }
-            // The EF outbox takes the chunk in one transaction. The outbox
+            // The EF outbox and writer take the chunk in one transaction. It
             // may live in another database than the notification rows, so
             // the marks below are separate statements, and the "tn:" key
             // covers a crash between the two.
             IReadOnlyList<MailEnqueueResult?>? results = null;
-            if (outbox is IBatchMailOutbox bulk && ready.Count > 0)
+            if (
+                outbox is IBatchMailOutbox { Batches: true } bulk
+                && ready.Count > 0
+            )
             {
                 try
                 {

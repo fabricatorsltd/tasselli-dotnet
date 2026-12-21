@@ -77,12 +77,16 @@ internal sealed class MailOutboxStore(
         }
     }
 
-    // The items of one chunk in one transaction: the markers are read once and
-    // the rows are saved together. An entry is null for an item the outbox
-    // refuses with an ArgumentException, which leaves nothing tracked and
-    // costs only that item. A DbUpdateException (a concurrent enqueue of a
-    // marker, for one) fails the whole chunk and the caller falls back to the
-    // per-item path, which settles each key itself.
+    // A host's own writer keeps one transaction per item, each marked before
+    // the next: it may ignore the deduplication key.
+    internal bool Batches => writer is EfMailOutboxWriter;
+
+    // The items of one chunk in one transaction, only when Batches: the markers
+    // are read once and the rows are saved together. An entry is null for an
+    // item the outbox refuses with an ArgumentException, which leaves nothing
+    // tracked and costs only that item. Any other failure (a concurrent enqueue
+    // of a marker, for one) fails the whole chunk and the caller falls back to
+    // the per-item path, which settles each key itself.
     internal async Task<
         IReadOnlyList<MailEnqueueResult?>
     > EnqueueManyAndSaveAsync(
@@ -91,23 +95,6 @@ internal sealed class MailOutboxStore(
     )
     {
         ArgumentNullException.ThrowIfNull(items);
-        if (writer is not EfMailOutboxWriter)
-        {
-            // A host's own writer keeps one transaction per item.
-            var each = new MailEnqueueResult?[items.Count];
-            for (int index = 0; index < items.Count; index++)
-            {
-                try
-                {
-                    each[index] = await EnqueueAndSaveAsync(
-                        items[index],
-                        cancellationToken
-                    );
-                }
-                catch (ArgumentException) { }
-            }
-            return each;
-        }
         await using DbContext strategyContext = await open(cancellationToken);
         return await strategyContext
             .Database.CreateExecutionStrategy()
