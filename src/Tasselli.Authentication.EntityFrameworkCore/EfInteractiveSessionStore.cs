@@ -2143,7 +2143,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
 
     private async Task<TResult> SessionTransactionAsync<TResult>(
         Func<TContext, Task<TResult>> action,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool savepoints = false
     )
     {
         await using TContext strategyContext =
@@ -2154,9 +2155,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             {
                 await using TContext context =
                     await factory.CreateDbContextAsync(cancellationToken);
-                // No action continues after a failed SaveChanges, so EF's
-                // savepoint around each one is never rolled back to.
-                context.Database.AutoSavepointsEnabled = false;
+                // No action of Tasselli continues after a failed SaveChanges,
+                // so EF's savepoint around each one is never rolled back to.
+                // An action that hands the context to host code keeps them.
+                if (!savepoints)
+                {
+                    context.Database.AutoSavepointsEnabled = false;
+                }
                 await using IDbContextTransaction transaction =
                     await context.Database.BeginTransactionAsync(
                         cancellationToken

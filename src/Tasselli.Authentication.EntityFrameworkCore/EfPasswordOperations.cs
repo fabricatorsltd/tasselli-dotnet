@@ -512,7 +512,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 }
                 return new(PasswordWriteStatus.Written, ended);
             },
-            cancellationToken
+            cancellationToken,
+            savepoints: _passwordParticipants.Length > 0
         );
 
     private async Task EnsureAccountAsync(

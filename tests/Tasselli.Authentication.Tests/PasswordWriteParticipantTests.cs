@@ -193,6 +193,14 @@ public sealed class PasswordWriteParticipantTests
     }
 
     [Fact]
+    public Task SqliteAParticipantGoesOnAfterItsOwnFailedSave() =>
+        GoesOnAfterAFailedSaveAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAParticipantGoesOnAfterItsOwnFailedSave() =>
+        GoesOnAfterAFailedSaveAsync(postgres: true);
+
+    [Fact]
     public async Task TheRegistrationReachesTheStoreAndAResetRefusalSpendsTheLink()
     {
         var calls = new ConcurrentQueue<PasswordWriteNotice>();
@@ -319,6 +327,32 @@ public sealed class PasswordWriteParticipantTests
         Assert.Equal(version, epoch.Epoch);
     }
 
+    // Insert-or-ignore: the participant catches the failed save of a row that
+    // exists and drops it. EF's savepoint takes back what that save wrote.
+    private static async Task GoesOnAfterAFailedSaveAsync(bool postgres)
+    {
+        var epochs = new EpochParticipant
+        {
+            FixedId = Guid.NewGuid(),
+            InsertOrIgnore = true,
+        };
+        await using var f = new ParticipantFixture(postgres, epochs);
+        await f.InitializeAsync();
+        foreach (string hash in new[] { Hash, Hash + "A" })
+        {
+            Assert.Equal(
+                PasswordWriteStatus.Written,
+                await f.Store.WriteAsync(
+                    new(Subject, PasswordWriteKind.Set, hash, f.Now),
+                    default
+                )
+            );
+        }
+
+        Assert.Equal(1, await f.EpochCountAsync());
+        Assert.Equal(2, await f.AuditCountAsync("Authentication.PasswordSet"));
+    }
+
     private static async Task RefusesAsync(bool postgres)
     {
         var epochs = new EpochParticipant { Refuse = true };
@@ -389,13 +423,14 @@ internal sealed class EpochParticipant
     public bool Refuse { get; set; }
     public bool TransientOnce { get; set; }
     public bool TransientAlways { get; set; }
+    public bool InsertOrIgnore { get; set; }
 
     // Adds the epoch row with this ID, so a second row with it fails only
     // at the store's SaveChanges.
     public Guid? FixedId { get; set; }
     public Exception? Refusal { get; private set; }
 
-    public Task OnWritingAsync(
+    public async Task OnWritingAsync(
         ParticipantContext context,
         PasswordWriteNotice write,
         CancellationToken cancellationToken
@@ -403,14 +438,24 @@ internal sealed class EpochParticipant
     {
         Notices.Enqueue(write);
         Contexts.Enqueue(context);
-        context.Add(
-            new ProductEpochRecord
+        var epoch = new ProductEpochRecord
+        {
+            Id = FixedId ?? Guid.NewGuid(),
+            AccountKey = AuthenticationRules.SubjectKey(write.Subject),
+            Epoch = write.CredentialVersion,
+        };
+        context.Add(epoch);
+        if (InsertOrIgnore)
+        {
+            try
             {
-                Id = FixedId ?? Guid.NewGuid(),
-                AccountKey = AuthenticationRules.SubjectKey(write.Subject),
-                Epoch = write.CredentialVersion,
+                await context.SaveChangesAsync(cancellationToken);
             }
-        );
+            catch (DbUpdateException)
+            {
+                context.Entry(epoch).State = EntityState.Detached;
+            }
+        }
         if (TransientOnce || TransientAlways)
         {
             TransientOnce = false;
@@ -422,7 +467,6 @@ internal sealed class EpochParticipant
             Refusal = new InvalidOperationException("Epoch store refused.");
             throw Refusal;
         }
-        return Task.CompletedTask;
     }
 }
 
