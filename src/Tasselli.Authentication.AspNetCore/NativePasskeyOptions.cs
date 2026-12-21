@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Collections.Frozen;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -105,10 +106,37 @@ public static class NativePasskeyRegistration
     }
 }
 
-public sealed class DataProtectionAuthenticationStateProtector(
-    IDataProtectionProvider provider
-) : IAuthenticationStateProtector
+public sealed class DataProtectionAuthenticationStateProtector
+    : IAuthenticationStateProtector
 {
+    // The purposes of the session transport, the only ones kept: the others
+    // hold a session id or a row key and have no bound.
+    private static readonly string[] FixedPurposes =
+    [
+        "http-session:client",
+        "http-session:csrf",
+        "http-session:oidc-outcome",
+        "http-session:reauthentication",
+    ];
+
+    private readonly IDataProtector _root;
+    private readonly FrozenDictionary<string, IDataProtector> _fixed;
+
+    public DataProtectionAuthenticationStateProtector(
+        IDataProtectionProvider provider
+    )
+    {
+        // Frozen pre-rename format label: never change it.
+        _root = provider.CreateProtector(
+            "fabricators.strong-authentication.v1"
+        );
+        _fixed = FixedPurposes.ToFrozenDictionary(
+            purpose => purpose,
+            _root.CreateProtector,
+            StringComparer.Ordinal
+        );
+    }
+
     public string Protect(string purpose, string plaintext) =>
         Protector(purpose).Protect(plaintext);
 
@@ -116,9 +144,7 @@ public sealed class DataProtectionAuthenticationStateProtector(
         Protector(purpose).Unprotect(protectedValue);
 
     private IDataProtector Protector(string purpose) =>
-        provider.CreateProtector(
-            // Frozen pre-rename format label: never change it.
-            "fabricators.strong-authentication.v1",
-            purpose
-        );
+        _fixed.TryGetValue(purpose, out IDataProtector? protector)
+            ? protector
+            : _root.CreateProtector(purpose);
 }
