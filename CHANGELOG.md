@@ -24,6 +24,10 @@
   instead of 12, and a first wrong password 15 and 6 instead of 23 and 14.
   A provider that batches statements sends the limit writes as one batch. A
   wrong password and an unknown login still send the same commands.
+  `EfActionLimiter` now writes through `SaveChanges` on the context it is
+  given, so that context's `SaveChanges` overrides and interceptors run on
+  every acquisition. `IStrongAuthenticationStore.TryCommitAsync` documents
+  that a commit changing a factor must raise `CredentialVersion`.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to
