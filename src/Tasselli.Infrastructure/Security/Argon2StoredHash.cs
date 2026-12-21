@@ -19,23 +19,6 @@ internal sealed class Argon2StoredHash
     private const int MinimumHashLength = 16;
     private const int MaximumHashLength = 64;
 
-    private Argon2StoredHash(
-        bool argon2id,
-        int memory,
-        int time,
-        int lanes,
-        byte[] salt,
-        byte[] hash
-    )
-    {
-        IsArgon2id = argon2id;
-        Memory = memory;
-        Time = time;
-        Lanes = lanes;
-        Salt = salt;
-        Hash = hash;
-    }
-
     /// <summary>False for argon2i.</summary>
     public bool IsArgon2id { get; }
 
@@ -58,6 +41,23 @@ internal sealed class Argon2StoredHash
         Lanes == 1
         && Salt.Length == SodiumArgon2.DirectSaltLength
         && (IsArgon2id || Time >= 3);
+
+    private Argon2StoredHash(
+        bool argon2id,
+        int memory,
+        int time,
+        int lanes,
+        byte[] salt,
+        byte[] hash
+    )
+    {
+        IsArgon2id = argon2id;
+        Memory = memory;
+        Time = time;
+        Lanes = lanes;
+        Salt = salt;
+        Hash = hash;
+    }
 
     /// <summary>Null when the value is not supported.</summary>
     public static Argon2StoredHash? Parse(string value)

@@ -295,6 +295,12 @@ public sealed class Argon2ProbeTests : IDisposable
     // compiler. CI must have one, so there a missing compiler fails the test.
     private sealed class AllocationFaultFactAttribute : FactAttribute
     {
+        public static string? Compiler { get; } =
+            (Environment.GetEnvironmentVariable("PATH") ?? "")
+                .Split(Path.PathSeparator)
+                .Select(folder => Path.Combine(folder, "cc"))
+                .FirstOrDefault(File.Exists);
+
         public AllocationFaultFactAttribute()
         {
             if (OperatingSystem.IsWindows())
@@ -309,11 +315,5 @@ public sealed class Argon2ProbeTests : IDisposable
                 Skip = "Install a C compiler (cc) to run this test.";
             }
         }
-
-        public static string? Compiler { get; } =
-            (Environment.GetEnvironmentVariable("PATH") ?? "")
-                .Split(Path.PathSeparator)
-                .Select(folder => Path.Combine(folder, "cc"))
-                .FirstOrDefault(File.Exists);
     }
 }
