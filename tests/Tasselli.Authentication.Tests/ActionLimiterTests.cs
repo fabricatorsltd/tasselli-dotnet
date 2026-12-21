@@ -321,6 +321,14 @@ public sealed class ActionLimiterTests
         ConcurrentAsync(postgres: true);
 
     [Fact]
+    public Task SqliteAPurgeRacingAcquisitionsOfExpiredKeysLosesNone() =>
+        PurgeRaceAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAPurgeRacingAcquisitionsOfExpiredKeysLosesNone() =>
+        PurgeRaceAsync(postgres: true);
+
+    [Fact]
     public async Task RowsAreLockedInDigestOrderWhateverTheInputOrder()
     {
         var recorder = new LockRecorder();
@@ -888,6 +896,58 @@ public sealed class ActionLimiterTests
             )
         );
         Assert.Equal(5, await CountAsync(f, key, Start));
+    }
+
+    // Every key has an expired row. An acquisition renews it before the purge
+    // deletes it, or inserts it again after: either way it counts.
+    private static async Task PurgeRaceAsync(bool postgres)
+    {
+        await using var f = new PrimitivesFixture(postgres);
+        await f.InitializeAsync();
+        ActionLimitKey[] keys =
+        [
+            .. Enumerable
+                .Range(0, 8)
+                .Select(i => new ActionLimitKey(
+                    "a",
+                    "p" + i,
+                    TimeSpan.FromHours(1),
+                    3
+                )),
+        ];
+        await AcquireAsync(f, Start, keys);
+        DateTimeOffset later = Start.AddHours(2);
+
+        Task<int> purge = Task.Run(async () =>
+        {
+            int deleted = 0;
+            for (int pass = 0; pass < 5; pass++)
+            {
+                await using PrimitivesContext db = f.CreateDbContext();
+                deleted += await new EfActionLimiter<PrimitivesContext>(
+                    db,
+                    Options
+                ).PurgeAsync(later);
+            }
+            return deleted;
+        });
+        bool[][] admitted = await Task.WhenAll(
+            keys.Select(key =>
+                Task.WhenAll(
+                    Enumerable
+                        .Range(0, 6)
+                        .Select(_ =>
+                            Task.Run(async () =>
+                                (await AcquireAsync(f, later, key)).IsSuccess
+                            )
+                        )
+                )
+            )
+        );
+
+        Assert.InRange(await purge, 0, keys.Length);
+        Assert.All(admitted, key => Assert.Equal(3, key.Count(value => value)));
+        Assert.Equal(24, await CountAsync(f, keys[0], later));
     }
 
     private static async Task<Result> AcquireAsync(
