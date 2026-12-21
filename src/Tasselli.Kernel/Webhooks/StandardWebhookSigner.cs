@@ -80,16 +80,23 @@ public static class StandardWebhookSigner
         }
         ReadOnlySpan<char> encoded = secret.AsSpan(SecretPrefix.Length);
         byte[] buffer = new byte[encoded.Length];
-        if (
-            !Convert.TryFromBase64Chars(encoded, buffer, out int written)
-            || written < minimumBytes
-            || written > maximumBytes
-        )
+        try
         {
-            return false;
+            if (
+                !Convert.TryFromBase64Chars(encoded, buffer, out int written)
+                || written < minimumBytes
+                || written > maximumBytes
+            )
+            {
+                return false;
+            }
+            key = buffer[..written];
+            return true;
         }
-        key = buffer[..written];
-        return true;
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+        }
     }
 
     /// <summary>A new "whsec_" secret of 32 random bytes. Give it to the receiver once and store it as a secret.</summary>
@@ -121,7 +128,9 @@ public static class StandardWebhookSigner
                 nameof(key)
             );
         }
-        return "v1," + Convert.ToBase64String(Mac(key, id, timestamp, body));
+        Span<byte> mac = stackalloc byte[SHA256.HashSizeInBytes];
+        Mac(key, id, timestamp, body, mac);
+        return "v1," + Convert.ToBase64String(mac);
     }
 
     /// <summary>The webhook-signature value: one signature per key, in order, separated by spaces. Throws ArgumentException for no key, an empty key or more than 3.</summary>
@@ -210,13 +219,14 @@ public static class StandardWebhookSigner
             return WebhookVerification.Malformed;
         }
 
-        byte[][] macs = new byte[keys.Count][];
+        const int size = SHA256.HashSizeInBytes;
+        Span<byte> macs = stackalloc byte[MaximumSecrets * size];
         for (int index = 0; index < keys.Count; index++)
         {
-            macs[index] = Mac(keys[index], id, seconds, body);
+            Mac(keys[index], id, seconds, body, macs.Slice(index * size, size));
         }
         bool matched = false;
-        byte[] candidate = new byte[SHA256.HashSizeInBytes];
+        Span<byte> candidate = stackalloc byte[size];
         foreach (string entry in entries)
         {
             int comma = entry.IndexOf(',', StringComparison.Ordinal);
@@ -232,11 +242,11 @@ public static class StandardWebhookSigner
             {
                 continue;
             }
-            foreach (byte[] mac in macs)
+            for (int index = 0; index < keys.Count; index++)
             {
                 matched |= CryptographicOperations.FixedTimeEquals(
-                    mac,
-                    candidate.AsSpan(0, written)
+                    macs.Slice(index * size, size),
+                    candidate[..written]
                 );
             }
         }
@@ -269,19 +279,18 @@ public static class StandardWebhookSigner
         }
     }
 
-    private static byte[] Mac(
+    private static void Mac(
         ReadOnlySpan<byte> key,
         string id,
         long timestamp,
-        ReadOnlySpan<byte> body
-    )
-    {
-        byte[] prefix = Encoding.UTF8.GetBytes(
-            id + "." + timestamp.ToString(CultureInfo.InvariantCulture) + "."
+        ReadOnlySpan<byte> body,
+        Span<byte> destination
+    ) =>
+        WebhookMac.Compute(
+            HashAlgorithmName.SHA256,
+            key,
+            id + "." + timestamp.ToString(CultureInfo.InvariantCulture) + ".",
+            body,
+            destination
         );
-        byte[] content = new byte[prefix.Length + body.Length];
-        prefix.CopyTo(content, 0);
-        body.CopyTo(content.AsSpan(prefix.Length));
-        return HMACSHA256.HashData(key, content);
-    }
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using Tasselli.Kernel.Webhooks;
 using Xunit;
@@ -48,6 +49,92 @@ public sealed class StandardWebhookSignerTests
                 VectorTimestamp,
                 Body
             )
+        );
+    }
+
+    // The body is hashed in place, so the MAC is compared with the one over
+    // the copied bytes: ids of every width, longer than any buffer, and with a
+    // lone surrogate, which is signed as U+FFFD.
+    [Fact]
+    public void Signatures_equal_the_mac_of_the_joined_content()
+    {
+        string[] ids =
+        [
+            "",
+            "msg_1",
+            "\u00e8\u20ac\ud83d\ude80",
+            "a\ud83d",
+            new string('\u20ac', 171),
+            new string('x', 5000),
+        ];
+        for (int round = 0; round < 200; round++)
+        {
+            byte[] key = RandomNumberGenerator.GetBytes(round + 1);
+            byte[] body = RandomNumberGenerator.GetBytes(round * 31);
+            string id = ids[round % ids.Length];
+            long timestamp = round * 20_000_000L - 5;
+            byte[] content =
+            [
+                .. Encoding.UTF8.GetBytes(
+                    id + "." + Timestamp(timestamp) + "."
+                ),
+                .. body,
+            ];
+            Assert.Equal(
+                "v1,"
+                    + Convert.ToBase64String(HMACSHA256.HashData(key, content)),
+                StandardWebhookSigner.Sign(key, id, timestamp, body)
+            );
+        }
+    }
+
+    // One copy of the body would pass the ceiling.
+    [Fact]
+    public void The_body_is_never_copied()
+    {
+        byte[] body = new byte[1_048_576];
+        byte[][] keys = [Key(1), Key(2), Key(3)];
+        _ = Measure(body, keys);
+        Assert.InRange(Measure(body, keys), 0, 16_384);
+
+        static long Measure(byte[] body, byte[][] keys)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            string header = StandardWebhookSigner.SignatureHeader(
+                keys,
+                VectorId,
+                VectorTimestamp,
+                body
+            );
+            Assert.Equal(
+                WebhookVerification.Valid,
+                Verify(header, keys, body: body)
+            );
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Any_of_three_keys_verifies(int signer)
+    {
+        byte[][] keys = [Key(1), Key(2), Key(3)];
+        string header = StandardWebhookSigner.Sign(
+            keys[signer],
+            VectorId,
+            VectorTimestamp,
+            Body
+        );
+        Assert.Equal(WebhookVerification.Valid, Verify(header, keys));
+        Assert.Equal(
+            WebhookVerification.Valid,
+            Verify(VectorSignature + " " + header, keys)
+        );
+        Assert.Equal(
+            WebhookVerification.NoMatch,
+            Verify(header, [.. keys.Where((_, index) => index != signer)])
         );
     }
 

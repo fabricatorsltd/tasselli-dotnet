@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
@@ -109,7 +110,7 @@ internal sealed class WebhookReceiverOptionsValidator
         else if (
             hasStatic
             && options.Scheme is not null
-            && options.StaticKeys() is null
+            && !HasStaticKeys(options)
         )
         {
             failures.Add(
@@ -143,6 +144,20 @@ internal sealed class WebhookReceiverOptionsValidator
         return failures.Count == 0
             ? ValidateOptionsResult.Success
             : ValidateOptionsResult.Fail(failures);
+    }
+
+    // The receiver parses its own keys, so these are cleared.
+    private static bool HasStaticKeys(WebhookReceiverOptions options)
+    {
+        if (options.StaticKeys() is not { } parsed)
+        {
+            return false;
+        }
+        foreach (byte[] key in parsed.Keys)
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+        return true;
     }
 
     private static void Check(

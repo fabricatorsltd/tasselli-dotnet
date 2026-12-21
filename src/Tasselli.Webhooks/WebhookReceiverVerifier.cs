@@ -219,18 +219,34 @@ internal static class WebhookReceiverVerifier
             }
         }
 
-        byte[] content = Content(scheme.SignedContent, id, timestamp, body);
-        int size =
-            scheme.Algorithm == HmacAlgorithm.Sha512
-                ? HMACSHA512.HashSizeInBytes
-                : HMACSHA256.HashSizeInBytes;
-        byte[][] macs = new byte[keys.Count][];
+        // The signed bytes are this prefix and the body. The timestamp is
+        // signed as received, digits only.
+        string head = scheme.SignedContent switch
+        {
+            HmacSignedContent.TimestampDotBody => timestamp + ".",
+            HmacSignedContent.IdDotTimestampDotBody => id
+                + "."
+                + timestamp
+                + ".",
+            _ => "",
+        };
+        bool wide = scheme.Algorithm == HmacAlgorithm.Sha512;
+        int size = wide
+            ? HMACSHA512.HashSizeInBytes
+            : HMACSHA256.HashSizeInBytes;
+        Span<byte> macs =
+            stackalloc byte[
+                WebhookKeys.MaximumSecrets * HMACSHA512.HashSizeInBytes
+            ];
         for (int index = 0; index < keys.Count; index++)
         {
-            macs[index] =
-                scheme.Algorithm == HmacAlgorithm.Sha512
-                    ? HMACSHA512.HashData(keys[index], content)
-                    : HMACSHA256.HashData(keys[index], content);
+            WebhookMac.Compute(
+                wide ? HashAlgorithmName.SHA512 : HashAlgorithmName.SHA256,
+                keys[index],
+                head,
+                body,
+                macs.Slice(index * size, size)
+            );
         }
         bool matched = false;
         byte[] candidate = new byte[size];
@@ -240,10 +256,10 @@ internal static class WebhookReceiverVerifier
             {
                 continue;
             }
-            foreach (byte[] mac in macs)
+            for (int index = 0; index < keys.Count; index++)
             {
                 matched |= CryptographicOperations.FixedTimeEquals(
-                    mac,
+                    macs.Slice(index * size, size),
                     candidate.AsSpan(0, written)
                 );
             }
@@ -266,30 +282,6 @@ internal static class WebhookReceiverVerifier
     private static WebhookReceiverCheck Refused(
         WebhookVerification verification
     ) => new(verification, null, null);
-
-    // The signed bytes. The timestamp is signed as received, digits only.
-    private static byte[] Content(
-        HmacSignedContent signedContent,
-        string? id,
-        string? timestamp,
-        ReadOnlySpan<byte> body
-    )
-    {
-        string prefix = signedContent switch
-        {
-            HmacSignedContent.TimestampDotBody => timestamp + ".",
-            HmacSignedContent.IdDotTimestampDotBody => id
-                + "."
-                + timestamp
-                + ".",
-            _ => "",
-        };
-        byte[] head = Encoding.UTF8.GetBytes(prefix);
-        byte[] content = new byte[head.Length + body.Length];
-        head.CopyTo(content, 0);
-        body.CopyTo(content.AsSpan(head.Length));
-        return content;
-    }
 
     // A signature that does not decode to at most one hash matches nothing.
     private static bool Decode(

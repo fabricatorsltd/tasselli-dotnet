@@ -142,6 +142,52 @@ public sealed class WebhookReceiverVerifierTests
         );
     }
 
+    [Theory]
+    [InlineData(HmacAlgorithm.Sha256, 0)]
+    [InlineData(HmacAlgorithm.Sha256, 1)]
+    [InlineData(HmacAlgorithm.Sha256, 2)]
+    [InlineData(HmacAlgorithm.Sha512, 0)]
+    [InlineData(HmacAlgorithm.Sha512, 1)]
+    [InlineData(HmacAlgorithm.Sha512, 2)]
+    public void AnyOfThreeKeysVerifiesUnderBothAlgorithms(
+        HmacAlgorithm algorithm,
+        int signer
+    )
+    {
+        string[] secrets = [HmacSecret, HmacSecret + "-2", HmacSecret + "-3"];
+        var scheme = WebhookScheme.Hmac(hmac =>
+        {
+            hmac.SignatureHeader = "Provider-Signature";
+            hmac.TimestampHeader = "Provider-Timestamp";
+            hmac.Algorithm = algorithm;
+            hmac.SignedContent = HmacSignedContent.TimestampDotBody;
+        });
+        // Signed as received: zeros in front, longer than any buffer.
+        string timestamp =
+            new string('0', 2000)
+            + Seconds.ToString(CultureInfo.InvariantCulture);
+        var headers = new Dictionary<string, string>
+        {
+            ["Provider-Timestamp"] = timestamp,
+            ["Provider-Signature"] = Convert.ToHexStringLower(
+                Mac(algorithm, secrets[signer], Signed(timestamp + "."))
+            ),
+        };
+        byte[][] keys = [.. secrets.Select(Key)];
+        Assert.Equal(
+            WebhookVerification.Valid,
+            Verify(scheme, keys, headers).Verification
+        );
+        Assert.Equal(
+            WebhookVerification.NoMatch,
+            Verify(
+                scheme,
+                [.. keys.Where((_, index) => index != signer)],
+                headers
+            ).Verification
+        );
+    }
+
     [Fact]
     public void AMissingPrefixIsMalformed()
     {
