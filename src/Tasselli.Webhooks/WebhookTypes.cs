@@ -109,6 +109,16 @@ public sealed class WebhookTypeRegistryBuilder
                 null
             )
         );
+        infos.Add(
+            WebhookKeys.ChallengeType,
+            new WebhookTypeInfo(
+                WebhookKeys.ChallengeType,
+                "A challenge that verifies an endpoint, sent on request.",
+                null,
+                false,
+                null
+            )
+        );
         return new WebhookTypeRegistry(
             infos,
             _types
@@ -223,7 +233,7 @@ internal sealed class WebhookTypeRegistry(
         StringComparer.Ordinal
     );
 
-    // The types a product declared, in key order; the reserved ping is not one.
+    // The types a product declared, in key order; the reserved ones are not among them.
     public IReadOnlyList<WebhookTypeInfo> Declared { get; } =
     [
         .. types

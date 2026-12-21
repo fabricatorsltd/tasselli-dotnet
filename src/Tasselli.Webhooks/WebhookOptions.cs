@@ -87,11 +87,14 @@ public sealed class WebhookOptions
     /// <summary>How long an older secret still signs after a rotation; 0 to 7 days, default 24 hours.</summary>
     public TimeSpan SecretOverlap { get; set; } = TimeSpan.FromHours(24);
 
-    /// <summary>Stores the first 256 bytes of each response, sealed; default false.</summary>
+    /// <summary>Stores the first 256 bytes of each response, sealed, except the response to a challenge; default false.</summary>
     public bool StoreResponseExcerpt { get; set; }
 
-    /// <summary>Answers true for a non-2xx status that disables the subscription at once, with Rejected, or Gone for a 410; null by default. Never asked for a test message, a timeout or an unreachable endpoint. An exception counts as false.</summary>
+    /// <summary>Answers true for a non-2xx status that disables the subscription at once, with Rejected, or Gone for a 410; null by default. Never asked for a test message, a challenge, a timeout or an unreachable endpoint. An exception counts as false.</summary>
     public Func<int, bool>? DisableOnStatus { get; set; }
+
+    /// <summary>A new subscription, and one whose URL changes, receives no events until its endpoint echoes a challenge; default false. Read by the process that manages subscriptions and maps the routes. Subscriptions that are already enabled stay enabled.</summary>
+    public bool VerifyEndpoints { get; set; }
 
     /// <summary>Redacted.</summary>
     public override string ToString() => "[webhook options]";

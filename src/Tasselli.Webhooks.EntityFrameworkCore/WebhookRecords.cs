@@ -79,6 +79,9 @@ internal sealed class WebhookSubscriptionRecord
     public long? PausedUntilUtcTicks { get; set; }
     public bool Warned { get; set; }
     public bool NoticeSent { get; set; }
+
+    // When the current URL was verified; a URL change clears it.
+    public long? VerifiedUtcTicks { get; set; }
     public long Version { get; set; }
 
     public override string ToString() => "[webhook subscription record]";
@@ -152,7 +155,8 @@ internal sealed class WebhookDeliveryRecord
     public int? LastStatus { get; set; }
     public long? CompletedUtcTicks { get; set; }
 
-    // A test message: attempted once, whatever the subscription's state.
+    // A test message or a challenge: attempted once, whatever the
+    // subscription's state.
     public bool Ping { get; set; }
 
     public override string ToString() => "[webhook delivery record]";

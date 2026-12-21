@@ -11,13 +11,13 @@ namespace Tasselli.Webhooks.EntityFrameworkCore;
 // The management of one tenant's subscriptions. Every member takes the scope
 // and reads and writes rows of that scope only, so an id of another scope is
 // as unknown as a guessed one; it does no authorization. Every change runs in
-// one transaction with its audit entry. The shared parts of the log,
-// redelivery and recovery are in EfWebhookDeliveries.cs.
+// one transaction with its audit entry. The test message, the challenge, the
+// log, redelivery and recovery are in EfWebhookDeliveries.cs.
 internal sealed partial class EfWebhookSubscriptions(
     ITenantDatabaseRouter router,
     WebhookRuntime runtime,
     WebhookUrlChecker checker
-) : IWebhookSubscriptions
+) : IWebhookSubscriptions, IWebhookVerification
 {
     private const int MaximumOverlapDays = 7;
     private const int CreateAttempts = 3;
@@ -196,6 +196,8 @@ internal sealed partial class EfWebhookSubscriptions(
                 current.Url,
                 StringComparison.Ordinal
             );
+            // Off, a URL change keeps the state.
+            bool unproven = urlChanged && runtime.Options.VerifyEndpoints;
             long now = Now();
             string? actor = await ActorAsync(cancellationToken);
             await WebhookStrategy.RunAsync(context, async () =>
@@ -205,6 +207,14 @@ internal sealed partial class EfWebhookSubscriptions(
                     await context.Database.BeginTransactionAsync(
                         cancellationToken
                     );
+                StoredState? before = unproven
+                    ? await LockStateAsync(
+                        context,
+                        scope,
+                        id,
+                        cancellationToken
+                    )
+                    : null;
                 long urlChangedAt = urlChanged
                     ? now
                     : current.UrlChangedUtcTicks;
@@ -234,6 +244,23 @@ internal sealed partial class EfWebhookSubscriptions(
                                 .SetProperty(
                                     row => row.UrlChangedUtcTicks,
                                     urlChangedAt
+                                )
+                                // The proof was of the old URL. The state is
+                                // the one stored now: a confirmation or an
+                                // automatic disable raises no version.
+                                .SetProperty(
+                                    row => row.VerifiedUtcTicks,
+                                    row =>
+                                        urlChanged ? null : row.VerifiedUtcTicks
+                                )
+                                .SetProperty(
+                                    row => row.State,
+                                    row =>
+                                        unproven
+                                        && row.State
+                                            == WebhookSubscriptionState.Enabled
+                                            ? WebhookSubscriptionState.Unverified
+                                            : row.State
                                 )
                                 // A new URL gets a fresh chance: the pause and the
                                 // failure state were earned by the old endpoint.
@@ -324,6 +351,35 @@ internal sealed partial class EfWebhookSubscriptions(
                             cancellationToken
                         );
                 }
+                ImmutableArray<AuditFieldChange> changes =
+                [
+                    WebhookAudit.Change(
+                        "url",
+                        WebhookAudit.Origin(current.Url),
+                        WebhookAudit.Origin(checkedRequest.Url)
+                    ),
+                    WebhookAudit.Change(
+                        "types",
+                        TypesOf(current),
+                        checkedRequest.Types
+                    ),
+                    WebhookAudit.Change(
+                        "allTypes",
+                        current.AllTypes,
+                        request.AllTypes
+                    ),
+                ];
+                if (before is { } was)
+                {
+                    changes = changes.Add(
+                        StateChange(
+                            was.State,
+                            was.State == WebhookSubscriptionState.Enabled
+                                ? WebhookSubscriptionState.Unverified
+                                : was.State
+                        )
+                    );
+                }
                 await WebhookAudit.AppendAsync(
                     runtime.Ports,
                     context,
@@ -332,23 +388,7 @@ internal sealed partial class EfWebhookSubscriptions(
                         : "webhooks.subscription-updated",
                     id.ToString("D"),
                     AuditAction.Modified,
-                    [
-                        WebhookAudit.Change(
-                            "url",
-                            WebhookAudit.Origin(current.Url),
-                            WebhookAudit.Origin(checkedRequest.Url)
-                        ),
-                        WebhookAudit.Change(
-                            "types",
-                            TypesOf(current),
-                            checkedRequest.Types
-                        ),
-                        WebhookAudit.Change(
-                            "allTypes",
-                            current.AllTypes,
-                            request.AllTypes
-                        ),
-                    ],
+                    changes,
                     system: false,
                     cancellationToken
                 );
@@ -382,6 +422,7 @@ internal sealed partial class EfWebhookSubscriptions(
                 throw new WebhookException(WebhookErrors.Conflict);
             }
             string? actor = await ActorAsync(cancellationToken);
+            bool verify = runtime.Options.VerifyEndpoints;
             await WebhookStrategy.RunAsync(context, async () =>
             {
                 context.ChangeTracker.Clear();
@@ -389,6 +430,14 @@ internal sealed partial class EfWebhookSubscriptions(
                     await context.Database.BeginTransactionAsync(
                         cancellationToken
                     );
+                StoredState before = verify
+                    ? await LockStateAsync(
+                        context,
+                        scope,
+                        id,
+                        cancellationToken
+                    )
+                    : new(current.State, current.VerifiedUtcTicks is not null);
                 IQueryable<WebhookSubscriptionRecord> target = context
                     .Set<WebhookSubscriptionRecord>()
                     .Where(row =>
@@ -400,9 +449,18 @@ internal sealed partial class EfWebhookSubscriptions(
                     ? await target.ExecuteUpdateAsync(
                         update =>
                             update
+                                // An enabled subscription keeps its state
+                                // without a proof: it was enabled before the
+                                // option was on.
                                 .SetProperty(
                                     row => row.State,
-                                    WebhookSubscriptionState.Enabled
+                                    row =>
+                                        verify
+                                        && row.State
+                                            != WebhookSubscriptionState.Enabled
+                                        && row.VerifiedUtcTicks == null
+                                            ? WebhookSubscriptionState.Unverified
+                                            : WebhookSubscriptionState.Enabled
                                 )
                                 .SetProperty(
                                     row => row.DisabledReason,
@@ -461,12 +519,15 @@ internal sealed partial class EfWebhookSubscriptions(
                     id.ToString("D"),
                     AuditAction.Modified,
                     [
-                        WebhookAudit.Change(
-                            "state",
-                            current.State == WebhookSubscriptionState.Enabled
-                                ? "enabled"
-                                : "disabled",
-                            enabled ? "enabled" : "disabled"
+                        StateChange(
+                            before.State,
+                            !enabled ? WebhookSubscriptionState.Disabled
+                                : verify
+                                && before.State
+                                    != WebhookSubscriptionState.Enabled
+                                && !before.Verified
+                                    ? WebhookSubscriptionState.Unverified
+                                : WebhookSubscriptionState.Enabled
                         ),
                     ],
                     system: false,
@@ -840,7 +901,9 @@ internal sealed partial class EfWebhookSubscriptions(
             Types = checkedRequest.TypesText,
             AllTypes = request.AllTypes,
             Description = request.Description,
-            State = WebhookSubscriptionState.Enabled,
+            State = runtime.Options.VerifyEndpoints
+                ? WebhookSubscriptionState.Unverified
+                : WebhookSubscriptionState.Enabled,
             CreatedUtcTicks = now,
             UrlChangedUtcTicks = now,
             CreatedBy = actor,
@@ -902,6 +965,37 @@ internal sealed partial class EfWebhookSubscriptions(
         }
     }
 
+    // The state and the proof as they stay until the commit: under the lock no
+    // confirmation and no automatic disable changes them.
+    private static async Task<StoredState> LockStateAsync(
+        DbContext context,
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    )
+    {
+        await LockAsync(context, scope, id, cancellationToken);
+        return await context
+            .Set<WebhookSubscriptionRecord>()
+            .AsNoTracking()
+            .Where(row => row.Id == id && row.Scope == scope)
+            .Select(row => new StoredState(
+                row.State,
+                row.VerifiedUtcTicks != null
+            ))
+            .SingleAsync(cancellationToken);
+    }
+
+    private static AuditFieldChange StateChange(
+        WebhookSubscriptionState before,
+        WebhookSubscriptionState after
+    ) =>
+        WebhookAudit.Change(
+            "state",
+            WebhookTelemetry.Name(before),
+            WebhookTelemetry.Name(after)
+        );
+
     private async Task<WebhookSubscription?> ReadAsync(
         DbContext context,
         string scope,
@@ -962,7 +1056,10 @@ internal sealed partial class EfWebhookSubscriptions(
                     )),
             ],
             row.Version
-        );
+        )
+        {
+            VerifiedAt = Instant(row.VerifiedUtcTicks),
+        };
     }
 
     private static DateTimeOffset? Instant(long? ticks) =>
@@ -1226,6 +1323,11 @@ internal sealed partial class EfWebhookSubscriptions(
         }
         return new Checked(url, string.Join(' ', types), types);
     }
+
+    private sealed record StoredState(
+        WebhookSubscriptionState State,
+        bool Verified
+    );
 
     private sealed record Checked(
         string Url,

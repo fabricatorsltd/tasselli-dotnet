@@ -19,28 +19,32 @@ internal sealed class GuardedWebhookClientSource : IWebhookHttpClientSource
         GuardedHttpClientFactory.Create(options);
 }
 
-// One POST: the exact body, the secrets that sign it and where it goes.
+// One POST: the exact body, the secrets that sign it, where it goes and, for
+// a challenge, the value its answer must echo.
 internal sealed record WebhookSend(
     string Scope,
     Guid SubscriptionId,
     Uri Url,
     string MessageId,
     byte[] Body,
-    IReadOnlyList<byte[]> Keys
+    IReadOnlyList<byte[]> Keys,
+    string? Challenge = null
 )
 {
     public override string ToString() => "[webhook send]";
 }
 
 // What one POST came to. Refusal is for logs and signals only; it never
-// reaches a tenant. Unreachable carries no duration.
+// reaches a tenant. Unreachable carries no duration. Confirmed is all that
+// leaves the sender about the answer to a challenge.
 internal sealed record WebhookSendOutcome(
     WebhookAttemptClass Class,
     int? StatusCode,
     int? DurationMilliseconds,
     TimeSpan? RetryAfter,
     GuardedRefusal? Refusal,
-    string? Excerpt
+    string? Excerpt,
+    bool Confirmed = false
 )
 {
     public override string ToString() => "[webhook send outcome]";
@@ -154,9 +158,19 @@ internal sealed class WebhookSender : IDisposable
                 cancellationToken
             );
             int status = (int)response.StatusCode;
-            string? excerpt = _excerpt
-                ? await ReadExcerptAsync(response, cancellationToken)
-                : null;
+            string? excerpt =
+                _excerpt && send.Challenge is null
+                    ? await ReadExcerptAsync(response, cancellationToken)
+                    : null;
+            bool confirmed =
+                send.Challenge is { } challenge
+                && status == 200
+                && WebhookChallenge.IsEchoed(
+                    await response.Content.ReadAsByteArrayAsync(
+                        cancellationToken
+                    ),
+                    challenge
+                );
             return new WebhookSendOutcome(
                 status is >= 200 and < 300 ? WebhookAttemptClass.Delivered
                     : status == 410 ? WebhookAttemptClass.Gone
@@ -165,7 +179,8 @@ internal sealed class WebhookSender : IDisposable
                 Milliseconds(started),
                 status is >= 200 and < 300 ? null : RetryAfter(response),
                 null,
-                excerpt
+                excerpt,
+                confirmed
             );
         }
         catch (GuardedDestinationException refused)

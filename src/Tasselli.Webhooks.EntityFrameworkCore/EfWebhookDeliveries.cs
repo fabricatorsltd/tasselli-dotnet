@@ -9,15 +9,15 @@ using Tasselli.Tenancy;
 
 namespace Tasselli.Webhooks.EntityFrameworkCore;
 
-// The test message, the delivery log, redelivery and recovery.
+// The test message, the challenge, the delivery log, redelivery and recovery.
 internal sealed partial class EfWebhookSubscriptions
 {
     internal const int RecoveryCap = 10_000;
     private const int RecoveryBatchSize = 500;
     private const int RecoveryAttempts = 3;
 
-    // A subscription takes one ping per interval, so a tenant cannot keep a
-    // slow endpoint busy with tests.
+    // A subscription takes one ping per interval, a test or a challenge, so a
+    // tenant cannot keep a slow endpoint busy with them.
     private static readonly TimeSpan TestInterval = TimeSpan.FromMinutes(1);
 
     // Test seams: the rows per recovery transaction, a hook after the read
@@ -28,128 +28,17 @@ internal sealed partial class EfWebhookSubscriptions
 
     internal Func<Task>? RecoveryBatchCommitted { get; set; }
 
-    public async Task<Guid> SendTestAsync(
+    public Task<Guid> SendTestAsync(
         string scope,
         Guid id,
         CancellationToken cancellationToken
-    )
-    {
-        (DbContext context, TenantDatabase database) = await OpenAsync(
-            scope,
-            cancellationToken
-        );
-        await using (context)
-        {
-            await FindAsync(context, scope, id, cancellationToken);
-            return await WebhookStrategy.RunAsync(context, async () =>
-            {
-                context.ChangeTracker.Clear();
-                await using IDbContextTransaction transaction =
-                    await context.Database.BeginTransactionAsync(
-                        cancellationToken
-                    );
-                // The subscription row serializes concurrent calls, so only one
-                // of them sees no pending ping.
-                await LockAsync(context, scope, id, cancellationToken);
-                DateTimeOffset moment = runtime.Clock.GetUtcNow();
-                long now = moment.UtcTicks;
-                long recent = now - TestInterval.Ticks;
-                bool pending = await context
-                    .Set<WebhookDeliveryRecord>()
-                    .AnyAsync(
-                        row =>
-                            row.SubscriptionId == id
-                            && row.Scope == scope
-                            && row.Ping
-                            && (
-                                row.State == WebhookDeliveryState.Pending
-                                || row.State == WebhookDeliveryState.Leased
-                                || row.CreatedUtcTicks > recent
-                            ),
-                        cancellationToken
-                    );
-                if (pending)
-                {
-                    throw new WebhookException(WebhookErrors.TestPending);
-                }
-                string messageId = "msg_" + Guid.NewGuid().ToString("N");
-                var buffer = new ArrayBufferWriter<byte>(256);
-                using (var writer = new Utf8JsonWriter(buffer))
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("type", WebhookKeys.PingType);
-                    writer.WriteString(
-                        "timestamp",
-                        moment.UtcDateTime.ToString(
-                            "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
-                            CultureInfo.InvariantCulture
-                        )
-                    );
-                    writer.WriteStartObject("data");
-                    writer.WriteString("subscriptionId", id.ToString("D"));
-                    writer.WriteEndObject();
-                    writer.WriteEndObject();
-                }
-                context
-                    .Set<WebhookMessageRecord>()
-                    .Add(
-                        new()
-                        {
-                            Id = messageId,
-                            Scope = scope,
-                            Type = WebhookKeys.PingType,
-                            SourceKey =
-                                WebhookKeys.ReservedSourcePrefix
-                                + "ping:"
-                                + Guid.NewGuid().ToString("N"),
-                            CreatedUtcTicks = now,
-                            State = WebhookMessageState.FannedOut,
-                            Sealed = runtime.Payloads.Protect(
-                                WebhookProtection.Message(
-                                    runtime.Options.ProtectionAuthority,
-                                    database.Index,
-                                    messageId
-                                ),
-                                buffer.WrittenSpan,
-                                WebhookProtection.MaximumPayload(
-                                    runtime.Options
-                                )
-                            ),
-                        }
-                    );
-                var deliveryId = Guid.NewGuid();
-                context
-                    .Set<WebhookDeliveryRecord>()
-                    .Add(
-                        new()
-                        {
-                            Id = deliveryId,
-                            MessageId = messageId,
-                            SubscriptionId = id,
-                            Scope = scope,
-                            State = WebhookDeliveryState.Pending,
-                            CreatedUtcTicks = now,
-                            DueUtcTicks = now,
-                            AgeFromUtcTicks = now,
-                            Ping = true,
-                        }
-                    );
-                await WebhookAudit.AppendAsync(
-                    runtime.Ports,
-                    context,
-                    "webhooks.test-sent",
-                    id.ToString("D"),
-                    AuditAction.Annotated,
-                    [],
-                    system: false,
-                    cancellationToken
-                );
-                await context.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                return deliveryId;
-            });
-        }
-    }
+    ) => SendPingAsync(scope, id, challenge: false, cancellationToken);
+
+    public Task<Guid> SendChallengeAsync(
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    ) => SendPingAsync(scope, id, challenge: true, cancellationToken);
 
     public async Task<WebhookDeliveryPage> ListDeliveriesAsync(
         string scope,
@@ -498,6 +387,177 @@ internal sealed partial class EfWebhookSubscriptions
                 }
             } while (offset < chosen.Length);
             return new WebhookRecovery(inserted, reset, skipped, more);
+        }
+    }
+
+    // A message of a reserved type and its delivery, attempted once whatever
+    // the subscription's state.
+    private async Task<Guid> SendPingAsync(
+        string scope,
+        Guid id,
+        bool challenge,
+        CancellationToken cancellationToken
+    )
+    {
+        (DbContext context, TenantDatabase database) = await OpenAsync(
+            scope,
+            cancellationToken
+        );
+        await using (context)
+        {
+            await FindAsync(context, scope, id, cancellationToken);
+            return await WebhookStrategy.RunAsync(context, async () =>
+            {
+                context.ChangeTracker.Clear();
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(
+                        cancellationToken
+                    );
+                // The subscription row serializes concurrent calls, so only one
+                // of them sees no pending ping.
+                if (runtime.Options.VerifyEndpoints)
+                {
+                    StoredState stored = await LockStateAsync(
+                        context,
+                        scope,
+                        id,
+                        cancellationToken
+                    );
+                    if (challenge && stored.Verified)
+                    {
+                        throw new WebhookException(WebhookErrors.Conflict);
+                    }
+                    // Nothing but a challenge reaches an endpoint that never
+                    // proved it wants the messages.
+                    if (
+                        !challenge
+                        && !stored.Verified
+                        && stored.State != WebhookSubscriptionState.Enabled
+                    )
+                    {
+                        throw new WebhookException(WebhookErrors.NotVerified);
+                    }
+                }
+                else
+                {
+                    await LockAsync(context, scope, id, cancellationToken);
+                    if (challenge)
+                    {
+                        throw new WebhookException(WebhookErrors.Conflict);
+                    }
+                }
+                DateTimeOffset moment = runtime.Clock.GetUtcNow();
+                long now = moment.UtcTicks;
+                long recent = now - TestInterval.Ticks;
+                bool pending = await context
+                    .Set<WebhookDeliveryRecord>()
+                    .AnyAsync(
+                        row =>
+                            row.SubscriptionId == id
+                            && row.Scope == scope
+                            && row.Ping
+                            && (
+                                row.State == WebhookDeliveryState.Pending
+                                || row.State == WebhookDeliveryState.Leased
+                                || row.CreatedUtcTicks > recent
+                            ),
+                        cancellationToken
+                    );
+                if (pending)
+                {
+                    throw new WebhookException(WebhookErrors.TestPending);
+                }
+                string messageId = "msg_" + Guid.NewGuid().ToString("N");
+                string type = challenge
+                    ? WebhookKeys.ChallengeType
+                    : WebhookKeys.PingType;
+                var buffer = new ArrayBufferWriter<byte>(256);
+                using (var writer = new Utf8JsonWriter(buffer))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", type);
+                    writer.WriteString(
+                        "timestamp",
+                        moment.UtcDateTime.ToString(
+                            "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
+                            CultureInfo.InvariantCulture
+                        )
+                    );
+                    writer.WriteStartObject("data");
+                    if (challenge)
+                    {
+                        WebhookChallenge.Write(
+                            writer,
+                            WebhookChallenge.Create()
+                        );
+                    }
+                    else
+                    {
+                        writer.WriteString("subscriptionId", id.ToString("D"));
+                    }
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                }
+                context
+                    .Set<WebhookMessageRecord>()
+                    .Add(
+                        new()
+                        {
+                            Id = messageId,
+                            Scope = scope,
+                            Type = type,
+                            SourceKey =
+                                WebhookKeys.ReservedSourcePrefix
+                                + (challenge ? "challenge:" : "ping:")
+                                + Guid.NewGuid().ToString("N"),
+                            CreatedUtcTicks = now,
+                            State = WebhookMessageState.FannedOut,
+                            Sealed = runtime.Payloads.Protect(
+                                WebhookProtection.Message(
+                                    runtime.Options.ProtectionAuthority,
+                                    database.Index,
+                                    messageId
+                                ),
+                                buffer.WrittenSpan,
+                                WebhookProtection.MaximumPayload(
+                                    runtime.Options
+                                )
+                            ),
+                        }
+                    );
+                var deliveryId = Guid.NewGuid();
+                context
+                    .Set<WebhookDeliveryRecord>()
+                    .Add(
+                        new()
+                        {
+                            Id = deliveryId,
+                            MessageId = messageId,
+                            SubscriptionId = id,
+                            Scope = scope,
+                            State = WebhookDeliveryState.Pending,
+                            CreatedUtcTicks = now,
+                            DueUtcTicks = now,
+                            AgeFromUtcTicks = now,
+                            Ping = true,
+                        }
+                    );
+                await WebhookAudit.AppendAsync(
+                    runtime.Ports,
+                    context,
+                    challenge
+                        ? "webhooks.challenge-sent"
+                        : "webhooks.test-sent",
+                    id.ToString("D"),
+                    AuditAction.Annotated,
+                    [],
+                    system: false,
+                    cancellationToken
+                );
+                await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return deliveryId;
+            });
         }
     }
 

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Tasselli.Kernel.AspNetCore;
 using Tasselli.Kernel.Common;
@@ -52,7 +53,9 @@ public static class WebhookEndpoints
     /// /disable, /secrets, /test, /recover and /recover-across-url-change,
     /// DELETE /subscriptions/{id}/secrets/{secretId}, GET
     /// /subscriptions/{id}/deliveries, GET /deliveries/{id} and POST
-    /// /deliveries/{id}/redeliver. Every route takes ?scope=, requires the
+    /// /deliveries/{id}/redeliver. With WebhookOptions.VerifyEndpoints on, it
+    /// also maps POST /subscriptions/{id}/verify, and a subscription carries
+    /// verifiedAt. Every route takes ?scope=, requires the
     /// named authorization and rate limiting policies and then
     /// IWebhookAccess.CanManageAsync; a false answer is 404 Webhooks.NotFound,
     /// the same body as an unknown id. Every answer carries
@@ -92,6 +95,19 @@ public static class WebhookEndpoints
                 "MapTasselliWebhooks requires AddTasselliWebhooks, AddTasselliWebhookStore and an IWebhookAccess."
             );
         }
+        bool verify =
+            endpoints
+                .ServiceProvider.GetService<IOptions<WebhookOptions>>()
+                ?.Value.VerifyEndpoints == true;
+        if (verify && !services.IsService(typeof(IWebhookVerification)))
+        {
+            throw new InvalidOperationException(
+                "WebhookOptions.VerifyEndpoints requires an IWebhookVerification, which AddTasselliWebhookStore registers."
+            );
+        }
+        Func<WebhookSubscription, object> shape = verify
+            ? VerifiableShape
+            : Shape;
         RouteGroupBuilder group = endpoints.MapGroup(prefix);
         group.RequireAuthorization(authorizationPolicy);
         group.RequireRateLimiting(rateLimitPolicy);
@@ -126,7 +142,7 @@ public static class WebhookEndpoints
                 {
                     IReadOnlyList<WebhookSubscription> list =
                         await service.ListAsync(scope, http.RequestAborted);
-                    return Ok(new { subscriptions = list.Select(Shape) });
+                    return Ok(new { subscriptions = list.Select(shape) });
                 })
         );
         RouteHandlerBuilder create = changes.MapPost(
@@ -150,7 +166,7 @@ public static class WebhookEndpoints
                     return Ok(
                         new
                         {
-                            subscription = Shape(subscription),
+                            subscription = shape(subscription),
                             secret = new
                             {
                                 id = secret.SecretId,
@@ -176,7 +192,7 @@ public static class WebhookEndpoints
                     );
                     return found is null
                         ? throw new WebhookException(WebhookErrors.NotFound)
-                        : Ok(Shape(found));
+                        : Ok(shape(found));
                 })
         );
         RouteHandlerBuilder update = changes.MapPatch(
@@ -194,7 +210,7 @@ public static class WebhookEndpoints
                     long version = Version(body);
                     await SpendTicketAsync(http);
                     return Ok(
-                        Shape(
+                        shape(
                             await service.UpdateAsync(
                                 scope,
                                 subscription,
@@ -216,7 +232,7 @@ public static class WebhookEndpoints
                 {
                     JsonElement body = await ReadObjectAsync(http);
                     return Ok(
-                        Shape(
+                        shape(
                             await service.SetEnabledAsync(
                                 scope,
                                 Identifier(id),
@@ -238,7 +254,7 @@ public static class WebhookEndpoints
                 {
                     JsonElement body = await ReadObjectAsync(http);
                     return Ok(
-                        Shape(
+                        shape(
                             await service.SetEnabledAsync(
                                 scope,
                                 Identifier(id),
@@ -336,6 +352,30 @@ public static class WebhookEndpoints
                     );
                 })
         );
+        if (verify)
+        {
+            group.MapPost(
+                "/subscriptions/{id}/verify",
+                (
+                    HttpContext http,
+                    string id,
+                    IWebhookSubscriptions subscriptions,
+                    IWebhookVerification verification
+                ) => RunAsync(http, subscriptions, async (_, scope) =>
+                    {
+                        await ReadObjectAsync(http);
+                        Guid delivery = await verification.SendChallengeAsync(
+                            scope,
+                            Identifier(id),
+                            http.RequestAborted
+                        );
+                        return Ok(
+                            new { deliveryId = delivery },
+                            StatusCodes.Status202Accepted
+                        );
+                    })
+            );
+        }
         group.MapPost(
             "/subscriptions/{id}/recover",
             (
@@ -763,6 +803,33 @@ public static class WebhookEndpoints
                 expiresAt = secret.ExpiresAt,
             }),
             version = subscription.Version,
+        };
+
+    // The same members and verifiedAt, for a host that verifies endpoints.
+    private static object VerifiableShape(WebhookSubscription subscription) =>
+        new
+        {
+            id = subscription.Id,
+            url = subscription.Url.AbsoluteUri,
+            types = subscription.Types,
+            allTypes = subscription.AllTypes,
+            description = subscription.Description,
+            state = Name(subscription.State),
+            disabledReason = subscription.DisabledReason is { } reason
+                ? Name(reason)
+                : null,
+            createdAt = subscription.CreatedAt,
+            urlChangedAt = subscription.UrlChangedAt,
+            failingSince = subscription.FailingSince,
+            pausedUntil = subscription.PausedUntil,
+            secrets = subscription.Secrets.Select(secret => new
+            {
+                id = secret.Id,
+                createdAt = secret.CreatedAt,
+                expiresAt = secret.ExpiresAt,
+            }),
+            version = subscription.Version,
+            verifiedAt = subscription.VerifiedAt,
         };
 
     private static object Shape(WebhookDeliverySummary delivery) =>

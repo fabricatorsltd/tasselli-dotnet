@@ -460,6 +460,7 @@ public sealed class WebhookObservabilityTests
     {
         AssertNames<WebhookAttemptClass>(WebhookTelemetry.Name);
         AssertNames<WebhookDisableReason>(WebhookTelemetry.Name);
+        AssertNames<WebhookSubscriptionState>(WebhookTelemetry.Name);
         AssertNames<WebhookDeliveryEndReason>(value =>
             WebhookTelemetry.Name(value)
         );

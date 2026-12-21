@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
 
@@ -38,6 +40,54 @@ public sealed class WebhookStoreShapeTests
             Assert.All(type.GetIndexes(), index =>
                 Assert.Null(index.GetFilter())
             );
+        }
+    }
+
+    // What a host that mapped the tables of 0.37.0 finds in its next
+    // migration: one nullable column with no default, on every provider.
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    public void AnExistingDatabaseNeedsOneNullableColumn(string provider)
+    {
+        using var before = new PreviousContext(Options<PreviousContext>());
+        using var after = new CurrentContext(Options<CurrentContext>());
+
+        MigrationOperation operation = Assert.Single(
+            after
+                .GetService<IMigrationsModelDiffer>()
+                .GetDifferences(
+                    before
+                        .GetService<IDesignTimeModel>()
+                        .Model.GetRelationalModel(),
+                    after
+                        .GetService<IDesignTimeModel>()
+                        .Model.GetRelationalModel()
+                )
+        );
+
+        AddColumnOperation column = Assert.IsType<AddColumnOperation>(
+            operation
+        );
+        Assert.Equal("webhook_subscriptions", column.Table);
+        Assert.Equal("VerifiedUtcTicks", column.Name);
+        Assert.Equal(typeof(long), column.ClrType);
+        Assert.True(column.IsNullable);
+        Assert.Null(column.DefaultValue);
+        Assert.Null(column.DefaultValueSql);
+
+        DbContextOptions<T> Options<T>()
+            where T : DbContext
+        {
+            var builder = new DbContextOptionsBuilder<T>();
+            _ = provider switch
+            {
+                "sqlite" => builder.UseSqlite("Data Source=:memory:"),
+                "postgres" => builder.UseNpgsql("Host=postgres.invalid"),
+                _ => builder.UseSqlServer("Server=sqlserver.invalid"),
+            };
+            return builder.Options;
         }
     }
 
@@ -140,5 +190,25 @@ public sealed class WebhookStoreShapeTests
             TimeSpan.FromHours(1),
             WebhookRetry.Delay(1, options, TimeSpan.FromDays(2))
         );
+    }
+
+    private sealed class CurrentContext(
+        DbContextOptions<CurrentContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.ApplyTasselliWebhooks();
+    }
+
+    // The tables before RFC 0015.
+    private sealed class PreviousContext(
+        DbContextOptions<PreviousContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder
+                .ApplyTasselliWebhooks()
+                .Entity<WebhookSubscriptionRecord>()
+                .Ignore(row => row.VerifiedUtcTicks);
     }
 }

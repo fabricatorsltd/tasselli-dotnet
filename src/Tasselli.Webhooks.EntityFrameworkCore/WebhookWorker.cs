@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Kernel.Net;
 using Tasselli.Kernel.Webhooks;
@@ -527,7 +528,10 @@ internal sealed partial class WebhookWorker(
                 loaded.Url,
                 row.MessageId,
                 body,
-                keys
+                keys,
+                loaded.Type == WebhookKeys.ChallengeType
+                    ? WebhookChallenge.Read(body)
+                    : null
             ),
             CancellationToken.None
         );
@@ -546,12 +550,7 @@ internal sealed partial class WebhookWorker(
         {
             runtime.Signals.AddressRefusedFor(row.SubscriptionId);
         }
-        bool completed = await CompleteAsync(
-            row,
-            token,
-            outcome,
-            loaded.Version
-        );
+        bool completed = await CompleteAsync(row, token, outcome, loaded);
         if (
             completed
             && outcome.Class == WebhookAttemptClass.Delivered
@@ -1331,18 +1330,26 @@ internal sealed partial class WebhookWorker(
         WebhookDeliveryRecord row,
         Guid token,
         WebhookSendOutcome outcome,
-        long version
+        Loaded loaded
     )
     {
         long now = Now();
-        bool delivered = outcome.Class == WebhookAttemptClass.Delivered;
+        long version = loaded.Version;
+        // A 2xx is not enough for a challenge.
+        bool challenge = loaded.Type == WebhookKeys.ChallengeType;
+        bool delivered =
+            outcome.Class == WebhookAttemptClass.Delivered
+            && (!challenge || outcome.Confirmed);
         WebhookDeliveryEndReason? ended = null;
         long? retryDue = null;
         if (!delivered)
         {
             if (row.Ping)
             {
-                ended = WebhookDeliveryEndReason.Attempted;
+                ended =
+                    outcome.Class == WebhookAttemptClass.Delivered
+                        ? WebhookDeliveryEndReason.Unconfirmed
+                        : WebhookDeliveryEndReason.Attempted;
             }
             else
             {
@@ -1421,6 +1428,22 @@ internal sealed partial class WebhookWorker(
                             cancel
                         );
                     }
+                    else if (
+                        challenge
+                        && delivered
+                        && await VerifyAsync(
+                            context,
+                            row,
+                            loaded.UrlChanged,
+                            now,
+                            cancel
+                        ) != 1
+                    )
+                    {
+                        // The URL that answered is no longer the one stored.
+                        await transaction.RollbackAsync(cancel);
+                        return 0;
+                    }
                     int marked = await context
                         .Set<WebhookDeliveryRecord>()
                         .Where(item =>
@@ -1489,6 +1512,25 @@ internal sealed partial class WebhookWorker(
                             cancel
                         );
                     }
+                    if (challenge && delivered)
+                    {
+                        await WebhookAudit.AppendAsync(
+                            runtime.Ports,
+                            context,
+                            "webhooks.subscription-verified",
+                            row.SubscriptionId.ToString("D"),
+                            AuditAction.Modified,
+                            [
+                                WebhookAudit.Change(
+                                    "url",
+                                    null,
+                                    WebhookAudit.Origin(loaded.Url.AbsoluteUri)
+                                ),
+                            ],
+                            system: true,
+                            cancel
+                        );
+                    }
                     await context.SaveChangesAsync(cancel);
                     await transaction.CommitAsync(cancel);
                     return 1;
@@ -1526,8 +1568,39 @@ internal sealed partial class WebhookWorker(
         return true;
     }
 
+    // Records the proof of the URL the challenge was sent to, whatever the
+    // state is now; only an unverified subscription starts to receive.
+    private static Task<int> VerifyAsync(
+        DbContext context,
+        WebhookDeliveryRecord row,
+        long urlChanged,
+        long now,
+        CancellationToken cancellationToken
+    ) =>
+        context
+            .Set<WebhookSubscriptionRecord>()
+            .Where(item =>
+                item.Id == row.SubscriptionId
+                && item.Scope == row.Scope
+                && item.UrlChangedUtcTicks == urlChanged
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(
+                            item => item.State,
+                            item =>
+                                item.State
+                                == WebhookSubscriptionState.Unverified
+                                    ? WebhookSubscriptionState.Enabled
+                                    : item.State
+                        )
+                        .SetProperty(item => item.VerifiedUtcTicks, (long?)now),
+                cancellationToken
+            );
+
     // The reason to disable for, when the host says the status is final; null
-    // for a test message and for an attempt with no answer.
+    // for a test message, a challenge and for an attempt with no answer.
     private WebhookDisableReason? FinalAnswer(
         WebhookDeliveryRecord row,
         WebhookSendOutcome outcome

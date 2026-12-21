@@ -17,6 +17,9 @@ public static class WebhookKeys
     /// <summary>The type of a test message, sent by SendTestAsync.</summary>
     public const string PingType = "tasselli.webhook.ping";
 
+    /// <summary>The type of an endpoint challenge, sent by SendChallengeAsync.</summary>
+    public const string ChallengeType = "tasselli.webhook.challenge";
+
     /// <summary>The longest source key.</summary>
     public const int MaximumSourceKeyLength = 200;
 

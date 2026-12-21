@@ -38,8 +38,11 @@ public enum WebhookSubscriptionState
     /// <summary>Receives deliveries.</summary>
     Enabled = 0,
 
-    /// <summary>Receives nothing but a test message.</summary>
+    /// <summary>Receives nothing but a test message or a challenge.</summary>
     Disabled = 1,
+
+    /// <summary>Waits for the proof of its URL and receives nothing but a challenge; see VerifyEndpoints.</summary>
+    Unverified = 2,
 }
 
 /// <summary>Why a subscription is disabled.</summary>
@@ -92,7 +95,7 @@ public enum WebhookDeliveryState
     /// <summary>The receiver answered 2xx, or the delivery ended with Collapsed.</summary>
     Delivered = 2,
 
-    /// <summary>Ended without a 2xx; see the end reason.</summary>
+    /// <summary>Ended without a 2xx, or with Unconfirmed; see the end reason.</summary>
     Failed = 3,
 }
 
@@ -102,13 +105,13 @@ public enum WebhookDeliveryEndReason
     /// <summary>It outlived MaximumAge.</summary>
     Expired = 0,
 
-    /// <summary>Its subscription was disabled.</summary>
+    /// <summary>Its subscription was disabled or not verified.</summary>
     Disabled = 1,
 
     /// <summary>The subscription URL changed after the message was created.</summary>
     UrlChanged = 2,
 
-    /// <summary>A test message whose single attempt failed, or whose gate check failed before it was sent.</summary>
+    /// <summary>A test message or a challenge whose single attempt failed, or whose gate check failed before it was sent.</summary>
     Attempted = 3,
 
     /// <summary>The stored payload did not open.</summary>
@@ -117,7 +120,7 @@ public enum WebhookDeliveryEndReason
     /// <summary>The host's delivery gate answered Skip or Disable; nothing was sent.</summary>
     Refused = 5,
 
-    /// <summary>An endpoint verification answered 2xx without the expected echo; no delivery ends with it yet.</summary>
+    /// <summary>A challenge answered 2xx, but not 200 with the challenge echoed; the subscription is not verified.</summary>
     Unconfirmed = 6,
 
     /// <summary>Ended Delivered with no request of its own: it waited while another delivery of its CollapsePending type got a 2xx. Attempts and the last status are those it had before.</summary>
@@ -179,6 +182,9 @@ public sealed record WebhookSubscription(
     long Version
 )
 {
+    /// <summary>When the current URL was verified by a challenge, or null.</summary>
+    public DateTimeOffset? VerifiedAt { get; init; }
+
     /// <summary>Redacted: the URL may carry a token.</summary>
     public override string ToString() => "[webhook subscription]";
 }
@@ -283,7 +289,7 @@ public interface IWebhookSubscriptions
         CancellationToken cancellationToken
     );
 
-    /// <summary>Changes the URL, types or description; a stale version answers Webhooks.Conflict.</summary>
+    /// <summary>Changes the URL, types or description; a stale version answers Webhooks.Conflict. A new URL clears VerifiedAt and, with VerifyEndpoints on, makes an enabled subscription Unverified.</summary>
     Task<WebhookSubscription> UpdateAsync(
         string scope,
         Guid id,
@@ -292,7 +298,7 @@ public interface IWebhookSubscriptions
         CancellationToken cancellationToken
     );
 
-    /// <summary>Enables or disables; enabling clears the failure state.</summary>
+    /// <summary>Enables or disables; enabling clears the failure state. With VerifyEndpoints on, enabling a subscription whose URL is not verified makes it Unverified, unless it is enabled already.</summary>
     Task<WebhookSubscription> SetEnabledAsync(
         string scope,
         Guid id,
@@ -333,7 +339,7 @@ public interface IWebhookSubscriptions
         CancellationToken cancellationToken
     );
 
-    /// <summary>Queues a test message and returns its delivery id.</summary>
+    /// <summary>Queues a test message and returns its delivery id. With VerifyEndpoints on, a subscription that is neither verified nor enabled answers Webhooks.NotVerified.</summary>
     Task<Guid> SendTestAsync(
         string scope,
         Guid id,
@@ -374,6 +380,27 @@ public interface IWebhookSubscriptions
 
     /// <summary>Deletes every row of the scope; the host calls it when it removes a tenant.</summary>
     Task PurgeScopeAsync(string scope, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Verifies the endpoint of a subscription when VerifyEndpoints is on. As
+/// IWebhookSubscriptions, it reads rows of the given scope only and does no
+/// authorization.
+/// </summary>
+public interface IWebhookVerification
+{
+    /// <summary>
+    /// Queues a challenge and returns its delivery id. The endpoint is
+    /// verified when it answers 200 with a JSON object that echoes the
+    /// challenge. Webhooks.Conflict when the option is off or the URL is
+    /// already verified; Webhooks.TestPending while a test message or another
+    /// challenge is pending or less than a minute old.
+    /// </summary>
+    Task<Guid> SendChallengeAsync(
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    );
 }
 
 /// <summary>What a reseal of a scope's signing secrets did; counts only.</summary>
@@ -429,7 +456,7 @@ public enum WebhookGateDecision
 /// <param name="Scope">The tenant scope.</param>
 /// <param name="SubscriptionId">The subscription the attempt is for.</param>
 /// <param name="MessageId">The message id, which is the webhook-id the receiver sees.</param>
-/// <param name="Type">The event type; a test message has a reserved one.</param>
+/// <param name="Type">The event type; a test message and a challenge have reserved ones.</param>
 /// <param name="MessageCreatedAt">When the message was created.</param>
 public sealed record WebhookDeliveryCheck(
     string Scope,
@@ -440,10 +467,10 @@ public sealed record WebhookDeliveryCheck(
 );
 
 /// <summary>
-/// Asked before every delivery attempt, test messages included, in the process
-/// that dispatches. Optional: register one singleton to use it. It has 5
-/// seconds and holds a sending slot meanwhile, so answer from memory or one
-/// indexed read.
+/// Asked before every delivery attempt, test messages and challenges included,
+/// in the process that dispatches. Optional: register one singleton to use it.
+/// It has 5 seconds and holds a sending slot meanwhile, so answer from memory
+/// or one indexed read.
 /// </summary>
 public interface IWebhookDeliveryGate
 {
@@ -451,7 +478,8 @@ public interface IWebhookDeliveryGate
     /// Decides one attempt. Answer Skip for what will not heal, and throw only
     /// for a passing failure: after an exception, a timeout or an undefined
     /// value nothing is sent, and the delivery is asked about again later until
-    /// it is older than MaximumAge. A test message ends at once instead.
+    /// it is older than MaximumAge. A test message or a challenge ends at once
+    /// instead.
     /// </summary>
     ValueTask<WebhookGateDecision> CheckAsync(
         WebhookDeliveryCheck check,
@@ -506,11 +534,14 @@ public static class WebhookErrors
     /// <summary>Subscriptions, types or secrets over their limit.</summary>
     public const string LimitReached = "Webhooks.LimitReached";
 
-    /// <summary>A stale version.</summary>
+    /// <summary>A stale version, or a challenge that is not needed: VerifyEndpoints is off or the URL is already verified.</summary>
     public const string Conflict = "Webhooks.Conflict";
 
-    /// <summary>A test message of the subscription is pending.</summary>
+    /// <summary>A test message or a challenge of the subscription is pending.</summary>
     public const string TestPending = "Webhooks.TestPending";
+
+    /// <summary>A test message for an endpoint that is not verified.</summary>
+    public const string NotVerified = "Webhooks.NotVerified";
 
     /// <summary>The delivery cannot be sent again.</summary>
     public const string NotRedeliverable = "Webhooks.NotRedeliverable";
@@ -568,6 +599,10 @@ public sealed class WebhookException : Exception, IClientErrorException
             WebhookErrors.TestPending => Error.Conflict(
                 Code,
                 "A test message is pending."
+            ),
+            WebhookErrors.NotVerified => Error.Conflict(
+                Code,
+                "The endpoint is not verified."
             ),
             WebhookErrors.NotRedeliverable => Error.Conflict(
                 Code,
