@@ -174,7 +174,7 @@ public sealed class AuditHashWalkTests
         string chainId
     )
     {
-        Assert.IsAssignableFrom<IAuditHashSource>(source);
+        Assert.IsType<IAuditHashSource>(source, exactMatch: false);
         List<AuditChainItem> walk = await source
             .ReadHashesAsync(chainId, 1, long.MaxValue, default)
             .ToListAsync();
