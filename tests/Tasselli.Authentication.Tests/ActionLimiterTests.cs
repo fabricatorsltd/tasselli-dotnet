@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -526,16 +527,15 @@ public sealed class ActionLimiterTests
             Assert.True((await AcquireAsync(f, Start, pair)).IsSuccess);
         }
 
-        Result[] results = await Task.WhenAll(
-            Enumerable
-                .Range(0, 4)
-                .SelectMany(_ =>
-                    pairs.Select(pair =>
-                        Task.Run(() => AcquireAsync(f, Start, pair))
-                    )
-                )
+        // Bounded: the other tests of the run share the server's connections.
+        var results = new ConcurrentBag<Result>();
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, 4).SelectMany(_ => pairs),
+            new ParallelOptions { MaxDegreeOfParallelism = 32 },
+            async (pair, _) => results.Add(await AcquireAsync(f, Start, pair))
         );
 
+        Assert.Equal(96, results.Count);
         Assert.All(results, value => Assert.True(value.IsSuccess));
         // Five acquisitions of each of the 24 partitions, per name.
         Assert.Equal(120, await CountAsync(f, pairs[0][0], Start));
