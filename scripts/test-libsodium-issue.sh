@@ -72,7 +72,7 @@ reset
 week 'nothing to do' success '' 0 0 0
 week 'new finding' success "$first" 0 1 0
 jq -e --arg text "$first" \
-    '.[1].body | startswith($text) and contains("/actions/runs/2)")' "$fixture/issues" > /dev/null
+    '.[1].body | startswith($text) and contains("/actions/runs/2)") and contains("@pietrodicaprio @mirkobrombin")' "$fixture/issues" > /dev/null
 jq -e '.assignees | map(.login) == ["pietrodicaprio", "mirkobrombin"]' "$fixture/assignees" > /dev/null
 week 'same finding' success "$first" 0 1 0
 week 'changed finding' success "$second" 0 1 1

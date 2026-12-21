@@ -54,8 +54,11 @@ if [ "$clear" = true ]; then
     exit 0
 fi
 
+# The names are in the text too: a failed assignment is not tried again, and
+# the mention still reaches that person.
 number=$(jq -n --arg title "$title" --arg body "$body
 
+${assignees[*]/#/@}
 $marker" '{title: $title, body: $body}' |
     gh api --method POST "repos/$GITHUB_REPOSITORY/issues" --input - --jq .number)
 echo "Opened #$number"
