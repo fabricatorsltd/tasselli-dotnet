@@ -1,10 +1,10 @@
 # RFC 0011: QR approval with the device key
 
-- Status: Proposed
-- Target version: Not scheduled
+- Status: Accepted
+- Target version: 0.39.0
 - Created: 2026-12-17
 - Discussion: [#13](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/13)
-- Tracking issue: None
+- Tracking issue: [#48](https://github.com/fabricatorsltd/tasselli-dotnet/issues/48)
 - Supersedes: None
 - Superseded by: None
 
@@ -947,6 +947,9 @@ QR code a victim scans and the timing within `Lifetime`.
   That is what this design lacks and RFC 0008 uses.
 
 ## Unresolved questions
+
+Accepted on 2026-12-22 with the recommendation of each question below. RFC 0010
+shipped in 0.36.0, so the target is the release after 0.38.0.
 
 - **Number matching in a QR-only flow.** Recommendation: keep it.
 - **An option to ask for the approval at every browser login.**

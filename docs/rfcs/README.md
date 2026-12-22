@@ -96,7 +96,7 @@ Proposed until a change accepts it.
 | [0008](0008-app-attested-passkeys.md) | App-attested passkeys | Proposed | Not scheduled |
 | [0009](0009-provider-tokens.md) | Provider token retention and revocation | Implemented | 0.36.0 |
 | [0010](0010-fresh-factor-for-account-changes.md) | Fresh factor for password change and factor management | Implemented | 0.36.0 |
-| [0011](0011-device-key-qr-approval.md) | QR approval with the device key | Proposed | Not scheduled |
+| [0011](0011-device-key-qr-approval.md) | QR approval with the device key | Accepted | 0.39.0 |
 | [0012](0012-webhook-signing-and-guarded-http.md) | Webhook signing and a guarded outbound HTTP client | Implemented | 0.36.0 |
 | [0013](0013-outbound-webhooks.md) | Outbound webhooks | Implemented | 0.37.0 |
 | [0014](0014-inbound-webhook-verification.md) | Inbound webhook verification | Implemented | 0.37.0 |
