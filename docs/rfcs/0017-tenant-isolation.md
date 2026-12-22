@@ -1,10 +1,10 @@
 # RFC 0017: Tenant isolation
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-22
 - Discussion: [#46](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/46)
-- Tracking issue: None
+- Tracking issue: [#47](https://github.com/fabricatorsltd/tasselli-dotnet/issues/47)
 - Supersedes: None
 - Superseded by: None
 

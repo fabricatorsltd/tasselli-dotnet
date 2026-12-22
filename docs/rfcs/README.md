@@ -102,4 +102,4 @@ Proposed until a change accepts it.
 | [0014](0014-inbound-webhook-verification.md) | Inbound webhook verification | Implemented | 0.37.0 |
 | [0015](0015-webhook-delivery-control.md) | Webhook delivery control | Accepted | 0.38.0 |
 | [0016](0016-argon2id-libsodium.md) | Argon2id through libsodium | Accepted | 0.38.0 |
-| [0017](0017-tenant-isolation.md) | Tenant isolation | Proposed | Not scheduled |
+| [0017](0017-tenant-isolation.md) | Tenant isolation | Accepted | Not scheduled |
