@@ -808,7 +808,9 @@
         "garbage collector",
         "connection pool",
         "AddPooledDbContextFactory",
-        "Native AOT"
+        "Native AOT",
+        "health checks",
+        "readiness"
       ]
     },
     {

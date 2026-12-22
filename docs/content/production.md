@@ -173,3 +173,50 @@ your own code:
   and use the [outbox](doc:background-work);
 - add the retries to the timeout: the worst case of a request is the sum of all
   its attempts and the waits between them.
+
+## Health checks
+
+Tasselli has two ready-made checks for ASP.NET Core health checks. They are off
+unless you add them:
+
+```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Tasselli.Security.DataProtection;
+using Tasselli.Tenancy;
+
+builder.Services.AddHealthChecks()
+    .AddTasselliDatabases()
+    .AddTasselliKeyRing();
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+});
+```
+
+| Check | Unhealthy | Degraded |
+| --- | --- | --- |
+| `AddTasselliDatabases` connects to every database of the registered [`ITenantDatabaseRouter`](doc:tenant-databases) | The account database does not answer, or the router cannot list the databases | Only other databases do not answer |
+| `AddTasselliKeyRing` reads the [Data Protection keys](doc:secret-protection) from their storage and decrypts the current one | The storage does not answer, there is no key, or this instance can decrypt no valid key | No key is valid now, or this instance can decrypt an older valid key but not the current one |
+
+- ASP.NET Core answers 200 for Degraded, so one tenant database that is down
+  does not take every instance out of rotation. The data of the entry names the
+  indexes, such as `database:3`.
+- With many tenant databases, pass `accountOnly: true` to the readiness check:
+  otherwise every probe connects to all of them, four at a time.
+- Each check ends after 5 seconds; pass `timeout` for another limit. A database
+  that has not answered after four fifths of it counts as down, with the reason
+  `timeout`.
+- Give the probe that calls the endpoint a longer timeout than the checks. The
+  Kubernetes default is 1 second: with it, one tenant database that hangs fails
+  the probe of every instance before the 200 arrives.
+- An instance with a wrong certificate can add a key of its own when it starts,
+  and then reports Healthy although it cannot read older secrets. The other
+  instances report Degraded, because they cannot decrypt the new key: check the
+  certificates of all of them.
+- Keep both out of the liveness probe. A restart does not repair a database, and
+  it drops the requests the instance is serving.
+- The checks say that a database accepts connections, not that its migrations
+  ran. They never report exception messages.
+- A host without a router adds one with `AddTasselliSingleTenantDatabase`.

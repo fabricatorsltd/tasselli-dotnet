@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="../Tasselli.Application/Tasselli.Application.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.DataProtection" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
   </ItemGroup>
 </Project>

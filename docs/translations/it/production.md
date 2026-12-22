@@ -181,3 +181,52 @@ ripete. Nel tuo codice:
   mail e chiamate HTTP e usa l'[outbox](doc:background-work);
 - somma i tentativi al timeout: il caso peggiore di una richiesta è la somma di
   tutti i suoi tentativi e delle attese tra l'uno e l'altro.
+
+## Health check
+
+Tasselli ha due controlli pronti per gli health check di ASP.NET Core. Sono
+spenti finché non li aggiungi:
+
+```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Tasselli.Security.DataProtection;
+using Tasselli.Tenancy;
+
+builder.Services.AddHealthChecks()
+    .AddTasselliDatabases()
+    .AddTasselliKeyRing();
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+});
+```
+
+| Controllo | Unhealthy | Degraded |
+| --- | --- | --- |
+| `AddTasselliDatabases` si connette a ogni database dell'[`ITenantDatabaseRouter`](doc:tenant-databases) registrato | Il database degli account non risponde, o il router non riesce a elencare i database | Non rispondono solo altri database |
+| `AddTasselliKeyRing` legge le [chiavi di Data Protection](doc:secret-protection) dal loro archivio e decifra quella corrente | L'archivio non risponde, non c'è nessuna chiave, o questa istanza non riesce a decifrare nessuna chiave valida | Nessuna chiave è valida adesso, o questa istanza decifra una chiave valida più vecchia ma non quella corrente |
+
+- ASP.NET Core risponde 200 per Degraded, quindi il database di un solo tenant
+  che non risponde non toglie dal traffico tutte le istanze. I dati della voce
+  indicano gli indici, per esempio `database:3`.
+- Con molti database di tenant, passa `accountOnly: true` al controllo di
+  readiness: altrimenti ogni richiesta si connette a tutti, quattro alla volta.
+- Ogni controllo finisce dopo 5 secondi; passa `timeout` per un altro limite. Un
+  database che non ha risposto dopo quattro quinti del limite conta come fermo,
+  con il motivo `timeout`.
+- Dai alla sonda che chiama l'endpoint un timeout più lungo di quello dei
+  controlli. In Kubernetes il valore predefinito è 1 secondo: così un solo
+  database di tenant bloccato fa fallire la sonda di ogni istanza prima che
+  arrivi il 200.
+- Un'istanza con un certificato sbagliato può aggiungere una propria chiave
+  all'avvio, e poi risulta Healthy anche se non riesce a leggere i segreti più
+  vecchi. Le altre istanze risultano Degraded, perché non decifrano la chiave
+  nuova: controlla i certificati di tutte.
+- Tieni entrambi fuori dal controllo di liveness. Un riavvio non ripara un
+  database, e interrompe le richieste che l'istanza sta servendo.
+- I controlli dicono che un database accetta connessioni, non che le sue
+  migrazioni siano state eseguite. Non riportano mai i messaggi delle
+  eccezioni.
+- Un host senza router ne aggiunge uno con `AddTasselliSingleTenantDatabase`.

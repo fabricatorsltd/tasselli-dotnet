@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add two opt-in health checks (#33): `AddTasselliDatabases` connects to every
+  database of the registered `ITenantDatabaseRouter`, and `AddTasselliKeyRing`
+  reads the Data Protection keys and decrypts the current one. One tenant
+  database that is down gives Degraded, not Unhealthy.
+  `Tasselli.Tenancy.EntityFrameworkCore` and `Tasselli.Security.DataProtection`
+  now depend on `Microsoft.Extensions.Diagnostics.HealthChecks` 10.0.15.
 - Fix the sessions elevated with a device key (since 0.35.0): the store saved
   the elevation but refused to read it back, so every later request, refresh and
   logout of that session failed. Sessions already elevated this way are readable

@@ -17,6 +17,7 @@ Isopoh.Cryptography.Argon2, which now serves the tests only.
 | --- | --- |
 | Microsoft.EntityFrameworkCore | 10.0.15 |
 | Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.15 |
+| Microsoft.Extensions.Diagnostics.HealthChecks | 10.0.15 |
 | Microsoft.Extensions.Hosting.Abstractions | 10.0.15 |
 | Microsoft.Extensions.Logging.Abstractions | 10.0.15 |
 | ZiggyCreatures.FusionCache | 2.9.0 |
