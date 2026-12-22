@@ -653,9 +653,10 @@ redacts the header and the cookie.
 ### How the continuation works
 
 After a correct primary (password, email link or OIDC), Tasselli stores a
-server-side continuation bound to the client's binding and returns its token. A
-client-held blob would not do: it cannot count attempts across challenges, so it
-would allow unlimited code guesses per password.
+server-side continuation bound to the client's binding and returns its token. On
+the password route, a password that needs no second factor signs in at once and
+stores none. A client-held blob would not do: it cannot count attempts across
+challenges, so it would allow unlimited code guesses per password.
 
 - **Epoch.** Tasselli reads the account's `SecurityVersion`, `SessionVersion`
   and `CredentialVersion` before it verifies the primary and compares them at

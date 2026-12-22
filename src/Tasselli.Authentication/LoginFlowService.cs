@@ -1554,6 +1554,19 @@ public sealed class LoginFlowService
             Resolution = resolution,
             Access = access,
         };
+        if (read is not null && methods == StrongAuthenticationMethods.None)
+        {
+            // The password endpoint signs in here and never sends the token
+            // out, so nobody could present this continuation again.
+            return await FinishPrimaryAsync(
+                created,
+                start,
+                minted,
+                ct,
+                read,
+                false
+            );
+        }
         if (
             read is not null
             && Continuations() is ILoginContinuationShortcuts store
@@ -1806,12 +1819,15 @@ public sealed class LoginFlowService
 
     // minted: a Login proof the caller already holds for this subject
     // (the public VerifyLoginAsync mints one); it is spent instead of a new one.
+    // stored: false for a continuation only this call knows, which is neither
+    // reserved nor consumed.
     private async Task<LoginStep> FinishPrimaryAsync(
         LoginContinuation current,
         LoginStart start,
         AuthenticationTicket? minted,
         CancellationToken ct,
-        AuthenticationAccount? read = null
+        AuthenticationAccount? read = null,
+        bool stored = true
     )
     {
         string requestHash = RequestHash(start.RequestId);
@@ -1823,14 +1839,16 @@ public sealed class LoginFlowService
             throw Error("Authentication.InvalidProof");
         }
         // Reserved before minting, so concurrent finishes mint one proof.
-        LoginContinuation reserved = await ReserveAsync(
-            current,
-            PrimaryChallenge,
-            requestHash,
-            now,
-            null,
-            ct
-        );
+        LoginContinuation reserved = stored
+            ? await ReserveAsync(
+                current,
+                PrimaryChallenge,
+                requestHash,
+                now,
+                null,
+                ct
+            )
+            : current;
         AuthenticationTicket proof =
             minted is { } held && held.Subject == current.Subject
                 ? held
@@ -1849,7 +1867,8 @@ public sealed class LoginFlowService
             proof,
             start,
             current.Access,
-            ct
+            ct,
+            stored: stored
         );
     }
 
@@ -1863,7 +1882,8 @@ public sealed class LoginFlowService
         LoginStart start,
         LoginAccessState? access,
         CancellationToken ct,
-        DateTimeOffset? absoluteLimit = null
+        DateTimeOffset? absoluteLimit = null,
+        bool stored = true
     )
     {
         if (LoginAccess.Denies(access))
@@ -1915,7 +1935,8 @@ public sealed class LoginFlowService
         }
         DateTimeOffset now = _clock.GetUtcNow();
         if (
-            !await Continuations()
+            stored
+            && !await Continuations()
                 .TryConsumeAsync(
                     current.Id,
                     challengeId,

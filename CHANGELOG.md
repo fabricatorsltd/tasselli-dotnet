@@ -34,7 +34,7 @@
   Tasselli opens; a commit that keeps the account's passkey and device key ids
   leaves the credential index alone; and the login flow reuses the account read
   of the password check and builds the reserved continuation instead of reading
-  it back. On SQLite, a correct password with its limit rows in place takes 31
+  it back. On SQLite, a correct password with its limit rows in place takes 28
   commands instead of 41 and 8 transaction commands instead of 12, and a first
   wrong password 15 and 6 instead of 23 and 14. A provider that batches
   statements sends the limit writes as one batch. A wrong password and an
@@ -43,6 +43,16 @@
   `SaveChanges` overrides and interceptors run on every acquisition.
   `IStrongAuthenticationStore.TryCommitAsync` documents that a commit changing a
   factor must raise `CredentialVersion`.
+- The Tasselli password login route stores no login continuation when the
+  password alone signs in, because the route never returned its token. That
+  saves three commands, each with its own commit, already in the counts above.
+  `LoginFlowService.StartAsync` called by a host still stores one. With
+  `EfAuthenticationAttemptLimiter` on a database other than SQLite, the route
+  gives the login name attempt back beside the rest of the login and waits for
+  it before it answers. A login then uses a second pooled connection for a
+  moment, so contexts of the `IDbContextFactory` must not share a connection or
+  request state that is not safe for concurrent use. A host's own
+  `IAuthenticationAttemptLimiter` is awaited in line as before.
 - `AddTasselliCache` uses the default `IFusionCache` the host registered with
   `AddFusionCache` and adds a local one only when there is none. Before, a host
   that registered its own cache first lost its configuration (default duration,

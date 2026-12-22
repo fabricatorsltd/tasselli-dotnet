@@ -44,7 +44,8 @@ public sealed partial class LoginContinuationTests
         SessionClient client = PasswordFixture.NewClient();
 
         (PasswordLoginResult result, AuthenticationAccount? read) =
-            await f.Passwords.VerifyLoginReadAsync(
+            await VerifyReadAsync(
+                f,
                 new("alice@example.com", PasswordFixture.Password, client)
                 {
                     NetworkPartition = PasswordFixture.Network,
@@ -65,7 +66,8 @@ public sealed partial class LoginContinuationTests
 
         // A subject asked for a factor takes the same reads up to it.
         f.Authority.LoginAssurance = AuthenticationAssurance.Recovery;
-        (result, read) = await f.Passwords.VerifyLoginReadAsync(
+        (result, read) = await VerifyReadAsync(
+            f,
             new("alice@example.com", PasswordFixture.Password, client)
             {
                 NetworkPartition = PasswordFixture.Network,
@@ -129,7 +131,8 @@ public sealed partial class LoginContinuationTests
         );
         SessionClient client = PasswordFixture.NewClient();
         (PasswordLoginResult result, AuthenticationAccount? read) =
-            await f.Passwords.VerifyLoginReadAsync(
+            await VerifyReadAsync(
+                f,
                 new("alice@example.com", PasswordFixture.Password, client)
                 {
                     NetworkPartition = PasswordFixture.Network,
@@ -193,7 +196,8 @@ public sealed partial class LoginContinuationTests
         );
         SessionClient client = PasswordFixture.NewClient();
         (PasswordLoginResult result, AuthenticationAccount? read) =
-            await f.Passwords.VerifyLoginReadAsync(
+            await VerifyReadAsync(
+                f,
                 new("alice@example.com", PasswordFixture.Password, client)
                 {
                     NetworkPartition = PasswordFixture.Network,
@@ -226,6 +230,14 @@ public sealed partial class LoginContinuationTests
         Assert.Equal(LoginStepStatus.SignedIn, step.Status);
         Assert.Empty((await f.AccountAsync()).Completions);
     }
+
+    [Fact]
+    public Task APasswordThatSignsInAloneStoresNoContinuation() =>
+        SignsInAloneAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAPasswordThatSignsInAloneStoresNoContinuation() =>
+        SignsInAloneAsync(postgres: true);
 
     [Fact]
     public async Task AReserveBuildsTheContinuationTheStoreWouldReadBack()
@@ -313,6 +325,94 @@ public sealed partial class LoginContinuationTests
     public Task PostgresAPasswordLoginTakesItsCountedCommands() =>
         CommandCountsAsync(postgres: true);
 
+    // With the limiter of the EF store, whose release runs beside the flow on
+    // a server and before it on SQLite.
+    private static async Task SignsInAloneAsync(bool postgres)
+    {
+        await using var f = new PasswordFixture(postgres);
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        Harness h = new(
+            f,
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+            {
+                Accounts = f.Store,
+            }
+        );
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step;
+        await using (var read = new LoginRead())
+        {
+            PasswordLoginResult result = await f.Passwords.VerifyLoginAsync(
+                new("alice@example.com", PasswordFixture.Password, client)
+                {
+                    NetworkPartition = PasswordFixture.Network,
+                },
+                read,
+                default
+            );
+            Assert.Equal(postgres, read.Release != Task.CompletedTask);
+            step = await h.Flow.StartAsync(
+                result,
+                read.Account,
+                Start(client),
+                default
+            );
+        }
+
+        // The token never leaves the endpoint, so nothing is stored for it.
+        Assert.Equal(LoginStepStatus.SignedIn, step.Status);
+        Assert.Null(step.Continuation);
+        await using PasswordContext context = f.Factory.CreateDbContext();
+        Assert.Equal(
+            1,
+            await context.Set<InteractiveSessionRecord>().CountAsync()
+        );
+        Assert.Equal(
+            0,
+            await context.Set<LoginContinuationRecord>().CountAsync()
+        );
+        List<string> names = await context
+            .Set<ActionLimitRecord>()
+            .Where(row => row.Name == "password.login.name")
+            .Select(row => row.Events)
+            .ToListAsync();
+        Assert.NotEmpty(names);
+        Assert.All(names, Assert.Empty);
+
+        // A host that calls the public method gets a token it can resend.
+        LoginStep hosted = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        Assert.NotNull(hosted.Continuation);
+        Assert.Equal(
+            1,
+            await context.Set<LoginContinuationRecord>().CountAsync()
+        );
+    }
+
+    private static async Task<(
+        PasswordLoginResult,
+        AuthenticationAccount?
+    )> VerifyReadAsync(
+        PasswordFixture f,
+        PasswordLoginRequest request,
+        CancellationToken ct
+    )
+    {
+        await using var read = new LoginRead();
+        PasswordLoginResult result = await f.Passwords.VerifyLoginAsync(
+            request,
+            read,
+            ct
+        );
+        return (result, read.Account);
+    }
+
     private static async Task CommandCountsAsync(bool postgres)
     {
         var commands = new LoginCommands();
@@ -344,7 +444,8 @@ public sealed partial class LoginContinuationTests
             commands.Clear();
             transactions.Clear();
             (PasswordLoginResult result, AuthenticationAccount? read) =
-                await f.Passwords.VerifyLoginReadAsync(
+                await VerifyReadAsync(
+                    f,
                     new(login, password, client) { NetworkPartition = network },
                     default
                 );
@@ -406,9 +507,9 @@ public sealed partial class LoginContinuationTests
         Assert.Equal(wrongCold, unknownCold);
         Assert.Equal(wrong, unknown);
         // Commands and transaction commands (BEGIN, COMMIT, ROLLBACK and
-        // savepoints) on SQLite: before these counts were 23 and 14, 15 and
-        // 2, 45 and 18, 41 and 12.
-        (int, int)[] sqlite = [(15, 6), (12, 2), (33, 10), (31, 8)];
+        // savepoints) on SQLite: in 0.37.0 these counts were 23 and 14, 15
+        // and 2, 45 and 18, 41 and 12.
+        (int, int)[] sqlite = [(15, 6), (12, 2), (30, 10), (28, 8)];
         (int, int)[] counted = [wrongCold, wrong, successNewNetwork, success];
         if (!postgres)
         {

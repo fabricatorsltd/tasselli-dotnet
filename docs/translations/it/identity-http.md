@@ -704,11 +704,12 @@ il cookie.
 
 ### Come funziona la continuazione
 
-Dopo un primario corretto (password, link via email o OIDC), Tasselli salva
-una continuazione lato server legata al binding del client e restituisce il suo
-token. Un blob in mano al client non andrebbe bene: non può contare i tentativi
-tra una sfida e l'altra, quindi consentirebbe tentativi illimitati di codice per
-password.
+Dopo un primario corretto (password, link via email o OIDC), Tasselli salva una
+continuazione lato server legata al binding del client e restituisce il suo
+token. Sulla route della password, una password che non richiede un secondo
+fattore accede subito e non ne salva nessuna. Un blob in mano al client non
+andrebbe bene: non può contare i tentativi tra una sfida e l'altra, quindi
+consentirebbe tentativi illimitati di codice per password.
 
 - **Epoch.** Tasselli legge `SecurityVersion`, `SessionVersion` e
   `CredentialVersion` dell'account prima di verificare il primario e le

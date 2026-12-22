@@ -16,9 +16,16 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 public sealed class EfAuthenticationAttemptLimiter<TContext>(
     IDbContextFactory<TContext> factory,
     ActionLimiterOptions options
-) : IAuthenticationAttemptLimiter
+) : IAuthenticationAttemptLimiter, IParallelRelease
     where TContext : DbContext
 {
+    // Set by the acquisition a release gives back.
+    private bool _parallel;
+
+    // Each release has its own context and connection. SQLite allows one
+    // writer, so there a second one only waits for the first.
+    bool IParallelRelease.ReleasesInParallel => _parallel;
+
     public async Task<Result> TryAcquireAsync(
         IReadOnlyList<ActionLimitKey> keys,
         DateTimeOffset now,
@@ -29,6 +36,9 @@ public sealed class EfAuthenticationAttemptLimiter<TContext>(
         await using TContext strategy = await factory.CreateDbContextAsync(
             cancellationToken
         );
+        _parallel =
+            strategy.Database.ProviderName
+            != "Microsoft.EntityFrameworkCore.Sqlite";
         return await strategy
             .Database.CreateExecutionStrategy()
             .ExecuteAsync(async () =>

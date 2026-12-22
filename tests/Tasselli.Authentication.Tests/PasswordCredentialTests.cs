@@ -1034,6 +1034,32 @@ public sealed class PasswordCredentialTests
             (await f.LoginAsync(password: "wrong password value")).Status
         );
         Assert.Equal(1, limiter.Releases);
+
+        // Beside the login, the failure does not reach the caller either.
+        await using var other = new PasswordFixture(more: services =>
+            services.AddSingleton<IAuthenticationAttemptLimiter>(
+                new ParallelLimiter(
+                    true,
+                    Task.FromException(new InvalidOperationException("down"))
+                )
+            )
+        );
+        await other.InitializeAsync();
+        await other.SeedAsync();
+        await using (var read = new LoginRead())
+        {
+            result = await other.Passwords.VerifyLoginAsync(
+                new(
+                    "alice@example.com",
+                    PasswordFixture.Password,
+                    PasswordFixture.NewClient()
+                ),
+                read,
+                default
+            );
+        }
+        Assert.Equal(PasswordLoginStatus.Succeeded, result.Status);
+        Assert.Equal(2, Interlocked.Read(ref failures));
     }
 
     [Fact]

@@ -78,6 +78,26 @@ internal interface ISessionShortcuts : IAccountSource
     );
 }
 
+// The EF attempt limiter: whether ReleaseAsync may run beside other work of
+// the request. A host limiter may share the request's context, so it is
+// always awaited in line.
+internal interface IParallelRelease
+{
+    bool ReleasesInParallel { get; }
+}
+
+// What a password check hands to the login flow of the same request. The
+// account is the one read before the hash, set once the password verified;
+// disposing waits for the release of the name windows, which never throws.
+internal sealed class LoginRead : IAsyncDisposable
+{
+    public AuthenticationAccount? Account { get; set; }
+
+    public Task Release { get; set; } = Task.CompletedTask;
+
+    public ValueTask DisposeAsync() => new(Release);
+}
+
 internal interface IAccountSource
 {
     object AccountSource { get; }

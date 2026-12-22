@@ -331,6 +331,58 @@ public sealed class PasswordCredentialGuardTests
         Assert.Equal(PasswordLoginStatus.Failed, (await holder!).Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyALimiterThatReleasesInParallelRunsBesideTheLogin(
+        bool parallel
+    )
+    {
+        var release = new TaskCompletionSource();
+        var limiter = new ParallelLimiter(parallel, release.Task);
+        await using var f = new PasswordFixture(more: services =>
+            services.AddSingleton<IAuthenticationAttemptLimiter>(limiter)
+        );
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        // Ends the wait of the disposal when an assertion fails first.
+        using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        using CancellationTokenRegistration ended = guard.Token.Register(() =>
+            release.TrySetResult()
+        );
+        await using var read = new LoginRead();
+
+        Task<PasswordLoginResult> login = f.Passwords.VerifyLoginAsync(
+            new(
+                "alice@example.com",
+                PasswordFixture.Password,
+                PasswordFixture.NewClient()
+            ),
+            read,
+            default
+        );
+        await limiter.Started.WaitAsync(TimeSpan.FromSeconds(30));
+        if (parallel)
+        {
+            // The result is there while the release still runs, and the
+            // read waits for it.
+            await login.WaitAsync(TimeSpan.FromSeconds(30));
+            ValueTask disposed = read.DisposeAsync();
+            Assert.False(disposed.IsCompleted);
+            release.TrySetResult();
+            await disposed;
+        }
+        else
+        {
+            Assert.False(login.IsCompleted);
+            release.TrySetResult();
+            await login.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Same(Task.CompletedTask, read.Release);
+        }
+        Assert.Equal(PasswordLoginStatus.Succeeded, (await login).Status);
+        Assert.NotNull(read.Account);
+    }
+
     [Fact]
     public async Task ARehashThatFindsTheGateFullIsSkippedAndTheLoginSucceeds()
     {

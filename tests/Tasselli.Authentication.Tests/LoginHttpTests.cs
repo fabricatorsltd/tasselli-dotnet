@@ -34,6 +34,58 @@ public sealed partial class LoginHttpTests
         [SessionProfile.Browser, SessionProfile.Native];
 
     [Theory]
+    [InlineData("signedIn")]
+    [InlineData("secondFactorRequired")]
+    [InlineData("blocked")]
+    public async Task ThePasswordRouteAnswersOnlyAfterTheReleaseEnded(
+        string outcome
+    )
+    {
+        var release = new TaskCompletionSource();
+        var limiter = new ParallelLimiter(true, release.Task);
+        await using LoginHost host = await LoginHost.StartAsync(
+            services: services =>
+                services.AddSingleton<IAuthenticationAttemptLimiter>(limiter)
+        );
+        if (outcome == "secondFactorRequired")
+        {
+            await host.SeedFactorsAsync();
+        }
+        else
+        {
+            await host.SeedAsync();
+        }
+        if (outcome == "blocked")
+        {
+            host.Resolver.Add(Login, host.F.Subject, "suspended");
+        }
+        LoginClient client = await host.ClientAsync(SessionProfile.Native);
+
+        Task<HttpResponseMessage> login = client.LoginAsync();
+        await limiter.Started.WaitAsync(TimeSpan.FromSeconds(30));
+        // Time for a route that did not wait to answer.
+        await Task.WhenAny(login, Task.Delay(TimeSpan.FromSeconds(1)));
+        bool early = login.IsCompleted;
+        release.SetResult();
+
+        using HttpResponseMessage response = await login;
+        Assert.False(early);
+        if (outcome == "blocked")
+        {
+            await LoginHost.ErrorAsync(response, HttpStatusCode.Forbidden);
+        }
+        else
+        {
+            Assert.Equal(
+                outcome,
+                (await LoginHost.ValueAsync(response))
+                    .GetProperty("status")
+                    .GetString()
+            );
+        }
+    }
+
+    [Theory]
     [MemberData(nameof(Profiles))]
     public async Task PasswordLoginSignsInWithOneVerifyAndTheGrantShape(
         SessionProfile profile

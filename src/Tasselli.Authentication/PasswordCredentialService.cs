@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
-using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security;
 using Tasselli.Application.Security.ActionLimits;
@@ -700,31 +699,17 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         CancellationToken cancellationToken
     ) => VerifyLoginAsync(request, mint, null, cancellationToken);
 
-    /// <summary>VerifyLoginAsync without mint for the login endpoint, with the account read before the hash when the result carries a subject, for LoginFlowService.StartAsync.</summary>
-    internal async Task<(
-        PasswordLoginResult Result,
-        AuthenticationAccount? Account
-    )> VerifyLoginReadAsync(
+    /// <summary>VerifyLoginAsync without mint for the login endpoint: read receives the account read before the hash when the result carries a subject, for LoginFlowService.StartAsync, and the release of the name windows still running. Dispose it before the response.</summary>
+    internal Task<PasswordLoginResult> VerifyLoginAsync(
         PasswordLoginRequest request,
+        LoginRead read,
         CancellationToken cancellationToken
-    )
-    {
-        var read = new StrongBox<AuthenticationAccount?>();
-        PasswordLoginResult result = await VerifyLoginAsync(
-            request,
-            false,
-            read,
-            cancellationToken
-        );
-        return (result, read.Value);
-    }
+    ) => VerifyLoginAsync(request, false, read, cancellationToken);
 
-    // accountRead receives the account read before the hash once the
-    // result is past the password check.
     internal async Task<PasswordLoginResult> VerifyLoginAsync(
         PasswordLoginRequest request,
         bool mint,
-        StrongBox<AuthenticationAccount?>? accountRead,
+        LoginRead? read,
         CancellationToken cancellationToken
     )
     {
@@ -791,13 +776,13 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             ? null
             : await resolver.ResolveLoginAsync(login, cancellationToken);
         AuthenticationSubject? subject = resolution?.Subject;
-        AuthenticationSubject read = subject ?? Absent();
+        AuthenticationSubject target = subject ?? Absent();
         AuthenticationAccount? account = await _accounts.ReadAsync(
-            read,
+            target,
             cancellationToken
         );
         PasswordCredential? credential = await _passwords.ReadAsync(
-            read,
+            target,
             cancellationToken
         );
         string password = request.Password ?? "";
@@ -826,7 +811,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         // answer (503 included) is the ordinary one.
         LoginAccessResult? judgement = Access is not null
             ? await Access.JudgeAsync(
-                read,
+                target,
                 LoginMethods.Password,
                 cancellationToken
             )
@@ -837,7 +822,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         bool hasFactor =
             judgement is { Decision.Unavailable: false }
             && await Access!.HasFactorAsync(
-                account ?? AuthenticationRules.Empty(read),
+                account ?? AuthenticationRules.Empty(target),
                 request.Client.Profile == SessionProfile.Native
                     ? request.Client.ClientId
                     : null,
@@ -905,16 +890,20 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         }
 
         // Every result from here on carries the subject and this epoch.
-        accountRead?.Value = account;
-        try
+        read?.Account = account;
+        Task release = ReleaseNamesAsync(nameKeys, now);
+        if (
+            read is not null
+            && _limiter is IParallelRelease { ReleasesInParallel: true }
+        )
         {
-            // Best effort and not cancellable: a verified password keeps its
-            // outcome, and a failed release only leaves the attempt counted.
-            await _limiter.ReleaseAsync(nameKeys, now, CancellationToken.None);
+            // Runs beside the rest of the login, which writes none of these
+            // rows; the caller waits for it before the response.
+            read.Release = release;
         }
-        catch (Exception)
+        else
         {
-            ReleaseFailures.Add(1);
+            await release;
         }
         var epoch = new LoginEpoch(
             account.SecurityVersion,
@@ -1185,6 +1174,27 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             )
         {
             RecheckFailures.Add(1);
+        }
+    }
+
+    private async Task ReleaseNamesAsync(
+        ActionLimitKey[] keys,
+        DateTimeOffset acquiredAt
+    )
+    {
+        try
+        {
+            // Best effort and not cancellable: a verified password keeps its
+            // outcome, and a failed release only leaves the attempt counted.
+            await _limiter.ReleaseAsync(
+                keys,
+                acquiredAt,
+                CancellationToken.None
+            );
+        }
+        catch (Exception)
+        {
+            ReleaseFailures.Add(1);
         }
     }
 
