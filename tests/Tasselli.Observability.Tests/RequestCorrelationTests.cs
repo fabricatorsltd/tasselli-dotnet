@@ -601,15 +601,24 @@ public sealed class RequestCorrelationTests
             traceId,
             ((ScalarValue)endpoint.Properties["TraceId"]).Value
         );
-        Assert.Contains(sink.Events, item =>
+        bool IsRequestLog(LogEvent item) =>
             item.Properties.TryGetValue(
                 "SourceContext",
                 out LogEventPropertyValue? category
             )
             && category.ToString() == "\"Tasselli.Http\""
             && ((ScalarValue)item.Properties["TraceId"]).Value as string
-                == traceId
-        );
+                == traceId;
+        // The server writes the request log after the client has its answer.
+        var guard = Stopwatch.StartNew();
+        while (
+            !sink.Events.Any(IsRequestLog)
+            && guard.Elapsed < TimeSpan.FromSeconds(30)
+        )
+        {
+            await Task.Delay(20);
+        }
+        Assert.Contains(sink.Events, IsRequestLog);
         Assert.Contains(records.TraceIds, id => id == traceId);
     }
 
