@@ -8,6 +8,11 @@
   database that is down gives Degraded, not Unhealthy.
   `Tasselli.Tenancy.EntityFrameworkCore` and `Tasselli.Security.DataProtection`
   now depend on `Microsoft.Extensions.Diagnostics.HealthChecks` 10.0.15.
+- Add `AddTasselliConnectionLimitCheck<TContext>`, an opt-in check that compares
+  once at start the connections the pools of all instances can open with the
+  limit of the server, and logs a warning when they can exceed it. It reads the
+  limit from PostgreSQL; other providers need `ServerConnectionLimit`. A host
+  that does not register it sees no change.
 - Fix the sessions elevated with a device key (since 0.35.0): the store saved
   the elevation but refused to read it back, so every later request, refresh and
   logout of that session failed. Sessions already elevated this way are readable

@@ -133,6 +133,35 @@ istanze x pool per istanza x limite del pool  <  limite di connessioni del serve
   `Max Pool Size` su SqlClient. Un pool più piccolo, che fa aspettare un poco una
   richiesta, è meglio di un server che rifiuta le connessioni.
 
+Un host può controllarlo all'avvio. Il controllo è spento finché non lo registri:
+
+```csharp
+using Tasselli.Infrastructure.Persistence;
+
+builder.Services.AddTasselliConnectionLimitCheck<AppDbContext>(options =>
+{
+    options.Instances = 3;
+    options.ReservedConnections = 10;
+});
+```
+
+Somma i pool dei contesti registrati, li moltiplica per `Instances`, aggiunge
+`ReservedConnections` e scrive un avviso nel log quando il server ne accetta di
+meno. Gira una volta sola in background. Un problema del database non ferma mai
+l'host: il controllo scrive un altro avviso se non riesce a leggere il limite.
+
+- Chiamalo una volta per ogni contesto. Il contesto ha bisogno di una
+  `IDbContextFactory` registrata; passa `contextFactory` per uno che si connette
+  con un altro utente, come il sealer dell'audit.
+- PostgreSQL fornisce il proprio limite, senza le connessioni che riserva ai
+  superuser e ai ruoli privilegiati. Imposta `ServerConnectionLimit` per SQL
+  Server, e per un server PostgreSQL dietro un pooler come PgBouncer. Il valore
+  vale allora per ogni server usato dall'host.
+- I contesti con la stessa stringa di connessione contano come un solo pool,
+  anche quando ognuno ha il proprio `NpgsqlDataSource`.
+- Non vede i database di tenant, le connessioni aperte fuori dai contesti
+  registrati o un limite impostato su un singolo database o ruolo.
+
 ## Contesti in pool
 
 `AddPooledDbContextFactory` riusa le istanze di `DbContext` invece di crearne una

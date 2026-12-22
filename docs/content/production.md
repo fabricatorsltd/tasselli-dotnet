@@ -126,6 +126,35 @@ instances x pools per instance x pool limit  <  server connection limit
   `Max Pool Size` on SqlClient. A smaller pool that makes a request wait briefly
   is better than a server that refuses connections.
 
+A host can check this at start. The check is off unless you register it:
+
+```csharp
+using Tasselli.Infrastructure.Persistence;
+
+builder.Services.AddTasselliConnectionLimitCheck<AppDbContext>(options =>
+{
+    options.Instances = 3;
+    options.ReservedConnections = 10;
+});
+```
+
+It adds up the pools of the registered contexts, multiplies them by `Instances`,
+adds `ReservedConnections` and logs a warning when the server accepts fewer. It
+runs once in the background. A database problem never stops the host: the check
+logs another warning if it cannot read the limit.
+
+- Call it once for each context. The context needs a registered
+  `IDbContextFactory`; pass `contextFactory` for one that connects as another
+  principal, such as the audit sealer.
+- PostgreSQL gives its own limit, without the connections it reserves for
+  superusers and privileged roles. Set `ServerConnectionLimit` for SQL Server,
+  and for a PostgreSQL server behind a pooler such as PgBouncer. The value then
+  applies to every server the host uses.
+- Contexts with the same connection string count as one pool, also when each has
+  its own `NpgsqlDataSource`.
+- It does not see tenant databases, connections opened outside the registered
+  contexts, or a limit set on one database or role.
+
 ## Pooled contexts
 
 `AddPooledDbContextFactory` reuses `DbContext` instances instead of building one
