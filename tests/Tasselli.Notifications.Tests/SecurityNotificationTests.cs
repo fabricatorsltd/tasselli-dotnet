@@ -590,10 +590,11 @@ public sealed class SecurityNotificationTests
     public async Task AShortBudgetWithASlowCatalogSourceStillPublishesThePackagedText()
     {
         await using NotificationStoreFixture fixture = await SecureAsync(
-            options => options.PublishTimeout = TimeSpan.FromMilliseconds(150)
+            options => options.PublishTimeout = TimeSpan.FromSeconds(4)
         );
+        // The source outlasts the whole budget; the catalog waits a quarter of it.
         fixture.Catalog.DelayedApp = SecurityNotificationTypes.AppId;
-        fixture.Catalog.Delay = TimeSpan.FromSeconds(1);
+        fixture.Catalog.Delay = TimeSpan.FromSeconds(8);
 
         await Observer(fixture)
             .OnEventAsync(

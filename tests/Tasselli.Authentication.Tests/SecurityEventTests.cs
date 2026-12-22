@@ -347,10 +347,18 @@ public sealed class SecurityEventTests
     public async Task AThrowingObserverIsCountedAndTheWriteAndTheNextObserverStand()
     {
         long failures = 0;
+        // The counter belongs to the process and other tests run beside this one.
+        var own = new AsyncLocal<bool> { Value = true };
         using System.Diagnostics.Metrics.MeterListener listener =
             PostLoginHookTests.Listen(
                 "tasselli.security_events.failures",
-                value => Interlocked.Add(ref failures, value)
+                value =>
+                {
+                    if (own.Value)
+                    {
+                        Interlocked.Add(ref failures, value);
+                    }
+                }
             );
         var after = new SecurityEventSink();
         await using var f = new PasswordFixture(more: services =>

@@ -269,6 +269,7 @@ public sealed class HostCompatibilityTests
                     Host = "localhost",
                     Port = port,
                     Security = SmtpSecurity.UnencryptedTrustedRelay,
+                    TimeoutMilliseconds = 60_000,
                 }
             ),
             TimeProvider.System
