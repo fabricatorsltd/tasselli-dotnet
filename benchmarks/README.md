@@ -146,6 +146,9 @@ statements) and the transaction commands (commit, rollback and savepoints,
 from a transaction interceptor). Their sum is the database round trips.
 
 `mini.sh sample` writes the snapshot and the RSS every second during a run.
+The RSS includes the memory that earlier scenarios left in the same process,
+so do not compare or publish the `app rss` column of a suite. Measure memory
+from a fresh start, one scenario for each start.
 `summarize` cuts that series at the generator's measured window (the
 `measuredFromUtcMs` and `measuredToUtcMs` of each result) and divides by the
 answers in the window, so the generator's setup and warmup are left out, up
