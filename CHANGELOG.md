@@ -344,6 +344,11 @@
 - Upgrade note: a host that uses `Argon2idPasswordHasher` without
   `AddTasselliPasswords` learns that libsodium is missing at the first login,
   not at start. Call `Hash` once at start to find out earlier (RFC 0016).
+- Breaking: `IMailboxReader.ListFoldersAsync`, `MailboxReadRequest` and
+  `MailboxReadCursor` take the database index of the connection after its id,
+  because a connection id is unique only within its database. Pass null on a
+  host without tenant databases. Tasselli ships no reader, so only a host with
+  its own implementation has to change.
 - Stable releases are published to nuget.org only. GitHub Packages, which also
   received every stable version until 0.37.0, gets prereleases only. A project
   that restores stable packages from GitHub Packages must map `Tasselli.*` to

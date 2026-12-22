@@ -145,7 +145,7 @@ var sizePolicy = new MailSizeLimit(5000).Restrict(1000, MailSizeLimitKind.Connec
 if (sizePolicy.MaximumBytes != 1000) throw new Exception();
 _ = new MailSubmissionException(MailFailure.MessageTooLarge)
     { SizeViolation = new(MailSizeLimitKind.HostMime, 1000, 1001) };
-_ = new MailboxReadRequest("connection", "inbox");
+_ = new MailboxReadRequest("connection", null, "inbox");
 builder.Services.AddTasselliTemplates(configure: _ => { }, configureRendering: x =>
 {
     x.MaximumOutputCharacters = 2 * 1024 * 1024;

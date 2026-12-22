@@ -975,6 +975,11 @@ Future readers must authorize Read/folder scope, bound page size and bytes, avoi
 implicit read/move/delete mutations and validate continuation origins before using
 credentials. Persist imported data/receipts before advancing NextPage or Checkpoint.
 
+A connection ID is unique only within its database, so `ListFoldersAsync`,
+`MailboxReadRequest` and `MailboxReadCursor` carry the
+[database index](doc:connected-mail#database-index), null on a host without tenant databases.
+A reader must refuse a cursor of another connection or database.
+
 Graph keys must request immutable IDs; IMAP keys need UIDVALIDITY in Epoch plus UID
 in ProviderItemId, with mailbox/folder scoping. InternetMessageId is descriptive,
 not a deduplication authority. Bodies/HTML/attachments remain untrusted. Cursor and

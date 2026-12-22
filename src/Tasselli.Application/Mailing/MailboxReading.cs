@@ -12,9 +12,10 @@ public sealed record MailboxItemKey(
 
 public sealed record MailboxFolder(string Id, string Name);
 
-/// <summary>Opaque provider state scoped to one connection revision/folder. Treat it as sensitive.</summary>
+/// <summary>Opaque provider state scoped to one database, connection revision and folder. Treat it as sensitive.</summary>
 public sealed record MailboxReadCursor(
     string ConnectionId,
+    short? DatabaseIndex,
     long ConnectionRevision,
     MailProvider Provider,
     string FolderId,
@@ -24,8 +25,14 @@ public sealed record MailboxReadCursor(
     public override string ToString() => "[mailbox cursor]";
 }
 
+/// <summary>
+/// DatabaseIndex names the database the connection lives in, null on a host
+/// without tenant databases; it is never taken from the running request. A
+/// cursor of another connection or database must be refused.
+/// </summary>
 public sealed record MailboxReadRequest(
     string ConnectionId,
+    short? DatabaseIndex,
     string FolderId,
     MailboxReadCursor? Cursor = null,
     int PageSize = 100
@@ -60,6 +67,7 @@ public interface IMailboxReader
 {
     Task<ImmutableArray<MailboxFolder>> ListFoldersAsync(
         string connectionId,
+        short? databaseIndex,
         CancellationToken cancellationToken = default
     );
 
