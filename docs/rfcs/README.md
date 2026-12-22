@@ -100,8 +100,8 @@ Proposed until a change accepts it.
 | [0012](0012-webhook-signing-and-guarded-http.md) | Webhook signing and a guarded outbound HTTP client | Implemented | 0.36.0 |
 | [0013](0013-outbound-webhooks.md) | Outbound webhooks | Implemented | 0.37.0 |
 | [0014](0014-inbound-webhook-verification.md) | Inbound webhook verification | Implemented | 0.37.0 |
-| [0015](0015-webhook-delivery-control.md) | Webhook delivery control | Accepted | 0.38.0 |
-| [0016](0016-argon2id-libsodium.md) | Argon2id through libsodium | Accepted | 0.38.0 |
+| [0015](0015-webhook-delivery-control.md) | Webhook delivery control | Implemented | 0.38.0 |
+| [0016](0016-argon2id-libsodium.md) | Argon2id through libsodium | Implemented | 0.38.0 |
 | [0017](0017-tenant-isolation.md) | Tenant isolation | Accepted | Not scheduled |
 | [0018](0018-framework-free-kit-core.md) | A framework-free core for the Kit | Proposed | Not scheduled |
 | [0019](0019-mail-for-many-mailboxes.md) | Mail for many mailboxes | Proposed | 0.39.0 |

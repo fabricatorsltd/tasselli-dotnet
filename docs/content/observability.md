@@ -382,7 +382,7 @@ Core never closes or disposes keeps the span open.
 | --- | --- | --- |
 | SQLite | yes | none: the driver has no telemetry |
 | PostgreSQL | yes | set `DatabaseProviders = Npgsql`: the `Npgsql` source and meter |
-| SQL Server | yes | set `DatabaseProviders = SqlClient`: `OpenTelemetry.Instrumentation.SqlClient` 1.21.0, a dependency of `Tasselli.Observability` |
+| SQL Server | yes | set `DatabaseProviders = SqlClient`: `OpenTelemetry.Instrumentation.SqlClient` 1.22.0, a dependency of `Tasselli.Observability` |
 | Another | yes | list its source and meter in `AdditionalDatabaseSources` and `AdditionalDatabaseMeters` |
 
 The EF Core meter has `microsoft.entityframeworkcore.active_dbcontexts`,
@@ -439,7 +439,7 @@ behind it. Tasselli leaves the choice to you, the standard OpenTelemetry way:
 set `OTEL_METRICS_EXEMPLAR_FILTER` (`always_on`, `trace_based` or
 `always_off`), or call `SetExemplarFilter` in your own `WithMetrics` after
 Tasselli. With neither, the SDK default applies (`AlwaysOff` in
-OpenTelemetry .NET 1.21.0), where the specification's default is
+OpenTelemetry .NET 1.22.0), where the specification's default is
 `trace_based`.
 
 An exemplar carries the tags a view drops as filtered attributes. The metrics

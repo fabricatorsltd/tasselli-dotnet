@@ -1282,6 +1282,8 @@ Altre due chiamate mappano route. `MapTasselliSessionContext()` mappa `POST
 [asserzioni di sessione](doc:bff-authentication#verify-the-session-assertion-in-the-bff).
 `MapTasselliImpersonation()` mappa `POST /impersonation/{profile}` per
 l'[impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-as-staff).
+`MapTasselliAccess()` mappa le
+[route di amministrazione degli accessi](doc:conditional-access#administer-the-policy-over-http).
 
 ## Leggi lo stato di autenticazione
 

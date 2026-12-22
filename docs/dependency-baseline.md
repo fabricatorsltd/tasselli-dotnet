@@ -13,10 +13,12 @@ version independently of the owning package's compatibility requirements.
 libsodium was added on 2026-12-21 for the password hasher. It replaces
 Isopoh.Cryptography.Argon2, which now serves the tests only.
 
-Three packages stay behind their latest stable release: ModelContextProtocol
-2.5.0 and Serilog.Extensions.Hosting 11 bring the .NET 11 packages, and
-Scalar.AspNetCore 3 is a new major version. Microsoft.CodeAnalysis.CSharp stays at 4.8.0 on
-purpose, so that every compiler that can build net10.0 loads the analyzer.
+libsodium stays at 1.0.22, because NSec 26.4 accepts no later version and a host
+that uses both could not restore. Three more packages stay behind their latest
+stable release: ModelContextProtocol 2.5.0 and Serilog.Extensions.Hosting 11
+bring the .NET 11 packages, and Scalar.AspNetCore 3 is a new major version.
+Microsoft.CodeAnalysis.CSharp stays at 4.8.0 on purpose, so that every compiler
+that can build net10.0 loads the analyzer.
 
 | Package | Pin |
 | --- | --- |
@@ -26,7 +28,7 @@ purpose, so that every compiler that can build net10.0 loads the analyzer.
 | Microsoft.Extensions.Hosting.Abstractions | 10.0.16 |
 | Microsoft.Extensions.Logging.Abstractions | 10.0.16 |
 | ZiggyCreatures.FusionCache | 2.10.0 |
-| libsodium | 1.0.23 |
+| libsodium | 1.0.22 |
 | System.Security.Cryptography.Pkcs | 10.0.16 |
 | Microsoft.Extensions.Options.ConfigurationExtensions | 10.0.16 |
 | Microsoft.EntityFrameworkCore.Relational | 10.0.16 |

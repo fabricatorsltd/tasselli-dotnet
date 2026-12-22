@@ -1,6 +1,6 @@
 # RFC 0015: Webhook delivery control
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.38.0
 - Created: 2026-12-21
 - Discussion: [#41](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/41)

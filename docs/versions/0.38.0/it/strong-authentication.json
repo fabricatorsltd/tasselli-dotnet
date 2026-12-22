@@ -1,0 +1,5 @@
+{
+  "title": "Integra autenticazione forte e sessioni",
+  "summary": "Scopri come integrare passkey, TOTP e recupero, quali controlli sul livello di garanzia spettano all'host, gli hook dopo il login e l'impersonificazione da parte dello staff.",
+  "group": "Sicurezza"
+}

@@ -1,15 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.38.0 (2026-12-22)
 
 - Require EF Core and the .NET packages 10.0.16. In EF Core 10.0.15 one of the
   first queries after a start can fail with "The model must be finalized" when
   two requests arrive together (dotnet/efcore#39214).
-- Update the other dependencies: FusionCache 2.10.0, libsodium 1.0.23, MailKit
-  and MimeKit 5.2.0, Scriban 7.7.0, Microsoft.IdentityModel.Validators 8.25.0,
-  OpenTelemetry 1.22.0, Serilog.Sinks.Console 6.1.2 and
-  Serilog.Formatting.Compact 3.1.0. A host that ships its own libsodium needs
-  1.0.23 or later.
+- Update the other dependencies: FusionCache 2.10.0, MailKit and MimeKit 5.2.0,
+  Scriban 7.7.0, Microsoft.IdentityModel.Validators 8.25.0, OpenTelemetry
+  1.22.0, Serilog.Sinks.Console 6.1.2 and Serilog.Formatting.Compact 3.1.0.
 - Add two opt-in health checks (#33): `AddTasselliDatabases` connects to every
   database of the registered `ITenantDatabaseRouter`, and `AddTasselliKeyRing`
   reads the Data Protection keys and decrypts the current one. One tenant
@@ -262,9 +260,11 @@
   or `Gone` for a 410. Both tell `IWebhookSubscriptionObserver`, append
   `webhooks.subscription-auto-disabled` and count in the webhook metrics, with a
   new `tasselli.webhooks.gate{decision}`. A host that uses neither sees no
-  change and needs no migration; code that switches over `WebhookDisableReason`
-  or `WebhookDeliveryEndReason` needs the new values, which clients of the
-  routes see as `host`, `rejected` and `refused` (RFC 0015).
+  change from them, and they add no schema change of their own (the
+  `VerifiedUtcTicks` migration below still applies); code that switches over
+  `WebhookDisableReason` or `WebhookDeliveryEndReason` needs the new values,
+  which clients of the routes see as `host`, `rejected` and `refused` (RFC
+  0015).
 - Webhooks: `CollapsePending()` on a declared type is for signals that only say
   that something changed. When the first attempt of a delivery gets a 2xx, up to
   1,000 deliveries of the type that already waited for the same subscription end
@@ -273,8 +273,9 @@
   writes its deliveries. Use it only when each consumer has one subscription for
   the type or deduplicates per subscription, since a `webhook-id` is the same
   for every subscription; otherwise a signal can be lost. A type without the
-  flag runs the same queries as before, and no migration is needed. Clients of
-  the routes see `collapsed`, on deliveries that are `delivered` (RFC 0015).
+  flag runs the same queries as before, and the flag adds no schema change of
+  its own. Clients of the routes see `collapsed`, on deliveries that are
+  `delivered` (RFC 0015).
 - Webhooks: `WebhookOptions.VerifyEndpoints`, off by default, sends events only
   to an endpoint that echoed a signed challenge. New subscriptions, and enabled
   ones whose URL changes, are then `Unverified`, a new state, and receive

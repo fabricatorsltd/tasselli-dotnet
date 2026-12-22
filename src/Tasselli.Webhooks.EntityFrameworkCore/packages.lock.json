@@ -128,13 +128,13 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.37.0, )"
+          "Tasselli.Kernel": "[0.38.0, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.37.0, )"
+          "Tasselli.Application": "[0.38.0, )"
         }
       },
       "tasselli.auditing.entityframeworkcore": {
@@ -142,8 +142,8 @@
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
-          "Tasselli.Auditing": "[0.37.0, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.37.0, )"
+          "Tasselli.Auditing": "[0.38.0, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.38.0, )"
         }
       },
       "tasselli.kernel": {
@@ -164,7 +164,7 @@
         "dependencies": {
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Tasselli.Application": "[0.37.0, )"
+          "Tasselli.Application": "[0.38.0, )"
         }
       },
       "Microsoft.EntityFrameworkCore": {

@@ -1085,6 +1085,12 @@ spostamento o eliminazione e convalidare le origini dei link di
 continuazione prima di usare le credenziali. Salva in modo persistente
 dati importati e ricevute prima di far avanzare NextPage o Checkpoint.
 
+L'ID di una connessione è univoco solo nel suo database, quindi
+`ListFoldersAsync`, `MailboxReadRequest` e `MailboxReadCursor` contengono
+l'[indice del database](doc:connected-mail#database-index), null su un host senza
+database per tenant. Un reader deve rifiutare un cursore di un'altra connessione
+o di un altro database.
+
 Le chiavi Graph devono richiedere ID immutabili. Le chiavi IMAP
 richiedono UIDVALIDITY in Epoch e UID in ProviderItemId, nell'ambito
 della casella e della cartella. InternetMessageId ha valore descrittivo

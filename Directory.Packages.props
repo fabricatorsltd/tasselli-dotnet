@@ -13,7 +13,7 @@
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
     <PackageVersion Include="ZiggyCreatures.FusionCache" Version="2.10.0" />
     <!-- Native Argon2 for Argon2idPasswordHasher (RFC 0016). Raise SodiumArgon2.MinimumVersion to what the new library reports. -->
-    <PackageVersion Include="libsodium" Version="1.0.23" />
+    <PackageVersion Include="libsodium" Version="1.0.22" />
     <!-- Patched transitive dependency used by MailKit/MimeKit. -->
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.16" />

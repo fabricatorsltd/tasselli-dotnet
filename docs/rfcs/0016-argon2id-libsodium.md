@@ -1,6 +1,6 @@
 # RFC 0016: Argon2id through libsodium
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.38.0
 - Created: 2026-12-21
 - Discussion: [#43](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/43)

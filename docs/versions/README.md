@@ -5,7 +5,7 @@ for Foundation 0.17.0, 0.18.0, 0.19.0, 0.20.0, 0.21.0, 0.21.1, 0.21.2, 0.21.3, 0
 releases. Each directory has its own actual release content and API inventory;
 older versions must never fall back to the current version's capabilities.
 The Tasselli 0.29.0, 0.29.1, 0.30.0, 0.31.0, 0.32.0, 0.33.0, 0.33.1, 0.33.2,
-0.33.3, 0.34.0, 0.35.0, 0.36.0 and 0.37.0 releases each have their own English
+0.33.3, 0.34.0, 0.35.0, 0.36.0, 0.37.0 and 0.38.0 releases each have their own English
 and Italian snapshot.
 
 English sources originated in the official versioned release documentation

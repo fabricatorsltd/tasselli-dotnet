@@ -1,7 +1,296 @@
 # Changelog
 
-## Unreleased
+## 0.38.0 (2026-12-22)
 
+- Richiede EF Core e i pacchetti .NET 10.0.16. In EF Core 10.0.15 una delle
+  prime query dopo un avvio può fallire con "The model must be finalized"
+  quando due richieste arrivano insieme (dotnet/efcore#39214).
+- Aggiorna le altre dipendenze: FusionCache 2.10.0, MailKit e MimeKit 5.2.0,
+  Scriban 7.7.0, Microsoft.IdentityModel.Validators 8.25.0, OpenTelemetry
+  1.22.0, Serilog.Sinks.Console 6.1.2 e Serilog.Formatting.Compact 3.1.0.
+- Aggiunge due health check opt-in (#33): `AddTasselliDatabases` si connette a
+  ogni database dell'`ITenantDatabaseRouter` registrato, e `AddTasselliKeyRing`
+  legge le chiavi di Data Protection e decifra quella corrente. Un solo
+  database di tenant irraggiungibile dà Degraded, non Unhealthy.
+  `Tasselli.Tenancy.EntityFrameworkCore` e `Tasselli.Security.DataProtection`
+  ora dipendono da `Microsoft.Extensions.Diagnostics.HealthChecks`.
+- Aggiunge `AddTasselliConnectionLimitCheck<TContext>`, un controllo opt-in che
+  all'avvio confronta una volta le connessioni che i pool di tutte le istanze
+  possono aprire con il limite del server, e scrive un warning nel log quando
+  possono superarlo. Legge il limite da PostgreSQL; gli altri provider
+  richiedono `ServerConnectionLimit`. Un host che non lo registra non vede
+  nessun cambiamento.
+- Corretto: un problema delle sessioni elevate con una chiave del dispositivo
+  (presente dalla 0.35.0). Lo store salvava l'elevazione ma si rifiutava di
+  rileggerla, quindi ogni richiesta, refresh e logout successivo di quella
+  sessione falliva. Dopo l'aggiornamento le sessioni già elevate in questo modo
+  sono di nuovo leggibili.
+- Corretto: un problema dello store dei segnali e dello store dei webhook con
+  una strategia di esecuzione con nuovi tentativi (`EnableRetryOnFailure` su
+  Npgsql o SQL Server). Lo svuotamento dei segnali, la chiusura della finestra
+  di un alert, il fan-out dei webhook, la marcatura di un tentativo, la
+  disabilitazione automatica, i messaggi di test, la riconsegna, il recupero e
+  ogni modifica di una sottoscrizione aprivano la loro transazione fuori dalla
+  strategia, che la rifiuta, quindi ognuna di queste operazioni falliva. Ora
+  girano dentro `CreateExecutionStrategy()`, e un nuovo tentativo riparte da un
+  tracker svuotato. Con una strategia con nuovi tentativi, un commit la cui
+  conferma va persa viene eseguito di nuovo, come un commit di sessione: una
+  rotazione dei segreti può lasciare un segreto in più, che scade con la
+  sovrapposizione, e un'eliminazione può rispondere `Webhooks.NotFound`.
+- Un login con password tramite la route di login di Tasselli invia meno
+  comandi al database. L'action limiter blocca ogni riga una sola volta, senza
+  bloccare di nuovo una riga che ha appena inserito, legge le righe bloccate
+  con una sola query e le scrive con un solo `SaveChanges`; EF non aggiunge più
+  i suoi savepoint dentro le transazioni che Tasselli apre; un commit che
+  mantiene gli id delle passkey e delle chiavi del dispositivo dell'account non
+  tocca l'indice delle credenziali; e il flusso di login riusa la lettura
+  dell'account fatta dal controllo della password e costruisce la continuazione
+  riservata invece di rileggerla. Su SQLite, una password corretta con le sue
+  righe di limite già presenti richiede 28 comandi invece di 41 e 8 comandi di
+  transazione invece di 12, e una prima password sbagliata 15 e 6 invece di 23
+  e 14. Un provider che raggruppa le istruzioni in batch invia le scritture dei
+  limiti in un unico batch. Una password sbagliata e un login sconosciuto
+  inviano ancora comandi identici tra loro. `EfActionLimiter` ora scrive
+  tramite `SaveChanges` sul contesto che riceve, quindi gli override di
+  `SaveChanges` e gli interceptor di quel contesto vengono eseguiti a ogni
+  acquisizione. `IStrongAuthenticationStore.TryCommitAsync` documenta che un
+  commit che modifica un fattore deve aumentare `CredentialVersion`.
+- La route di login con password di Tasselli non salva nessuna continuazione di
+  login quando la sola password basta per accedere, perché la route non ne ha
+  mai restituito il token. Questo risparmia tre comandi, ciascuno con il
+  proprio commit, già compresi nei conteggi qui sopra.
+  `LoginFlowService.StartAsync` chiamato da un host ne salva ancora una. Con
+  `EfAuthenticationAttemptLimiter` su un database diverso da SQLite, la route
+  restituisce il tentativo per il nome di login in parallelo al resto del login
+  e lo attende prima di rispondere. Un login usa quindi per un momento una
+  seconda connessione del pool, perciò i contesti dell'`IDbContextFactory` non
+  devono condividere una connessione né uno stato di richiesta che non sia
+  sicuro per l'uso concorrente. L'`IAuthenticationAttemptLimiter` proprio di un
+  host viene atteso in linea come prima.
+- `AddTasselliCache` usa l'`IFusionCache` predefinita che l'host ha registrato
+  con `AddFusionCache` e ne aggiunge una locale solo quando non ce n'è nessuna.
+  Prima, un host che registrava prima la propria cache perdeva la sua
+  configurazione (durata predefinita, cache distribuita, backplane) senza un
+  errore.
+- Una chain che l'audit sealer si rifiuta di firmare non lascia più senza firma
+  le altre chain: la scansione la salta e prosegue con le chain successive, e
+  un rifiuto in una sorgente passata a `SealAsync` o `CheckpointAsync` non
+  trattiene più lo stesso id di chain di un altro database. Una chain di questo
+  tipo viene verificata di nuovo a ogni chiamata.
+- Un logout la cui sessione nel frattempo è stata eliminata dalla pulizia o
+  terminata da un'altra richiesta riesce e cancella i cookie del browser invece
+  di rispondere 500 o 401, e con lo store EF non segnala una seconda volta la
+  fine di un'impersonificazione. Una sessione terminata nel frattempo che prova
+  a terminarne un'altra viene rifiutata con `Authentication.InvalidSession`.
+  `PruneSessionsAsync` ricontrolla la scadenza quando elimina, quindi conserva
+  una sessione che un refresh ha appena prolungato.
+- Una richiesta autenticata con la sorgente del principal predefinita e gli
+  store EF invia una sola query di Tasselli invece di due: la query della
+  sessione legge anche il riepilogo dei fattori dell'account. Ogni richiesta
+  legge ancora lo store, quindi una revoca, un blocco o una modifica dei
+  fattori si applica alla richiesta successiva. Un refresh di sessione invia
+  tre comandi in meno: 5 invece di 8 su un provider che raggruppa le scritture
+  in batch, 8 invece di 11 su SQLite. Un logout ne invia uno in meno.
+- Un secondo fattore, una verifica rafforzata con passkey, una chiave del
+  dispositivo e il riscatto di una prova non controllano più l'indice delle
+  credenziali quando gli id delle passkey e delle chiavi del dispositivo
+  dell'account restano gli stessi. Un login con passkey discoverable trova il
+  suo account con una sola query, e un link di reimpostazione della password o
+  di login via email viene letto una sola volta.
+- `PruneSessionsAsync` cancella, insieme alla risposta salvata, la finestra di
+  ripetizione di un refresh token già usato, quindi i passaggi successivi non
+  lo percorrono più. Un refresh ricava allora la finestra dall'uso del token:
+  una ripetizione al suo interno viene rifiutata e la sessione resta, e un
+  riutilizzo dopo la finestra revoca ancora la sessione.
+- `EfActionLimiter.PurgeAsync` ed `EfOneTimeIntentStore.PurgeAsync` eliminano
+  in batch di 500; un annullamento conserva i batch già eliminati. Le pulizie
+  di sessioni, contesti di accesso e sorgenti di accesso non inviano nessuna
+  istruzione per un batch vuoto.
+- `PasswordCredentialService.HasPasswordAsync` con lo store EF non decifra più
+  l'hash, quindi lì un hash salvato che non si può decifrare conta come una
+  password invece di fallire. Lo scollegamento di un provider di login lo legge
+  ancora.
+- Una scrittura della policy di accesso di un tenant si applica subito sul nodo
+  che l'ha ricevuta, invece che dopo un massimo di 30 secondi. Gli altri nodi
+  si allineano ancora entro 30 secondi, e una sorgente di zone che fallisce
+  conserva ancora l'ultimo snapshot valido.
+- `AuditSealerOptions.CheckpointScanInterval` (5 minuti per impostazione
+  predefinita): gli audit sealer in hosting cercano nei target di sigillatura
+  registrati le chain inattive che devono ricevere un checkpoint una volta per
+  intervallo invece che a ogni polling, quindi il checkpoint di una chain
+  tranquilla può arrivare fino a quel tempo più tardi. Una scansione prende
+  `ChainsPerPass` chain per polling e prosegue al polling successivo finché una
+  pagina piena ha firmato o rifiutato una chain; la scansione di un database di
+  tenant, che prendeva una pagina per intervallo, fa lo stesso. Una scansione
+  che fallisce viene rieseguita dopo `PollInterval`, un ritardo che raddoppia
+  fino a `CheckpointScanInterval`, e un target di sigillatura che fallisce non
+  ferma più gli altri target dello stesso passaggio.
+- L'interceptor di salvataggio dell'audit rileva le modifiche una sola volta e,
+  in un salvataggio, interroga la guardia del database, il controllo di
+  corrispondenza del contesto e la policy di cattura una sola volta per
+  partizione. Il sealer rilegge la testa e l'ultimo checkpoint di una chain
+  solo quando ne è dovuto uno.
+- Il dispatcher degli alert di sicurezza fa polling meno spesso quando non ha
+  nulla da consegnare: l'attesa parte da 1 secondo e raddoppia fino a 15
+  secondi, oppure termina al prossimo nuovo tentativo o alla prossima scadenza
+  di un lease quando arriva prima. Un alert di cui lo stesso nodo fa commit lo
+  risveglia subito; uno di cui fa commit un altro nodo aspetta al massimo 15
+  secondi.
+- Webhook: una presa smette di leggere gli scope quando un numero sufficiente
+  di essi ha righe, e gli scope lasciati fuori passano per primi in un
+  passaggio successivo; una consegna carica la sua sottoscrizione e il suo
+  messaggio con una sola lettura, e un tentativo fallito imposta la pausa nella
+  stessa istruzione dei suoi contatori; un passaggio di fan-out legge una sola
+  volta le sottoscrizioni dei suoi messaggi e marca senza una transazione un
+  messaggio che non ha consegne da aggiungere. La manutenzione termina anche le
+  consegne in sospeso di una sottoscrizione che non esiste più. Una
+  sottoscrizione creata mentre un passaggio è in corso può perdere un messaggio
+  di quel passaggio; una chiamata a `RecoverAsync` può aggiungerlo.
+- Il fan-out della posta delle notifiche scrive ogni batch di massimo 50
+  destinatari nell'outbox della posta EF in una sola transazione, con una sola
+  lettura dei marcatori di deduplicazione. Quando un batch fallisce per
+  qualsiasi motivo diverso dall'annullamento, i suoi destinatari vengono
+  accodati uno per uno, e i marcatori sistemano un batch di cui il commit era
+  invece riuscito. Con il tuo `IMailOutbox` o `IMailOutboxWriter`, ogni
+  destinatario viene ancora accodato e marcato prima del successivo.
+- I dispatcher in hosting dell'outbox della posta cercano i lease scaduti e gli
+  invii scaduti ogni 30 secondi per database invece che a ogni polling, quindi
+  un recupero può iniziare fino a 30 secondi dopo il polling successivo. Finché
+  resta un arretrato di righe scadute, cercano di nuovo a ogni batch, e i lease
+  scaduti vengono presi prima degli elementi in attesa. Una ricerca fallita
+  viene ritentata al polling successivo, poi ogni 30 secondi finché continua a
+  fallire. `DispatchOnceAsync` cerca sempre.
+- Le notifiche inviano meno comandi: un tipo obbligatorio non legge preferenze
+  né impostazioni del digest, una pagina di elenco e una marcatura come letta
+  prendono il flag di lettura dalla stessa query della pagina, e i digest
+  dovuti vengono presi con una sola lettura dei candidati per batch di 20. La
+  retention salta le eliminazioni delle righe figlie quando nessuna notifica è
+  scaduta, ed elimina le righe di lettura coperte da un watermark di "segna
+  tutto come letto" una volta al giorno per database e nodo invece che a ogni
+  manutenzione.
+- `NotificationCatalogCache` contiene al massimo 1.024 voci e scarta per prime
+  quelle inattive. Una voce scartata non ha un ultimo snapshot valido da
+  servire se poi la sua sorgente fallisce.
+- Lo snapshot delle chiavi API carica solo le chiavi non revocate dei consumer
+  abilitati, e un primo join di presenza legge una sola volta le righe della
+  sua sessione. Gli elenchi `IN` di massimo 256 valori vengono completati fino
+  a una potenza di due nelle query della inbox e dell'outbox della posta, così
+  una sola forma di query serve qualsiasi numero di valori.
+- EF non aggiunge più i suoi savepoint dentro le transazioni aperte dagli store
+  di audit, catena di accesso, account, sessioni, rilevamento, webhook, outbox
+  della posta e notifiche. Restano dove il codice dell'host riceve il contesto:
+  il tuo `IMailOutboxWriter`, una chiamata a `IMailOutboxObserver` e una
+  scrittura di password con un `IPasswordWriteParticipant`. Un contesto
+  dell'host che ha disattivato `AutoSavepointsEnabled` lo mantiene disattivato.
+- `ChangeFeedPage<T>.FromWindow` ha un overload con `reachedCursor` e
+  `stoppedBeforeHead`, per una lettura che si ferma prima della testa del feed,
+  per esempio perché limita le righe che scandisce: una pagina corta o vuota
+  continua allora dalla posizione raggiunta con `HasMore` true. Una pagina
+  interrotta che non sposta il cursore lancia un'eccezione. L'overload
+  esistente non cambia.
+- `WebhookStoreOptions.Dispatch` (true per impostazione predefinita) spegne il
+  dispatcher dei webhook in un processo che si limita a pubblicare e gestire i
+  webhook. Con false, la pubblicazione, `IWebhookSubscriptions` e la
+  cancellazione del soggetto funzionano come prima, e il processo non prende,
+  non invia e non fa manutenzione di nulla, non esegue query di polling e non
+  costruisce nessun client HTTP. Un altro processo sugli stessi database deve
+  fare il dispatch; trova le righe al suo polling successivo, entro il suo
+  `IdleInterval`. Il valore viene letto una sola volta, quando i servizi dei
+  webhook vengono risolti per la prima volta.
+- Webhook: `IWebhookSecretResealer.ResealAsync(scope)` sigilla di nuovo con il
+  protector corrente i segreti di firma salvati di uno scope, così un host può
+  ritirare una chiave del protector senza ruotare i segreti che i suoi
+  destinatari conservano. Restituisce quanti segreti sono stati risigillati e
+  quanti non si sono aperti, si può ripetere, e scrive una voce di audit
+  `webhooks.secrets-resealed` per ogni sottoscrizione modificata. I payload e
+  gli estratti delle risposte non vengono risigillati: conserva la vecchia
+  chiave per `Retention` più `MaximumAge`, come descrive la guida ai webhook in
+  uscita, e finché servono i valori di audit, i grant dei provider o la posta
+  in coda sigillati con essa.
+- Una consegna di webhook il cui nodo non riesce a raggiungere lo store delle
+  chiavi di Data Protection aspetta il suo lease e viene ritentata, come
+  documentato. Prima terminava definitivamente come `Unreadable`, perché Data
+  Protection segnala quel guasto con il tipo di eccezione di un valore
+  danneggiato.
+- `ApiKeyAuthenticationOptions.EvaluateAdmissionAsync`, null per impostazione
+  predefinita, è un hook di ammissione che restituisce un `ApiKeyAdmission`:
+  `Admitted`, `Refused` o `Unavailable(retryAfter)`. Quando il controllo non è
+  disponibile, lancia un'eccezione o va in timeout, la richiesta non viene
+  autenticata e la sua challenge risponde 503 con `Retry-After` e
+  `Authentication.ApiKeyCheckUnavailable` invece di 401, anche sugli endpoint
+  `WithTasselliDenials()`, così un client ritenta invece di considerare
+  revocata la sua chiave. Una chiave sconosciuta mantiene il suo 401 e non
+  arriva mai all'hook. `AdmitAsync` non cambia; impostarli entrambi fa fallire
+  la validazione delle opzioni. Su un endpoint MCP la metrica dei rifiuti conta
+  ancora una richiesta di questo tipo come `unauthenticated`.
+- Modifica allo schema: `notification_reads` acquisisce un indice su
+  `NotificationId`, necessario alla pulizia delle notifiche scadute, e
+  `audit_entries` perde tre indici che nessuna query di Tasselli usava:
+  (EntityType, EntityKey, RecordedUtcTicks), (PerformedByKey, RecordedUtcTicks)
+  e TransactionId. Genera la tua migrazione; sulle tabelle grandi crea l'indice
+  online o in modo concorrente. Se le tue query usano uno dei tre, aggiungilo
+  al tuo modello prima di generare la migrazione, come mostra la guida
+  all'audit trail.
+- I template di posta salvati prendono per impostazione predefinita i loro
+  sorgenti dall'`ICacheService` registrato, come quello di `AddTasselliCache`.
+  Le voci hanno come chiave la revisione e ogni rendering chiede ancora al
+  database quella corrente, quindi una modifica fatta tramite lo store si
+  applica subito su ogni istanza. Se modifichi i sorgenti con il tuo SQL,
+  imposta anche la nuova `Revision`, altrimenti viene inviata una copia in
+  cache del vecchio testo finché non scade. Un host senza un `ICacheService`
+  non vede nessun cambiamento. `AddTasselliMailTemplateStore` ha un overload
+  con `MailTemplateStoreOptions`: `Cache` disattiva la cache, `CacheDuration`
+  (1 ora) ne limita la durata.
+- `AddTasselliSessionPruning` elimina in background le sessioni, i token e le
+  challenge scaduti, ogni 15 minuti per impostazione predefinita. È opt-in: un
+  host che non lo chiama continua a pianificare `PruneSessionsAsync`.
+- `PruneSessionsAsync` trova le sessioni la cui finestra di inattività è
+  terminata tramite i loro token scaduti invece di scandire la tabella delle
+  sessioni. Non richiede nessun nuovo indice.
+- Nota di aggiornamento: un `AuditSealer` inattivo rallenta da un passaggio al
+  secondo a uno ogni 5 secondi, quindi una nuova voce di audit può restare non
+  sigillata fino a 5 secondi. Imposta il nuovo
+  `AuditSealerOptions.IdleInterval` a `PollInterval` per mantenere il ritmo
+  precedente; un valore inferiore a `PollInterval` fallisce all'avvio. Anche i
+  target di sigillatura registrati di `AuditTenantSealer` rallentano a 5
+  secondi, o al suo `IdleInterval` quando è più breve. Quando è inattivo,
+  ciascun sealer cerca i checkpoint dovuti dei suoi target al massimo una volta
+  per attesa, anche quando `CheckpointScanInterval` è più breve.
+- La firma dei webhook e la verifica del receiver non copiano più il body. Le
+  chiavi di firma decodificate per una consegna, un segreto importato o una
+  configurazione del receiver rifiutata vengono cancellate dopo l'uso. Il
+  receiver legge un body in un buffer che cresce solo man mano che arrivano i
+  byte, mai in base alla sola lunghezza dichiarata.
+- La pubblicazione di un webhook scrive il suo payload una sola volta invece di
+  tre, e un fan-out confronta l'elenco dei tipi di una sottoscrizione senza
+  dividerlo. I byte del payload e il limite dei dati non cambiano.
+- I checkpoint, la verifica e la sigillatura dell'audit usano molta meno
+  memoria sulle voci grandi. Gli hash non cambiano.
+- La posta Microsoft Graph viene codificata in un solo buffer, e una bozza
+  grande non scrive più il messaggio una volta per file. I limiti dei modelli
+  dei template, le immagini inline, gli svuotamenti dei segnali quando non c'è
+  attività, i controlli di presenza e le pulizie delle sessioni allocano meno.
+- Le letture di sessione, account, password e refresh token degli store EF
+  vengono compilate una sola volta per modello EF. Su SQLite una richiesta
+  autenticata alloca circa 47 KB in meno nella sua autenticazione di sessione.
+  `ReadAsync` dello store degli account lancia direttamente
+  `Authentication.InvalidInput` per un soggetto non valido, non dentro
+  l'`InvalidOperationException` di EF.
+- I body JSON delle route di sessione e di identità vengono letti in un buffer
+  dimensionato sulla lunghezza dichiarata e cancellato dopo l'uso; il limite di
+  dimensione conta ancora i byte letti. `Argon2idPasswordHasher.Hash` cancella
+  i byte della password che ha codificato.
+- I limiti di dimensione di MCP contano i caratteri senza costruire stringhe, e
+  una ricerca di tool riusa il testo di ricerca e la lunghezza del descrittore
+  di ogni tool. I limiti e l'autorizzazione non cambiano.
+- L'hashing di token, soggetti e chiavi API usa buffer sullo stack che vengono
+  cancellati, e i purpose fissi dei cookie di sessione conservano il loro
+  protector di Data Protection, quindi a un tuo `IDataProtectionProvider`
+  vengono chiesti una sola volta per processo, non a ogni chiamata. Gli hash e
+  i cookie salvati restano validi.
+- `FusionCacheService` riusa le opzioni di voce della sua ultima durata, quindi
+  una modifica fatta a `DefaultEntryOptions` dopo la prima chiamata può non
+  applicarsi a una durata già in uso.
 - Webhook: un host può decidere di nuovo subito prima di ogni tentativo con un
   `IWebhookDeliveryGate`, un singleton che registra. `Send` lascia partire il
   tentativo, `Skip` termina la consegna con il nuovo motivo di fine `Refused`, e
@@ -14,8 +303,9 @@
   Entrambi avvisano `IWebhookSubscriptionObserver`, aggiungono
   `webhooks.subscription-auto-disabled` all'audit e sono contati nelle metriche
   dei webhook, con la nuova `tasselli.webhooks.gate{decision}`. Un host che non
-  usa nessuno dei due non nota cambiamenti e non ha bisogno di una migrazione;
-  il codice con uno switch su `WebhookDisableReason` o
+  usa nessuno dei due non nota cambiamenti, e nessuno dei due aggiunge modifiche
+  allo schema (resta necessaria la migrazione di `VerifiedUtcTicks` descritta
+  sotto); il codice con uno switch su `WebhookDisableReason` o
   `WebhookDeliveryEndReason` deve gestire i nuovi valori, che i client delle
   route vedono come `host`, `rejected` e `refused` (RFC 0015).
 - Webhook: `CollapsePending()` su un tipo dichiarato serve ai segnali che dicono
@@ -27,8 +317,9 @@
   quando ogni consumatore ha una sola sottoscrizione per il tipo o deduplica per
   sottoscrizione, perché un `webhook-id` è lo stesso per ogni sottoscrizione;
   altrimenti un segnale può andare perso. Un tipo senza questa impostazione
-  esegue le stesse query di prima, e non serve una migrazione. I client delle
-  route vedono `collapsed`, su consegne che sono `delivered` (RFC 0015).
+  esegue le stesse query di prima, e l'impostazione non aggiunge modifiche allo
+  schema. I client delle route vedono `collapsed`, su consegne che sono
+  `delivered` (RFC 0015).
 - Webhook: `WebhookOptions.VerifyEndpoints`, disattivata per impostazione
   predefinita, invia eventi solo a un endpoint che ha restituito una challenge
   firmata. Le nuove sottoscrizioni, e quelle abilitate il cui URL cambia, sono
@@ -47,6 +338,101 @@
   mostra le sottoscrizioni prima di attivarla (RFC 0015).
 - `MapTasselliWebhooks` ora legge `WebhookOptions` durante la mappatura, quindi
   opzioni non valide lanciano un'eccezione lì invece che all'avvio (RFC 0015).
+- Corretto: un problema degli observer del contesto di accesso con una factory
+  di contesti in pool. In un host con `AddPooledDbContextFactory` e un
+  `IAccessContextObserver`, l'evento di un salvataggio fallito o ritentato
+  restava sul contesto in pool, e un observer poteva riceverlo con una
+  richiesta successiva, con la chiave dell'account e i dati del client della
+  prima. Ora un evento non raggiunge nessun observer dopo il termine del lease
+  del contesto che l'ha scritto. Gli host con una factory di contesti senza
+  pool, o senza un observer, non erano interessati.
+- Corretto: un problema degli interruttori di cattura con una factory di
+  contesti in pool. Un interruttore scritto con `IAuditCaptureSwitch` in una
+  transazione di cui non è mai stato fatto commit restava in sospeso sul
+  contesto in pool, quindi un salvataggio successivo poteva registrare un tipo
+  la cui cattura è disattivata. Nessuna voce è andata persa.
+- I simboli dei pacchetti contengono percorsi dei sorgenti normalizzati, così
+  un debugger trova i sorgenti tramite SourceLink.
+- Documentazione: una guida per eseguire Tasselli in produzione, con
+  impostazioni di runtime, memoria del container, modalità non supportate,
+  limiti di connessione, contesti in pool, timeout dei comandi e nuovi
+  tentativi.
+- I pacchetti `Tasselli.Authentication.AspNetCore`,
+  `Tasselli.Detection.AspNetCore`, `Tasselli.Notifications.AspNetCore`,
+  `Tasselli.Presence.AspNetCore`, `Tasselli.Search.AspNetCore` e
+  `Tasselli.Webhooks.AspNetCore` contengono codice delle route generato in fase
+  di build invece che all'avvio. In un host di test con 140 endpoint l'avvio è
+  sceso da 236 a 207 ms e la prima risposta da 74 a 31 ms. Le route, le
+  risposte e il documento OpenAPI sono gli stessi, e un host non ha bisogno di
+  nuove impostazioni.
+- Nota di aggiornamento: un host che mappa route di quei sei pacchetti e
+  imposta `TypeInfoResolver = null` nelle sue opzioni JSON HTTP non si avvia
+  più. Lascia il valore predefinito, oppure imposta un
+  `DefaultJsonTypeInfoResolver` o un `JsonSerializerContext` generato dal
+  sorgente.
+- Nota di aggiornamento: un servizio mancante di una route di quei sei
+  pacchetti ora ferma sempre l'host all'avvio, con un errore che indica il
+  servizio o la registrazione da aggiungere. Prima, un host si avviava senza
+  alcuni di essi, per esempio `CredentialService`, `LoginFlowService`,
+  `PasswordCredentialService`, `PasswordResetService`, `EmailLinkLoginService`,
+  `ISecurityDrill`, `DrillLoopback` o, per la route delle client credentials,
+  `TimeProvider`, e le route che ne hanno bisogno fallivano quando venivano
+  chiamate. I metodi `Add` di Tasselli li registrano tutti.
+- `Argon2idPasswordHasher` calcola Argon2id con libsodium invece che con una
+  libreria gestita. Un controllo della password richiede meno CPU e quasi
+  nessuna memoria gestita. I parametri e gli hash che scrive non cambiano, e un
+  rollback non richiede nulla (RFC 0016).
+- Breaking: `Argon2idPasswordHasher` funziona solo su Linux (glibc o musl; x64,
+  arm64, arm), macOS (x64, arm64) e Windows (x64, x86, arm64). Su qualsiasi
+  altra piattaforma registra il tuo `IPasswordHasher` invece di
+  `Argon2idPasswordHasher` (RFC 0016).
+- Breaking: `Argon2idPasswordHasher.Verify` risponde `Failed` per ogni valore
+  che `IsSupportedHash` rifiuta. Accetta argon2id e argon2i alla versione 19, m
+  da 4096 a 77824 KiB, t e p da 1 a 4, un salt di almeno 8 byte, un hash da 16
+  a 64 byte e al massimo 512 caratteri. Prima, hash come m=1024, m=80000 o t=5
+  venivano verificati quando un host chiamava `Verify` direttamente. Se lo fai,
+  esegui `IsSupportedHash` sui tuoi valori salvati prima di aggiornare, e
+  reimposta o verifica in altro modo quelli rifiutati (RFC 0016).
+- Breaking: `IsSupportedHash` rifiuta una stringa Argon2 con un parametro
+  `data=`, che la versione precedente accetta, e una con caratteri non ASCII.
+  Se conservi gli hash in una tua tabella, cerca `,data=` al suo interno prima
+  di aggiornare. Le righe di Tasselli sono cifrate e non si possono cercare:
+  dopo l'aggiornamento il contatore
+  `tasselli.password_login.unsupported_hashes` conta i controlli della password
+  degli account con un hash di questo tipo, che richiedono una reimpostazione
+  della password (RFC 0016).
+- Cambio di comportamento: `MaximumConcurrentVerifications` ha come valore
+  predefinito il minore tra il numero di processori e il numero di controlli
+  che stanno in un ottavo della memoria riportata da .NET, con 19 MiB per
+  controllo o con la memoria di `DummyHash` quando è maggiore. Un container
+  piccolo con molti processori esegue meno controlli alla volta. Un valore che
+  imposti viene mantenuto, con un warning all'avvio quando non ci sta (RFC
+  0016).
+- Nota di aggiornamento: i controlli della password usano memoria nativa, che
+  il limite dello heap di .NET non conta. Lascia fuori dallo heap
+  `MaximumConcurrentVerifications` volte 19 MiB del container, oppure 76 MiB
+  ciascuno finché restano hash importati al tetto di memoria (RFC 0016).
+- Nota di aggiornamento: su Windows, installa Microsoft Visual C++
+  Redistributable, altrimenti l'hasher non può caricare libsodium (RFC 0016).
+- Nota di aggiornamento: una pubblicazione single-file lascia libsodium accanto
+  all'eseguibile. Distribuisci entrambi, oppure imposta
+  `IncludeNativeLibrariesForSelfExtract` (RFC 0016).
+- Nota di aggiornamento: un host che usa anche NSec 25.4 riceve il warning di
+  restore NU1608, un errore dove i warning sono errori, perché NSec 25.4
+  consente solo libsodium 1.0.20.x. Passa a NSec 26.4 o successivo (RFC 0016).
+- Nota di aggiornamento: un host che usa `Argon2idPasswordHasher` senza
+  `AddTasselliPasswords` scopre che libsodium manca al primo login, non
+  all'avvio. Chiama `Hash` una volta all'avvio per scoprirlo prima (RFC 0016).
+- Breaking: `IMailboxReader.ListFoldersAsync`, `MailboxReadRequest` e
+  `MailboxReadCursor` prendono l'indice del database della connessione dopo il
+  suo id, perché un id di connessione è univoco solo all'interno del suo
+  database. Passa null su un host senza database di tenant. Tasselli non
+  fornisce nessun reader, quindi deve cambiare solo un host con una propria
+  implementazione.
+- Le release stabili vengono pubblicate solo su nuget.org. GitHub Packages, che
+  riceveva anche ogni versione stabile fino alla 0.37.0, riceve solo le
+  prerelease. Un progetto che ripristina pacchetti stabili da GitHub Packages
+  deve mappare `Tasselli.*` su nuget.org.
 
 ## 0.37.0 (2026-12-21)
 

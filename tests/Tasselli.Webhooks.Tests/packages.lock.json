@@ -366,27 +366,27 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.37.0, )"
+          "Tasselli.Kernel": "[0.38.0, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.37.0, )"
+          "Tasselli.Application": "[0.38.0, )"
         }
       },
       "tasselli.auditing.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Auditing": "[0.37.0, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.37.0, )"
+          "Tasselli.Auditing": "[0.38.0, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.38.0, )"
         }
       },
       "tasselli.authentication": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.37.0, )"
+          "Tasselli.Application": "[0.38.0, )"
         }
       },
       "tasselli.kernel": {
@@ -395,13 +395,13 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.37.0, )"
+          "Tasselli.Kernel": "[0.38.0, )"
         }
       },
       "tasselli.security.dataprotection": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.37.0, )"
+          "Tasselli.Application": "[0.38.0, )"
         }
       },
       "tasselli.tenancy.entityframeworkcore": {
@@ -413,23 +413,23 @@
       "tasselli.webhooks": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.37.0, )"
+          "Tasselli.Application": "[0.38.0, )"
         }
       },
       "tasselli.webhooks.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel.AspNetCore": "[0.37.0, )",
-          "Tasselli.Webhooks": "[0.37.0, )"
+          "Tasselli.Kernel.AspNetCore": "[0.38.0, )",
+          "Tasselli.Webhooks": "[0.38.0, )"
         }
       },
       "tasselli.webhooks.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Auditing.EntityFrameworkCore": "[0.37.0, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.37.0, )",
-          "Tasselli.Webhooks": "[0.37.0, )"
+          "Tasselli.Auditing.EntityFrameworkCore": "[0.38.0, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.38.0, )",
+          "Tasselli.Webhooks": "[0.38.0, )"
         }
       },
       "Microsoft.EntityFrameworkCore": {

@@ -16,6 +16,10 @@ ruoli e il tuo database non sono in questi numeri.
 | Versioni | 0.37.0 da nuget.org, e il codice della 0.38.0 prima del rilascio, commit `7a67fca3` |
 | Data | 21 e 22 dicembre 2026 |
 
+Il rilascio contiene modifiche successive non misurate: un accesso con la sola
+password invia tre comandi in meno e su PostgreSQL usa per un momento una
+seconda connessione del pool, e i pacchetti .NET sono alla 10.0.16.
+
 - La latenza parte dal momento in cui la richiesta doveva partire, quindi
   comprende l'attesa in coda.
 - Ogni prova dura 60 secondi. Sono state misurate due applicazioni: una con

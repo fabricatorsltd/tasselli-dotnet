@@ -1,0 +1,5 @@
+{
+  "title": "Rifiutare le scritture obsolete con If-Match",
+  "summary": "Confronta If-Match con l'ETag corrente e rispondi 428 o 412 nell'envelope di errore di Tasselli.",
+  "group": "Contratti applicativi"
+}

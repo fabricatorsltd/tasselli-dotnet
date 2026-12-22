@@ -4,9 +4,9 @@
     "net10.0": {
       "libsodium": {
         "type": "Direct",
-        "requested": "[1.0.23, )",
-        "resolved": "1.0.23",
-        "contentHash": "VOnWcM52FgxvMa8YxiRZTJfPA7/eqh4pz5QCpBy9Au4PU12hIzd84gGBrkiSA3KfvMnwZZiZfFPtJG+K4EQOeA=="
+        "requested": "[1.0.22, )",
+        "resolved": "1.0.22",
+        "contentHash": "KPD9SloJFclrsjnhABu7dzWrcyYkwPbvx5l1gRSPAX/0n+OBtSiVCKtGFv4n+ecWUHU0tCG9LSSwoZZx673zBQ=="
       },
       "Microsoft.EntityFrameworkCore": {
         "type": "Direct",
@@ -152,13 +152,13 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.37.0, )"
+          "Tasselli.Kernel": "[0.38.0, )"
         }
       },
       "tasselli.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.37.0, )",
+          "Tasselli.Application": "[0.38.0, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )"
         }
       },

@@ -15,6 +15,10 @@ your account lookup, your roles and your database are not in these numbers.
 | Versions | 0.37.0 from nuget.org, and the code of 0.38.0 before its release, commit `7a67fca3` |
 | Date | 21 and 22 December 2026 |
 
+The release has later changes that were not measured: a sign-in with a password
+alone sends three commands fewer and briefly uses a second pooled connection on
+PostgreSQL, and the .NET packages are 10.0.16.
+
 - Latency counts from the moment a request was due, so waiting in a queue is part
   of it.
 - Each run lasts 60 seconds. Two applications were measured: one with

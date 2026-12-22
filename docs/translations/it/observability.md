@@ -421,7 +421,7 @@ Core non chiude né elimina lascia lo span aperto.
 | --- | --- | --- |
 | SQLite | sì | nessuno: il driver non ha telemetria |
 | PostgreSQL | sì | imposta `DatabaseProviders = Npgsql`: sorgente e meter `Npgsql` |
-| SQL Server | sì | imposta `DatabaseProviders = SqlClient`: `OpenTelemetry.Instrumentation.SqlClient` 1.21.0, dipendenza di `Tasselli.Observability` |
+| SQL Server | sì | imposta `DatabaseProviders = SqlClient`: `OpenTelemetry.Instrumentation.SqlClient` 1.22.0, dipendenza di `Tasselli.Observability` |
 | Altro | sì | indica sorgente e meter in `AdditionalDatabaseSources` e `AdditionalDatabaseMeters` |
 
 Il meter di EF Core ha `microsoft.entityframeworkcore.active_dbcontexts`,
@@ -484,7 +484,7 @@ latenza a una trace che lo ha causato. Tasselli lascia a te la scelta, nel modo
 standard di OpenTelemetry: imposta `OTEL_METRICS_EXEMPLAR_FILTER`
 (`always_on`, `trace_based` o `always_off`), oppure chiama `SetExemplarFilter`
 nel tuo `WithMetrics` dopo Tasselli. Senza nessuno dei due vale il default
-dell'SDK (`AlwaysOff` in OpenTelemetry .NET 1.21.0), mentre il default della
+dell'SDK (`AlwaysOff` in OpenTelemetry .NET 1.22.0), mentre il default della
 specifica è `trace_based`.
 
 Un exemplar porta i tag che una view toglie come attributi filtrati. Per questo

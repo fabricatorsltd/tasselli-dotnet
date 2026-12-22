@@ -78,7 +78,7 @@ public sealed class Argon2EngineTests
     }
 
     [Theory]
-    [InlineData("1.0.22")]
+    [InlineData("1.0.21")]
     [InlineData("1.0")]
     [InlineData("0.7.1")]
     [InlineData("unknown")]
@@ -93,7 +93,7 @@ public sealed class Argon2EngineTests
             Assert.Throws<InvalidOperationException>(() => hasher.Hash("p"));
 
         Assert.Contains(
-            "needs libsodium 1.0.23 or later",
+            "needs libsodium 1.0.22 or later",
             error.Message,
             StringComparison.Ordinal
         );
@@ -103,9 +103,9 @@ public sealed class Argon2EngineTests
     }
 
     [Theory]
-    [InlineData("1.0.23")]
-    [InlineData("1.0.23.1")]
-    [InlineData("1.0.24-stable")]
+    [InlineData("1.0.22")]
+    [InlineData("1.0.22.1")]
+    [InlineData("1.0.23-stable")]
     [InlineData("1.1.0")]
     public void A_newer_library_is_accepted(string version)
     {
