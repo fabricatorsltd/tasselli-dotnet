@@ -548,9 +548,9 @@ delegate, like a tenant does.
 ### The router
 
 `ITenantDatabaseRouter` keeps its members, so the stores that call it do not
-change. It gains two internal members: one runs work in the frame of a
-database, the other says whether a database accepts dispatch. Internal members
-also stop other assemblies from implementing the interface. This is the
+change. It gains internal members: one runs work in the frame of a database, one
+says whether a database accepts dispatch, and one gives the health check the
+list and the age of the snapshot. Internal members also stop other assemblies from implementing the interface. This is the
 breaking part. In exchange Tasselli can enforce the rules the guide now asks
 for, and can extend the interface later without breaking a host. A host's own
 tests can no longer fake the router; they use `AddTasselliSingleTenantDatabase`
@@ -817,6 +817,34 @@ time, but nothing in this design prevents it.
 - Many tenants on one server need an external pooler, or tenants spread over
   servers. The catalog allows both, since each row has its own connection.
 
+### Health checks
+
+`AddTasselliDatabases` connects to every database the router lists. With the
+catalog it follows these rules:
+
+| State | Result |
+| --- | --- |
+| The account database does not answer | Unhealthy, as today |
+| The catalog cannot be read, snapshot younger than `MaximumStaleness` | Degraded: known tenants still work |
+| The catalog cannot be read for longer | Unhealthy: no tenant can be entered |
+| Any number of tenant databases is unavailable | Degraded, so the instance stays in rotation |
+
+- The check takes the list from the snapshot, so a probe does not read the
+  catalog each time. Through `AllAsync` a short outage of the catalog would take
+  every instance out of rotation while its tenants still work.
+- `accountOnly` also reports the state of the catalog, without a connection to a
+  tenant database. It is the choice for a readiness probe with many tenants.
+- The full check belongs on an endpoint for monitoring, called less often. Each
+  run opens a connection to every tenant database and can keep its pool from
+  emptying. Databases the run had no time to reach are counted as not checked,
+  not as unreachable.
+- The data names the index and one reason: unreachable, timeout, identity,
+  schema or credential. It never holds a tenant id or a connection.
+- Suspended tenants are checked, because erasure and sealing need them. Tenants
+  in `Provisioning` and `Retired` are not listed.
+
+With one database for all tenants the check does not change.
+
 ### Existing code this touches
 
 | Code | Change |
@@ -827,6 +855,7 @@ time, but nothing in this design prevents it.
 | Test routers in the test projects | A shared fake, visible through `InternalsVisibleTo`, replaces the ones each project has |
 | `NotificationErasure`, `MailErasure`, `WebhookErasure` | Open the frame of each database. Tests that a suspended tenant is erased and an unreachable one is reported |
 | `InternalsVisibleTo` of `Tasselli.Tenancy.EntityFrameworkCore` | Adds `Tasselli.Infrastructure`, `Tasselli.Webhooks.EntityFrameworkCore`, the catalog package and `Tasselli.Webhooks.Tests` |
+| `AddTasselliDatabases` | Reads the list and the age of the snapshot through an internal member of the router; reports a reason for each index |
 | Mapping methods of the features | Mark their tables as Tasselli's, for the start check of the rows |
 | [Subject erasure](../content/subject-erasure.md) | How a participant reaches every tenant database, or the rows of every tenant |
 | [Tenant databases](../content/tenant-databases.md), [audit trail](../content/audit-trail.md) | The router a host writes is replaced by the registration |
@@ -867,7 +896,10 @@ time, but nothing in this design prevents it.
 - Identity: two swapped connections, a missing row, each role, a long job with
   each way to create a context, a runtime login that cannot write the row.
 - Rotation with requests running, on PostgreSQL and SQL Server.
-- Catalog outage before and after `MaximumStaleness`.
+- Catalog outage before and after `MaximumStaleness`, for requests and for the
+  health check, with and without `accountOnly`.
+- Health check: every tenant database down, more databases than one run can
+  reach, a wrong identity, an old schema.
 - The existing suites of the four features, run over the catalog router.
 
 ### Delivery plan
