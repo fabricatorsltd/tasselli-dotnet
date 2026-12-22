@@ -18,7 +18,9 @@ Three additions for a host that sends mail for many customers:
    template. Tasselli passes it to the host's own texts and puts it in the cache
    key. What it stands for is up to the host.
 
-All three are opt-in. None changes a table.
+All three are opt-in. None changes a table. The first two concern applications
+that send with their own identity. A mailbox that a person connects by signing in
+and giving consent is out of scope.
 
 ## Motivation
 
@@ -312,9 +314,23 @@ send, so they show the same words unless the text was edited in between.
   the reverse, two databases with different values and equal revisions, a new
   version in the value after an edit, an error of the host's code, a missing
   port, the outbox and its previews with and without the resolver.
-- By hand, once, on a real Microsoft 365 tenant: an application limited to one
-  mailbox, to confirm what the check can and cannot say, and which error Entra ID
-  gives for an unknown directory and an unknown application.
+- By hand, on a real Microsoft 365 tenant, with an application that an
+  administrator allowed on two named mailboxes in Exchange. Done on 2026-12-22 with the token source of 0.37.0:
+
+| Step | Result |
+| --- | --- |
+| Token for the application | Issued, and it carries no `roles` claim |
+| Unknown directory, by id or by domain | 400 `invalid_request`: `InvalidConfiguration` |
+| Unknown application | 400 `unauthorized_client`: `InvalidConfiguration` |
+| Certificate that is not registered | 401 `invalid_client`: `AuthenticationRequired` |
+| Send from the allowed mailbox | Accepted |
+| Send from another mailbox of the tenant | 403 `ErrorAccessDenied`: `AccessDenied` |
+
+Entra ID issued a token for both sends, and nothing before the send told the two
+mailboxes apart. This confirms what the check may claim. The test covers an
+application that belongs to the tenant itself. It says nothing about an
+application that several tenants approve, nor about a person who signs in and
+consents to sending from their own mailbox, which this RFC does not cover.
 
 ### Delivery plan
 
@@ -386,7 +402,8 @@ If nothing changes, each host writes the token cache again.
    above.
 2. **Default limit of 1,000 connections.** Recommended: confirm it with a
    measurement of the memory per entry.
-3. **Real tenant.** Recommended: run the manual test before this RFC is accepted.
+3. **Shared application.** Recommended: repeat the manual test with one
+   application that two tenants approved, before the guide describes that case.
 
 ## Future possibilities
 
