@@ -30,9 +30,7 @@ builder.Services.AddTasselliOneTimeIntents();
 builder.Services.AddSingleton<IPasswordResetMailer, NullMailer>();
 builder.Services.AddSingleton<IEmailLinkLoginMailer, NullMailer>();
 
-string connection =
-    Environment.GetEnvironmentVariable("BENCH_DB")
-    ?? "Host=127.0.0.1;Port=55432;Username=postgres;Database=tasselli_bench;Maximum Pool Size=90";
+string connection = IdentityBench.Connection();
 builder.Services.AddDbContextFactory<DetectionDbContext>(
     (provider, options) =>
         options

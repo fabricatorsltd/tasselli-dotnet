@@ -257,15 +257,28 @@ public static class IdentityBench
     private static ImmutableArray<AttemptLimit> Raise(ImmutableArray<AttemptLimit> limits) =>
         [.. limits.Select(Raise)];
 
+    // Every run deletes sessions, tokens, limits, audit and detection rows, so
+    // the apps refuse a database that is not named for the benchmark.
+    public static string Connection()
+    {
+        string connection =
+            Environment.GetEnvironmentVariable("BENCH_DB")
+            ?? "Host=127.0.0.1;Port=55432;Username=postgres;Database=tasselli_bench;Maximum Pool Size=90";
+        string? database = new Npgsql.NpgsqlConnectionStringBuilder(connection).Database;
+        return database?.StartsWith("tasselli_bench", StringComparison.Ordinal) == true
+            ? connection
+            : throw new InvalidOperationException(
+                "BENCH_DB must name a database that starts with tasselli_bench: every run deletes its rows."
+            );
+    }
+
     public static void AddServices(
         WebApplicationBuilder builder,
         Action<TasselliIdentityOptions>? identity = null
     )
     {
         IServiceCollection services = builder.Services;
-        string connection =
-            Environment.GetEnvironmentVariable("BENCH_DB")
-            ?? "Host=127.0.0.1;Port=55432;Username=postgres;Database=tasselli_bench;Maximum Pool Size=90";
+        string connection = Connection();
         string home = Environment.GetEnvironmentVariable("BENCH_HOME") ?? AppContext.BaseDirectory;
 
         services.AddSingleton<CommandCounter>();

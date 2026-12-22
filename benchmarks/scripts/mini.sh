@@ -26,6 +26,11 @@ ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time()*1000'; }
 stop_app() {
     [ -f app.pid ] || return 0
     pid=$(cat app.pid)
+    # After a crash or a reboot the number can belong to another process.
+    case "$(ps -o command= -p "$pid" 2>/dev/null)" in
+    *bench-*.dll*) ;;
+    *) rm -f app.pid; return 0 ;;
+    esac
     kill "$pid" 2>/dev/null || true
     n=0
     while kill -0 "$pid" 2>/dev/null && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done

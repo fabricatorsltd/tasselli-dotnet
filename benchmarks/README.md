@@ -157,11 +157,35 @@ synced. Before and after snapshots of each run are kept as well.
 
 ## Running
 
-Prerequisites: .NET SDK 10.0.404 on the app host and the generator,
-PostgreSQL reachable from the app host. Copy `benchmarks/` to
-`~/tasselli-bench/src` on both machines, then:
+Prerequisites:
+
+- The app host runs macOS, because `mini.sh` reads its load with the macOS
+  `top` and `sysctl`. The generator runs Linux with `taskset`.
+- .NET SDK 10.0.404 in `~/.dotnet` on both machines, where the scripts look for
+  it.
+- PostgreSQL reachable from the app host. Without `BENCH_DB` the apps use
+  `127.0.0.1:55432`, user `postgres`, no password and the database
+  `tasselli_bench`. For another server put this line in
+  `~/.zshenv` on the app host, which zsh also reads for the commands the scripts
+  send over ssh:
+
+  ```sh
+  export BENCH_DB="Host=127.0.0.1;Port=5432;Username=bench;Password=...;Database=tasselli_bench;Maximum Pool Size=90"
+  ```
+
+- A private network. The apps listen on every address on port 5080, over plain
+  HTTP, with raised limits and accounts whose password is in this repository.
+  Stop them afterwards with `mini.sh stop`.
+
+**The database is wiped.** Every run deletes the sessions, tokens, limits, audit
+and detection rows of the database it uses. The apps refuse a database whose name
+does not start with `tasselli_bench`.
+
+Copy `benchmarks/` to `~/tasselli-bench/src` on both machines, then:
 
 ```sh
+cd ~/tasselli-bench/src
+
 # Generator: build pinned to its CPU set.
 taskset -c 0-5,12-17 dotnet publish LoadGen -c Release -o ~/tasselli-bench/loadgen
 
@@ -178,6 +202,8 @@ scripts/summarize.sh DIR                  # fetch and summarize any results dire
 scripts/footprint.sh                      # startup and idle RSS, 5 starts per app
 scripts/suite.sh minimal load             # low, medium, high, 5 runs each
 scripts/suite.sh minimal saturation
+scripts/suite.sh minimal knee             # sign-in between 60 and 90 per second
+scripts/suite.sh minimal warm             # sign-in right after wrong passwords
 scripts/suite.sh full load
 scripts/suite.sh full saturation
 scripts/suite.sh full shipped
@@ -213,8 +239,8 @@ Latency at a low rate is not the best case. On an almost idle host the same
 request costs more CPU than under load: on the reference app host one password
 login used 41 ms of CPU at 10 per second and 20 ms at 50 per second, with the
 same commands and allocations. The likely cause is the clock of idle cores. A
-build that wastes CPU can look faster there because its garbage collections
-keep the cores busy: at 10 logins per second 0.37.0 had a p50 of 59 ms and the
+build that wastes CPU can look faster there, probably because its garbage
+collections keep the cores busy: at 10 logins per second 0.37.0 had a p50 of 59 ms and the
 build after it 64 ms, against 71 and 25 ms at 50 per second. Compare two builds
 at the rates in between and at saturation as well, never at the lowest rate
 alone.
