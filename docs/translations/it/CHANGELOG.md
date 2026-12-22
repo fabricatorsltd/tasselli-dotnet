@@ -1,5 +1,53 @@
 # Changelog
 
+## Unreleased
+
+- Webhook: un host può decidere di nuovo subito prima di ogni tentativo con un
+  `IWebhookDeliveryGate`, un singleton che registra. `Send` lascia partire il
+  tentativo, `Skip` termina la consegna con il nuovo motivo di fine `Refused`, e
+  `Disable` disabilita anche la sottoscrizione con il nuovo motivo `Host`. Un
+  gate che lancia un'eccezione, impiega più di 5 secondi o risponde un valore
+  non definito non invia nulla, e la consegna è valutata di nuovo dopo il suo
+  lease, fino a `MaximumAge`. `WebhookOptions.DisableOnStatus`, null per
+  impostazione predefinita, indica le risposte che disabilitano subito una
+  sottoscrizione, con il nuovo motivo `Rejected`, oppure `Gone` per un 410.
+  Entrambi avvisano `IWebhookSubscriptionObserver`, aggiungono
+  `webhooks.subscription-auto-disabled` all'audit e sono contati nelle metriche
+  dei webhook, con la nuova `tasselli.webhooks.gate{decision}`. Un host che non
+  usa nessuno dei due non nota cambiamenti e non ha bisogno di una migrazione;
+  il codice con uno switch su `WebhookDisableReason` o
+  `WebhookDeliveryEndReason` deve gestire i nuovi valori, che i client delle
+  route vedono come `host`, `rejected` e `refused` (RFC 0015).
+- Webhook: `CollapsePending()` su un tipo dichiarato serve ai segnali che dicono
+  solo che qualcosa è cambiato. Quando il primo tentativo di una consegna riceve
+  un 2xx, fino a 1.000 consegne del tipo che già aspettavano per la stessa
+  sottoscrizione terminano senza una richiesta, `Delivered` con il nuovo motivo
+  di fine `Collapsed`. I loro payload non sono mai inviati. Limita le richieste,
+  non le righe: ogni messaggio scrive comunque le sue consegne. Usalo solo
+  quando ogni consumatore ha una sola sottoscrizione per il tipo o deduplica per
+  sottoscrizione, perché un `webhook-id` è lo stesso per ogni sottoscrizione;
+  altrimenti un segnale può andare perso. Un tipo senza questa impostazione
+  esegue le stesse query di prima, e non serve una migrazione. I client delle
+  route vedono `collapsed`, su consegne che sono `delivered` (RFC 0015).
+- Webhook: `WebhookOptions.VerifyEndpoints`, disattivata per impostazione
+  predefinita, invia eventi solo a un endpoint che ha restituito una challenge
+  firmata. Le nuove sottoscrizioni, e quelle abilitate il cui URL cambia, sono
+  allora `Unverified`, un nuovo stato, e ricevono solo la challenge inviata da
+  `IWebhookVerification.SendChallengeAsync` o dalla nuova route `POST
+  {prefix}/subscriptions/{id}/verify`. Le sottoscrizioni già abilitate restano
+  abilitate. Un messaggio di prova prima della verifica risponde il nuovo
+  `Webhooks.NotVerified`, e un 2xx senza la challenge restituita la termina con
+  il nuovo motivo di fine `Unconfirmed`. Migrazione: ogni host che mappa le
+  tabelle dei webhook, anche con l'opzione disattivata, ne genera una per la
+  colonna nullable `webhook_subscriptions.VerifiedUtcTicks`, e la applica prima
+  che la nuova versione si avvii. Il codice con uno switch su
+  `WebhookSubscriptionState` o `WebhookDeliveryEndReason` deve gestire i nuovi
+  valori. Con l'opzione attiva, i client delle route vedono lo stato
+  `unverified`, il motivo `unconfirmed` e `verifiedAt`; aggiorna una pagina che
+  mostra le sottoscrizioni prima di attivarla (RFC 0015).
+- `MapTasselliWebhooks` ora legge `WebhookOptions` durante la mappatura, quindi
+  opzioni non valide lanciano un'eccezione lì invece che all'avvio (RFC 0015).
+
 ## 0.37.0 (2026-12-21)
 
 - Ricerca e memoria d'uso (RFC 0007), entrambe opt-in. `AddTasselliSearch`
