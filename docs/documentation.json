@@ -814,6 +814,23 @@
       ]
     },
     {
+      "id": "performance",
+      "title": "Measured performance",
+      "summary": "See what a sign-in and a session request cost on one machine, and how the last two versions compare.",
+      "group": "Operate",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/performance.md",
+      "keywords": [
+        "performance",
+        "benchmark",
+        "capacity",
+        "latency",
+        "Argon2id",
+        "sign-in"
+      ]
+    },
+    {
       "id": "troubleshooting",
       "title": "Diagnose an integration failure",
       "summary": "Resolve restore, SDK, documentation, security and scheduling failures.",
