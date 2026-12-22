@@ -1212,6 +1212,8 @@ public sealed class AuditPartitionScopeTests
     private static async Task CapturePolicyAsync(PartitionHost host)
     {
         long skipped = 0;
+        // The counter belongs to the process and other tests run beside this one.
+        var own = new AsyncLocal<bool> { Value = true };
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meter) =>
         {
@@ -1221,7 +1223,13 @@ public sealed class AuditPartitionScopeTests
             }
         };
         listener.SetMeasurementEventCallback<long>(
-            (_, value, _, _) => Interlocked.Add(ref skipped, value)
+            (_, value, _, _) =>
+            {
+                if (own.Value)
+                {
+                    Interlocked.Add(ref skipped, value);
+                }
+            }
         );
         listener.Start();
         string acme = AuditPartitions.Company(1, "acme");
