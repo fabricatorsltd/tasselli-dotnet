@@ -325,6 +325,45 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
             );
     }
 
+    public async Task<bool> UpdateChallengeAsync(
+        AuthenticationChallenge challenge,
+        long expectedVersion,
+        DateTimeOffset now,
+        string? eventCode,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(challenge);
+        AuthenticationRules.Text(challenge.Id, 128);
+        if (eventCode is not null)
+        {
+            AuthenticationRules.Text(eventCode, 100);
+        }
+        if (
+            expectedVersion < -1
+            || challenge.Attempts < 0
+            || challenge.ExpiresAt <= challenge.CreatedAt
+            || challenge.ClaimToken is not null
+        )
+        {
+            throw InvalidState();
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await context
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(() =>
+                UpdateChallengeCoreAsync(
+                    challenge,
+                    expectedVersion,
+                    now,
+                    eventCode,
+                    cancellationToken
+                )
+            );
+    }
+
     private bool SessionsMapped(TContext context) =>
         _sessionsMapped ??=
             context.Model.FindEntityType(typeof(InteractiveSessionRecord))
@@ -650,6 +689,109 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
 
             throw;
         }
+    }
+
+    private async Task<bool> UpdateChallengeCoreAsync(
+        AuthenticationChallenge challenge,
+        long expectedVersion,
+        DateTimeOffset now,
+        string? eventCode,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.Hash(challenge.Id);
+        string payload = Protect("challenge:" + key, challenge);
+        long created = challenge.CreatedAt.UtcTicks;
+        long expires = challenge.ExpiresAt.UtcTicks;
+        long ticks = now.UtcTicks;
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        context.Database.AutoSavepointsEnabled = false;
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+        IQueryable<AuthenticationChallengeRecord> rows = context
+            .Set<AuthenticationChallengeRecord>()
+            .Where(row => row.Key == key);
+        rows =
+            expectedVersion == -1
+                ? rows.Where(row => row.ExpiresUtcTicks <= ticks)
+                : rows.Where(row =>
+                    row.Version == expectedVersion
+                    && row.ConsumedUtcTicks == null
+                    && row.ClaimHash == null
+                    && row.CreatedUtcTicks == created
+                    && row.ExpiresUtcTicks > ticks
+                );
+        int changed = await rows.ExecuteUpdateAsync(
+            update =>
+                update
+                    .SetProperty(row => row.Version, row => row.Version + 1)
+                    .SetProperty(row => row.CreatedUtcTicks, created)
+                    .SetProperty(row => row.ExpiresUtcTicks, expires)
+                    .SetProperty(row => row.ConsumedUtcTicks, (long?)null)
+                    .SetProperty(row => row.ClaimHash, (string?)null)
+                    .SetProperty(row => row.Attempts, challenge.Attempts)
+                    .SetProperty(row => row.ProtectedPayload, payload),
+            cancellationToken
+        );
+        if (changed == 0)
+        {
+            if (expectedVersion != -1)
+            {
+                return false;
+            }
+            context.Add(
+                new AuthenticationChallengeRecord
+                {
+                    Key = key,
+                    Version = 0,
+                    Attempts = challenge.Attempts,
+                    CreatedUtcTicks = created,
+                    ExpiresUtcTicks = expires,
+                    ProtectedPayload = payload,
+                }
+            );
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                // A live row of this id is the loss; anything else a failure.
+                await using TContext read = await factory.CreateDbContextAsync(
+                    cancellationToken
+                );
+                if (
+                    await read.Set<AuthenticationChallengeRecord>()
+                        .AnyAsync(row => row.Key == key, cancellationToken)
+                )
+                {
+                    return false;
+                }
+                throw;
+            }
+        }
+        if (eventCode is not null)
+        {
+            await AddAuditAsync(
+                context,
+                Audit(
+                    challenge.Authority,
+                    challenge.Subject is null
+                        ? null
+                        : AuthenticationRules.SubjectKey(challenge.Subject),
+                    eventCode,
+                    now
+                ),
+                cancellationToken: cancellationToken
+            );
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        await NotifyAccessAsync(context, cancellationToken);
+        return true;
     }
 
     private async Task RegisterFailureCoreAsync(

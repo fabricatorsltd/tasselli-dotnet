@@ -1,0 +1,350 @@
+using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+using AuthenticationContext = Tasselli.Integrations.Tests.StrongAuthenticationTests.AuthenticationContext;
+
+namespace Tasselli.Integrations.Tests;
+
+// UpdateChallengeAsync of the EF store (RFC 0011): one conditional rewrite of
+// a challenge row, over SQLite.
+public sealed class DeviceKeyApprovalStoreTests
+    : IAsyncLifetime,
+        IAsyncDisposable
+{
+    private readonly StrongAuthenticationTests.AuthenticationFixture _f = new();
+
+    private DateTimeOffset Now => _f.Clock.GetUtcNow();
+
+    public Task InitializeAsync() => _f.InitializeAsync();
+
+    Task IAsyncLifetime.DisposeAsync() => _f.DisposeAsync().AsTask();
+
+    public ValueTask DisposeAsync() => _f.DisposeAsync();
+
+    [Fact]
+    public async Task AnUpdateStoresTheWholeChallengeAndRaisesTheVersion()
+    {
+        AuthenticationChallenge created = await CreatedAsync();
+        AuthenticationChallenge changed = created with
+        {
+            VerifierState = "after",
+            Attempts = 2,
+            ExpiresAt = created.ExpiresAt.AddMinutes(1),
+        };
+
+        Assert.True(await UpdateAsync(changed, 0, "Test.Moved"));
+
+        Assert.Equal(changed with { Version = 1 }, await ReadAsync(created.Id));
+        Assert.Equal(["Test.Moved"], await AuditAsync());
+    }
+
+    [Fact]
+    public async Task AnUpdateWithoutAnEventWritesNoAudit()
+    {
+        AuthenticationChallenge created = await CreatedAsync();
+
+        Assert.True(await UpdateAsync(created, 0));
+
+        Assert.Empty(await AuditAsync());
+    }
+
+    [Fact]
+    public async Task AStaleMissingMovedOrExpiredChallengeIsLeftAsItIs()
+    {
+        AuthenticationChallenge created = await CreatedAsync();
+        AuthenticationChallenge changed = created with
+        {
+            VerifierState = "after",
+        };
+
+        Assert.False(await UpdateAsync(changed, 1, "Test.Moved"));
+        Assert.False(
+            await UpdateAsync(
+                changed with
+                {
+                    Id = AuthenticationRules.Token(),
+                },
+                0,
+                "Test.Moved"
+            )
+        );
+        Assert.False(
+            await UpdateAsync(
+                changed with
+                {
+                    CreatedAt = created.CreatedAt.AddSeconds(1),
+                },
+                0,
+                "Test.Moved"
+            )
+        );
+        Assert.Equal(created, await ReadAsync(created.Id));
+
+        // A longer expiry in the new state does not revive a row that ended.
+        _f.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.False(
+            await UpdateAsync(
+                changed with
+                {
+                    ExpiresAt = Now.AddMinutes(2),
+                },
+                0,
+                "Test.Moved"
+            )
+        );
+        Assert.Equal(created, await ReadAsync(created.Id));
+        Assert.Empty(await AuditAsync());
+    }
+
+    [Fact]
+    public async Task AClaimedOrConsumedChallengeIsNotUpdated()
+    {
+        AuthenticationChallenge created = await CreatedAsync();
+        AuthenticationChallenge claimed = (
+            await _f.Store.TryReserveAttemptAsync(created, Now, 5, default)
+        )!;
+
+        Assert.False(await UpdateAsync(created, claimed.Version, "Test.Moved"));
+
+        Assert.True(
+            await _f.Store.TryCommitAsync(
+                new(
+                    AuthenticationRules.Empty(_f.Subject),
+                    -1,
+                    claimed,
+                    Now,
+                    5,
+                    "Test.Consumed"
+                ),
+                default
+            )
+        );
+        Assert.False(
+            await UpdateAsync(created, claimed.Version + 1, "Test.Moved")
+        );
+        Assert.Equal(["Test.Consumed"], await AuditAsync());
+    }
+
+    [Fact]
+    public async Task ConcurrentUpdatesOfOneVersionHaveOneWinnerAndOneAudit()
+    {
+        AuthenticationChallenge created = await CreatedAsync();
+
+        bool[] won = await Task.WhenAll(
+            Enumerable
+                .Range(0, 8)
+                .Select(index =>
+                    Task.Run(() =>
+                        UpdateAsync(
+                            created with
+                            {
+                                VerifierState = "winner-" + index,
+                            },
+                            0,
+                            "Test.Moved"
+                        )
+                    )
+                )
+        );
+
+        Assert.Single(won, value => value);
+        Assert.Equal(
+            "winner-" + Array.IndexOf(won, true),
+            (await ReadAsync(created.Id))!.VerifierState
+        );
+        Assert.Equal(["Test.Moved"], await AuditAsync());
+    }
+
+    [Fact]
+    public async Task ADerivedIdIsInsertedAndALiveRowIsLeftAsItIs()
+    {
+        AuthenticationChallenge first = Challenge("first");
+
+        Assert.True(await UpdateAsync(first, -1, "Test.Moved"));
+        Assert.False(
+            await UpdateAsync(
+                first with
+                {
+                    VerifierState = "second",
+                },
+                -1,
+                "Test.Moved"
+            )
+        );
+
+        Assert.Equal(first, await ReadAsync(first.Id));
+        Assert.Equal(["Test.Moved"], await AuditAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnExpiredRowOfADerivedIdIsTakenOver(bool consumed)
+    {
+        AuthenticationChallenge first = Challenge("first");
+        Assert.True(await UpdateAsync(first, -1));
+        long version = 0;
+        if (consumed)
+        {
+            version = (
+                await _f.Store.TryReserveAttemptAsync(first, Now, 5, default)
+            )!.Version;
+        }
+        _f.Clock.Advance(TimeSpan.FromMinutes(2));
+        AuthenticationChallenge second = Challenge("second") with
+        {
+            Id = first.Id,
+        };
+
+        Assert.True(await UpdateAsync(second, -1));
+
+        Assert.Equal(
+            second with
+            {
+                Version = version + 1,
+            },
+            await ReadAsync(first.Id)
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentStoresOfADerivedIdHaveOneWinner(bool expired)
+    {
+        AuthenticationChallenge first = Challenge("first");
+        if (expired)
+        {
+            Assert.True(await UpdateAsync(first, -1));
+            _f.Clock.Advance(TimeSpan.FromMinutes(2));
+        }
+
+        bool[] won = await Task.WhenAll(
+            Enumerable
+                .Range(0, 8)
+                .Select(index =>
+                    Task.Run(() =>
+                        UpdateAsync(
+                            Challenge("winner-" + index) with
+                            {
+                                Id = first.Id,
+                            },
+                            -1
+                        )
+                    )
+                )
+        );
+
+        Assert.Single(won, value => value);
+        Assert.Equal(
+            "winner-" + Array.IndexOf(won, true),
+            (await ReadAsync(first.Id))!.VerifierState
+        );
+    }
+
+    [Fact]
+    public async Task AStoreWithoutTheMemberRefusesTheUpdate()
+    {
+        IStrongAuthenticationStore store = new BareStore();
+
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            store.UpdateChallengeAsync(Challenge("x"), 0, Now, null, default)
+        );
+    }
+
+    private AuthenticationChallenge Challenge(string state) =>
+        new(
+            AuthenticationRules.Token(),
+            _f.Subject.Authority,
+            _f.Subject,
+            "portal",
+            "browser-binding",
+            AuthenticationPurpose.DeviceKeyApproval,
+            StrongAuthenticationMethods.DeviceKeyApproval,
+            AuthenticationAssurance.MultiFactor,
+            0,
+            state,
+            Now,
+            Now.AddMinutes(2),
+            0,
+            0
+        );
+
+    private async Task<AuthenticationChallenge> CreatedAsync()
+    {
+        AuthenticationChallenge challenge = Challenge("before");
+        await _f.Store.CreateChallengeAsync(challenge, default);
+        return challenge;
+    }
+
+    private Task<bool> UpdateAsync(
+        AuthenticationChallenge challenge,
+        long version,
+        string? eventCode = null
+    ) =>
+        _f.Store.UpdateChallengeAsync(
+            challenge,
+            version,
+            Now,
+            eventCode,
+            default
+        );
+
+    private Task<AuthenticationChallenge?> ReadAsync(string id) =>
+        _f.Store.ReadChallengeAsync(id, default);
+
+    private async Task<string[]> AuditAsync()
+    {
+        await using AuthenticationContext context =
+            _f.Factory.CreateDbContext();
+        return await context
+            .Set<AuthenticationAuditRecord>()
+            .Select(row => row.EventCode)
+            .ToArrayAsync();
+    }
+
+    // A host store written before the member existed.
+    private sealed class BareStore : IStrongAuthenticationStore
+    {
+        public Task<AuthenticationAccount?> ReadAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => throw new NotImplementedException();
+
+        public Task<AuthenticationAccount?> FindByPasskeyAsync(
+            string authority,
+            string credentialId,
+            CancellationToken cancellationToken
+        ) => throw new NotImplementedException();
+
+        public Task CreateChallengeAsync(
+            AuthenticationChallenge challenge,
+            CancellationToken cancellationToken
+        ) => throw new NotImplementedException();
+
+        public Task<AuthenticationChallenge?> ReadChallengeAsync(
+            string challengeId,
+            CancellationToken cancellationToken
+        ) => throw new NotImplementedException();
+
+        public Task<AuthenticationChallenge?> TryReserveAttemptAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) => throw new NotImplementedException();
+
+        public Task<bool> TryCommitAsync(
+            AuthenticationCommit commit,
+            CancellationToken cancellationToken
+        ) => throw new NotImplementedException();
+
+        public Task RegisterFailureAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) => throw new NotImplementedException();
+    }
+}

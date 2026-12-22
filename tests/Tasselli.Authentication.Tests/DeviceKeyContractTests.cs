@@ -603,7 +603,7 @@ public sealed class DeviceKeyContractTests
                 | StrongAuthenticationMethods.DeviceKey,
         };
         Assert.True(strong.IsValid());
-        strong.Methods |= (StrongAuthenticationMethods)32;
+        strong.Methods |= (StrongAuthenticationMethods)64;
         Assert.False(strong.IsValid());
 
         var identity = new TasselliIdentityOptions();
@@ -617,7 +617,7 @@ public sealed class DeviceKeyContractTests
         identity.Mfa.AllowedFactors = StrongAuthenticationMethods.None;
         Assert.False(identity.IsValid());
         identity = new();
-        identity.StepUpMethods |= (StrongAuthenticationMethods)32;
+        identity.StepUpMethods |= (StrongAuthenticationMethods)64;
         Assert.False(identity.IsValid());
     }
 

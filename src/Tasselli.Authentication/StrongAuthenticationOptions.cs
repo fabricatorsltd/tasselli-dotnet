@@ -28,6 +28,7 @@ public sealed class StrongAuthenticationOptions
                 | StrongAuthenticationMethods.Recovery
                 | StrongAuthenticationMethods.Primary
                 | StrongAuthenticationMethods.DeviceKey
+                | StrongAuthenticationMethods.DeviceKeyApproval
             )
         ) == 0
         && EnrollmentLifetime >= TimeSpan.FromSeconds(30)
@@ -68,6 +69,17 @@ public static class StrongAuthenticationRegistration
                         == 0
                     || registered.IsService(typeof(DeviceKeyRegistered)),
                 "StrongAuthenticationMethods.DeviceKey needs AddTasselliDeviceKeys."
+            )
+            .Validate<IServiceProviderIsService>(
+                (options, registered) =>
+                    (
+                        options.Methods
+                        & StrongAuthenticationMethods.DeviceKeyApproval
+                    ) == 0
+                    || registered.IsService(
+                        typeof(DeviceKeyApprovalsRegistered)
+                    ),
+                "StrongAuthenticationMethods.DeviceKeyApproval needs AddTasselliDeviceKeyApprovals."
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);

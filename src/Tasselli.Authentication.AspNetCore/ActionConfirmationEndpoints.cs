@@ -355,6 +355,8 @@ public static partial class IdentityEndpoints
             StrongAuthenticationMethods.Totp => "totp",
             StrongAuthenticationMethods.Passkey => "passkey",
             StrongAuthenticationMethods.DeviceKey => "deviceKey",
+            StrongAuthenticationMethods.DeviceKeyApproval =>
+                "deviceKeyApproval",
             StrongAuthenticationMethods.Recovery => "recovery",
             _ => null,
         };

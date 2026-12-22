@@ -48,6 +48,30 @@ public interface IStrongAuthenticationStore
     );
 
     /// <summary>
+    /// One conditional rewrite of a stored challenge, for the state moves of a
+    /// device key approval. On the row of challenge.Id at expectedVersion, not
+    /// consumed, not claimed and not expired at now, it stores challenge with
+    /// its Attempts and ExpiresAt (CreatedAt must be the stored one) and
+    /// raises the version by one. An expectedVersion of -1 stores a challenge
+    /// under an id the caller derived: it inserts the row or takes over one
+    /// that has expired, consumed or not, and leaves a live row as it is.
+    /// eventCode, when given, is one audit row of the challenge's subject in
+    /// the same transaction. False is a stale or concurrent decision: nothing
+    /// was written. A store that does not implement it cannot serve device
+    /// key approvals.
+    /// </summary>
+    Task<bool> UpdateChallengeAsync(
+        AuthenticationChallenge challenge,
+        long expectedVersion,
+        DateTimeOffset now,
+        string? eventCode,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement challenge updates."
+        );
+
+    /// <summary>
     /// Account CAS, challenge consumption, unique credential ownership and
     /// audit are one transaction. False is a stale or concurrent decision,
     /// not success. A commit that adds, removes or replaces a factor (TOTP,

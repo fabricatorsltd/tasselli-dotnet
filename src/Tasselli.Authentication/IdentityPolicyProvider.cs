@@ -317,7 +317,8 @@ internal static class IdentityPolicyRules
     public const StrongAuthenticationMethods Factors =
         StrongAuthenticationMethods.Totp
         | StrongAuthenticationMethods.Passkey
-        | StrongAuthenticationMethods.DeviceKey;
+        | StrongAuthenticationMethods.DeviceKey
+        | StrongAuthenticationMethods.DeviceKeyApproval;
 
     public static bool ValidFactors(StrongAuthenticationMethods factors) =>
         factors != StrongAuthenticationMethods.None

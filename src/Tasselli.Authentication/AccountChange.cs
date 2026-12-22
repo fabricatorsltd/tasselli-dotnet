@@ -109,6 +109,8 @@ public sealed partial class StrongAuthenticationService
                     "Authentication.AccountChangeProofPasskey",
                 StrongAuthenticationMethods.DeviceKey =>
                     "Authentication.AccountChangeProofDeviceKey",
+                StrongAuthenticationMethods.DeviceKeyApproval =>
+                    "Authentication.AccountChangeProofDeviceKeyApproval",
                 StrongAuthenticationMethods.Recovery =>
                     "Authentication.AccountChangeProofRecovery",
                 _ => "Authentication.AccountChangeProofPrimary",

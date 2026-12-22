@@ -1215,6 +1215,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                                 or StrongAuthenticationMethods.Totp
                                 or StrongAuthenticationMethods.Primary
                                 or StrongAuthenticationMethods.DeviceKey
+                                or StrongAuthenticationMethods.DeviceKeyApproval
                         // A device key proof signed for an action belongs to
                         // that action's verification, not to an elevation,
                         // and an account change proof to its change.
@@ -2577,6 +2578,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         or StrongAuthenticationMethods.Totp
                         or StrongAuthenticationMethods.Primary
                         or StrongAuthenticationMethods.DeviceKey
+                        or StrongAuthenticationMethods.DeviceKeyApproval
                     )
                 || !Enum.IsDefined(elevation.Assurance)
                 || elevation.ExpiresAt.UtcTicks > row.AbsoluteExpiresUtcTicks

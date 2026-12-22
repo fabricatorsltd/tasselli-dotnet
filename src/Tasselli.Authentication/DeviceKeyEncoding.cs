@@ -131,13 +131,13 @@ internal static class DeviceKeyMessage
         };
 
     // An RFC 0001 action: 1 to 64 characters of [a-z0-9.-].
-    private static bool ValidAction(string value) =>
+    internal static bool ValidAction(string value) =>
         value is { Length: >= 1 and <= 64 }
         && value.All(item =>
             item is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '-'
         );
 
-    private static bool Token(string value, int length) =>
+    internal static bool Token(string value, int length) =>
         value.Length == length
         && value.All(item =>
             char.IsAsciiLetterOrDigit(item) || item is '-' or '_'

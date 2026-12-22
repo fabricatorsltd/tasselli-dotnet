@@ -1626,14 +1626,16 @@ public sealed partial class StrongAuthenticationService(
         }
 
         // A proof signed for an action belongs to that action's verification
-        // alone, and the verification takes a device key proof only when it
-        // is bound to its challenge: refused here, still unspent.
+        // alone, and the verification takes a device key proof or an
+        // approval only when it is bound to its challenge: refused here,
+        // still unspent.
         if (
             completion.ActionChallengeId is { } bound
                 ? bound != actionChallengeId
                 : actionChallengeId is not null
                     && completion.Method
-                        == StrongAuthenticationMethods.DeviceKey
+                        is StrongAuthenticationMethods.DeviceKey
+                            or StrongAuthenticationMethods.DeviceKeyApproval
         )
         {
             throw Error("Authentication.InvalidProof");
@@ -2752,6 +2754,7 @@ public sealed partial class StrongAuthenticationService(
                     or StrongAuthenticationMethods.Recovery
                     or StrongAuthenticationMethods.Primary
                     or StrongAuthenticationMethods.DeviceKey
+                    or StrongAuthenticationMethods.DeviceKeyApproval
                 )
             || (_options.Methods & policy.Methods & method) != method
         )
@@ -2825,6 +2828,7 @@ public sealed partial class StrongAuthenticationService(
                 or StrongAuthenticationMethods.Totp
                 or StrongAuthenticationMethods.Primary
                 or StrongAuthenticationMethods.DeviceKey
+                or StrongAuthenticationMethods.DeviceKeyApproval
         && (_options.Methods & policy.Methods & elevation.Method)
             == elevation.Method
         && elevation.Assurance

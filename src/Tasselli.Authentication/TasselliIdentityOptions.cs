@@ -272,6 +272,7 @@ public sealed class TasselliIdentityOptions
                 | StrongAuthenticationMethods.Recovery
                 | StrongAuthenticationMethods.Primary
                 | StrongAuthenticationMethods.DeviceKey
+                | StrongAuthenticationMethods.DeviceKeyApproval
             )
         ) == 0
         && (
@@ -355,6 +356,19 @@ public static class TasselliIdentityRegistration
             .Validate(
                 options => options.IsValid(),
                 "Invalid Tasselli identity configuration."
+            )
+            .Validate<IOptions<StrongAuthenticationOptions>>(
+                (options, strong) =>
+                    options.Mfa is not { } mfa
+                    || (
+                        (options.StepUpMethods | mfa.AllowedFactors)
+                        & StrongAuthenticationMethods.DeviceKeyApproval
+                    ) == 0
+                    || (
+                        strong.Value.Methods
+                        & StrongAuthenticationMethods.DeviceKeyApproval
+                    ) != 0,
+                "StepUpMethods and Mfa.AllowedFactors may include DeviceKeyApproval only with StrongAuthenticationMethods.DeviceKeyApproval in AddStrongAuthentication."
             )
             .Validate(
                 _ => AccountResolverCheck.Registered(services),

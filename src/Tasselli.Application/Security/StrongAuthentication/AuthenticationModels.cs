@@ -16,6 +16,9 @@ public enum StrongAuthenticationMethods
 
     /// <summary>A P-256 key the native app holds in secure hardware; MultiFactor, on its owning client only.</summary>
     DeviceKey = 16,
+
+    /// <summary>A browser request approved from the native app with its device key; MultiFactor, never phishing resistant, for a browser session only.</summary>
+    DeviceKeyApproval = 32,
 }
 
 public enum AuthenticationAssurance
@@ -34,6 +37,9 @@ public enum AuthenticationPurpose
     Login,
     StepUp,
     DeviceKeyEnrollment,
+
+    /// <summary>An approval a browser asks for and the native app signs, and the row that names a browser's current one.</summary>
+    DeviceKeyApproval,
 }
 
 public enum AuthenticationOperation
