@@ -52,6 +52,7 @@ public sealed class SmtpConnectionVerificationTests
             null
         );
         Assert.Equal(1, original.ConnectionRevision);
+        Assert.Equal(MailVerificationScope.Credentials, original.Scope);
         AssertNoMail(first);
 
         await using var second = new MailTests.SmtpFixture(
@@ -124,6 +125,12 @@ public sealed class SmtpConnectionVerificationTests
         MailConnectionVerification result = await provider
             .GetRequiredService<IConnectedMailConnectionVerifier>()
             .VerifyAsync(authority.Connection.Id, null);
+        Assert.Equal(
+            mode == MailAuthentication.Anonymous
+                ? MailVerificationScope.Unspecified
+                : MailVerificationScope.Credentials,
+            result.Scope
+        );
         Assert.Equal(authority.Connection.Revision, result.ConnectionRevision);
         Assert.Equal(MailProvider.Smtp, result.Provider);
         AssertNoMail(server);

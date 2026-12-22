@@ -625,8 +625,10 @@ internal sealed class TokenServer : IAsyncDisposable
                         StringComparer.Ordinal
                     )
                 );
+                // Read first: a test may clear it as soon as Arrived is set.
+                TaskCompletionSource? hold = server.Hold;
                 server.Arrived.TrySetResult();
-                if (server.Hold is { } hold)
+                if (hold is not null)
                 {
                     await hold.Task.WaitAsync(context.RequestAborted);
                 }

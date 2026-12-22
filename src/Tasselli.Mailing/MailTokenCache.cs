@@ -17,6 +17,18 @@ public sealed class MailTokenCache<TToken>
     private Task<TToken>? _pending;
     private Blocked? _blocked;
 
+    /// <summary>True from the call that starts a request until its outcome is stored.</summary>
+    internal bool IsRequesting
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _pending is not null;
+            }
+        }
+    }
+
     /// <summary>The request receives its start time and reports failures as MailSubmissionException.</summary>
     public MailTokenCache(
         Func<DateTimeOffset, Task<TToken>> request,
@@ -83,6 +95,19 @@ public sealed class MailTokenCache<TToken>
 
     public override string ToString() => "[mail token cache]";
 
+    /// <summary>
+    /// Drops the cached token and the wait after a Retry-After; a request in
+    /// progress still stores its own.
+    /// </summary>
+    internal void Clear()
+    {
+        lock (_sync)
+        {
+            _current = null;
+            _blocked = null;
+        }
+    }
+
     private static TToken? Usable(Cached? current, DateTimeOffset now) =>
         current is not null && now < current.ExpiresAt - UsableMargin
             ? current.Token
@@ -125,6 +150,7 @@ public sealed class MailTokenCache<TToken>
             {
                 _current = new Cached(token, expiresAt, expiresAt - skew);
                 _blocked = null;
+                _pending = null;
             }
             return token;
         }
@@ -132,6 +158,7 @@ public sealed class MailTokenCache<TToken>
         {
             lock (_sync)
             {
+                _pending = null;
                 if (
                     error.Failure
                         is MailFailure.Throttled
@@ -152,12 +179,13 @@ public sealed class MailTokenCache<TToken>
             }
             throw;
         }
-        finally
+        catch
         {
             lock (_sync)
             {
                 _pending = null;
             }
+            throw;
         }
     }
 

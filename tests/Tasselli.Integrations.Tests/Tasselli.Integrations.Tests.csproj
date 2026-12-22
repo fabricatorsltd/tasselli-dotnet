@@ -16,6 +16,7 @@
     <ProjectReference Include="../../src/Tasselli.Security.DataProtection/Tasselli.Security.DataProtection.csproj" />
     <ProjectReference Include="../../src/Tasselli.Templating.Scriban/Tasselli.Templating.Scriban.csproj" />
     <ProjectReference Include="../../src/Tasselli.Mailing.MailKit/Tasselli.Mailing.MailKit.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Mailing.MicrosoftGraph/Tasselli.Mailing.MicrosoftGraph.csproj" />
     <ProjectReference Include="../../src/Tasselli.Validation/Tasselli.Validation.csproj" />
     <ProjectReference Include="../../src/Tasselli.Scheduling.Cronos/Tasselli.Scheduling.Cronos.csproj" />
     <ProjectReference Include="../../src/Tasselli.Observability/Tasselli.Observability.csproj" />

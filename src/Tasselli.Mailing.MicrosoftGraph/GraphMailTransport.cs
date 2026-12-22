@@ -110,16 +110,26 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
         CancellationToken cancellationToken = default
     )
     {
+        MailAccessToken? used = null;
         try
         {
             return await SubmitCoreAsync(
                 connection,
                 message,
+                token => used = token,
                 cancellationToken
             );
         }
         catch (MailSubmissionException error)
         {
+            if (
+                error.Failure == MailFailure.AuthenticationRequired
+                && used is not null
+                && _tokens is IRefusedTokenSource source
+            )
+            {
+                source.Invalidate(used);
+            }
             throw error.WithTransport(MailTransportNames.Graph);
         }
     }
@@ -132,6 +142,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
     private async Task<MailSubmission> SubmitCoreAsync(
         MailConnection connection,
         OutgoingMail message,
+        Action<MailAccessToken> obtained,
         CancellationToken cancellationToken
     )
     {
@@ -169,6 +180,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
                     MailTokenAudience.MicrosoftGraph,
                     token
                 );
+                obtained(access);
                 MailMessageComposer.RequireToken(
                     access,
                     connection,

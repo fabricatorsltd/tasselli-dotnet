@@ -52,7 +52,10 @@ corrente, poi riconvalida l'intera istantanea, la revisione e le
 autorizzazioni correnti subito prima dell'invio in rete. L'ID opaco
 della connessione serve solo da selettore.
 
-Le connessioni OAuth richiedono anche `IMailAccessTokenSource`. Il lease
+Le connessioni OAuth richiedono anche `IMailAccessTokenSource`. Per le caselle
+Microsoft 365 da cui un'applicazione invia con la propria identità
+[la fornisce](doc:connected-mail#app-only-graph-tokens-for-each-connection)
+`AddTasselliGraphConnectionTokens`. Il lease
 del token deve corrispondere a connessione, revisione e audience e
 restare valido per la finestra di invio. Proteggi i token di rinnovo
 persistenti, serializza i rinnovi tra repliche e gestisci esplicitamente

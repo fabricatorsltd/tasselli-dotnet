@@ -766,7 +766,10 @@ Graph richiede `IMailAccessTokenSource`. SMTP lo richiede solo per OAuth.
 La fonte acquisisce e memorizza in cache i token tramite
 l'implementazione OAuth attendibile dell'host, serializza i rinnovi,
 protegge la persistenza, riconvalida scope e audience e impedisce l'uso
-di sessioni o token dopo la disconnessione. Qui Tasselli non
+di sessioni o token dopo la disconnessione. Per le connessioni Graph
+solo applicazione la fornisce Tasselli: vedi
+[token Graph solo applicazione per ogni connessione](doc:connected-mail#app-only-graph-tokens-for-each-connection).
+Qui Tasselli non
 implementa acquisizione MSAL, database dei token di rinnovo o callback
 di consenso. MailAccessToken esiste solo a runtime, oscura ToString e
 non serializza il valore bearer. Il suo lease è associato a ID
@@ -832,6 +835,117 @@ Cosa deve fare un host con un router:
   per il codice che apre da sé il database senza leggere l'elemento; è impostato per
   l'elemento in elaborazione e null fuori da un'elaborazione, in un invio diretto e
   in un task che sopravvive all'elemento.
+
+### Token Graph solo applicazione per ogni connessione
+
+Un host che invia dalle caselle Microsoft 365 di molti clienti con la propria
+identità non deve scrivere la fonte dei token. `AddTasselliGraphConnectionTokens`
+richiede, tiene in cache e rinnova il token solo applicazione di ogni connessione;
+l'host apre soltanto la credenziale:
+
+```csharp
+builder.Services.AddTasselliGraphMail();
+builder.Services.AddTasselliGraphConnectionTokens<MailboxCredentials>();
+
+public sealed class MailboxCredentials(ICredentialVault vault) : IGraphConnectionCredentials
+{
+    public async Task<GraphApplicationCredential?> OpenAsync(MailConnection connection, CancellationToken ct)
+    {
+        var stored = await vault.FindAsync(connection.DatabaseIndex, connection.Id, connection.Revision, ct);
+        return stored is null ? null : GraphApplicationCredential.FromCertificate(
+            stored.DirectoryId, stored.ClientId, stored.LoadCertificate());
+    }
+}
+```
+
+Risponde per le connessioni Graph con `MailAuthentication.ApplicationOAuth`. Ogni
+altra richiesta va all'`IMailAccessTokenSource` che l'host ha registrato prima di
+questa chiamata, nello scope del chiamante e con il proprio lifetime; se non c'è,
+fallisce con `AuthenticationRequired`. Una fonte registrata dopo questa chiamata la
+sostituisce, e l'host non si avvia.
+
+Cosa deve fare l'host:
+
+- **Aumentare la revisione della connessione** ogni volta che cambiano la credenziale,
+  la directory o l'applicazione, e non abbassarla mai. Una revisione più alta elimina
+  il token di quella più bassa. Una più bassa fallisce con `InvalidConfiguration` e
+  non invia nessuna richiesta.
+- **Cercare la credenziale con `connection.DatabaseIndex`**, mai con l'utente o il
+  tenant corrente. Una sola richiesta serve tutti i chiamanti della stessa
+  connessione, quindi la porta gira in uno scope proprio e non vede i loro valori
+  `AsyncLocal`.
+- **Restituire ogni volta una credenziale nuova.** Tasselli la rilascia, certificato
+  compreso, dopo la richiesta del token.
+- **Scrivere nel log i propri errori.** L'errore descritto sotto non conserva nulla
+  di ciò che la porta ha generato.
+- **Provare di chi è la directory.** Quando molti clienti hanno approvato una sola
+  applicazione, l'ID della directory deve venire da un accesso convalidato di un
+  amministratore di quella directory. Il valore `tenant` del redirect di consenso
+  passa dal browser e da solo non prova nulla. Un cliente che può digitare l'ID può
+  inviare dalla casella di un altro cliente, e Tasselli non può accorgersene. Una sola
+  applicazione condivisa da più directory non è stata provata su Microsoft 365.
+
+`GraphConnectionTokenCache.Forget(databaseIndex, connectionId)` toglie subito dalla
+memoria una casella disconnessa, su questo nodo. Gli altri nodi tengono il token fino
+alla scadenza, ma l'autorità viene interrogata di nuovo prima di ogni invio.
+
+| `GraphConnectionTokenOptions` | Predefinito | Significato |
+| --- | --- | --- |
+| `MaximumConnections` | 1.000 | Da 1 a 100.000. Esce prima la connessione usata meno di recente, mai una con una richiesta in corso. Circa 12 KB ciascuna con un token di 2.000 caratteri |
+| `TimeoutMilliseconds` | 10.000 | Un'unica scadenza per la porta e la richiesta del token insieme |
+| `RefreshBeforeExpiry` | 5 minuti | Come per il [mittente di sistema](doc:connected-mail#token-cache-and-outcomes) |
+| `Authority` | `https://login.microsoftonline.com/` | Mai parte della credenziale, così i dati salvati non possono inviarla altrove |
+
+Ogni errore avviene prima dell'invio della mail, quindi l'outbox non lo legge mai come
+esito sconosciuto:
+
+| Causa | `MailFailure` |
+| --- | --- |
+| La porta genera un errore, la scadenza passa, il chiamante smette di attendere, oppure `Forget` o una revisione più alta superano la richiesta | `Unavailable` |
+| La porta restituisce null, o Entra ID rifiuta la credenziale | `AuthenticationRequired` |
+| Credenziale, certificato, directory o applicazione non validi | `InvalidConfiguration` |
+| Entra ID chiede di attendere, solo per quella connessione, o la cache è piena di richieste in corso | `Throttled` |
+
+Quando Graph risponde 401, il trasporto connesso elimina il token che ha usato, e
+l'invio successivo ne richiede uno nuovo.
+
+### Controllare una connessione Graph
+
+`AddTasselliGraphConnectionVerifier` aggiunge le connessioni Graph solo applicazione a
+`IConnectedMailConnectionVerifier`. Richiede `AddTasselliGraphConnectionTokens`. Il
+controllo richiede un token nuovo e non invia nulla:
+
+```csharp
+builder.Services.AddTasselliGraphConnectionVerifier();
+
+MailConnectionVerification result = await verifier.VerifyAsync(connectionId, databaseIndex, ct);
+if (result.Scope == MailVerificationScope.Credentials)
+{
+    // Entra ID ha accettato l'applicazione. Non si sa ancora se può inviare da questa casella.
+}
+```
+
+Non mostrare la casella come pronta per via di questo risultato. Exchange Online può
+limitare un'applicazione ad alcune caselle, e il token non lo dice: il rifiuto compare
+al primo invio reale, come `AccessDenied`. Per colmare la lacuna, invia una mail di
+prova chiesta dalla persona. Un amministratore può anche eseguire
+`Test-ServicePrincipalAuthorization`, che verifica solo le autorizzazioni date in
+Exchange e può rispondere sì prima che l'invio funzioni.
+
+Dopo un successo anche l'invio successivo su questo nodo richiede un token nuovo, così
+vale un permesso concesso nel frattempo. Un controllo fallito lascia il token in cache.
+
+| `MailFailure` del controllo | Significato |
+| --- | --- |
+| `AuthenticationRequired` | Il certificato o il segreto manca o è stato rifiutato |
+| `InvalidConfiguration` | Directory o applicazione sconosciuta, credenziale o ID della casella non validi, o una connessione che non è solo applicazione |
+| `AccessDenied` | La connessione non ha la capacità `VerifyConnection` |
+| `Throttled`, `Unavailable` | Non si sa nulla: riprova più tardi. `Unavailable` copre anche una connessione sconosciuta |
+
+Il controllo SMTP risponde `Credentials` quando si è autenticato e `Unspecified` per una
+connessione anonima. L'accesso può appartenere a un relay, quindi neanche questo prova
+qualcosa sulla casella. Un verificatore scritto dall'host risponde `Unspecified` se non
+imposta `Scope`. Due verificatori per Graph fermano l'host all'avvio.
 
 ## Mittente Microsoft Graph solo applicazione
 

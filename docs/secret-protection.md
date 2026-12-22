@@ -125,8 +125,8 @@ services.AddScoped<IMailConnectionAuthority, ProductMailAuthority>();
 services.AddScoped<ISmtpConnectionSettingsSource, ProductSmtpSettings>();
 services.AddTasselliConnectedSmtp();
 
-MailConnectionVerification result = await verifier.VerifyAsync(connectionId, token);
-await sender.SubmitAsync(connectionId, message, token);
+MailConnectionVerification result = await verifier.VerifyAsync(connectionId, databaseIndex, token);
+await sender.SubmitAsync(connectionId, databaseIndex, message, token);
 ```
 
 `verifier` is `IConnectedMailConnectionVerifier`; `sender` is

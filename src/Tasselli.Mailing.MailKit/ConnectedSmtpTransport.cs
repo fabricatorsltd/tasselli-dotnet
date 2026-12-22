@@ -89,7 +89,14 @@ public sealed class ConnectedSmtpTransport(
                         connection.Revision,
                         Provider,
                         clock.GetUtcNow()
-                    );
+                    )
+                    {
+                        Scope =
+                            connection.Authentication
+                            == MailAuthentication.Anonymous
+                                ? MailVerificationScope.Unspecified
+                                : MailVerificationScope.Credentials,
+                    };
                 },
                 cancellationToken
             );

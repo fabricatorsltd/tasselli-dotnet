@@ -46,7 +46,9 @@ Register only the adapters needed by the host. The product supplies
 revalidate its complete snapshot, revision and current grants immediately before
 network submission. An opaque connection ID is a selector, not authorization.
 
-OAuth connections also need `IMailAccessTokenSource`. The token lease must match
+OAuth connections also need `IMailAccessTokenSource`. For Microsoft 365 mailboxes an
+application sends from with its own identity, `AddTasselliGraphConnectionTokens`
+[supplies it](doc:connected-mail#app-only-graph-tokens-for-each-connection). The token lease must match
 the connection/revision/audience and remain valid for the submission window.
 Protect persisted refresh tokens, serialize refresh across replicas and handle
 revoked grants explicitly. Tasselli does not supply a consent UI, MSAL refresh

@@ -694,8 +694,10 @@ for already authorized system-mail callers. The
 
 Graph requires `IMailAccessTokenSource`; SMTP requires it only for OAuth. It must
 acquire/cache tokens through the host's trusted OAuth implementation, serialize refresh,
-protect persistence, recheck scopes/audience and fence disconnects. Tasselli does
-not implement MSAL acquisition, a refresh-token database or a consent callback here.
+protect persistence, recheck scopes/audience and fence disconnects. For app-only
+Graph connections Tasselli supplies it: see
+[app-only Graph tokens for each connection](doc:connected-mail#app-only-graph-tokens-for-each-connection).
+Tasselli does not implement MSAL acquisition, a refresh-token database or a consent callback here.
 MailAccessToken is runtime-only, redacts ToString, and does not serialize its bearer
 value. Its lease is bound to connection ID, database index, revision, audience and an
 expiry at least 30 seconds away. Do not accept a lease or connection snapshot from a public API.
@@ -754,6 +756,113 @@ What a host with a router must do:
   `MailDispatchContext.DatabaseIndex` holds it for code that opens the database
   itself without reading the entry; it is set for the item being dispatched and
   null outside a dispatch, in a direct send and in a task that outlives the item.
+
+### App-only Graph tokens for each connection
+
+A host that sends from the Microsoft 365 mailboxes of many customers with its own
+identity does not have to write the token source. `AddTasselliGraphConnectionTokens`
+requests, caches and renews the app-only token of each connection; the host only
+opens the credential:
+
+```csharp
+builder.Services.AddTasselliGraphMail();
+builder.Services.AddTasselliGraphConnectionTokens<MailboxCredentials>();
+
+public sealed class MailboxCredentials(ICredentialVault vault) : IGraphConnectionCredentials
+{
+    public async Task<GraphApplicationCredential?> OpenAsync(MailConnection connection, CancellationToken ct)
+    {
+        var stored = await vault.FindAsync(connection.DatabaseIndex, connection.Id, connection.Revision, ct);
+        return stored is null ? null : GraphApplicationCredential.FromCertificate(
+            stored.DirectoryId, stored.ClientId, stored.LoadCertificate());
+    }
+}
+```
+
+It answers for Graph connections with `MailAuthentication.ApplicationOAuth`. Every
+other request goes to the `IMailAccessTokenSource` the host registered before this
+call, in the caller's scope and with its own lifetime; without one it fails with
+`AuthenticationRequired`. A source registered after this call replaces it, and the
+host does not start.
+
+What the host must do:
+
+- **Raise the connection revision** whenever the credential, the directory or the
+  application changes, and never lower it. A higher revision drops the token of the
+  lower one. A lower one fails with `InvalidConfiguration` and sends no request.
+- **Look the credential up by `connection.DatabaseIndex`**, never by the current
+  user or tenant. One request serves every caller of the same connection, so the
+  port runs in a scope of its own and does not see their `AsyncLocal` values.
+- **Return a new credential each time.** Tasselli disposes it, certificate
+  included, after the token request.
+- **Log its own errors.** The failure below keeps nothing of what the port threw.
+- **Prove who owns the directory.** When many customers approved one application,
+  the directory id must come from a validated sign-in of an administrator of that
+  directory. The `tenant` value of the consent redirect passes through the browser
+  and proves nothing alone. A customer who can type the id can send from the
+  mailbox of another customer, and Tasselli cannot see the difference. One
+  application shared by several directories has not been tested on Microsoft 365.
+
+`GraphConnectionTokenCache.Forget(databaseIndex, connectionId)` removes a
+disconnected mailbox from memory at once, on this node. Other nodes keep the token
+until it expires, but the authority is asked again before every send.
+
+| `GraphConnectionTokenOptions` | Default | Meaning |
+| --- | --- | --- |
+| `MaximumConnections` | 1,000 | 1 to 100,000. The least recently used connection leaves first, never one with a request in progress. About 12 KB each with a token of 2,000 characters |
+| `TimeoutMilliseconds` | 10,000 | One deadline for the port and the token request together |
+| `RefreshBeforeExpiry` | 5 minutes | As for the [system sender](doc:connected-mail#token-cache-and-outcomes) |
+| `Authority` | `https://login.microsoftonline.com/` | Never part of the credential, so stored data cannot send it elsewhere |
+
+Every failure happens before the mail is submitted, so the outbox never reads it as
+an unknown outcome:
+
+| Cause | `MailFailure` |
+| --- | --- |
+| The port throws, the deadline passes, the caller stops waiting, or `Forget` or a higher revision overtakes the request | `Unavailable` |
+| The port returns null, or Entra ID refuses the credential | `AuthenticationRequired` |
+| An invalid credential, certificate, directory or application | `InvalidConfiguration` |
+| Entra ID asks to wait, for that connection only, or the cache is full of requests in progress | `Throttled` |
+
+When Graph answers 401, the connected transport drops the token it used, and the
+next send requests a new one.
+
+### Check a Graph connection
+
+`AddTasselliGraphConnectionVerifier` adds app-only Graph connections to
+`IConnectedMailConnectionVerifier`. It needs `AddTasselliGraphConnectionTokens`. The
+check requests a new token and sends nothing:
+
+```csharp
+builder.Services.AddTasselliGraphConnectionVerifier();
+
+MailConnectionVerification result = await verifier.VerifyAsync(connectionId, databaseIndex, ct);
+if (result.Scope == MailVerificationScope.Credentials)
+{
+    // Entra ID accepted the application. Whether it may send from this mailbox is not known yet.
+}
+```
+
+Do not show the mailbox as ready because of this result. Exchange Online can limit an
+application to some mailboxes, and the token does not say so: a refusal appears at
+the first real send, as `AccessDenied`. To close the gap, send a test mail the person
+asked for. An administrator can also run `Test-ServicePrincipalAuthorization`, which
+tests only the grants made in Exchange and can answer yes before sending works.
+
+After a success the next send on this node requests a new token too, so a permission
+granted meanwhile applies. A failed check leaves the cached token in place.
+
+| `MailFailure` of the check | Meaning |
+| --- | --- |
+| `AuthenticationRequired` | The certificate or secret is missing or was refused |
+| `InvalidConfiguration` | Unknown directory or application, an invalid credential or mailbox id, or a connection that is not app-only |
+| `AccessDenied` | The connection has no `VerifyConnection` capability |
+| `Throttled`, `Unavailable` | Nothing is known: try again later. `Unavailable` also covers an unknown connection |
+
+The SMTP check answers `Credentials` when it authenticated and `Unspecified` for an
+anonymous connection. The login may belong to a relay, so it proves nothing about
+the mailbox either. A verifier written by the host answers `Unspecified` unless it
+sets `Scope`. Two verifiers for Graph stop the host at start.
 
 ## App-only Microsoft Graph sender
 

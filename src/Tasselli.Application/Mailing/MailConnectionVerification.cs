@@ -1,5 +1,15 @@
 namespace Tasselli.Application.Mailing;
 
+/// <summary>What a successful check confirmed.</summary>
+public enum MailVerificationScope
+{
+    /// <summary>The verifier does not say.</summary>
+    Unspecified,
+
+    /// <summary>The provider accepted the credentials; whether they may send from the mailbox is unknown.</summary>
+    Credentials,
+}
+
 /// <summary>Confirms configured connection checks, not message acceptance or delivery.</summary>
 public sealed record MailConnectionVerification(
     string ConnectionId,
@@ -8,6 +18,8 @@ public sealed record MailConnectionVerification(
     DateTimeOffset VerifiedAt
 )
 {
+    public MailVerificationScope Scope { get; init; }
+
     public override string ToString() => "[mail connection verification]";
 }
 
