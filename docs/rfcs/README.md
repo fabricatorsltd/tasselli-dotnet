@@ -104,5 +104,5 @@ Proposed until a change accepts it.
 | [0016](0016-argon2id-libsodium.md) | Argon2id through libsodium | Implemented | 0.38.0 |
 | [0017](0017-tenant-isolation.md) | Tenant isolation | Accepted | Not scheduled |
 | [0018](0018-framework-free-kit-core.md) | A framework-free core for the Kit | Proposed | Not scheduled |
-| [0019](0019-mail-for-many-mailboxes.md) | Mail for many mailboxes | Proposed | 0.39.0 |
+| [0019](0019-mail-for-many-mailboxes.md) | Mail for many mailboxes | Accepted | 0.39.0 |
 | [0020](0020-reading-mailboxes.md) | Reading connected mailboxes | Proposed | Not scheduled |
