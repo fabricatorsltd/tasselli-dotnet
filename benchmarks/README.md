@@ -205,3 +205,13 @@ the same rate. Accept a scenario's numbers when five runs give a coefficient
 of variation under 5 percent for p50 and p95, the generator's CPU set stays
 under 50 percent busy with no steal, and the send lag p99 stays well under
 the measured latency.
+
+Latency at a low rate is not the best case. On an almost idle host the same
+request costs more CPU than under load: on the reference app host one password
+login used 41 ms of CPU at 10 per second and 20 ms at 50 per second, with the
+same commands and allocations. The likely cause is the clock of idle cores. A
+build that wastes CPU can look faster there because its garbage collections
+keep the cores busy: at 10 logins per second 0.37.0 had a p50 of 59 ms and the
+build after it 64 ms, against 71 and 25 ms at 50 per second. Compare two builds
+at the rates in between and at saturation as well, never at the lowest rate
+alone.
