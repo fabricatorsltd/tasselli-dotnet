@@ -337,6 +337,145 @@ builder.Services.AddTasselliMailTemplateStore<AppDbContext>(options =>
 
 The Scriban parse cache is keyed by a SHA-256 of each source as well.
 
+## Variants
+
+A host may want other words for the same mail, by theme, sales channel, kind of
+customer or anything else. A `MailTemplateVariant` is a value of the host, 1 to
+128 printable ASCII characters, that you give when you render. Tasselli does not
+read it: it passes it to your `IMailTemplateVariants` and puts it in the cache
+key. You store the texts, decide who may edit them and handle conflicts between
+edits.
+
+Register your implementation beside `AddTasselliMailTemplates` and any store,
+with `Tasselli.Infrastructure`:
+
+```csharp
+services.AddTasselliMailTemplateVariants<OwnTexts>();
+
+public sealed class OwnTexts(IOwnTextTable table) : IMailTemplateVariants
+{
+    public async Task<IReadOnlyList<MailTemplate>> ReadAsync(
+        string appId,
+        string key,
+        IReadOnlyList<string> locales,
+        MailTemplateVariant variant,
+        CancellationToken cancellationToken
+    )
+    {
+        // database:theme or database:theme:version, as the host built it.
+        string[] parts = variant.Value.Split(':');
+        var rows = await table.ReadAsync(
+            short.Parse(parts[0], CultureInfo.InvariantCulture),
+            parts[1],
+            appId,
+            key,
+            locales,
+            cancellationToken
+        );
+        return
+        [
+            .. rows.Select(row =>
+            {
+                var content = new MailTemplateContent(row.Subject, row.Text, row.Html)
+                {
+                    LayoutKey = row.LayoutKey,
+                };
+                return new MailTemplate(
+                    appId,
+                    key,
+                    row.Locale,
+                    content,
+                    content.ComputeRevision(),
+                    row.UpdatedAt
+                );
+            }),
+        ];
+    }
+}
+```
+
+`ReadAsync` returns the texts that the value has among the given locales, or an
+empty list. Take everything that selects a text from its arguments, never from
+the current user or tenant: the outbox renders without them. Each returned text
+must have the app and key asked for, one of the locales, at most once, valid
+content and a revision of 1 to 64 characters. Anything else fails the render and
+is not cached.
+
+For each locale of the fallback chain, the variant's text comes first and then
+the common one: a person who reads Italian gets the common Italian text before
+the variant's English one. Layouts follow the same order with the same variant,
+so a variant can have its own frame around a common text, or its own text in
+the common frame. `ResolveAsync`, both `RenderAsync` and `ApplyLayoutAsync` take
+the variant together with a cancellation token. A call without a variant never
+reaches your code. A call with a variant and no registered
+`IMailTemplateVariants` throws `InvalidOperationException`: the common words
+would be the wrong ones.
+
+### What goes in the value
+
+Two renders with the same value may get the same texts. Put in it whatever tells
+your texts apart, the tenant database included when the host has several:
+otherwise two tenants with the same value share a cache entry and one gets the
+text of the other.
+
+With an `ICacheService`, the answer of `ReadAsync`, an empty one included, is
+cached under a hash of the variant, app, key and locales. A cache that fails or
+is slow costs a call of your code, while an error of your code always fails the
+render.
+
+A value with a version shows an edit on the next render, because the new version
+is a new cache key:
+
+```csharp
+LocalizedMail mail = await templates.RenderAsync(
+    "app",
+    "invoice",
+    requestLocale,
+    data,
+    new MailTemplateVariant($"{databaseIndex}:{theme.Id}:{theme.TextVersion}"),
+    cancellationToken
+);
+```
+
+Without the version, as in `$"{databaseIndex}:{theme.Id}"`, an edit can take
+as long as `CacheDuration`:
+
+```csharp
+services.AddTasselliMailTemplateVariants<OwnTexts>(options =>
+{
+    options.CacheDuration = TimeSpan.FromMinutes(5); // default 1 hour
+    // options.Cache = false; calls ReadAsync on every render
+});
+```
+
+### Variants in the outbox
+
+The default outbox renderer asks an optional `IMailOutboxVariantResolver` for
+the variant of an item. `Context` is the value that the host set when it
+enqueued the mail:
+
+```csharp
+services.AddScoped<IMailOutboxVariantResolver, ItemTheme>();
+
+public sealed class ItemTheme : IMailOutboxVariantResolver
+{
+    public MailTemplateVariant? Resolve(MailOutboxEntry entry) =>
+        entry.Context is { } theme
+            ? new($"{entry.DatabaseIndex ?? 0}:{theme}")
+            : null;
+}
+```
+
+Without a resolver, or when it returns null, the mail renders with the common
+texts. The same entry must give the same variant on every node. This value has no
+version, so an edited text can take as long as `CacheDuration`. Previews render
+through the same path after the send, so they show the same words unless the
+text was edited in between.
+
+An error of your code fails the render. In the outbox, as for any render, the
+default classifier tries again only after database, timeout and I/O errors; any
+other exception, a missing `IMailTemplateVariants` included, fails the item.
+
 ## Bounds
 
 | Field | Limit |
@@ -344,6 +483,8 @@ The Scriban parse cache is keyed by a SHA-256 of each source as well.
 | `AppId`, `Key` | Lower-case identifiers, at most 128 characters |
 | `Locale` | BCP 47 style tag, at most 35 characters |
 | Allowlist | 1 to 64 locales |
+| Variant value | 1 to 128 printable ASCII characters |
+| Revision of a variant text | 1 to 64 characters |
 | Subject source | 2000 characters |
 | Text and HTML sources | 65,536 characters each |
 | Packaged files | 1 to 64 per package, each at most 4 MiB with 1 to 256 templates |

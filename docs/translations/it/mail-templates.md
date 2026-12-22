@@ -352,6 +352,148 @@ builder.Services.AddTasselliMailTemplateStore<AppDbContext>(options =>
 Anche la cache di parsing di Scriban usa come chiave uno SHA-256 di ogni
 sorgente.
 
+## Varianti
+
+Un host può volere parole diverse per la stessa mail, per tema, canale di
+vendita, tipo di cliente o qualsiasi altra cosa. Un `MailTemplateVariant` è un
+valore dell'host, da 1 a 128 caratteri ASCII stampabili, che passi quando generi
+la mail. Tasselli non lo interpreta: lo passa al tuo `IMailTemplateVariants` e
+lo include nella chiave di cache. Sei tu a conservare i testi, a decidere chi
+può modificarli e a gestire i conflitti tra le modifiche.
+
+Registra la tua implementazione accanto ad `AddTasselliMailTemplates` e a
+qualsiasi store, con `Tasselli.Infrastructure`:
+
+```csharp
+services.AddTasselliMailTemplateVariants<OwnTexts>();
+
+public sealed class OwnTexts(IOwnTextTable table) : IMailTemplateVariants
+{
+    public async Task<IReadOnlyList<MailTemplate>> ReadAsync(
+        string appId,
+        string key,
+        IReadOnlyList<string> locales,
+        MailTemplateVariant variant,
+        CancellationToken cancellationToken
+    )
+    {
+        // database:theme or database:theme:version, as the host built it.
+        string[] parts = variant.Value.Split(':');
+        var rows = await table.ReadAsync(
+            short.Parse(parts[0], CultureInfo.InvariantCulture),
+            parts[1],
+            appId,
+            key,
+            locales,
+            cancellationToken
+        );
+        return
+        [
+            .. rows.Select(row =>
+            {
+                var content = new MailTemplateContent(row.Subject, row.Text, row.Html)
+                {
+                    LayoutKey = row.LayoutKey,
+                };
+                return new MailTemplate(
+                    appId,
+                    key,
+                    row.Locale,
+                    content,
+                    content.ComputeRevision(),
+                    row.UpdatedAt
+                );
+            }),
+        ];
+    }
+}
+```
+
+`ReadAsync` restituisce i testi che il valore ha tra i locale richiesti, oppure
+una lista vuota. Ricava dai suoi argomenti tutto ciò che sceglie un testo, mai
+dall'utente o dal tenant corrente: l'outbox genera la mail senza di essi. Ogni
+testo restituito deve avere l'app e la chiave richieste, uno dei locale, al
+massimo una volta, un contenuto valido e una revisione da 1 a 64 caratteri.
+Qualsiasi altra risposta fa fallire la generazione e non viene messa in cache.
+
+Per ogni locale della catena di fallback viene prima il testo della variante e
+poi quello comune: chi legge in italiano riceve il testo italiano comune prima
+di quello inglese della variante. I layout seguono lo stesso ordine con la
+stessa variante, quindi una variante può avere la propria cornice attorno a un
+testo comune, oppure il proprio testo nella cornice comune. `ResolveAsync`,
+entrambi i `RenderAsync` e `ApplyLayoutAsync` accettano la variante insieme a un
+token di annullamento. Una chiamata senza variante non arriva mai al tuo codice.
+Una chiamata con una variante e senza un `IMailTemplateVariants` registrato
+lancia `InvalidOperationException`: le parole comuni sarebbero quelle
+sbagliate.
+
+### Che cosa mettere nel valore
+
+Due generazioni con lo stesso valore possono ricevere gli stessi testi. Metti
+nel valore tutto ciò che distingue i tuoi testi, compreso il database del tenant
+quando l'host ne ha più di uno: altrimenti due tenant con lo stesso valore
+condividono una voce di cache e uno riceve il testo dell'altro.
+
+Con un `ICacheService`, la risposta di `ReadAsync`, anche quando è vuota, viene
+messa in cache sotto un hash di variante, app, chiave e locale. Una cache che
+fallisce o è lenta costa una chiamata al tuo codice, mentre un errore del tuo
+codice fa sempre fallire la generazione.
+
+Un valore con una versione mostra una modifica dalla generazione successiva,
+perché la nuova versione è una nuova chiave di cache:
+
+```csharp
+LocalizedMail mail = await templates.RenderAsync(
+    "app",
+    "invoice",
+    requestLocale,
+    data,
+    new MailTemplateVariant($"{databaseIndex}:{theme.Id}:{theme.TextVersion}"),
+    cancellationToken
+);
+```
+
+Senza la versione, come in `$"{databaseIndex}:{theme.Id}"`, una modifica può
+impiegare fino a `CacheDuration`:
+
+```csharp
+services.AddTasselliMailTemplateVariants<OwnTexts>(options =>
+{
+    options.CacheDuration = TimeSpan.FromMinutes(5); // default 1 hour
+    // options.Cache = false; calls ReadAsync on every render
+});
+```
+
+### Varianti nell'outbox
+
+Il renderer predefinito dell'outbox chiede la variante di un elemento a un
+`IMailOutboxVariantResolver` facoltativo. `Context` è il valore che l'host ha
+impostato quando ha accodato la mail:
+
+```csharp
+services.AddScoped<IMailOutboxVariantResolver, ItemTheme>();
+
+public sealed class ItemTheme : IMailOutboxVariantResolver
+{
+    public MailTemplateVariant? Resolve(MailOutboxEntry entry) =>
+        entry.Context is { } theme
+            ? new($"{entry.DatabaseIndex ?? 0}:{theme}")
+            : null;
+}
+```
+
+Senza un resolver, o quando restituisce null, la mail viene generata con i testi
+comuni. Lo stesso elemento deve dare la stessa variante su ogni nodo. Questo valore
+non ha una versione, quindi un testo modificato può impiegare fino a
+`CacheDuration`. Le anteprime vengono generate con lo stesso percorso dopo
+l'invio, quindi mostrano le stesse parole, a meno che il testo non sia stato
+modificato nel frattempo.
+
+Un errore del tuo codice fa fallire la generazione. Nell'outbox, come per
+qualsiasi generazione, il classificatore predefinito riprova solo dopo errori di
+database, di timeout e di I/O; qualsiasi altra eccezione, compresa la mancanza
+di un `IMailTemplateVariants`, fa fallire l'elemento.
+
 ## Limiti
 
 | Campo | Limite |
@@ -359,6 +501,8 @@ sorgente.
 | `AppId`, `Key` | Identificatori minuscoli, al massimo 128 caratteri |
 | `Locale` | Tag in stile BCP 47, al massimo 35 caratteri |
 | Allowlist | Da 1 a 64 locale |
+| Valore della variante | Da 1 a 128 caratteri ASCII stampabili |
+| Revisione di un testo di variante | Da 1 a 64 caratteri |
 | Sorgente dell'oggetto | 2000 caratteri |
 | Sorgenti di testo e HTML | 65.536 caratteri ciascuno |
 | File distribuiti | Da 1 a 64 per pacchetto, ciascuno al massimo 4 MiB con da 1 a 256 template |

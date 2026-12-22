@@ -524,6 +524,12 @@
           "Tasselli.Mailing": "[0.38.0, )"
         }
       },
+      "tasselli.mailing.microsoftgraph": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Mailing": "[0.38.0, )"
+        }
+      },
       "tasselli.observability": {
         "type": "Project",
         "dependencies": {

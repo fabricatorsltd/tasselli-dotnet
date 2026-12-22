@@ -261,6 +261,7 @@ public sealed partial class LocalizedMailTemplates(
     public const int MaximumSubjectLength = 998;
 
     private readonly IMailTextDeriver? _textDeriver;
+    private readonly IMailTemplateVariants? _variants;
 
     /// <summary>Also derives the text of templates and layouts whose TextSource is null.</summary>
     public LocalizedMailTemplates(
@@ -272,6 +273,21 @@ public sealed partial class LocalizedMailTemplates(
         : this(store, renderer, locales)
     {
         ArgumentNullException.ThrowIfNull(textDeriver);
+        _textDeriver = textDeriver;
+    }
+
+    /// <summary>Also renders variants with the host's own texts.</summary>
+    public LocalizedMailTemplates(
+        IMailTemplateStore store,
+        ITemplateRenderer renderer,
+        MailTemplateLocales locales,
+        IMailTemplateVariants variants,
+        IMailTextDeriver? textDeriver = null
+    )
+        : this(store, renderer, locales)
+    {
+        ArgumentNullException.ThrowIfNull(variants);
+        _variants = variants;
         _textDeriver = textDeriver;
     }
 
@@ -304,16 +320,153 @@ public sealed partial class LocalizedMailTemplates(
         );
     }
 
-    public async Task<MailTemplate?> ResolveAsync(
+    public Task<MailTemplate?> ResolveAsync(
         string appId,
         string key,
         string? locale,
         CancellationToken cancellationToken = default
+    ) => ResolveCoreAsync(appId, key, locale, null, cancellationToken);
+
+    /// <summary>For each locale of the chain, the variant's text before the common one.</summary>
+    public Task<MailTemplate?> ResolveAsync(
+        string appId,
+        string key,
+        string? locale,
+        MailTemplateVariant variant,
+        CancellationToken cancellationToken
+    )
+    {
+        RequireVariants(variant);
+        return ResolveCoreAsync(appId, key, locale, variant, cancellationToken);
+    }
+
+    public Task<LocalizedMail> RenderAsync(
+        string appId,
+        string key,
+        string? locale,
+        JsonElement data,
+        CancellationToken cancellationToken = default
+    ) =>
+        ResolveAndRenderAsync(
+            appId,
+            key,
+            locale,
+            data,
+            null,
+            cancellationToken
+        );
+
+    /// <summary>Renders the variant's texts, with the common ones where it has none.</summary>
+    public Task<LocalizedMail> RenderAsync(
+        string appId,
+        string key,
+        string? locale,
+        JsonElement data,
+        MailTemplateVariant variant,
+        CancellationToken cancellationToken
+    )
+    {
+        RequireVariants(variant);
+        return ResolveAndRenderAsync(
+            appId,
+            key,
+            locale,
+            data,
+            variant,
+            cancellationToken
+        );
+    }
+
+    /// <summary>Renders the parts and, when the template names a layout, wraps them in it.</summary>
+    public Task<LocalizedMail> RenderAsync(
+        MailTemplate template,
+        JsonElement data,
+        CancellationToken cancellationToken = default
+    ) => RenderCoreAsync(template, data, null, cancellationToken);
+
+    /// <summary>Renders the given template; the variant selects its layout.</summary>
+    public Task<LocalizedMail> RenderAsync(
+        MailTemplate template,
+        JsonElement data,
+        MailTemplateVariant variant,
+        CancellationToken cancellationToken
+    )
+    {
+        RequireVariants(variant);
+        return RenderCoreAsync(template, data, variant, cancellationToken);
+    }
+
+    /// <summary>
+    /// Wraps rendered parts, such as one TemplateBatchComposer part, in a
+    /// layout row resolved from the parts' locale. The layout renders with
+    /// subject, text, body (the rendered HTML) and data, the original model.
+    /// </summary>
+    public Task<LocalizedMail> ApplyLayoutAsync(
+        LocalizedMail content,
+        string appId,
+        string layoutKey,
+        JsonElement data,
+        CancellationToken cancellationToken = default
+    ) =>
+        ApplyLayoutCoreAsync(
+            content,
+            appId,
+            layoutKey,
+            data,
+            null,
+            cancellationToken
+        );
+
+    /// <summary>Wraps rendered parts in the variant's layout, or the common one where it has none.</summary>
+    public Task<LocalizedMail> ApplyLayoutAsync(
+        LocalizedMail content,
+        string appId,
+        string layoutKey,
+        JsonElement data,
+        MailTemplateVariant variant,
+        CancellationToken cancellationToken
+    )
+    {
+        RequireVariants(variant);
+        return ApplyLayoutCoreAsync(
+            content,
+            appId,
+            layoutKey,
+            data,
+            variant,
+            cancellationToken
+        );
+    }
+
+    public static bool IsIdentifier(string? value) =>
+        value is not null && IdentifierFormat().IsMatch(value);
+
+    private async Task<MailTemplate?> ResolveCoreAsync(
+        string appId,
+        string key,
+        string? locale,
+        MailTemplateVariant? variant,
+        CancellationToken cancellationToken
     )
     {
         RequireIdentifier(appId, nameof(appId));
         RequireIdentifier(key, nameof(key));
         IReadOnlyList<string> chain = locales.Chain(locale);
+        IReadOnlyList<MailTemplate> own = [];
+        if (variant is not null)
+        {
+            own = await _variants!.ReadAsync(
+                appId,
+                key,
+                chain,
+                variant,
+                cancellationToken
+            );
+            if (!MailTemplateVariantAnswer.IsValid(own, appId, key, chain))
+            {
+                throw MailTemplateVariantAnswer.Invalid();
+            }
+        }
         IReadOnlyList<MailTemplate> rows = await store.ReadAsync(
             appId,
             key,
@@ -322,9 +475,14 @@ public sealed partial class LocalizedMailTemplates(
         );
         foreach (string candidate in chain)
         {
-            MailTemplate? match = rows.FirstOrDefault(row =>
-                row.AppId == appId && row.Key == key && row.Locale == candidate
-            );
+            MailTemplate? match = own.FirstOrDefault(row =>
+                row.Locale == candidate
+            )
+                ?? rows.FirstOrDefault(row =>
+                    row.AppId == appId
+                    && row.Key == key
+                    && row.Locale == candidate
+                );
             if (match is not null)
             {
                 return match;
@@ -333,28 +491,35 @@ public sealed partial class LocalizedMailTemplates(
         return null;
     }
 
-    public async Task<LocalizedMail> RenderAsync(
+    private async Task<LocalizedMail> ResolveAndRenderAsync(
         string appId,
         string key,
         string? locale,
         JsonElement data,
-        CancellationToken cancellationToken = default
+        MailTemplateVariant? variant,
+        CancellationToken cancellationToken
     )
     {
-        MailTemplate template = await ResolveAsync(
+        MailTemplate template = await ResolveCoreAsync(
             appId,
             key,
             locale,
+            variant,
             cancellationToken
         ) ?? throw new MailTemplateNotFoundException();
-        return await RenderAsync(template, data, cancellationToken);
+        return await RenderCoreAsync(
+            template,
+            data,
+            variant,
+            cancellationToken
+        );
     }
 
-    /// <summary>Renders the parts and, when the template names a layout, wraps them in it.</summary>
-    public async Task<LocalizedMail> RenderAsync(
+    private async Task<LocalizedMail> RenderCoreAsync(
         MailTemplate template,
         JsonElement data,
-        CancellationToken cancellationToken = default
+        MailTemplateVariant? variant,
+        CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(template);
@@ -390,33 +555,31 @@ public sealed partial class LocalizedMailTemplates(
         );
         return content.LayoutKey is null
             ? mail
-            : await ApplyLayoutAsync(
+            : await ApplyLayoutCoreAsync(
                 mail,
                 template.AppId,
                 content.LayoutKey,
                 data,
+                variant,
                 cancellationToken
             );
     }
 
-    /// <summary>
-    /// Wraps rendered parts, such as one TemplateBatchComposer part, in a
-    /// layout row resolved from the parts' locale. The layout renders with
-    /// subject, text, body (the rendered HTML) and data, the original model.
-    /// </summary>
-    public async Task<LocalizedMail> ApplyLayoutAsync(
+    private async Task<LocalizedMail> ApplyLayoutCoreAsync(
         LocalizedMail content,
         string appId,
         string layoutKey,
         JsonElement data,
-        CancellationToken cancellationToken = default
+        MailTemplateVariant? variant,
+        CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(content);
-        MailTemplate layout = await ResolveAsync(
+        MailTemplate layout = await ResolveCoreAsync(
             appId,
             layoutKey,
             content.Locale,
+            variant,
             cancellationToken
         ) ?? throw new MailTemplateNotFoundException();
         MailTemplateContent source = layout.Content;
@@ -461,9 +624,6 @@ public sealed partial class LocalizedMailTemplates(
             LayoutRevision = layout.Revision,
         };
     }
-
-    public static bool IsIdentifier(string? value) =>
-        value is not null && IdentifierFormat().IsMatch(value);
 
     private async Task<string> SubjectAsync(
         string source,
@@ -521,6 +681,18 @@ public sealed partial class LocalizedMailTemplates(
             buffer.WrittenMemory,
             new JsonDocumentOptions { MaxDepth = 256 }
         );
+    }
+
+    // Common texts instead of the variant's would be wrong words without a sign.
+    private void RequireVariants(MailTemplateVariant variant)
+    {
+        ArgumentNullException.ThrowIfNull(variant);
+        if (_variants is null)
+        {
+            throw new InvalidOperationException(
+                "Register IMailTemplateVariants to render a variant."
+            );
+        }
     }
 
     private static void RequireIdentifier(string value, string name)

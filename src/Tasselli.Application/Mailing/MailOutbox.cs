@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -186,6 +187,16 @@ public interface IMailOutboxLocaleResolver
     );
 }
 
+/// <summary>Chooses the template variant of an item; null renders the common texts.</summary>
+public interface IMailOutboxVariantResolver
+{
+    /// <summary>
+    /// The same entry must give the same variant on every node: the send and a
+    /// later preview both ask.
+    /// </summary>
+    MailTemplateVariant? Resolve(MailOutboxEntry entry);
+}
+
 /// <summary>Rendered parts and every inline image the mail references.</summary>
 public sealed record MailOutboxRendering(
     LocalizedMail Mail,
@@ -216,11 +227,27 @@ public interface IMailOutboxRenderer
 /// The default renderer: LocalizedMailTemplates plus the layout images the
 /// rendered HTML references by cid.
 /// </summary>
+// A null second argument stays a call of this constructor.
+[method: OverloadResolutionPriority(1)]
 public sealed class TemplateMailOutboxRenderer(
     LocalizedMailTemplates templates,
     IMailLayoutImages? layoutImages = null
 ) : IMailOutboxRenderer
 {
+    private readonly IMailOutboxVariantResolver? _variants;
+
+    /// <summary>Also asks the resolver for the template variant of each item.</summary>
+    public TemplateMailOutboxRenderer(
+        LocalizedMailTemplates templates,
+        IMailOutboxVariantResolver variants,
+        IMailLayoutImages? layoutImages = null
+    )
+        : this(templates, layoutImages)
+    {
+        ArgumentNullException.ThrowIfNull(variants);
+        _variants = variants;
+    }
+
     public async Task<MailOutboxRendering> RenderAsync(
         MailOutboxEntry entry,
         JsonElement model,
@@ -230,13 +257,23 @@ public sealed class TemplateMailOutboxRenderer(
     )
     {
         ArgumentNullException.ThrowIfNull(entry);
-        LocalizedMail mail = await templates.RenderAsync(
-            entry.AppId,
-            entry.TemplateKey,
-            locale,
-            model,
-            cancellationToken
-        );
+        MailTemplateVariant? variant = _variants?.Resolve(entry);
+        LocalizedMail mail = variant is null
+            ? await templates.RenderAsync(
+                entry.AppId,
+                entry.TemplateKey,
+                locale,
+                model,
+                cancellationToken
+            )
+            : await templates.RenderAsync(
+                entry.AppId,
+                entry.TemplateKey,
+                locale,
+                model,
+                variant,
+                cancellationToken
+            );
         ImmutableArray<MailInlineImage> images = itemImages.IsDefault
             ? []
             : itemImages;

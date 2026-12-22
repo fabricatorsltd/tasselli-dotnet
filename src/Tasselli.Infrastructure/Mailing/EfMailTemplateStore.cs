@@ -84,9 +84,6 @@ public sealed class EfMailTemplateStore<TContext>(
 {
     private const int SyncKeysPerRead = 64;
     private const string CachePrefix = "tasselli:mail-template:";
-    private static readonly TimeSpan CacheBudget = TimeSpan.FromMilliseconds(
-        250
-    );
 
     private readonly ICacheService? _cache;
     private readonly TimeSpan _cacheDuration;
@@ -152,7 +149,12 @@ public sealed class EfMailTemplateStore<TContext>(
             })
             .ToArrayAsync(cancellationToken);
         var templates = new List<MailTemplate>(stored.Length);
-        using var reads = new CacheCalls(_cache, _logger, cancellationToken);
+        using var reads = new MailTemplateCacheCalls(
+            _cache,
+            _logger,
+            "the database",
+            cancellationToken
+        );
         foreach (var row in stored)
         {
             if (await CachedAsync(reads, row.Revision) is not { } content)
@@ -182,9 +184,10 @@ public sealed class EfMailTemplateStore<TContext>(
         ];
         if (!reads.Failed)
         {
-            using var writes = new CacheCalls(
+            using var writes = new MailTemplateCacheCalls(
                 _cache,
                 _logger,
+                "the database",
                 cancellationToken
             );
             foreach (MailTemplate row in rows)
@@ -490,7 +493,7 @@ public sealed class EfMailTemplateStore<TContext>(
     // app and database, and an entry never goes stale. An entry that does not
     // match its key, whatever wrote it, is not used.
     private static async Task<MailTemplateContent?> CachedAsync(
-        CacheCalls calls,
+        MailTemplateCacheCalls calls,
         string revision
     )
     {
@@ -508,7 +511,10 @@ public sealed class EfMailTemplateStore<TContext>(
 
     // A row seeded with a revision of its own making is never cached: an edit
     // that keeps the revision would not be seen.
-    private async Task CacheAsync(CacheCalls calls, MailTemplate row)
+    private async Task CacheAsync(
+        MailTemplateCacheCalls calls,
+        MailTemplate row
+    )
     {
         if (Matches(row.Content, row.Revision))
         {
@@ -627,59 +633,6 @@ public sealed class EfMailTemplateStore<TContext>(
         );
 
     private static DateTimeOffset Utc(long ticks) => new(ticks, TimeSpan.Zero);
-
-    // The cache calls of one phase of a read, within one time budget. A cache
-    // that fails or does not answer costs that time and a read, not the mail;
-    // after the first failure it is not asked again. The wait ends even when
-    // the cache ignores its token.
-    private sealed class CacheCalls : IDisposable
-    {
-        private readonly ICacheService _cache;
-        private readonly ILogger? _logger;
-        private readonly CancellationToken _caller;
-        private readonly CancellationTokenSource _budget;
-
-        public bool Failed { get; private set; }
-
-        public CacheCalls(
-            ICacheService cache,
-            ILogger? logger,
-            CancellationToken caller
-        )
-        {
-            _cache = cache;
-            _logger = logger;
-            _caller = caller;
-            _budget = CancellationTokenSource.CreateLinkedTokenSource(caller);
-            _budget.CancelAfter(CacheBudget);
-        }
-
-        public async Task<T?> RunAsync<T>(
-            Func<ICacheService, CancellationToken, Task<T?>> call
-        )
-        {
-            if (Failed)
-            {
-                return default;
-            }
-            try
-            {
-                return await call(_cache, _budget.Token)
-                    .WaitAsync(_budget.Token);
-            }
-            catch (Exception error) when (!_caller.IsCancellationRequested)
-            {
-                Failed = true;
-                _logger?.LogWarning(
-                    "The mail template cache failed with {ErrorType}; the database was read.",
-                    error.GetType().Name
-                );
-                return default;
-            }
-        }
-
-        public void Dispose() => _budget.Dispose();
-    }
 }
 
 /// <summary>Rows that SyncAsync added, replaced, left as stored, or skipped after a concurrent write.</summary>
