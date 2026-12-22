@@ -18,7 +18,7 @@ internal sealed unsafe partial class SodiumArgon2 : IArgon2Native
     /// What the library of the package that Directory.Packages.props pins
     /// reports: three numbers, also when the package version has four.
     /// </summary>
-    public static readonly Version MinimumVersion = new(1, 0, 22);
+    public static readonly Version MinimumVersion = new(1, 0, 23);
 
     public int Initialize(out int error)
     {

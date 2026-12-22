@@ -2,12 +2,20 @@
 
 ## Unreleased
 
+- Require EF Core and the .NET packages 10.0.16. In EF Core 10.0.15 one of the
+  first queries after a start can fail with "The model must be finalized" when
+  two requests arrive together (dotnet/efcore#39214).
+- Update the other dependencies: FusionCache 2.10.0, libsodium 1.0.23, MailKit
+  and MimeKit 5.2.0, Scriban 7.7.0, Microsoft.IdentityModel.Validators 8.25.0,
+  OpenTelemetry 1.22.0, Serilog.Sinks.Console 6.1.2 and
+  Serilog.Formatting.Compact 3.1.0. A host that ships its own libsodium needs
+  1.0.23 or later.
 - Add two opt-in health checks (#33): `AddTasselliDatabases` connects to every
   database of the registered `ITenantDatabaseRouter`, and `AddTasselliKeyRing`
   reads the Data Protection keys and decrypts the current one. One tenant
   database that is down gives Degraded, not Unhealthy.
   `Tasselli.Tenancy.EntityFrameworkCore` and `Tasselli.Security.DataProtection`
-  now depend on `Microsoft.Extensions.Diagnostics.HealthChecks` 10.0.15.
+  now depend on `Microsoft.Extensions.Diagnostics.HealthChecks`.
 - Add `AddTasselliConnectionLimitCheck<TContext>`, an opt-in check that compares
   once at start the connections the pools of all instances can open with the
   limit of the server, and logs a warning when they can exceed it. It reads the

@@ -622,7 +622,7 @@ that one statement filters, `UserIds` and `Logins` together for example, counts
 as one budget, because SQL Server accepts at most 2,100 parameters per
 statement.
 
-On EF Core 10.0.15, SQLite and SQL Server send one scalar parameter per element,
+On EF Core 10.0.16, SQLite and SQL Server send one scalar parameter per element,
 padded the way Tasselli counts it: exact up to 5 elements, then multiples of 10
 up to 200, of 50 up to 1,000 and of 100 above. PostgreSQL sends one array
 parameter per list. The largest statement the budget allows is 1,500 parameters.

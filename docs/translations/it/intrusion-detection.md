@@ -651,7 +651,7 @@ a livello di piattaforma con `Count`. Un elenco che una sola istruzione filtra,
 `UserIds` e `Logins` insieme per esempio, conta come un solo budget, perché SQL
 Server accetta al massimo 2.100 parametri per istruzione.
 
-Su EF Core 10.0.15, SQLite e SQL Server inviano un parametro scalare per
+Su EF Core 10.0.16, SQLite e SQL Server inviano un parametro scalare per
 elemento, con il padding che Tasselli conta: esatto fino a 5 elementi, poi
 multipli di 10 fino a 200, di 50 fino a 1.000 e di 100 oltre. PostgreSQL invia
 un parametro array per lista. L'istruzione più grande che il budget consente è
