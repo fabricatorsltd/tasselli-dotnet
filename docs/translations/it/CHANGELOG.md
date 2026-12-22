@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- Aggiunge `AddTasselliGraphConnectionTokens`, una fonte opt-in di token Microsoft
+  Graph solo applicazione per ogni connessione di posta (RFC 0019). L'host apre la
+  credenziale di una connessione con `IGraphConnectionCredentials`; Tasselli
+  richiede, tiene in cache e rinnova il token, con chiave database, connessione e
+  revisione. L'host deve aumentare la revisione quando cambia la credenziale.
+  `GraphConnectionTokenCache.Forget` elimina il token di una casella disconnessa. Un
+  host che non lo registra non vede nessun cambiamento.
+- Aggiunge `AddTasselliGraphConnectionVerifier`, un controllo opt-in delle
+  connessioni Graph solo applicazione che non invia posta, e
+  `MailConnectionVerification.Scope`, che dice che cosa ha confermato un controllo.
+  `Credentials` non significa che l'applicazione possa inviare dalla casella. Il
+  controllo SMTP lo imposta quando si è autenticato.
+- Aggiunge le varianti dei template di posta, opt-in (RFC 0019). Un host passa un
+  `MailTemplateVariant` quando esegue il rendering e risponde con i propri testi
+  tramite `IMailTemplateVariants`, registrato con `AddTasselliMailTemplateVariants`;
+  dove non ne ha, si usa il template comune. Tasselli non interpreta il valore e lo
+  mette nella chiave della cache. Nell'outbox un `IMailOutboxVariantResolver`
+  facoltativo sceglie la variante di un elemento. Nessuna tabella cambia, e un
+  rendering senza variante funziona come prima.
+
 ## 0.38.0 (2026-12-22)
 
 - Richiede EF Core e i pacchetti .NET 10.0.16. In EF Core 10.0.15 una delle

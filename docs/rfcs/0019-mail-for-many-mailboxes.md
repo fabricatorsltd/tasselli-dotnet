@@ -398,6 +398,10 @@ If nothing changes, each host writes the token cache again.
 
 ## Unresolved questions
 
+Accepted on 2026-12-22 with the recommendation of each question below. An entry
+with a token of 2,000 characters takes about 12 KB, so the default limit of
+question 2 stays. The test of question 3 is still to do, and the guide says so.
+
 1. **Order of variant and locale.** Recommended: the reader's language first, as
    above.
 2. **Default limit of 1,000 connections.** Recommended: confirm it with a
