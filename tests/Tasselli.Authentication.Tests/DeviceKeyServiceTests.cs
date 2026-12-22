@@ -987,16 +987,31 @@ public sealed class DeviceKeyServiceTests
         );
     }
 
-    [Fact]
-    public async Task ARequiredMfaSubjectWhoseOnlyFactorIsTheKeyGetsRecoveryCodesOnce()
+    // With approvals the same key is the browser's login factor too, so the
+    // codes are what is left when the phone is lost.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARequiredMfaSubjectWhoseOnlyFactorIsTheKeyGetsRecoveryCodesOnce(
+        bool approvals
+    )
     {
         await using var h = new DeviceKeyHarness();
         await h.InitializeAsync();
         var identity = new TasselliIdentityOptions();
         identity.Mfa.Required = true;
         identity.Mfa.AllowedFactors = StrongAuthenticationMethods.DeviceKey;
+        if (approvals)
+        {
+            identity.Mfa.AllowedFactors |=
+                StrongAuthenticationMethods.DeviceKeyApproval;
+        }
         identity.AllowRecoveryFactorReplacement = true;
-        h.Policies = DeviceKeyPolicyTests.Evaluator(h.F, identity);
+        h.Policies = DeviceKeyPolicyTests.Evaluator(
+            h.F,
+            identity,
+            approvals: approvals
+        );
         h.Build();
         using ECDsa key = h.NewKey();
 

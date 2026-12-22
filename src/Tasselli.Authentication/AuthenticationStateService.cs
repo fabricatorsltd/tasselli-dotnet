@@ -234,6 +234,13 @@ public sealed class AuthenticationStateService(
             state.Actor?.Subject,
             cancellationToken
         );
+        factors = await evaluator.WithApprovalAsync(
+            subject,
+            factors,
+            mfa,
+            clientId,
+            cancellationToken
+        );
         AuthenticationRequirements requirements = evaluator.Evaluate(
             principal,
             factors,
@@ -321,12 +328,17 @@ public sealed class AuthenticationStateService(
                 requirements.MfaEnforceFrom
             )
             {
+                // A native client is never told of approvals.
                 AllowedFactors = Names(
-                    mfa.AllowedFactors,
+                    clientId is null
+                        ? mfa.AllowedFactors
+                        : mfa.AllowedFactors
+                            & ~StrongAuthenticationMethods.DeviceKeyApproval,
                     [
                         StrongAuthenticationMethods.Totp,
                         StrongAuthenticationMethods.Passkey,
                         StrongAuthenticationMethods.DeviceKey,
+                        StrongAuthenticationMethods.DeviceKeyApproval,
                     ]
                 ),
                 FactorElsewhere = factorElsewhere,
@@ -347,6 +359,7 @@ public sealed class AuthenticationStateService(
                     [
                         StrongAuthenticationMethods.Passkey,
                         StrongAuthenticationMethods.DeviceKey,
+                        StrongAuthenticationMethods.DeviceKeyApproval,
                         StrongAuthenticationMethods.Totp,
                         StrongAuthenticationMethods.Recovery,
                         StrongAuthenticationMethods.Primary,
@@ -444,17 +457,24 @@ public sealed class AuthenticationStateService(
             );
         foreach (AuthenticationTenantFacts tenant in tenants)
         {
+            MfaPolicy mfa = await evaluator.MfaPolicyAsync(
+                subject,
+                tenant.TenantId,
+                actor,
+                cancellationToken
+            );
             AuthenticationTenantRequirements result = evaluator.EvaluateTenant(
                 tenant,
-                factors,
-                assurance,
-                now,
-                await evaluator.MfaPolicyAsync(
-                    subject,
-                    tenant.TenantId,
-                    actor,
+                await evaluator.WithApprovalAsync(
+                    actor ?? subject,
+                    factors,
+                    mfa,
+                    clientId,
                     cancellationToken
                 ),
+                assurance,
+                now,
+                mfa,
                 clientId
             );
             states.Add(

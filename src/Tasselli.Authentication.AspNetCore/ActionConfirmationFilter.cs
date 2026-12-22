@@ -830,7 +830,8 @@ internal sealed partial class ActionConfirmationFilter(
         {
             AuthenticationPolicyEvaluator evaluator =
                 services.GetRequiredService<AuthenticationPolicyEvaluator>();
-            // A device key counts on the client that owns it.
+            // A device key counts on the client that owns it, an approval on
+            // a browser.
             string? clientId = TasselliAssurance.NativeClientId(
                 run.Feature.Client
             );
@@ -843,14 +844,23 @@ internal sealed partial class ActionConfirmationFilter(
                 requirement.Level,
                 run.Host!.Methods,
                 factors,
-                clientId
+                clientId,
+                await evaluator.HoldsApprovalAsync(
+                    login.Subject,
+                    clientId,
+                    cancellationToken
+                )
             );
             // A level above Primary needs an enrolled factor; none is
             // answered before any row is written.
             if (
                 requirement.Level != AuthenticationAssurance.Primary
                 && !methods.Any(method =>
-                    method is "passkey" or "totp" or "deviceKey"
+                    method
+                        is "passkey"
+                            or "totp"
+                            or "deviceKey"
+                            or "deviceKeyApproval"
                 )
             )
             {
@@ -1144,7 +1154,8 @@ internal sealed partial class ActionConfirmationFilter(
         AuthenticationAssurance level,
         StrongAuthenticationMethods allowed,
         AuthenticationFactorState factors,
-        string? clientId
+        string? clientId,
+        bool approval
     )
     {
         ImmutableArray<string>.Builder methods =
@@ -1164,6 +1175,16 @@ internal sealed partial class ActionConfirmationFilter(
         )
         {
             methods.Add("deviceKey");
+        }
+        // Only where MultiFactor is asked: an approval is never offered in
+        // place of a Primary reauthentication.
+        if (
+            allowed.HasFlag(StrongAuthenticationMethods.DeviceKeyApproval)
+            && approval
+            && level == AuthenticationAssurance.MultiFactor
+        )
+        {
+            methods.Add("deviceKeyApproval");
         }
         if (
             allowed.HasFlag(StrongAuthenticationMethods.Totp)

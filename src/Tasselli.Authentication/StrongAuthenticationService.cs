@@ -1582,7 +1582,11 @@ public sealed partial class StrongAuthenticationService(
         // bring is Primary.
         minimum =
             _actorScope?.Floor is { } raised
-            && !HoldsFactorFor(account, actor.ClientId)
+            && !await HoldsFactorForAsync(
+                account,
+                actor.ClientId,
+                cancellationToken
+            )
                 ? AssuranceFold
                     .Fold([
                         (minimum, true),
@@ -1733,7 +1737,7 @@ public sealed partial class StrongAuthenticationService(
                 // A step-up is refused inside an impersonation, and the
                 // account is the target's.
                 ? actor.Impersonator is null
-                    ? TooOld(account, policy, actor.ClientId)
+                    ? TooOld(account, policy, requirement, actor.ClientId)
                     : "Authentication.ReauthenticationRequired"
                 : actor.SecurityVersion != account.SecurityVersion
                 || !Meets(actor.Assurance, policy, requirement)
@@ -2280,6 +2284,7 @@ public sealed partial class StrongAuthenticationService(
                         AuthenticationOperation.StepUp,
                         token
                     ),
+                    floor,
                     actor.ClientId
                 )
             );
@@ -2880,12 +2885,14 @@ public sealed partial class StrongAuthenticationService(
 
     // The code for an authentication too old for a check. A step-up from
     // this session resolves it only with a TOTP or passkey the account holds
-    // and both the service and the step-up policy accept: StepUpRequired.
+    // and both the service and the step-up policy accept: StepUpRequired. So
+    // does an approval on a browser, but only where MultiFactor is asked.
     // Otherwise only a Primary proof (a password or provider
     // reauthentication) or a new login does: ReauthenticationRequired.
     private string TooOld(
         AuthenticationAccount account,
         AuthenticationPolicy stepUp,
+        AssuranceRequirement? requirement,
         string? clientId
     )
     {
@@ -2899,6 +2906,18 @@ public sealed partial class StrongAuthenticationService(
             | (
                 ListedKeyOn(account, clientId)
                     ? StrongAuthenticationMethods.DeviceKey
+                    : default
+            )
+            | (
+                clientId is null
+                && HoldsListedKey(account)
+                && Meets(
+                    AuthenticationAssurance.MultiFactor,
+                    stepUp,
+                    requirement
+                )
+                && !Meets(AuthenticationAssurance.Primary, stepUp, requirement)
+                    ? StrongAuthenticationMethods.DeviceKeyApproval
                     : default
             );
         return

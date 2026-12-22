@@ -1020,6 +1020,7 @@ public sealed partial class StrongAuthenticationService
                 false,
                 actor.Assurance,
                 null,
+                null,
                 token
             )
                 is not { MfaRequired: true }
@@ -1266,23 +1267,30 @@ public sealed partial class StrongAuthenticationService
             ) != 0;
 
     // A factor the account can give on a session of this client.
-    private bool HoldsFactorFor(
+    private async Task<bool> HoldsFactorForAsync(
         AuthenticationAccount account,
-        string? clientId
+        string? clientId,
+        CancellationToken token
     ) =>
         account.Totp is not null
         || !account.Passkeys.IsEmpty
-        || ListedKeyOn(account, clientId);
+        || ListedKeyOn(account, clientId)
+        || clientId is null && await HoldsApprovalAsync(account, token);
+
+    // A browser session of the subject can be given an approval: the
+    // subject's policy allows it and a listed client holds a key.
+    private async Task<bool> HoldsApprovalAsync(
+        AuthenticationAccount account,
+        CancellationToken token
+    ) =>
+        HoldsListedKey(account)
+        && DeviceKeys is { Approvals: not null, Policies: { } policies }
+        && await policies.AllowsApprovalAsync(account.Subject, token);
 
     // A device key of any client the option lists.
     private bool HoldsListedKey(AuthenticationAccount account) =>
         DeviceKeys is { } support
-        && account.DeviceKeys.Any(key =>
-            support.Options.Clients.Contains(
-                key.ClientId,
-                StringComparer.Ordinal
-            )
-        );
+        && DeviceKeySupport.HasListedKey(account, support.Options.Clients);
 
     // A device key of this client, which the option lists.
     private bool ListedKeyOn(AuthenticationAccount account, string? clientId) =>

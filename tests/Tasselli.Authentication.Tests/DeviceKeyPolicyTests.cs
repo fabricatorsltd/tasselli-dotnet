@@ -7,7 +7,7 @@ using Tasselli.Kernel.Common;
 namespace Tasselli.Integrations.Tests;
 
 // RFC 0006: where a device key counts, in the policy evaluator.
-public sealed class DeviceKeyPolicyTests
+public sealed partial class DeviceKeyPolicyTests
 {
     private static readonly AuthenticationSubject Subject = new(
         "cloud",
@@ -643,7 +643,8 @@ public sealed class DeviceKeyPolicyTests
     internal static AuthenticationPolicyEvaluator Evaluator(
         StrongAuthenticationTests.AuthenticationFixture f,
         TasselliIdentityOptions identity,
-        IIdentityPolicyProvider? policies = null
+        IIdentityPolicyProvider? policies = null,
+        bool approvals = false
     )
     {
         var facts = new IdentityFactsSource();
@@ -652,7 +653,7 @@ public sealed class DeviceKeyPolicyTests
             facts,
             f.Store,
             Options.Create(identity),
-            Strong(AllMethods),
+            Strong(approvals ? WithApprovals : AllMethods),
             Sessions(),
             new Clock(),
             policies

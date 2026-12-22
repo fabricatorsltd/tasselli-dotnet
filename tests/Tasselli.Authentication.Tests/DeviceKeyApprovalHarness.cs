@@ -63,6 +63,9 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
         _inner = sqlite ? _f.Store : new ApprovalMemoryStore();
         Store = new(_inner);
         Identity.AccountChange.Mode = AccountChangeMode.FreshFactor;
+        Identity.Mfa.AllowedFactors |=
+            StrongAuthenticationMethods.DeviceKey
+            | StrongAuthenticationMethods.DeviceKeyApproval;
     }
 
     public static async Task<DeviceKeyApprovalHarness> CreateAsync(
@@ -206,8 +209,14 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
     public StrongAuthenticationService BrowserOf(
         string binding = BrowserBinding,
         AuthenticationActor? actor = null,
-        AuthenticationPolicy? policy = null
-    ) => Service(actor ?? Actor(binding, null), policy ?? BrowserPolicy);
+        AuthenticationPolicy? policy = null,
+        AuthenticationActorScope? scope = null
+    ) =>
+        Service(
+            actor ?? Actor(binding, null),
+            policy ?? BrowserPolicy,
+            scope: scope
+        );
 
     // The policy of a native session names no approval method.
     public StrongAuthenticationService PhoneOf(
@@ -224,7 +233,8 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
     public StrongAuthenticationService Service(
         AuthenticationActor actor,
         AuthenticationPolicy policy,
-        string authority = "cloud"
+        string authority = "cloud",
+        AuthenticationActorScope? scope = null
     )
     {
         var facts = new IdentityFactsSource();
@@ -260,7 +270,8 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
                 Policy = policy,
             },
             strong,
-            Clock
+            Clock,
+            scope ?? new()
         )
         {
             DeviceKeys = new(DeviceKeys, null, Actions, Limiter, evaluator)

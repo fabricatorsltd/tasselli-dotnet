@@ -287,7 +287,7 @@ internal sealed class LoginAccess
         { }
     }
 
-    /// <summary>The second factors the access policy can ask of the subject: an enrolled TOTP or passkey the host's methods admit (a passkey only with a verifier) and the subject's AllowedFactors allow, and a device key of the native client clientId when DeviceKeyOptions lists that client and the methods and AllowedFactors admit it. The password service, the login flow and the session /login share it, so all three take the same factor or no-factor path.</summary>
+    /// <summary>The second factors the access policy can ask of the subject: an enrolled TOTP or passkey the host's methods admit (a passkey only with a verifier) and the subject's AllowedFactors allow, and a device key of the native client clientId when DeviceKeyOptions lists that client and the methods and AllowedFactors admit it, or on a browser (a null clientId) an approval signed with a key of any listed client. The password service, the login flow and the session /login share it, so all three take the same factor or no-factor path.</summary>
     internal async Task<StrongAuthenticationMethods> FactorsAsync(
         AuthenticationAccount account,
         string? clientId,
@@ -309,11 +309,22 @@ internal sealed class LoginAccess
                 DeviceKeySupport.HasKeyOn(account, clientId, DeviceKeyClients)
                     ? StrongAuthenticationMethods.DeviceKey
                     : default
+            )
+            | (
+                clientId is null
+                && IdentityPolicyRules.AllowsApproval(allowed)
+                && DeviceKeySupport.HasListedKey(account, DeviceKeyClients)
+                    ? StrongAuthenticationMethods.DeviceKeyApproval
+                    : default
             );
         return enrolled
             & _methods
             & allowed
-            & (Factors | StrongAuthenticationMethods.DeviceKey);
+            & (
+                Factors
+                | StrongAuthenticationMethods.DeviceKey
+                | StrongAuthenticationMethods.DeviceKeyApproval
+            );
     }
 
     /// <summary>Whether the refusal for want of a factor should say that the subject's factor is a device key of another client.</summary>

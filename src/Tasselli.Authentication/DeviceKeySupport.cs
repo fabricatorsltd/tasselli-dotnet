@@ -140,6 +140,16 @@ internal sealed record DeviceKeySupport(
         && listed.Contains(clientId, StringComparer.Ordinal)
         && account.DeviceKeys.Any(key => key.ClientId == clientId);
 
+    // A device key of the account on any client listed holds.
+    internal static bool HasListedKey(
+        AuthenticationAccount account,
+        ImmutableArray<string> listed
+    ) =>
+        !listed.IsDefault
+        && account.DeviceKeys.Any(key =>
+            listed.Contains(key.ClientId, StringComparer.Ordinal)
+        );
+
     internal static DeviceKeySupport? From(IServiceProvider services) =>
         services.GetService<DeviceKeyRegistered>() is null
             ? null

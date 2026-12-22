@@ -1300,18 +1300,29 @@ public static partial class IdentityEndpoints
         }
         // A device key counts on the client that owns it.
         string? clientId = TasselliAssurance.NativeClientId(feature.Client);
+        AuthenticationFactorState factors = await evaluator.FactorsAsync(
+            login.Subject,
+            http.RequestAborted,
+            fresh: true,
+            clientId: clientId
+        );
+        MfaPolicy mfa = await evaluator.MfaPolicyAsync(
+            login.Subject,
+            http.RequestAborted
+        );
         AuthenticationRequirements requirements = evaluator.Evaluate(
             facts,
-            await evaluator.FactorsAsync(
+            await evaluator.WithApprovalAsync(
                 login.Subject,
-                http.RequestAborted,
-                fresh: true,
-                clientId: clientId
+                factors,
+                mfa,
+                clientId,
+                http.RequestAborted
             ),
             false,
             login.Assurance,
             evaluator.Now,
-            await evaluator.MfaPolicyAsync(login.Subject, http.RequestAborted),
+            mfa,
             clientId
         );
         if (facts.Restriction is null && !requirements.SetupRequired)

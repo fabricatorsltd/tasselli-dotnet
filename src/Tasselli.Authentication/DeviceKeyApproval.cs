@@ -46,7 +46,7 @@ public sealed partial class StrongAuthenticationService
             subject,
             cancellationToken
         );
-        RequireApprovable(policy, account);
+        await RequireApprovableAsync(policy, account, cancellationToken);
         RequireVerificationActor(
             actor,
             policy,
@@ -157,7 +157,7 @@ public sealed partial class StrongAuthenticationService
             cancellationToken
         );
         CheckLoginEpoch(epoch, account);
-        RequireApprovable(policy, account);
+        await RequireApprovableAsync(policy, account, cancellationToken);
         RequireVerificationActor(
             actor,
             policy,
@@ -483,11 +483,13 @@ public sealed partial class StrongAuthenticationService
         }
     }
 
-    // The policy accepts the method, a MultiFactor proof is enough for it and
-    // the account has a key that can sign on a listed client.
-    private void RequireApprovable(
+    // The policy accepts the method, a MultiFactor proof is enough for it,
+    // the subject may use an approval and the account has a key that can sign
+    // on a listed client.
+    private async Task RequireApprovableAsync(
         AuthenticationPolicy policy,
-        AuthenticationAccount account
+        AuthenticationAccount account,
+        CancellationToken token
     )
     {
         RequireMethod(policy, StrongAuthenticationMethods.DeviceKeyApproval);
@@ -495,7 +497,7 @@ public sealed partial class StrongAuthenticationService
             !AuthenticationRules.Meets(
                 AuthenticationAssurance.MultiFactor,
                 policy.RequiredAssurance
-            ) || !HoldsListedKey(account)
+            ) || !await HoldsApprovalAsync(account, token)
         )
         {
             throw Error("Authentication.MethodUnavailable");

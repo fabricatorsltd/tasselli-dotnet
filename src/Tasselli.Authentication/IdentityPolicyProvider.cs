@@ -324,6 +324,14 @@ internal static class IdentityPolicyRules
         factors != StrongAuthenticationMethods.None
         && (factors & ~Factors) == 0;
 
+    // An approval is signed with a device key, so it counts only where the key
+    // does.
+    public static bool AllowsApproval(StrongAuthenticationMethods factors) =>
+        factors.HasFlag(
+            StrongAuthenticationMethods.DeviceKey
+                | StrongAuthenticationMethods.DeviceKeyApproval
+        );
+
     public static StrongAuthenticationMethods Enrolled(
         AuthenticationFactorState factors
     ) =>

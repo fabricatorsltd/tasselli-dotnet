@@ -265,7 +265,7 @@ public sealed class DeviceKeyApprovalServiceTests
     }
 
     [Fact]
-    public async Task AnAccountChangeIsBegunAloneAndOnlyInFreshFactorMode()
+    public async Task AnAccountChangeIsBegunAloneAndSessionModeIsFreshFactor()
     {
         await using DeviceKeyApprovalHarness h = await CreateAsync();
         Assert.Equal(
@@ -277,11 +277,9 @@ public sealed class DeviceKeyApprovalServiceTests
                 )
             )
         );
+        // Registered approvals leave no subject in Session mode.
         h.Identity.AccountChange.Mode = AccountChangeMode.Session;
-        Assert.Equal(
-            "Authentication.InvalidInput",
-            await CodeAsync(() => h.BeginAsync(accountChange: true))
-        );
+        Assert.NotNull(await h.BeginAsync(accountChange: true));
     }
 
     [Fact]
