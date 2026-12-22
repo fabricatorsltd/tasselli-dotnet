@@ -288,6 +288,14 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
     {
         _host?.Dispose();
         Receiver.Dispose();
+        if (_server)
+        {
+            foreach (Func<WebhookContext> open in _openers.Values)
+            {
+                await using WebhookContext context = open();
+                await context.Database.EnsureDeletedAsync();
+            }
+        }
         foreach (string file in _files)
         {
             foreach (
@@ -300,7 +308,6 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
                 }
             }
         }
-        await Task.CompletedTask;
     }
 
     private Func<WebhookContext> Database(
