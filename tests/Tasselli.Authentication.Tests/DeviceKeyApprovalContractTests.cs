@@ -229,6 +229,32 @@ public sealed class DeviceKeyApprovalContractTests
         );
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EveryServiceWithDeviceKeysHasTheApprovalsInEitherOrder(
+        bool approvalsFirst
+    )
+    {
+        ServiceCollection services = Services(approvalsFirst: approvalsFirst);
+        services.AddSingleton<ILoginContinuationStore, ApprovalContinuations>();
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        DeviceKeyApprovalSupport approvals = DeviceKeySupport
+            .From(provider)!
+            .Approvals!;
+
+        Assert.Equal("https://app.example.com", approvals.Options.Origin);
+        Assert.IsType<ApprovalContinuations>(approvals.Continuations);
+        using ServiceProvider without = Services(
+                methods: StrongAuthenticationMethods.Totp
+                    | StrongAuthenticationMethods.DeviceKey,
+                approvals: false
+            )
+            .BuildServiceProvider();
+        Assert.Null(DeviceKeySupport.From(without)!.Approvals);
+    }
+
     [Fact]
     public void StartRefusesTheMethodWithoutTheRegistrationAndTheReverse()
     {

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -240,6 +241,110 @@ public sealed class DeviceKeyApprovalStoreTests
         Assert.Equal(
             "winner-" + Array.IndexOf(won, true),
             (await ReadAsync(first.Id))!.VerifierState
+        );
+    }
+
+    [Fact]
+    public async Task AnErasureDeletesTheApprovalAndThePointerOfItsSubject()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        DateTimeOffset now = h.F.Clock.GetUtcNow();
+        foreach (AuthenticationSubject subject in new[] { h.A, h.B })
+        {
+            AuthenticationChallenge approval = Challenge("approval") with
+            {
+                Subject = subject,
+                CreatedAt = now,
+                ExpiresAt = now.AddMinutes(2),
+            };
+            await h.F.Store.CreateChallengeAsync(approval, default);
+            Assert.True(
+                await h.F.Store.UpdateChallengeAsync(
+                    approval with
+                    {
+                        Id = AuthenticationRules.Hash("pointer:" + subject),
+                    },
+                    -1,
+                    now,
+                    null,
+                    default
+                )
+            );
+        }
+
+        SubjectErasureReport report = await h.Eraser()
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Equal(0, await h.ChallengesOfAsync(h.A));
+        Assert.Equal(2, await h.ChallengesOfAsync(h.B));
+    }
+
+    [Fact]
+    public async Task ASessionElevatedByAnApprovalReadsBackItsWindow()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        f.Principals.Policy = f.Principals.Policy with
+        {
+            Methods =
+                f.Principals.Policy.Methods
+                | StrongAuthenticationMethods.DeviceKeyApproval,
+            ElevationLifetime = TimeSpan.FromMinutes(5),
+        };
+        SessionGrant grant = await f.LoginAsync();
+        AuthenticationAccount account = (
+            await f.Base.Store.ReadAsync(f.Base.Subject, default)
+        )!;
+        DateTimeOffset now = f.Base.Clock.GetUtcNow();
+        Assert.True(
+            await f.Base.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Completions =
+                        [
+                            new(
+                                AuthenticationRules.Hash("proof"),
+                                StrongAuthenticationMethods.DeviceKeyApproval,
+                                "test-product",
+                                grant.Binding,
+                                AuthenticationPurpose.StepUp,
+                                AuthenticationAssurance.MultiFactor,
+                                now,
+                                now.AddMinutes(1),
+                                account.SecurityVersion,
+                                account.SessionVersion
+                            ),
+                        ],
+                    },
+                    account.Version,
+                    null,
+                    now,
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+
+        await f.Sessions.ElevateAsync(
+            grant.AccessToken,
+            f.Client(grant),
+            "proof"
+        );
+
+        SessionElevation? elevation = (
+            await f.Sessions.AuthenticateAsync(
+                grant.AccessToken,
+                f.Client(grant)
+            )
+        )
+            .Session
+            .Elevation;
+        Assert.Equal(
+            StrongAuthenticationMethods.DeviceKeyApproval,
+            elevation!.Method
         );
     }
 

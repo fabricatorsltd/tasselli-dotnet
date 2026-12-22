@@ -69,7 +69,13 @@ public sealed partial class StrongAuthenticationService
             replaces,
             cancellationToken
         );
-        await AdmitEnrollmentAsync(support, account.Subject, cancellationToken);
+        await AdmitAsync(
+            support,
+            "device-key.enroll.subject",
+            support.Options.EnrollmentLimit,
+            account.Subject,
+            cancellationToken
+        );
         if (
             account.DeviceKeys.Length - (replaces is null ? 0 : 1)
             >= support.Options.MaximumPerSubject
@@ -822,9 +828,6 @@ public sealed partial class StrongAuthenticationService
         );
     }
 
-    // A signature that parses but does not verify for the enrolled key is the
-    // signal; one that does not parse, or a stored key that cannot be read,
-    // is only a failed attempt.
     private async Task RequireSignatureAsync(
         DeviceKeySupport support,
         AuthenticationChallenge challenge,
@@ -835,24 +838,42 @@ public sealed partial class StrongAuthenticationService
         CancellationToken token
     )
     {
+        if (!Signed(support, subject, key, message, signature))
+        {
+            await FailedAsync(challenge, token);
+        }
+    }
+
+    // A signature that parses but does not verify for the enrolled key is the
+    // signal; one that does not parse, or a stored key that cannot be read,
+    // is only a failed attempt.
+    private bool Signed(
+        DeviceKeySupport support,
+        AuthenticationSubject subject,
+        DeviceKeyCredential key,
+        byte[] message,
+        string signature
+    )
+    {
         if (
-            DeviceKeyEncoding.TryParsePublicKey(key.PublicKey, out byte[] spki)
-            && DeviceKeyEncoding.TryParseSignature(signature, out byte[] der)
+            !DeviceKeyEncoding.TryParsePublicKey(key.PublicKey, out byte[] spki)
+            || !DeviceKeyEncoding.TryParseSignature(signature, out byte[] der)
         )
         {
-            if (DeviceKeyEncoding.Verify(spki, message, der))
-            {
-                return;
-            }
-            support.Signal(
-                SecurityRules.DeviceKeySignature,
-                SecuritySeverity.Medium,
-                subject,
-                clock.GetUtcNow(),
-                "A well-formed signature failed for an enrolled device key."
-            );
+            return false;
         }
-        await FailedAsync(challenge, token);
+        if (DeviceKeyEncoding.Verify(spki, message, der))
+        {
+            return true;
+        }
+        support.Signal(
+            SecurityRules.DeviceKeySignature,
+            SecuritySeverity.Medium,
+            subject,
+            clock.GetUtcNow(),
+            "A well-formed signature failed for an enrolled device key."
+        );
+        return false;
     }
 
     // A key id this session cannot use that does exist: on another client of
@@ -1022,8 +1043,11 @@ public sealed partial class StrongAuthenticationService
             : throw Error("Authentication.RecoveryUnavailable");
     }
 
-    private async Task AdmitEnrollmentAsync(
+    // One attempt of the subject against a begin limit.
+    private async Task AdmitAsync(
         DeviceKeySupport support,
+        string name,
+        AttemptLimit limit,
         AuthenticationSubject subject,
         CancellationToken token
     )
@@ -1032,11 +1056,10 @@ public sealed partial class StrongAuthenticationService
             ?? throw new InvalidOperationException(
                 "Device keys need an IAuthenticationAttemptLimiter."
             );
-        AttemptLimit limit = support.Options.EnrollmentLimit;
         Result admitted = await limiter.TryAcquireAsync(
             [
                 new(
-                    "device-key.enroll.subject",
+                    name,
                     AuthenticationRules.SubjectKey(subject),
                     limit.Window,
                     limit.Max

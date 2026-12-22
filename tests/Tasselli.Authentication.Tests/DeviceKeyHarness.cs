@@ -264,7 +264,10 @@ internal sealed class RecordingLimiter : IAuthenticationAttemptLimiter
                 Result.Failure(new RetryAfterError("x", "Too many.", 42))
             );
         }
-        Acquired.AddRange(keys);
+        lock (Acquired)
+        {
+            Acquired.AddRange(keys);
+        }
         return Task.FromResult(Result.Success());
     }
 

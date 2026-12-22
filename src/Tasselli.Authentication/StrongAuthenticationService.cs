@@ -2096,22 +2096,7 @@ public sealed partial class StrongAuthenticationService(
         LoginEpoch? epoch = null
     )
     {
-        if (
-            attempt >= CommitAttempts
-            || clock.GetElapsedTime(started) >= CommitBudget
-        )
-        {
-            throw Error("Authentication.Conflict");
-        }
-        // Spreads callers that lost together, so they do not collide again.
-        // Real time on purpose: the backoff is about other database writers,
-        // not about the injected clock.
-        await Task.Delay(
-            TimeSpan.FromMilliseconds(
-                RandomNumberGenerator.GetInt32(1, 25 * Math.Min(attempt, 4))
-            ),
-            token
-        );
+        await BackoffAsync(attempt, started, token);
         AuthenticationAccount? fresh = await store.ReadAsync(
             read.Subject,
             token
@@ -2134,6 +2119,32 @@ public sealed partial class StrongAuthenticationService(
             throw Error("Authentication.Conflict");
         }
         return fresh;
+    }
+
+    // Before the next try of a write that lost to another: refused past the
+    // cap or the time budget.
+    private async Task BackoffAsync(
+        int attempt,
+        long started,
+        CancellationToken token
+    )
+    {
+        if (
+            attempt >= CommitAttempts
+            || clock.GetElapsedTime(started) >= CommitBudget
+        )
+        {
+            throw Error("Authentication.Conflict");
+        }
+        // Spreads callers that lost together, so they do not collide again.
+        // Real time on purpose: the backoff is about other database writers,
+        // not about the injected clock.
+        await Task.Delay(
+            TimeSpan.FromMilliseconds(
+                RandomNumberGenerator.GetInt32(1, 25 * Math.Min(attempt, 4))
+            ),
+            token
+        );
     }
 
     // completing names the enrollment challenge a completion is for: when the

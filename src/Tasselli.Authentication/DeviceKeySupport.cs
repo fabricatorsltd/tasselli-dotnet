@@ -75,6 +75,12 @@ internal sealed record DeviceKeySupport(
 
     internal DeviceKeySignalState SignalState { get; init; } = new();
 
+    // The approval registration (RFC 0011); null without
+    // AddTasselliDeviceKeyApprovals, where every approval operation is
+    // refused. Read here, so every service with device keys has it and the
+    // order of the two registrations does not matter.
+    internal DeviceKeyApprovalSupport? Approvals { get; init; }
+
     // One signal per subject and rule per clock hour, best effort: a broken
     // writer never changes the answer. No key id, client or address.
     internal void Signal(
@@ -148,6 +154,7 @@ internal sealed record DeviceKeySupport(
                 Signals = services.GetService<ISecuritySignalWriter>(),
                 SignalState = services.GetService<DeviceKeySignalState>()
                     ?? new(),
+                Approvals = DeviceKeyApprovalSupport.From(services),
             };
 }
 

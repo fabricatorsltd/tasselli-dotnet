@@ -1,0 +1,96 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+
+namespace Tasselli.Authentication;
+
+// Consumed is what a poll answers when it redeemed the approval; a consumed
+// row is never read, so no stored state holds it.
+internal enum DeviceKeyApprovalStatus
+{
+    Pending,
+    Opened,
+    Approved,
+    Refused,
+    Consumed,
+}
+
+// What a browser shows for a new approval.
+internal sealed record DeviceKeyApprovalStarted(
+    string ApprovalId,
+    string Link,
+    string Number,
+    DateTimeOffset ExpiresAt,
+    int RetryAfterSeconds
+)
+{
+    public override string ToString() => "[device key approval]";
+}
+
+// What the app shows for an approval it opened: never the number.
+internal sealed record DeviceKeyApprovalDetails(
+    string ApprovalId,
+    DeviceKeyApprovalPurpose Purpose,
+    string Origin,
+    string? Action,
+    DateTimeOffset RequestedAt,
+    DateTimeOffset ExpiresAt
+)
+{
+    public override string ToString() => "[device key approval details]";
+}
+
+// The answer to a browser's poll: Pending or Opened with the time to wait, or
+// Consumed with the proof, which is null when none was to be minted.
+internal sealed record DeviceKeyApprovalPoll(
+    DeviceKeyApprovalStatus Status,
+    int RetryAfterSeconds,
+    AuthenticationTicket? Ticket
+)
+{
+    public override string ToString() => "[device key approval poll]";
+}
+
+// The protected state of an approval's challenge row. The challenge itself
+// holds the browser's binding and the security and credential versions.
+internal sealed record DeviceKeyApprovalState(
+    DeviceKeyApprovalPurpose Purpose,
+    string RequesterBindingHash,
+    string Number,
+    long SessionVersion,
+    DeviceKeyApprovalStatus Status
+)
+{
+    public Guid? ContinuationId { get; init; }
+    public string? ActionChallengeId { get; init; }
+    public string? Action { get; init; }
+
+    // Set when the app opens it: only that session answers it.
+    public string? ApproverBindingHash { get; init; }
+    public int NumberAttempts { get; init; }
+
+    // Set by the right number: the key and the message it signs, base64url.
+    public string? ApproverKeyId { get; init; }
+    public string? Message { get; init; }
+
+    public override string ToString() => "[device key approval state]";
+}
+
+// What the service reads of the approval registration, per request scope. The
+// continuation store names the current approval of a sign-in; without one no
+// sign-in approval is current.
+internal sealed record DeviceKeyApprovalSupport(
+    DeviceKeyApprovalOptions Options,
+    ILoginContinuationStore? Continuations
+)
+{
+    internal static DeviceKeyApprovalSupport? From(IServiceProvider services) =>
+        services.GetService<DeviceKeyApprovalsRegistered>() is null
+            ? null
+            : new(
+                services
+                    .GetRequiredService<IOptions<DeviceKeyApprovalOptions>>()
+                    .Value,
+                services.GetService<ILoginContinuationStore>()
+            );
+}
