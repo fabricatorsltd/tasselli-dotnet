@@ -33,15 +33,16 @@ is not a new authentication proof or an MFA upgrade.
 
 ## Required host composition
 
-Register AddStrongAuthentication, AddNativePasskeys,
-`AddStrongAuthenticationStore<TContext>`, AddInteractiveSessions and
-AddTasselliSessionHttp. Configure the same authority and application ID in
+Register AddStrongAuthentication, `AddStrongAuthenticationStore<TContext>`,
+AddInteractiveSessions and AddTasselliSessionHttp, and AddNativePasskeys only when
+you offer passkeys
+([a complete host](doc:identity-http#a-complete-host-with-password-sign-in)). Configure the same authority and application ID in
 ceremony and session options. Configure explicit browser HTTPS origins and native
 clients with their approved IDs, signing fingerprints and WebView origins.
 No identity provider or permissive user directory is supplied by default.
 
 The host must implement IStrongAuthenticationAuthority and
-ISessionPrincipalSource. Resolve the actor from verified server identity or a
+ISessionPrincipalSource, unless AddTasselliIdentity registers them. Resolve the actor from verified server identity or a
 protected pending-login context, never from an anonymous user ID or biometric
 flag. Resolve current enabled status, roles and required methods/assurance on
 login, refresh and protected requests. OIDC and magic-link verification remain
@@ -69,7 +70,8 @@ The HTTP pipeline must call UseRouting, UseCors, UseAuthentication and
 UseAuthorization in that order. Select the TasselliSession authentication
 scheme as the default for product endpoints or name it explicitly in their
 policy. Call MapTasselliSessions and optionally MapTasselliAppAssociations.
-Ceremony endpoints remain product-owned and must use the same trusted client
+[The identity routes](doc:identity-http) map the ceremonies for you. Ceremony
+endpoints of your own must use the same trusted client
 binding and browser-write validation as the session endpoints. The HTTP fixtures
 exercise this composition; they are not a permissive production authority.
 
@@ -85,7 +87,7 @@ Successful responses and authentication errors use Cache-Control: no-store.
 | POST /browser/login or /native/login | Body: userId, proof, requestId; consumes the verified one-use completion proof atomically with session creation |
 | POST /browser/refresh | Body: requestId; uses the refresh cookie |
 | POST /native/refresh | Body: refreshToken, requestId; uses the protected native binding |
-| POST /browser/logout or /native/logout | Revokes the bound family; native body: refreshToken; works after access expiry |
+| POST /browser/logout or /native/logout | Revokes the bound family; browser body: `{}`; native body: refreshToken; works after access expiry |
 | POST /browser/revoke-all or /native/revoke-all | Requires active access; revokes the subject's families and outstanding completion proofs |
 | POST /browser/revoke-others or /native/revoke-others | Requires active access and management policy; retains the authenticated caller's family and credentials, revokes all other families for the same authority/subject and clears outstanding completion proofs |
 | POST /browser/elevate or /native/elevate | Body: proof; requires active access, rejects restricted sessions; opens an elevation window when SessionPolicy.ElevationLifetime is set (403 Authentication.ElevationUnavailable otherwise); a missing or rejected proof answers 400 |
@@ -104,7 +106,11 @@ csrfToken on writes. A successful login rotates the binding and CSRF proof: use
 the new value. The CSRF proof is independent of user claims and remains usable
 for refresh after access expiry. This is a dedicated synchronizer-token protocol,
 not an ASP.NET IAntiforgery token or the legacy X-XSRF-TOKEN convention.
-Authenticated unsafe requests using this scheme enforce it automatically;
+A page keeps the csrfToken in memory, so call GET /browser/context again after
+a reload, before the first write.
+Authenticated unsafe requests using this scheme enforce it automatically: without
+a valid token a product route answers 401 Authentication.InvalidSession, the same
+as an expired session, and the session routes answer 403;
 anonymous product write routes must enforce their own admission/CSRF policy.
 Do not globally disable another security gate to adopt the session adapter.
 
@@ -117,7 +123,8 @@ it. Mixed browser/native credentials are rejected. CORS uses explicit origins,
 allows credentials only for the browser profile and rejects unrelated origins.
 
 Generate a fresh 43-character random request ID for each login/refresh operation
-(InteractiveSessionService.NewRequestId). Reuse that ID and the original input
+(InteractiveSessionService.NewRequestId, or base64url without padding of 32 random
+bytes in a browser). Reuse that ID and the original input
 when retrying an uncertain network result. Coordinate refreshes within a client:
 a distinct ID racing the same refresh receives 409 RefreshConflict; a cached
 result already superseded by another rotation receives 409 RefreshSuperseded.

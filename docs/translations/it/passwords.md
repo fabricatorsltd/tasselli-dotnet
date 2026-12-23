@@ -20,8 +20,13 @@ emesso dallo staff e inviato per email.
 
 ## Registra i servizi per le password
 
-Referenzia `Tasselli.Authentication` e
-`Tasselli.Authentication.EntityFrameworkCore`. Applica le configurazioni al
+Per un host intero in un solo punto, vedi
+[un host completo con accesso tramite password](doc:identity-http#a-complete-host-with-password-sign-in).
+
+Referenzia `Tasselli.Authentication`,
+`Tasselli.Authentication.EntityFrameworkCore` e, per l'hasher Argon2id,
+`Tasselli.Infrastructure`. Queste tabelle si aggiungono a
+[quelle di autenticazione forte e delle sessioni](doc:strong-authentication#register-and-protect-the-lifecycle). Applica le configurazioni al
 tuo contesto e genera la migrazione con il tuo tooling EF; Tasselli non
 distribuisce migrazioni:
 
@@ -35,6 +40,12 @@ modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration("security"));
 ```
 
 ```csharp
+using Tasselli.Application.Security;              // IPasswordHasher
+using Tasselli.Application.Security.Passwords;    // IAuthenticationAccountResolver
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Infrastructure.Security;           // Argon2idPasswordHasher
+
 services.AddDbContextFactory<AppDbContext>(...);
 services.AddTasselliActionLimiter<AppDbContext>(options =>
     options.PartitionKey = [.. Convert.FromBase64String(limitKeyFromVault)]
