@@ -90,6 +90,7 @@ obbligatorio non possono usarlo.
 | `AllowSingleLabelNames` | `false` | `true` solo con `AllowPrivate` |
 | `DeniedNetworks` | vuoto | Reti rifiutate oltre alla regola; nessun prefisso IPv4 mappato, nessun `0.0.0.0/0` |
 | `DenyAddress` | nessuno | `true` o un'eccezione rifiutano l'indirizzo |
+| `ExclusiveTrustedRoots` | vuoto, le radici di sistema | Certificati CA autoemessi senza chiave privata, almeno uno valido ora |
 | `MaximumCandidates` | 4 | Da 1 a 16 |
 | `ConnectTimeoutPerCandidate` | 3 secondi | Da 100 millisecondi a 30 secondi |
 | `Timeout` | 15 secondi | Da 1 a 120 secondi, per l'intera richiesta |
@@ -197,6 +198,91 @@ Il client OpenID Connect non accetta `DeniedNetworks` né `DenyAddress`. La sua
 l'host elenca, quindi nessun tenant ne sceglie la destinazione; un host che deve
 tenere anche il traffico verso i provider di identità lontano da uno dei suoi
 indirizzi si affida alle origini di cui si fida, non a queste opzioni.
+
+## Fidarsi di un'autorità di certificazione privata
+
+Un ricevente su una rete di staging o isolata può avere un certificato di
+un'autorità di certificazione (CA) privata. `ExclusiveTrustedRoots` indica le
+radici di cui si fida questo client, senza cambiare la macchina né gli altri
+client:
+
+```csharp
+using System.Security.Cryptography.X509Certificates;
+
+using X509Certificate2 root = X509CertificateLoader.LoadCertificateFromFile("staging-ca.crt");
+HttpClient client = GuardedHttpClientFactory.Create(new GuardedHttpOptions
+{
+    ExclusiveTrustedRoots = [root],
+});
+```
+
+Le radici **sostituiscono** quelle di sistema, non si aggiungono: questo client
+rifiuta un certificato di una CA pubblica. Per le destinazioni pubbliche usa un
+secondo client, senza l'opzione. Quando l'elenco è vuoto, il client si fida
+delle radici di sistema come prima.
+
+- **Che cosa viene ancora controllato.** Il nome dell'host, le date, l'uso per
+  l'autenticazione del server e la catena fino a una delle tue radici. La regola
+  degli indirizzi e i tuoi divieti valgono come prima: un certificato attendibile
+  non apre nessun indirizzo, quindi un ricevente su un indirizzo privato richiede
+  anche `AllowPrivate`.
+- **Intermedi.** Deve inviarli il server. Il client non ne scarica uno mancante,
+  perché quell'URL lo sceglie il certificato del server e il download non
+  passerebbe dalla regola degli indirizzi. Non indicare un intermedio come
+  radice: `Create` lo rifiuta.
+- **Revoca.** Non viene controllata, come con le radici di sistema. Per non
+  fidarti più di una CA privata, togli la sua radice e crea un nuovo client.
+- **Che cosa rifiuta `Create`.** Un certificato con la sua chiave privata, uno
+  che non è un certificato CA autoemesso e un elenco senza nessun certificato
+  valido ora. Durante una rotazione indica insieme la radice vecchia e quella
+  nuova: una scaduta, o non ancora valida, non rende attendibile nulla e non
+  ferma l'host.
+- **Durata.** `Create` copia i certificati, quindi puoi eliminare i tuoi con
+  `Dispose`. Un nuovo elenco richiede un nuovo client. Elimina quello vecchio,
+  perché le sue connessioni aperte sono state accettate con le radici vecchie.
+
+Un certificato che non supera il controllo lancia un `HttpRequestException` con
+dentro un `AuthenticationException`, come per ogni `HttpClient`, e non un
+`GuardedDestinationException`. Non mostrarne il messaggio a un tenant.
+
+L'opzione vale solo per questo client. I webhook in uscita e il client OpenID
+Connect non la accettano.
+
+## Testare il tuo codice con un ricevente locale
+
+Il client rifiuta il loopback, quindi un test non può puntarlo a un ricevente
+sulla propria macchina. `GuardedHttpTestClient` crea lo stesso client per i test:
+il test elenca i nomi che si risolvono e ogni connessione va a una sola porta di
+127.0.0.1.
+
+```csharp
+using System.Net;
+
+using HttpClient client = GuardedHttpTestClient.Create(
+    new GuardedHttpOptions { ExclusiveTrustedRoots = [testRoot] },
+    receiverPort,
+    new Dictionary<string, IPAddress[]>
+    {
+        ["receiver.example.com"] = [IPAddress.Parse("93.184.216.34")],
+        ["inside.example.com"] = [IPAddress.Parse("10.0.0.1")],
+    });
+
+await client.GetAsync("https://receiver.example.com/hook"); // reaches the receiver
+await client.GetAsync("https://inside.example.com/hook");   // NonPublicAddress
+```
+
+Ogni regola resta attiva. Gli indirizzi che elenchi passano dalla regola degli
+indirizzi e dai divieti come le risposte del DNS, e a loro non viene inviato
+nulla. L'URL mantiene la sua porta reale, per esempio 443, qualunque porta abbia
+il ricevente. Un nome non elencato fallisce con `NoAddress`, e un URL di loopback
+resta rifiutato. TLS è reale: dai al ricevente un certificato di una CA di test e
+indicane la radice, oppure imposta `RequireHttps` a `false` nel test.
+
+Non è un modo per aggirare la protezione. Questo client raggiunge una sola porta
+della propria macchina e nient'altro, e può crearlo solo il codice: nessuna
+opzione, registrazione o valore di configurazione trasforma in questo un client
+di `GuardedHttpClientFactory`. Fai ricevere l'`HttpClient` al tuo codice e crea
+questo solo nel progetto di test.
 
 ## Regola degli indirizzi
 

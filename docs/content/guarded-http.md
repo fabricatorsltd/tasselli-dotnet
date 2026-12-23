@@ -87,6 +87,7 @@ which a proxy would bypass. Hosts behind a mandatory egress proxy cannot use it.
 | `AllowSingleLabelNames` | `false` | `true` only with `AllowPrivate` |
 | `DeniedNetworks` | empty | Networks refused on top of the rule; no IPv4-mapped prefix, no `0.0.0.0/0` |
 | `DenyAddress` | none | `true` or an exception refuses the address |
+| `ExclusiveTrustedRoots` | empty, the system roots | Self-issued CA certificates without a private key, one of them valid now |
 | `MaximumCandidates` | 4 | 1 to 16 |
 | `ConnectTimeoutPerCandidate` | 3 seconds | 100 milliseconds to 30 seconds |
 | `Timeout` | 15 seconds | 1 to 120 seconds, for the whole request |
@@ -190,6 +191,88 @@ The OpenID Connect client does not take `DeniedNetworks` or `DenyAddress`. Its
 host lists, so no tenant picks its destination; a host that must also keep
 identity provider traffic off one of its addresses relies on the origins it
 trusts, not on these options.
+
+## Trust a private certificate authority
+
+A receiver on a staging or isolated network may have a certificate of a private
+certificate authority (CA). `ExclusiveTrustedRoots` names the roots this client
+trusts, without a change to the machine or to other clients:
+
+```csharp
+using System.Security.Cryptography.X509Certificates;
+
+using X509Certificate2 root = X509CertificateLoader.LoadCertificateFromFile("staging-ca.crt");
+HttpClient client = GuardedHttpClientFactory.Create(new GuardedHttpOptions
+{
+    ExclusiveTrustedRoots = [root],
+});
+```
+
+The roots **replace** the system roots, they are not added to them: this client
+refuses a certificate of a public CA. Use a second client, without the option,
+for public destinations. When the list is empty, the client trusts the system
+roots as before.
+
+- **What is still checked.** The host name, the dates, the server
+  authentication usage and the chain up to one of your roots. The address rule
+  and your denials apply as before: a trusted certificate opens no address, so a
+  receiver on a private address also needs `AllowPrivate`.
+- **Intermediates.** The server must send them. The client does not download a
+  missing one, because the certificate of the server chooses that URL and the
+  download would not pass the address rule. Do not list an intermediate as a
+  root: `Create` refuses it.
+- **Revocation.** It is not checked, the same as with the system roots. To stop
+  trusting a private CA, remove its root and create a new client.
+- **What `Create` refuses.** A certificate with its private key, one that is not
+  a self-issued CA certificate, and a list with no certificate that is valid
+  now. During a rotation, list the old and the new root together: one that has
+  expired, or is not valid yet, trusts nothing and does not stop the host.
+- **Lifetime.** `Create` copies the certificates, so you can dispose yours. A
+  new list needs a new client. Dispose the old one, since its open connections
+  were accepted with the old roots.
+
+A certificate that fails the check throws an `HttpRequestException` with an
+`AuthenticationException` inside, as for any `HttpClient`, and not a
+`GuardedDestinationException`. Do not show its message to a tenant.
+
+The option belongs to this client only. Outbound webhooks and the OpenID
+Connect client do not take it.
+
+## Test your code against a local receiver
+
+The client refuses loopback, so a test cannot point it at a receiver on its own
+machine. `GuardedHttpTestClient` creates the same client for tests: the test
+lists the names that resolve, and every connection goes to one port of
+127.0.0.1.
+
+```csharp
+using System.Net;
+
+using HttpClient client = GuardedHttpTestClient.Create(
+    new GuardedHttpOptions { ExclusiveTrustedRoots = [testRoot] },
+    receiverPort,
+    new Dictionary<string, IPAddress[]>
+    {
+        ["receiver.example.com"] = [IPAddress.Parse("93.184.216.34")],
+        ["inside.example.com"] = [IPAddress.Parse("10.0.0.1")],
+    });
+
+await client.GetAsync("https://receiver.example.com/hook"); // reaches the receiver
+await client.GetAsync("https://inside.example.com/hook");   // NonPublicAddress
+```
+
+Every rule stays on. The addresses you list pass the address rule and the
+denials as DNS answers do, and nothing is sent to them. The URL keeps its real
+port, such as 443, whatever port the receiver has. A name that is not listed
+fails with `NoAddress`, and a loopback URL is still refused. TLS is real: give
+the receiver a certificate of a test CA and list its root, or set
+`RequireHttps` to `false` in the test.
+
+It is not a way around the guard. This client reaches one port of its own
+machine and nothing else, and only code can create it: no option, registration
+or configuration value turns a client of `GuardedHttpClientFactory` into one.
+Let your code take the `HttpClient`, and create this one only in the test
+project.
 
 ## Address rule
 

@@ -260,12 +260,19 @@ public sealed class GuardedHttpOptions
     public TimeSpan PooledConnectionLifetime { get; set; } = TimeSpan.FromMinutes(2);
     public TimeSpan PooledConnectionIdleTimeout { get; set; } = TimeSpan.FromSeconds(30);
     public int MaxConnectionsPerServer { get; set; } = 4;                       // 1 to 256
+    public ImmutableArray<X509Certificate2> ExclusiveTrustedRoots { get; set; } = []; // empty: the system roots
 }
 
 public static class GuardedHttpClientFactory
 {
     public static HttpClient Create(GuardedHttpOptions options);
     public static bool IsPublicAddress(IPAddress address);
+}
+
+public static class GuardedHttpTestClient
+{
+    public static HttpClient Create(
+        GuardedHttpOptions options, int receiverPort, IReadOnlyDictionary<string, IPAddress[]> names);
 }
 
 /// <summary>Every refusal. The message is the same for all; Reason is for the caller's code, never for a tenant.</summary>
@@ -455,7 +462,13 @@ publishes endpoints there.
     `Truncate` and with `Fail`;
   - `UseProxy` off with `HTTPS_PROXY` set in the environment;
   - one exception message for every reason, and the expected `Reason`
-    for each.
+    for each;
+  - with `ExclusiveTrustedRoots`, over real TLS on loopback: a private CA
+    accepted with its root and refused without it, another CA, a wrong host
+    name, date or usage, an intermediate sent and missing, and the address
+    rule still applied;
+  - `GuardedHttpTestClient` reaches only the listed names and its port, with
+    the address rule and the denials applied to the listed addresses.
 - **OpenID Connect:** the existing suites unchanged, including the tests
   cited above, plus a test that a DNS failure still surfaces as a
   `SocketException` inner exception.
@@ -485,6 +498,8 @@ Each slice carries its guide changes, the Italian copies and its
 | DNS rebinding | The name resolves public at check time and private at connect | The check runs on the resolution the socket uses; the socket connects to the checked address |
 | Redirect to an internal address | The endpoint answers 302 to a private address | Redirects never followed |
 | Network oracle | A tenant learns which internal names exist from errors | One exception message; `Reason` documented as internal |
+| Trust opened too wide | A private root lets its owner issue a certificate for any name | The roots apply to one client and replace the system roots; the address rule still applies |
+| Test client in production | A host creates the test client by mistake | It resolves only the names in its code and reaches one port of 127.0.0.1; no option or registration selects it |
 | Port scanning | Requests aimed at arbitrary ports of third parties | Ports 443 and 8443 by default |
 | Private network opened too wide | A host turns on private ranges and exposes loopback or metadata | `AllowPrivate` keeps unspecified, loopback and link-local refused; `AllowList` recommended |
 | Forged webhook | A receiver accepts a message it did not get from the sender | HMAC-SHA256 over id, timestamp and body; constant-time compare |
@@ -551,6 +566,26 @@ Settled after acceptance, during implementation:
   specification allows, so a receiver can read a compliant sender's
   secret, such as the 24 byte secret of the reference vectors.
   `GenerateSecret` keeps 32 bytes. The RFC first said at least 32.
+- **Private certificate authorities**
+  ([#38](https://github.com/fabricatorsltd/tasselli-dotnet/issues/38)):
+  `ExclusiveTrustedRoots` replaces the system roots for one client, through
+  the chain policy of its handler. .NET has no chain policy that adds roots to
+  the system ones. A copy of the system store differs per platform, and a
+  validation callback would decide trust in Tasselli code. Host name, dates and
+  usage are checked as before, revocation is not checked, as with the system
+  roots, and issuer certificates are not downloaded, since the server's
+  certificate chooses that URL. `Create` refuses a certificate with a private
+  key, one that is not a self-issued CA certificate, and a list with none valid
+  now.
+- **Tests of a product**
+  ([#40](https://github.com/fabricatorsltd/tasselli-dotnet/issues/40)):
+  `GuardedHttpTestClient` takes the names that resolve and one port, and
+  connects only to that port of 127.0.0.1 after every rule has run. A public
+  resolver and connect callback was refused, since it could send a production
+  client anywhere. A type in a test assembly does not reach products, and a
+  separate package would need access to the internals of `Tasselli.Kernel` for
+  one method. The type is in `Tasselli.Kernel`, outside the options and
+  dependency injection.
 
 ## Future possibilities
 
