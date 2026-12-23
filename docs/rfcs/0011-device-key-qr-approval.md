@@ -1,6 +1,6 @@
 # RFC 0011: QR approval with the device key
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.39.0
 - Created: 2026-12-17
 - Discussion: [#13](https://github.com/fabricatorsltd/tasselli-dotnet/discussions/13)

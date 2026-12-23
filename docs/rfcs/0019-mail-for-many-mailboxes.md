@@ -1,6 +1,6 @@
 # RFC 0019: Mail for many mailboxes
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.39.0
 - Created: 2026-12-22
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/50

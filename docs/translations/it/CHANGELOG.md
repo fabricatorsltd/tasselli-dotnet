@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.39.0 (2026-12-23)
 
 - Aggiunge i token opachi legati a un record tipizzato (#31).
   `OpaqueTokenProtector<T>` in `Tasselli.Security.DataProtection` emette un token

@@ -1,0 +1,5 @@
+{
+  "title": "Salvare template di posta localizzati",
+  "summary": "Risolvi i template dal database con una catena di fallback delle lingue consentite e generali in OutgoingMail.",
+  "group": "Integrazioni"
+}

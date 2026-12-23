@@ -1,0 +1,5 @@
+{
+  "title": "Ricevere webhook",
+  "summary": "Verifica le firme Standard Webhooks e HMAC dei provider prima del model binding, applica una tolleranza sul timestamp ed esegui ogni messaggio una sola volta con uno store delle receipt.",
+  "group": "Sicurezza"
+}

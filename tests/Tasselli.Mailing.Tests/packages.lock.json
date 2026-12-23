@@ -420,7 +420,7 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.38.0, )"
+          "Tasselli.Kernel": "[0.39.0, )"
         }
       },
       "tasselli.kernel": {
@@ -430,27 +430,27 @@
         "type": "Project",
         "dependencies": {
           "MimeKit": "[5.2.0, )",
-          "Tasselli.Application": "[0.38.0, )"
+          "Tasselli.Application": "[0.39.0, )"
         }
       },
       "tasselli.mailing.google": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Mailing": "[0.38.0, )"
+          "Tasselli.Mailing": "[0.39.0, )"
         }
       },
       "tasselli.mailing.mailkit": {
         "type": "Project",
         "dependencies": {
           "MailKit": "[5.2.0, )",
-          "Tasselli.Application": "[0.38.0, )",
-          "Tasselli.Mailing": "[0.38.0, )"
+          "Tasselli.Application": "[0.39.0, )",
+          "Tasselli.Mailing": "[0.39.0, )"
         }
       },
       "tasselli.mailing.microsoftgraph": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Mailing": "[0.38.0, )"
+          "Tasselli.Mailing": "[0.39.0, )"
         }
       },
       "tasselli.observability": {
@@ -468,21 +468,21 @@
       "tasselli.security.dataprotection": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.38.0, )"
+          "Tasselli.Application": "[0.39.0, )"
         }
       },
       "tasselli.security.dataprotection.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": "[10.0.16, )",
-          "Tasselli.Security.DataProtection": "[0.38.0, )"
+          "Tasselli.Security.DataProtection": "[0.39.0, )"
         }
       },
       "tasselli.templating.scriban": {
         "type": "Project",
         "dependencies": {
           "Scriban": "[7.7.0, )",
-          "Tasselli.Application": "[0.38.0, )",
+          "Tasselli.Application": "[0.39.0, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )"
         }
       },

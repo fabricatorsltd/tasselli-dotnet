@@ -1,0 +1,5 @@
+{
+  "title": "Inviare link monouso per email",
+  "summary": "Emetti e riscatta in modo atomico token di recupero, accesso magico e reset di sicurezza salvati solo come digest.",
+  "group": "Sicurezza"
+}

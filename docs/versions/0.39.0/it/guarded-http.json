@@ -1,0 +1,5 @@
+{
+  "title": "Chiamare URL dei clienti con il client protetto",
+  "summary": "Chiama gli URL scelti dai tenant senza raggiungere la tua rete: la regola sugli indirizzi, le allow list, il DNS rebinding, i redirect, i limiti delle risposte e i motivi del rifiuto.",
+  "group": "Sicurezza"
+}

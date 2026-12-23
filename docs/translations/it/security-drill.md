@@ -196,7 +196,7 @@ di una precedente.
 distribuito. Dipende solo da `HttpClient`:
 
 ```bash
-dotnet tool install --global Tasselli.Detection.Drill.Tool --version 0.38.0
+dotnet tool install --global Tasselli.Detection.Drill.Tool --version 0.39.0
 tasselli-drill run --url https://staging.example.com --key-file ./drill.key
 ```
 

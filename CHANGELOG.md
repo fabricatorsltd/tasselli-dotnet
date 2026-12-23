@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.39.0 (2026-12-23)
 
 - Add opaque tokens bound to a typed record (#31). `OpaqueTokenProtector<T>` in
   `Tasselli.Security.DataProtection` issues an encrypted, URL-safe token with a
