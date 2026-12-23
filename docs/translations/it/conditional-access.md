@@ -5,7 +5,10 @@ l'uscita di una VPN, e scrivi regole che aggiungono passaggi in più in base a
 dove arriva la richiesta: un secondo fattore, una nuova verifica rafforzata o un
 rifiuto. Puoi anche bloccare una sorgente che sta indovinando password e
 rifiutare interi paesi. La policy viene eseguita a login, refresh della sessione,
-ingresso nel tenant e verifica rafforzata, non a ogni richiesta. Le regole
+ingresso nel tenant e verifica rafforzata. Un'opzione, disattivata per
+impostazione predefinita,
+[controlla anche ogni richiesta](doc:conditional-access#check-every-request) di una
+sessione. Le regole
 aggiungono solo passaggi in più: una regola non permette mai a una richiesta di
 saltare un fattore che altrimenti verrebbe presentato. Due opzioni separate, ognuna
 dietro una conferma esplicita e disattivata per impostazione predefinita, possono
@@ -370,7 +373,9 @@ token o finestra di tentativi. Si comporta come una regola `Deny` implicita
 dell'host in `Anonymous | Login | Refresh`. I punti `StepUp` e `TenantEntry` non
 controllano i blocchi, quindi una sessione che esiste quando un blocco viene
 aggiunto continua a funzionare sugli endpoint protetti fino al refresh
-successivo, o finché il suo access token non scade.
+successivo, o finché il suo access token non scade. Con `EvaluateEveryRequest` un
+blocco rifiuta anche la richiesta successiva della sessione (vedi
+[controlla ogni richiesta](doc:conditional-access#check-every-request)).
 
 I **blocchi fissi** (standing blocks) stanno nelle opzioni.
 Non hanno scadenza né limite di numero, quindi si adattano a elenchi di migliaia
@@ -530,7 +535,8 @@ access.Countries = new CountryConditions(
 
 I codici sono ISO 3166-1 alpha-2 in maiuscolo, al massimo 250 per elenco.
 Tasselli chiama il resolver solo quando una route chiede la decisione, quindi le
-richieste del prodotto non risolvono mai un paese. Mette i risultati in cache per
+richieste del prodotto non risolvono mai un paese, a meno che
+`EvaluateEveryRequest` non sia attivo. Mette i risultati in cache per
 10 minuti per indirizzo IPv4 e per `/64` IPv6, al massimo 100.000 voci, e concede
 al resolver 200 ms. Una ricerca ha tre risultati: un paese, nessun paese (il
 resolver ha risposto null, o l'indirizzo è null) o una risoluzione fallita (un
@@ -1039,8 +1045,8 @@ Con `ReevaluateOnRefresh` attivo (il valore predefinito) ogni refresh valuta le
 regole dell'host e, per il contesto selezionato della sessione, quelle di quel
 tenant. La decisione viene presa dentro `RefreshAsync`, dopo la lettura del
 principal e prima della rotazione del token, quindi un rifiuto non lascia mai un
-token ruotato. Disattivarlo è una scelta più debole: la rivalutazione al refresh è
-l'unico controllo che limita una sessione rubata fuori dalla zona. I blocchi di
+token ruotato. Disattivarlo è una scelta più debole: a meno che
+`EvaluateEveryRequest` non sia attivo, la rivalutazione al refresh è l'unico controllo che limita una sessione rubata fuori dalla zona. I blocchi di
 origine rifiutano comunque un refresh anche quando è disattivato.
 
 Una sessione ha un contesto selezionato solo tramite `POST /session-context`, che
@@ -1115,6 +1121,130 @@ consumata. Un esito su fattore lì non cambia nulla: il livello e l'età vengono
 misurati dove un endpoint li richiede, e quel controllo conta anche la finestra di
 elevazione. Con `ZoneStepUp`, la finestra registra la zona elencata in cui si
 trovava la richiesta `/elevate`, ed è ciò che un controllo successivo confronta.
+
+### Controlla ogni richiesta
+
+Per impostazione predefinita una sessione viene giudicata al refresh, quindi una
+sessione o un access token rubati funzionano ancora fuori dalla zona fino al refresh
+successivo o finché l'access token non scade. `EvaluateEveryRequest` chiude questa
+finestra: la policy viene applicata a ogni richiesta che una sessione Tasselli
+autentica.
+
+```csharp
+builder.Services.AddTasselliAccess(access =>
+{
+    // L'origine dell'indirizzo, le zone e le regole, come sopra.
+    access.HostRules =
+    [
+        new AccessRule("staff-in-office", AccessPoint.Login | AccessPoint.Refresh,
+            AccessOutcome.Deny)
+        {
+            Zone = ZoneCondition.OutsideZone,
+            ZoneId = "main-office",
+            SubjectRoles = ["staff"],
+        },
+    ];
+    access.EvaluateEveryRequest = true;
+});
+```
+
+Applica i tuoi blocchi di sorgente, gli elenchi di paesi dell'host e le regole
+dell'host che indicano il punto `Refresh`. Non c'è un punto separato: una regola che
+non indica `Refresh` non viene controllata a ogni richiesta. In pratica una richiesta
+viene rifiutata quando l'host rifiuterebbe un refresh dallo stesso indirizzo, ma non
+viene revocato nulla.
+
+| Decisione su una richiesta | Risposta |
+| --- | --- |
+| `Allow` | La richiesta prosegue |
+| Blocco di sorgente, paese dell'host o `Deny` dell'host | 403 `Authentication.AccessDenied`, nulla viene revocato |
+| `RequireMultiFactor` o `RequireFreshStepUp` dell'host, sessione a MultiFactor | La richiesta prosegue. L'età non viene misurata: una verifica rafforzata a ogni richiesta non si potrebbe soddisfare |
+| `RequireMultiFactor` o `RequireFreshStepUp` dell'host, sessione sotto MultiFactor | 403 `Authentication.AccessDenied`, nulla viene revocato. Il refresh successivo chiede un nuovo login con un fattore. Una sessione limitata alla configurazione prosegue, come al refresh |
+| Sessione ricordata fuori dalla zona della sua concessione, o la cui zona o il cui ruolo non sono più accettati dalle opzioni | 403 `Authentication.AccessDenied`. La concessione stessa viene letta solo al refresh |
+| Elenco dei blocchi più vecchio di 5 minuti, paese di un elenco allow-only che non si riesce a risolvere, valutatore che fallisce, gate assente, in ritardo o non affidabile | 503 `Authentication.AccessPolicyUnavailable`, nulla viene revocato |
+
+La risposta è 403 e non 401 di proposito. Un client risponde a un 401 con un refresh,
+e un refresh da fuori dalla zona può terminare la sessione per sempre. Con un 403 il
+client conserva la sessione, e la stessa richiesta funziona di nuovo da una rete che
+la policy ammette.
+
+**Che cosa copre**
+
+- I cookie del browser e gli access token bearer nativi, su ogni endpoint che chiede
+  la sessione: i tuoi, `/state`, `/me`, `/elevate`, le route di revoca, e MCP quando
+  la sua policy usa la sessione.
+- L'handshake di una connessione a un hub e ogni richiesta di una connessione long
+  polling. Un WebSocket già aperto non viene controllato di nuovo: conserva
+  l'indirizzo da cui è stato aperto, e si chiude quando il suo access token scade.
+- L'uscita funziona sempre. `/logout` riceve il refresh token e nessuna sessione,
+  quindi una persona può uscire da qualsiasi luogo, anche da un indirizzo bloccato. Le
+  route che revocano altre sessioni sono rifiutate fuori dalla zona.
+- Un endpoint che ammette chiamanti anonimi risponde comunque, ma non vede alcun
+  utente autenticato quando la sessione viene rifiutata.
+
+**Che cosa non copre**
+
+- I personal access token e le chiavi API, che conservano
+  [le proprie regole di rete](doc:conditional-access#personal-access-tokens).
+- Le regole dei tenant, le zone di rifiuto dei tenant, i paesi dei tenant e le regole
+  dell'host con `TenantRoles`. Richiedono l'appartenenza e i ruoli che legge il tuo
+  prodotto, e questo controllo non invia alcun comando al database. Si applicano a
+  refresh, verifica rafforzata e ingresso nel tenant.
+- Un'asserzione di sessione che un BFF o un altro servizio verifica offline, fino al
+  suo `exp`.
+- Il codice che chiama direttamente `InteractiveSessionService` invece dello schema
+  `TasselliSession`.
+
+È lo schema di sessione a eseguire il controllo, quindi nessun ordine dei middleware
+lo salta. Senza il gate la richiesta risponde 503 e viene emesso
+`tasselli.access.gate.missing`.
+
+**Che cosa costa**
+
+- **Chi si sposta viene rifiutato.** Un telefono che lascia il Wi-Fi dell'ufficio per
+  la rete mobile è subito fuori dalla zona, nel mezzo del lavoro, e funziona di nuovo
+  quando rientra. È lo scopo dell'opzione, ed è il motivo per cui è disattivata per
+  impostazione predefinita. Usala per i ruoli che lavorano da reti note, con
+  `SubjectRoles` sulla regola, e non per tutti.
+- **Chi resta fuori viene comunque disconnesso dal refresh.** Con
+  `ReevaluateOnRefresh` attivo, il primo refresh da fuori di un `Deny` termina la
+  sessione. Se è disattivato, la sessione sopravvive e resta inutilizzabile finché la
+  persona non rientra. In cambio rinunci alle decisioni su fattore e tenant al
+  refresh. Un ladro può allora anche tenere viva da fuori la sessione rubata, che
+  funziona di nuovo da qualsiasi indirizzo dentro la zona.
+- **IPv6 ha bisogno delle proprie reti.** Un dispositivo ha spesso sia un indirizzo
+  IPv4 sia uno IPv6 e può passare dall'uno all'altro da una richiesta alla successiva.
+  Una zona che elenca solo la rete IPv4 rifiuta allora alcune richieste e altre no.
+  Aggiungi il prefisso IPv6 dell'ufficio, non singoli indirizzi, perché un dispositivo
+  cambia indirizzo dentro il prefisso.
+- **Proxy e VPN decidono che cosa vedi.** Una VPN con split tunnel, un relay per la
+  privacy o un operatore che cambia indirizzo di uscita portano una persona fuori
+  dalla zona senza che faccia nulla. Dietro un load balancer o un BFF, controlla prima
+  [l'origine dell'indirizzo](doc:conditional-access#say-where-the-client-address-comes-from):
+  se è sbagliata rifiuta tutti a ogni richiesta, non solo al login.
+- **Ogni richiesta dipende dall'elenco dei blocchi.** Se lo store non si può leggere
+  per 5 minuti, ogni richiesta di una sessione risponde 503, non solo le route senza
+  sessione.
+- **Lavoro a ogni richiesta.** È una ricerca in memoria su blocchi, zone e regole,
+  senza alcuna lettura dello store. Un elenco di paesi chiama il tuo
+  `ICountryResolver` per un indirizzo che non è nella sua cache, e un indirizzo che
+  non si riesce a risolvere viene chiesto di nuovo a ogni richiesta, fino a 200 ms
+  ogni volta. Un tuo `IAccessPolicyEvaluator` viene chiamato a ogni richiesta, al
+  punto `Refresh`, quindi tieni in memoria anche quello.
+
+Le richieste rifiutate non scrivono una riga di audit propria, perché una pagina che
+interroga il server di continuo ne scriverebbe una per chiamata. Un blocco o un paese
+conta nella [sua riga oraria](doc:conditional-access#audit). Un rifiuto dovuto a una
+regola viene solo contato, su `tasselli.access.decisions` con `point` `request`,
+finché un refresh dallo stesso indirizzo non scrive la sua riga
+`Authentication.AccessEvaluated`.
+
+Una sessione di impersonificazione viene giudicata con i ruoli dell'utente e del
+membro dello staff, come al refresh. `ZoneStepUp` non cambia: confronta già
+l'indirizzo di ogni richiesta.
+
+Prima di attivarla, osserva per qualche giorno `tasselli.access.decisions` con `point`
+`refresh`: le persone che rifiuta lì sono quelle che questa opzione rifiuta subito.
 
 ### Verifica rafforzata e ingresso nel tenant
 
@@ -1264,7 +1394,9 @@ all'uso. La copertura legge solo le regole dell'host: le zone e le regole dei
 tenant non vincolano mai un personal access token.
 
 Le richieste MCP sono autorizzate dall'autenticazione e dalla policy dell'host,
-quindi le regole di accesso non vengono mai eseguite su di esse (vedi [MCP](doc:mcp)).
+quindi le regole di accesso non vengono mai eseguite su di esse (vedi [MCP](doc:mcp)),
+salvo che `EvaluateEveryRequest` copre una policy che autentica con la sessione
+Tasselli.
 Un host che lì ammette credenziali API di Tasselli ottiene la loro policy di rete
 e il rifiuto qui sopra. Un host che ammette altri token applica il proprio
 controllo di rete.
@@ -1367,7 +1499,9 @@ altrimenti:
 
 `zone` è null fuori da ogni zona dell'host, per un indirizzo sconosciuto, e quando
 non ci si può fidare del gate per la richiesta; `/state` non risponde mai 503 per
-questo e non viene contata né sottoposta ad audit come decisione. Nessuna rete
+questo e non viene contata né sottoposta ad audit come decisione. Con
+`EvaluateEveryRequest` la route è una richiesta della sessione come le altre, quindi
+risponde 403 o 503 prima di leggere la zona. Nessuna rete
 viene mai trasmessa. `reason` è null a meno che tu non legga
 `GET /state?tenantId=` e la policy rifiuti l'ingresso di questa sessione in quel
 tenant: allora è `outsideZone`, `unknownAddress`, `rule` o `country`. I blocchi
@@ -1457,13 +1591,15 @@ fattore che il login stesso della sessione soddisfa, senza prove in gioco) viene
 scritta al massimo una volta per punto di accesso, sessione, tenant ed esito per
 ora di orologio. Il limite vive in memoria su ogni nodo, quindi una riga di questo
 tipo non nasconde mai un rifiuto. Rifiuti, revoche, contesti azzerati e un esito su
-fattore soddisfatto solo con una prova vengono sempre scritti. Una riga che non si
+fattore soddisfatto solo con una prova vengono sempre scritti, tranne i rifiuti del
+[controllo di ogni richiesta](doc:conditional-access#check-every-request). Una riga che non si
 riesce a scrivere per una decisione che lascia proseguire la richiesta risponde 503
 prima che qualcosa venga riscattato, emesso o memorizzato. Un rifiuto viene
 comunque risposto come rifiuto.
 
 **Righe delle ore di rifiuto.** Un blocco o un rifiuto del paese dell'host su una
-route senza sessione non ha soggetto. Ogni nodo li conta in memoria per blocco o
+route senza sessione non ha soggetto, e uno del controllo di ogni richiesta non
+scrive una riga propria. Ogni nodo li conta in memoria per blocco o
 paese e ora, e il suo servizio ospitato scrive una riga `AccessEvaluated` per
 blocco o paese quando l'ora si chiude, e svuota l'ora aperta quando l'host si
 ferma (l'istante dello svuotamento è la fine dell'ora). La riga non viene mai
@@ -1522,7 +1658,7 @@ Il meter `Tasselli.Authentication` aggiunge:
 
 | Strumento | Tag | Conta |
 | --- | --- | --- |
-| `tasselli.access.decisions` | `point`, `outcome`, `reason` | Ogni decisione che un punto chiede. `point` è `login`, `refresh`, `tenant_entry`, `step_up` o `anonymous`; `outcome` è `allow`, `require_multi_factor`, `require_fresh_step_up`, `deny` o `unavailable`; `reason` è `none`, `outside_zone`, `unknown_address`, `rule`, `block` o `country` |
+| `tasselli.access.decisions` | `point`, `outcome`, `reason` | Ogni decisione che un punto chiede. `point` è `login`, `refresh`, `tenant_entry`, `step_up`, `anonymous` o, con `EvaluateEveryRequest`, `request`; `outcome` è `allow`, `require_multi_factor`, `require_fresh_step_up`, `deny` o `unavailable`; `reason` è `none`, `outside_zone`, `unknown_address`, `rule`, `block` o `country` |
 | `tasselli.access.unknown_address` | `bff_peer` | Richieste che il gate ha lasciato senza indirizzo |
 | `tasselli.access.zone_store.errors` | nessuno | Letture fallite dello store delle zone o della sorgente delle zone |
 | `tasselli.access.block.hits` | `block` | Decisioni che un blocco ha rifiutato; `standing` per ogni blocco fisso |
@@ -1709,10 +1845,12 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
   amministratore, e un NAT condiviso o l'uscita di una VPN dentro una zona ammette
   chiunque ci sia dietro. I limiti di ampiezza riducono il problema e non lo
   eliminano.
-- Non c'è alcun controllo dell'indirizzo a ogni richiesta. Una sessione il cui
-  login ha presentato un fattore valido continua a funzionare fuori dalla zona
-  finché non scade o non viene revocata, a meno che una regola `Deny` non copra
-  `Refresh`.
+- Per impostazione predefinita non c'è alcun controllo dell'indirizzo a ogni
+  richiesta. Una sessione il cui login ha presentato un fattore valido continua a
+  funzionare fuori dalla zona finché non scade o non viene revocata, a meno che una
+  regola `Deny` non copra `Refresh`, e in quel caso fino al refresh successivo.
+  `EvaluateEveryRequest` la rifiuta subito, con i costi descritti in
+  [controlla ogni richiesta](doc:conditional-access#check-every-request).
 - I client nativi che raggiungono l'API tramite un load balancer senza BFF sono
   fuori da ogni zona.
 - Un gate che posizioni a mano viene controllato alla prima richiesta, non
@@ -1729,7 +1867,7 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
 - I blocchi non vengono controllati nei punti `StepUp` e `TenantEntry`: una
   sessione che esiste quando un blocco viene aggiunto continua a funzionare sugli
   endpoint protetti fino al refresh successivo o finché il suo access token non
-  scade.
+  scade, a meno che `EvaluateEveryRequest` non sia attivo.
 - Un `Deny` di zona per un soggetto senza fattore risponde come una password
   errata, quindi un utente con la password giusta che viene rifiutato per la rete
   vede un messaggio di password errata e può reimpostare una password che era
@@ -1788,6 +1926,9 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
     ricordata all'ingresso nel tenant.
 11. I tuoi log non contengono alcun header `X-Tasselli-Remembered-Factor` né il
     cookie `rf`.
+12. Con `EvaluateEveryRequest`: una richiesta autenticata da fuori dalla zona risponde
+    403 `Authentication.AccessDenied`, la stessa sessione funziona di nuovo da dentro,
+    e l'uscita funziona da entrambe. Provalo su IPv4 e su IPv6.
 
 Per vedere prima una verifica rafforzata in un ambiente di test puoi abbassare
 `StepUpMaximumAge` (da 30 secondi a 1 giorno), ma altri valori sono legati a esso:

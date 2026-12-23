@@ -2266,6 +2266,11 @@ Una richiesta senza indirizzo è fuori da ogni zona. Questo significa:
 - Una regola dell'host come `RequireMultiFactor` per `ZoneCondition.OutsideAll` a
   `Login` e `Refresh` riguarda ogni richiesta di questo tipo. Una sessione sotto
   MultiFactor termina allora al refresh con 401 `Authentication.MfaLoginRequired`.
+- Con `EvaluateEveryRequest` le regole dell'host di `Refresh` si applicano a ogni
+  richiesta dell'app: 403 `Authentication.AccessDenied` rifiuta la richiesta e lascia
+  la sessione com'è. Conserva i token, non fare un refresh per questo motivo, e
+  riprova quando la rete cambia (vedi
+  [controlla ogni richiesta](doc:conditional-access#check-every-request)).
 
 Una concessione con `AnyNetwork` funziona senza un indirizzo. Un proxy fidato che
 elenchi in `BffPeers` e che invia `X-Bff-Client-IP` e `X-Bff-Secret` dà un
