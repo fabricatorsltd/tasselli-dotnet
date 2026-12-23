@@ -109,8 +109,9 @@ not an ASP.NET IAntiforgery token or the legacy X-XSRF-TOKEN convention.
 A page keeps the csrfToken in memory, so call GET /browser/context again after
 a reload, before the first write.
 Authenticated unsafe requests using this scheme enforce it automatically: without
-a valid token a product route answers 401 Authentication.InvalidSession, the same
-as an expired session, and the session routes answer 403;
+a valid token they answer 401 Authentication.InvalidSession, the same as an
+expired session. The anonymous session routes (login, refresh and logout) answer
+403 instead. In both cases call GET /browser/context and repeat the request once;
 anonymous product write routes must enforce their own admission/CSRF policy.
 Do not globally disable another security gate to adopt the session adapter.
 
