@@ -59,8 +59,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
     private const string Savepoint = "tasselli_one_time_intent";
     private const int ReplaceAttempts = 3;
 
-    // The rows one purge statement deletes at most, so a long backlog never
-    // holds its locks in one statement.
+    // The keys one purge query reads at most.
     internal int PurgeBatchSize { get; init; } = 500;
 
     public async Task AddAsync(
@@ -298,10 +297,20 @@ public sealed class EfOneTimeIntentStore<TContext>(
             {
                 return total;
             }
-            // The expiry again: a row renewed since the read stays.
-            total += await purgeable
-                .Where(row => keys.Contains(row.Id))
-                .ExecuteDeleteAsync(cancellationToken);
+            // One row per statement, by primary key. A replacement renews an
+            // expired slot row and then deletes the intent it points to: a
+            // delete of the whole batch may hold that intent and wait on the
+            // slot, or start from the expiry index and wait on a row whose
+            // replacement waits on the index, a deadlock.
+            // CreatedUtcTicks, never negative, is not in the expiry index, so
+            // that index never serves the delete as cheaply as the key.
+            foreach (Guid key in keys)
+            {
+                // The expiry again: a row renewed since the read stays.
+                total += await purgeable
+                    .Where(row => row.Id == key && row.CreatedUtcTicks >= 0)
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
             if (keys.Length < PurgeBatchSize)
             {
                 return total;

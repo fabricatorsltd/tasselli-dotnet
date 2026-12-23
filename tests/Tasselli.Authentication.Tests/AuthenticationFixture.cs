@@ -281,8 +281,12 @@ public sealed partial class StrongAuthenticationTests
 internal sealed class StoreCommands : DbCommandInterceptor
 {
     private readonly ConcurrentQueue<string> _texts = new();
+    private int _failures;
 
     public int Count => _texts.Count;
+
+    // The commands the database refused, the retried ones included.
+    public int Failures => Volatile.Read(ref _failures);
 
     // Runs before each write that is no SaveChanges.
     public Action<string>? Before { get; set; }
@@ -343,6 +347,16 @@ internal sealed class StoreCommands : DbCommandInterceptor
     {
         After?.Invoke(command.CommandText);
         return ValueTask.FromResult(result);
+    }
+
+    public override Task CommandFailedAsync(
+        DbCommand command,
+        CommandErrorEventData eventData,
+        CancellationToken cancellationToken = default
+    )
+    {
+        Interlocked.Increment(ref _failures);
+        return Task.CompletedTask;
     }
 
     // On the command's own connection: SQLite has one writer at a time.

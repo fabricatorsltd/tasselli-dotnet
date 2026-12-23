@@ -50,6 +50,14 @@ public sealed class OneTimeIntentTests
         LargePurgeAsync(postgres: true);
 
     [Fact]
+    public Task SqliteAPurgeRacingReplacementsOfExpiredIntentsFailsNone() =>
+        PurgeRaceAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAPurgeRacingReplacementsOfExpiredIntentsFailsNone() =>
+        PurgeRaceAsync(postgres: true);
+
+    [Fact]
     public async Task AStoreWithoutRevocationThrowsNotSupported()
     {
         var service = new OneTimeIntentService(
@@ -666,7 +674,9 @@ public sealed class OneTimeIntentTests
         commands.Clear();
         DateTimeOffset cutoff = intent.ExpiresAt.AddTicks(1);
         Assert.Equal(5, await store.PurgeAsync(cutoff, default));
-        Assert.Equal(3, commands.Of("DELETE", "one_time_intents"));
+        // Two full batches and a partial one, one statement per row.
+        Assert.Equal(3, commands.Of("SELECT", "one_time_intents"));
+        Assert.Equal(5, commands.Of("DELETE", "one_time_intents"));
         Assert.NotNull(await store.FindAsync(kept.Id, default));
 
         commands.Clear();
@@ -674,7 +684,7 @@ public sealed class OneTimeIntentTests
         Assert.Equal(1, commands.Count);
     }
 
-    // Stopped after its first batch, a purge keeps what it deleted and the
+    // Stopped after its first row, a purge keeps what it deleted and the
     // next one finishes; a row renewed between the read of its key and the
     // delete stays.
     [Fact]
@@ -688,7 +698,7 @@ public sealed class OneTimeIntentTests
             PurgeBatchSize = 2,
         };
         OneTimeIntent intent = Intent("recovery");
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 6; i++)
         {
             await store.AddAsync(intent with { Id = Guid.NewGuid() }, default);
         }
@@ -699,9 +709,9 @@ public sealed class OneTimeIntentTests
             store.PurgeAsync(cutoff, stop.Token)
         );
         commands.After = null;
-        Assert.Equal(3, await CountAsync());
+        Assert.Equal(5, await CountAsync());
 
-        // The rows of the next batch are renewed just before its delete.
+        // The first row of the next batch is renewed just before its delete.
         commands.Before = text =>
         {
             if (!text.StartsWith("DELETE", StringComparison.Ordinal))
@@ -721,7 +731,7 @@ public sealed class OneTimeIntentTests
                     )
                 );
         };
-        Assert.Equal(2, await store.PurgeAsync(cutoff, default));
+        Assert.Equal(4, await store.PurgeAsync(cutoff, default));
         Assert.Equal(1, await CountAsync());
 
         async Task<int> CountAsync()
@@ -1065,6 +1075,72 @@ public sealed class OneTimeIntentTests
             kept.Id,
             (await db.Set<OneTimeIntentRecord>().SingleAsync()).Id
         );
+    }
+
+    // Every subject has an expired slot row and the expired intent it points
+    // to. A replacement renews the slot before the purge deletes it, or
+    // inserts it again after: either way no command fails, a retried one
+    // included, and one intent stays outstanding.
+    private static async Task PurgeRaceAsync(bool postgres)
+    {
+        var commands = new StoreCommands();
+        await using var f = new PrimitivesFixture(postgres, commands);
+        await f.InitializeAsync();
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(f);
+        AuthenticationSubject[] subjects =
+        [
+            .. Enumerable
+                .Range(0, 40)
+                .Select(i => new AuthenticationSubject(
+                    "cloud",
+                    TestUserIds.Of("race-" + i)
+                )),
+        ];
+        DateTimeOffset start = new ManualClock().Now;
+        DateTimeOffset later = start.AddHours(1);
+        foreach (AuthenticationSubject subject in subjects)
+        {
+            await ReplaceAsync(subject, start);
+        }
+
+        Task<int> purge = Task.Run(async () =>
+        {
+            int deleted = 0;
+            for (int pass = 0; pass < 5; pass++)
+            {
+                deleted += await store.PurgeAsync(later, default);
+            }
+            return deleted;
+        });
+        // One replacement per subject, so none has a reason to fail; bounded,
+        // as the other tests of the run share the server's connections.
+        await Parallel.ForEachAsync(
+            subjects,
+            new ParallelOptions { MaxDegreeOfParallelism = 16 },
+            async (subject, _) => await ReplaceAsync(subject, later)
+        );
+
+        Assert.InRange(await purge, 0, 2 * subjects.Length);
+        Assert.Equal(0, commands.Failures);
+        foreach (AuthenticationSubject subject in subjects)
+        {
+            Assert.Equal(
+                1,
+                await store.RevokeForSubjectAsync(subject, "recovery", default)
+            );
+        }
+
+        Task ReplaceAsync(AuthenticationSubject subject, DateTimeOffset now) =>
+            store.ReplaceForSubjectAsync(
+                Intent("recovery") with
+                {
+                    Subject = subject,
+                    CreatedAt = now,
+                    ExpiresAt = now.AddMinutes(10),
+                },
+                "recovery",
+                default
+            );
     }
 
     private static OneTimeIntent Intent(string purpose)
