@@ -517,7 +517,7 @@ Two database roles are needed, because the dispatcher works across scopes:
 | Role | Who connects with it | Under row-level security |
 | --- | --- | --- |
 | `webhook_app` | The application: publishing, `IWebhookSubscriptions`, `IWebhookVerification` and `IWebhookSecretResealer` | The rows of the current scope |
-| `webhook_dispatcher` | The process that delivers: fan-out, sending, maintenance and retention; also the subject erasure | Every scope |
+| `webhook_dispatcher` | The process that delivers: fan-out, sending, maintenance and retention; also the subject erasure and the [queue gauges](doc:outbound-webhooks#watch-the-queue) | Every scope |
 | The owner of the tables | Your migrations only, never a running process | `FORCE` puts it under the policies too |
 
 The management services, the dispatcher and the erasure all open their contexts
@@ -550,7 +550,22 @@ builder.Services.AddTasselliWebhookStore<AppDbContext>();
 ```
 
 `AddTasselliWebhookStore` with `Dispatch` on and the `webhook_app` role finds no
-rows, delivers nothing and logs no error.
+rows, delivers nothing and logs no error. `AddTasselliWebhookQueueMetrics` under
+`webhook_app` reports an empty queue, also without an error, so its alerts
+never fire. Register the gauges in the delivery process. To notice that this process is
+gone, use an alert on missing data, or another process whose login has the
+`webhook_dispatcher` role.
+
+**One login, one role.** PostgreSQL adds up the policies of every role a login is
+a member of. A login with both roles sees every scope, with no error, and a query
+that forgets the scope reaches every tenant. So:
+
+- The application and the delivery process connect with different logins, and each
+  login has exactly one of the two roles.
+- Neither login owns the tables, is a superuser or has `BYPASSRLS`.
+- Revoke the rights that an existing login already had on these tables, directly
+  or through another role. The script does not remove them, and `TRUNCATE` is not
+  subject to the policies.
 
 **Set the scope.** The policies read the setting `app.webhook_scope`. Tasselli
 reads outside a transaction in many places: the lists, the check before each
@@ -618,7 +633,9 @@ public sealed class WebhookScopeInterceptor : DbConnectionInterceptor
 In a transaction of your own, such as a background job that publishes for a
 tenant, set the scope for that transaction only. The value ends with it, and
 wins over the one of the interceptor until then. Set it before `PublishAsync`,
-which reads:
+which reads, and publish for one scope per transaction: with `SubjectKeys`, the
+commit checks the subject rows under the last scope set and refuses those of
+another one:
 
 ```csharp
 await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -633,15 +650,35 @@ await tx.CommitAsync(ct);
 With a retrying execution strategy, run this block inside
 `CreateExecutionStrategy().ExecuteAsync`, as every transaction you open.
 
-**Apply the script** as the owner of the tables. It assumes the schema of
-`ApplyTasselliWebhooks("webhooks")` and the property names as column names;
-adjust both if yours differ. PostgreSQL row-level security for the webhook
+**Apply the script** as the owner of the tables, with the processes stopped. From
+the moment it commits, a process that still connects with its old login, the
+owner included, finds no rows: the dispatcher delivers nothing and logs no error,
+an erasure reports `Done` with zero rows, and each publication is refused and
+rolls back your own transaction with it. In order:
+
+1. Prepare the two logins, with the rights each process needs on your other
+   tables, and the two connection strings.
+2. Stop every process that uses the webhook tables.
+3. Run the script in one transaction, for example with
+   `psql --single-transaction --set ON_ERROR_STOP=1`, so a failure leaves nothing
+   half done.
+4. Start the delivery process and the application with their new logins.
+5. Publish an event and check that it arrives, and that a list without a scope is
+   empty.
+
+To go back, run `DISABLE ROW LEVEL SECURITY` on the six tables as their owner, and
+give the old login back the rights you revoked.
+
+The script assumes the schema of `ApplyTasselliWebhooks("webhooks")` and the
+property names as column names; adjust both if yours differ.
+
+PostgreSQL row-level security for the webhook
 tables:
 
 ```sql
--- Give the LOGIN roles a password, or grant webhook_app and webhook_dispatcher
--- to your existing login users instead. Neither role owns a table, is a
--- superuser, has BYPASSRLS or is a member of the other.
+-- Give the LOGIN roles a password, or grant each role to a login of its own
+-- instead. No login gets both roles: it would see every scope. Neither the
+-- roles nor those logins own a table, are superusers or have BYPASSRLS.
 CREATE ROLE webhook_app LOGIN;
 CREATE ROLE webhook_dispatcher LOGIN;
 
@@ -714,7 +751,7 @@ CREATE POLICY scope_deletes ON webhooks.webhook_message_subjects
 
 -- EF Core inserts the subject rows before their message, so the insert policy
 -- asks only for a scope and the trigger looks for the message at the commit,
--- as the role that commits and under its policies.
+-- under the policies of the application's role.
 CREATE POLICY scope_inserts ON webhooks.webhook_message_subjects
     FOR INSERT TO webhook_app
     WITH CHECK (webhooks.current_scope() IS NOT NULL);
@@ -769,8 +806,9 @@ from your own tenant check.
 **Subject erasure.** It looks for an account key in every scope, so it needs the
 `webhook_dispatcher` role. Under `webhook_app` it sees one scope or none, and
 still reports `Done` with too few rows, or zero. Run erasures in the delivery
-process, or in a process of their own whose login is a member of
-`webhook_dispatcher` and has the rights the other erasure participants need.
+process, or in a process of their own whose login has the `webhook_dispatcher`
+role. An erasure runs only the participants registered in its process, so that
+process must register all of them, and its login needs the rights each one uses.
 
 **Audit trail.** With `IAuditTrail` registered, both roles append audit entries:
 the application for each change, the dispatcher for an automatic disable and a
@@ -1199,7 +1237,9 @@ builder.Services.AddTasselliWebhookQueueMetrics(options =>
   gauges reports the same queue. Aggregate with `max`, never with `sum`. One process
   is enough: it needs the `ITenantDatabaseRouter` and the mapped tables, but neither
   the dispatcher nor `AddTasselliWebhookStore`. A process that does not dispatch
-  can also notice that the dispatching one is gone.
+  can also notice that the dispatching one is gone. With
+  [row-level security](doc:outbound-webhooks#row-level-security-on-postgresql) its login needs the
+  `webhook_dispatcher` role; with the application's role the gauges read zero.
 
 Example alerts, with the names of
 [Prometheus](doc:observability#prometheus-names). The thresholds are starting

@@ -1,9 +1,10 @@
 # Testare il prodotto con gli helper di Tasselli
 
-`Tasselli.Testing` contiene gli helper che Tasselli usa nei propri test: un
-orologio che il test sposta a mano, e fact e nomi di database per un server
+`Tasselli.Testing` contiene helper per i test del tuo prodotto: l'orologio che i
+test di Tasselli spostano a mano, e fact e nomi di database per un server
 PostgreSQL o SQL Server usa e getta. È solo per i progetti di test. Non
-referenziarlo mai dal codice che distribuisci.
+referenziarlo mai dal codice che distribuisci. Non contiene helper per deadlock o
+nuovi tentativi, perché porterebbero EF Core in ogni progetto di test.
 
 ```xml
 <PackageReference Include="Tasselli.Testing" Version="<version>" PrivateAssets="all" />

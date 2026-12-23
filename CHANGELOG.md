@@ -106,7 +106,8 @@
   `TASSELLI_TEST_POSTGRES` or `TASSELLI_TEST_SQLSERVER` is not set, and
   `TestDatabase`, which makes a unique database name and its connection string. It
   depends on `xunit.extensibility.core` 2.9.3 and on no database provider, and does
-  not work with xunit v3. No other package depends on it.
+  not work with xunit v3. No other package depends on it. The deadlock helper of
+  the issue is not included, because it needs EF Core.
 - Document row-level security on PostgreSQL for the webhook tables: the roles of
   the application, of the process that delivers and of the inbound receipts,
   their rights and policies, and how the application sets the scope. It is

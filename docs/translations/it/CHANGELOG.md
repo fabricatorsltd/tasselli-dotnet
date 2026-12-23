@@ -122,7 +122,8 @@
   impostata, e `TestDatabase`, che crea un nome di database unico e la sua stringa
   di connessione. Dipende da `xunit.extensibility.core` 2.9.3 e da nessun provider
   di database, e non funziona con xunit v3. Nessun altro pacchetto dipende da
-  questo.
+  questo. L'helper per i deadlock della issue non è incluso, perché richiede EF
+  Core.
 - Documentata la row-level security su PostgreSQL per le tabelle dei webhook: i
   ruoli dell'applicazione, del processo che consegna e delle receipt in
   ingresso, i loro diritti e le loro policy, e come l'applicazione imposta lo

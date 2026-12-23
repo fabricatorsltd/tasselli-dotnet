@@ -1,9 +1,10 @@
 # Test your product with the Tasselli helpers
 
-`Tasselli.Testing` has the helpers that Tasselli uses in its own tests: a clock
-that a test moves by hand, and facts and database names for a disposable
+`Tasselli.Testing` has helpers for the tests of your product: the clock that
+Tasselli's own tests move by hand, and facts and database names for a disposable
 PostgreSQL or SQL Server. It is for test projects only. Never reference it from
-code that you ship.
+code that you ship. It has no helper for deadlocks or retries, because that would
+bring EF Core into every test project.
 
 ```xml
 <PackageReference Include="Tasselli.Testing" Version="<version>" PrivateAssets="all" />

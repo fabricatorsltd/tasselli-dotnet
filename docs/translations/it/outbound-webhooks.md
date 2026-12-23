@@ -541,7 +541,7 @@ Servono due ruoli del database, perché il dispatcher lavora su tutti gli scope:
 | Ruolo | Chi lo usa per connettersi | Con la row-level security |
 | --- | --- | --- |
 | `webhook_app` | L'applicazione: pubblicazione, `IWebhookSubscriptions`, `IWebhookVerification` e `IWebhookSecretResealer` | Le righe dello scope corrente |
-| `webhook_dispatcher` | Il processo che consegna: distribuzione, invio, manutenzione e conservazione; anche la cancellazione del soggetto | Tutti gli scope |
+| `webhook_dispatcher` | Il processo che consegna: distribuzione, invio, manutenzione e conservazione; anche la cancellazione del soggetto e i [gauge della coda](doc:outbound-webhooks#watch-the-queue) | Tutti gli scope |
 | Il proprietario delle tabelle | Solo le tue migrazioni, mai un processo in esecuzione | `FORCE` sottopone anche lui alle policy |
 
 I servizi di gestione, il dispatcher e la cancellazione aprono tutti i loro
@@ -574,7 +574,22 @@ builder.Services.AddTasselliWebhookStore<AppDbContext>();
 ```
 
 `AddTasselliWebhookStore` con `Dispatch` acceso e il ruolo `webhook_app` non
-trova righe, non consegna nulla e non registra errori.
+trova righe, non consegna nulla e non registra errori. Con `webhook_app`,
+`AddTasselliWebhookQueueMetrics` riporta una coda vuota, anche qui senza errori,
+quindi i suoi allarmi non scattano mai. Registra i gauge nel processo di consegna.
+Per accorgerti che quel processo non c'è più, usa un allarme sui dati mancanti, o
+un altro processo il cui login ha il ruolo `webhook_dispatcher`.
+
+**Un login, un ruolo.** PostgreSQL somma le policy di tutti i ruoli di cui un
+login è membro. Un login con entrambi i ruoli vede tutti gli scope, senza errori,
+e una query che dimentica lo scope raggiunge ogni tenant. Quindi:
+
+- L'applicazione e il processo di consegna si connettono con login diversi, e ogni
+  login ha esattamente uno dei due ruoli.
+- Nessuno dei due login possiede le tabelle, è superuser o ha `BYPASSRLS`.
+- Revoca i diritti che un login esistente aveva già su queste tabelle, diretti o
+  tramite un altro ruolo. Lo script non li toglie, e `TRUNCATE` non è soggetto alle
+  policy.
 
 **Imposta lo scope.** Le policy leggono l'impostazione `app.webhook_scope`.
 Tasselli legge fuori da una transazione in molti punti: gli elenchi, il controllo
@@ -644,7 +659,9 @@ public sealed class WebhookScopeInterceptor : DbConnectionInterceptor
 In una transazione tua, come un lavoro in background che pubblica per un tenant,
 imposta lo scope solo per quella transazione. Il valore finisce con essa, e fino
 ad allora prevale su quello dell'interceptor. Impostalo prima di `PublishAsync`,
-che legge:
+che legge, e pubblica per un solo scope per transazione: con `SubjectKeys`, il
+commit controlla le righe dei soggetti con l'ultimo scope impostato e rifiuta
+quelle di un altro:
 
 ```csharp
 await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -659,15 +676,34 @@ await tx.CommitAsync(ct);
 Con una strategia di esecuzione che ritenta, esegui questo blocco dentro
 `CreateExecutionStrategy().ExecuteAsync`, come ogni transazione che apri.
 
-**Applica lo script** come proprietario delle tabelle. Presuppone lo schema di
-`ApplyTasselliWebhooks("webhooks")` e i nomi delle proprietà come nomi di
-colonna; adattali se i tuoi sono diversi. Row-level security di PostgreSQL per le
-tabelle dei webhook:
+**Applica lo script** come proprietario delle tabelle, con i processi fermi. Da
+quando va in commit, un processo che si connette ancora con il vecchio login,
+proprietario compreso, non trova righe: il dispatcher non consegna nulla e non
+registra errori, una cancellazione riporta `Done` con zero righe, e ogni
+pubblicazione è rifiutata e annulla con sé la tua transazione. Nell'ordine:
+
+1. Prepara i due login, con i diritti che servono a ogni processo sulle altre tue
+   tabelle, e le due stringhe di connessione.
+2. Ferma tutti i processi che usano le tabelle dei webhook.
+3. Esegui lo script in una sola transazione, per esempio con
+   `psql --single-transaction --set ON_ERROR_STOP=1`, così un errore non lascia
+   nulla a metà.
+4. Avvia il processo di consegna e l'applicazione con i nuovi login.
+5. Pubblica un evento e controlla che arrivi, e che un elenco senza scope sia
+   vuoto.
+
+Per tornare indietro, esegui `DISABLE ROW LEVEL SECURITY` sulle sei tabelle come
+loro proprietario, e ridai al vecchio login i diritti che hai revocato.
+
+Lo script presuppone lo schema di `ApplyTasselliWebhooks("webhooks")` e i nomi
+delle proprietà come nomi di colonna; adattali se i tuoi sono diversi.
+
+Row-level security di PostgreSQL per le tabelle dei webhook:
 
 ```sql
--- Give the LOGIN roles a password, or grant webhook_app and webhook_dispatcher
--- to your existing login users instead. Neither role owns a table, is a
--- superuser, has BYPASSRLS or is a member of the other.
+-- Give the LOGIN roles a password, or grant each role to a login of its own
+-- instead. No login gets both roles: it would see every scope. Neither the
+-- roles nor those logins own a table, are superusers or have BYPASSRLS.
 CREATE ROLE webhook_app LOGIN;
 CREATE ROLE webhook_dispatcher LOGIN;
 
@@ -740,7 +776,7 @@ CREATE POLICY scope_deletes ON webhooks.webhook_message_subjects
 
 -- EF Core inserts the subject rows before their message, so the insert policy
 -- asks only for a scope and the trigger looks for the message at the commit,
--- as the role that commits and under its policies.
+-- under the policies of the application's role.
 CREATE POLICY scope_inserts ON webhooks.webhook_message_subjects
     FOR INSERT TO webhook_app
     WITH CHECK (webhooks.current_scope() IS NOT NULL);
@@ -797,8 +833,9 @@ giusto: un processo che può eseguire SQL qualsiasi può anche impostare
 quindi ha bisogno del ruolo `webhook_dispatcher`. Con `webhook_app` vede uno
 scope o nessuno, e riporta comunque `Done` con troppe poche righe, o zero. Esegui
 le cancellazioni nel processo di consegna, o in un processo dedicato il cui login
-è membro di `webhook_dispatcher` e ha i diritti che servono agli altri
-partecipanti alla cancellazione.
+ha il ruolo `webhook_dispatcher`. Una cancellazione esegue solo i partecipanti
+registrati nel suo processo, quindi quel processo deve registrarli tutti, e il suo
+login ha bisogno dei diritti che ciascuno usa.
 
 **Audit trail.** Con `IAuditTrail` registrato, entrambi i ruoli aggiungono voci
 di audit: l'applicazione per ogni modifica, il dispatcher per una
@@ -1247,7 +1284,10 @@ builder.Services.AddTasselliWebhookQueueMetrics(options =>
   la stessa coda. Aggrega con `max`, mai con `sum`. Basta un processo: gli servono
   `ITenantDatabaseRouter` e le tabelle mappate, ma né il dispatcher né
   `AddTasselliWebhookStore`. Un processo che non consegna può anche accorgersi che
-  quello che consegna non c'è più.
+  quello che consegna non c'è più. Con la
+  [row-level security](doc:outbound-webhooks#row-level-security-on-postgresql) il
+  suo login ha bisogno del ruolo `webhook_dispatcher`; con il ruolo
+  dell'applicazione i gauge leggono zero.
 
 Esempi di allarmi, con i nomi di
 [Prometheus](doc:observability#prometheus-names). Le soglie sono punti di
