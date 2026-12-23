@@ -754,12 +754,15 @@ public sealed class WebhookRowLevelSecurityTests
         await fixture.SeedAsync();
 
         // One connection that keeps its settings: only the interceptor stands
-        // between two uses.
-        string kept = fixture.ConnectionString(fixture.AppRole, builder =>
-        {
-            builder.MaxPoolSize = 1;
-            builder.NoResetOnClose = true;
-        });
+        // between two uses. Its own data source, because a test that deletes
+        // its database clears the pools of every connection string.
+        await using var kept = NpgsqlDataSource.Create(
+            fixture.ConnectionString(fixture.AppRole, builder =>
+            {
+                builder.MaxPoolSize = 1;
+                builder.NoResetOnClose = true;
+            })
+        );
         var servers = new HashSet<int>();
         foreach (string? scope in new[] { A, null, B, "", A })
         {
@@ -788,11 +791,13 @@ public sealed class WebhookRowLevelSecurityTests
         );
 
         // Npgsql's own reset, with a context that has no interceptor.
-        string reset = fixture.ConnectionString(fixture.AppRole, builder =>
-        {
-            builder.MaxPoolSize = 1;
-            builder.ApplicationName = "reset";
-        });
+        await using var reset = NpgsqlDataSource.Create(
+            fixture.ConnectionString(fixture.AppRole, builder =>
+            {
+                builder.MaxPoolSize = 1;
+                builder.ApplicationName = "reset";
+            })
+        );
         ScopeSetting.Scope = A;
         int first;
         await using (
