@@ -3307,5 +3307,11 @@
   "The polling interval the browser is told, 1 to 10 seconds.",
   "SecondFactorRequired: Totp, Passkey, DeviceKey (a native client only), DeviceKeyApproval (a browser only) and Recovery as offered.",
   "Enrolled factors. TOTP or at least one passkey is a factor; recovery codes alone are not. A device key is a factor only on the native client that owns it (HasFactorFor), and through an approval on a browser whose policy allows it (HasApprovalFor).",
-  "Browser requests approved from the native app with its device key, registered with AddTasselliDeviceKeyApprovals."
+  "Browser requests approved from the native app with its device key, registered with AddTasselliDeviceKeyApprovals.",
+  "The only root certificates this client trusts for TLS, empty by default for the system roots. When set, they replace the system roots, so a public certificate is refused. Each one is a self-issued CA certificate without its private key, and at least one is valid now. Host name, dates and key usage are still checked; intermediates come from the server and are never downloaded; revocation is not checked, as by default.",
+  "Creates the guarded client for a product's tests against a receiver on the test machine. The client keeps every rule of GuardedHttpClientFactory, but it resolves only the names the test gives and connects only to one port of 127.0.0.1, so it can reach nothing else, wherever it runs. No option or registration selects it.",
+  "A client for the options, checked as GuardedHttpClientFactory.Create checks them. The addresses given for a name pass the address rule and the denials as DNS answers do; when they pass, the connection goes to the receiver on 127.0.0.1 in their place, whatever port the URL names. A name that is not listed does not resolve. The caller owns and disposes the client.",
+  "The options of the client under test.",
+  "The port of the test's receiver on 127.0.0.1, 1 to 65535.",
+  "The host names the client resolves, each with its addresses, such as a public one."
 ]

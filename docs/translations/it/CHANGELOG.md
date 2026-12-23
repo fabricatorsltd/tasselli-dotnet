@@ -57,6 +57,16 @@
   acquisizioni delle stesse chiavi scadute, che poteva far fallire un tentativo,
   per esempio un login, con un errore del database. La pulizia ora elimina una
   riga per istruzione, quindi un arretrato grande richiede più tempo.
+- Aggiunge `GuardedHttpOptions.ExclusiveTrustedRoots` (#38): i certificati radice di
+  un'autorità di certificazione privata di cui si fida un singolo client protetto.
+  Per quel client sostituiscono le radici di sistema. Nome dell'host, date e uso
+  vengono comunque controllati, il server deve inviare i suoi intermedi e la regola
+  degli indirizzi non cambia. Un client senza l'opzione non vede nessun cambiamento
+  (RFC 0012).
+- Aggiunge `GuardedHttpTestClient` (#40), che crea il client protetto per i test di un
+  prodotto. Risolve solo i nomi che il test elenca e si connette solo a una porta di
+  127.0.0.1, con ogni regola attiva. Nessuna opzione o registrazione lo seleziona
+  (RFC 0012).
 
 ## 0.38.0 (2026-12-22)
 

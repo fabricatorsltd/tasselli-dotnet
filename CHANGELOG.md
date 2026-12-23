@@ -50,6 +50,14 @@
   acquisitions of the same expired keys, which could make an attempt, such as a
   sign-in, fail with a database error. The purge now deletes one row per
   statement, so a large backlog takes longer.
+- Add `GuardedHttpOptions.ExclusiveTrustedRoots` (#38): the root certificates of a
+  private certificate authority that one guarded client trusts. They replace the
+  system roots for that client. The host name, dates and usage are still checked, the
+  server must send its intermediates, and the address rule is unchanged. A client
+  without the option sees no change (RFC 0012).
+- Add `GuardedHttpTestClient` (#40), which creates the guarded client for a product's
+  tests. It resolves only the names the test lists and connects only to one port of
+  127.0.0.1, with every rule on. No option or registration selects it (RFC 0012).
 
 ## 0.38.0 (2026-12-22)
 
