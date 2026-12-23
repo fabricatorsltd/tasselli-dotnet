@@ -229,6 +229,60 @@
     "keywords": []
   },
   {
+    "id": "llm-prompts",
+    "title": "Try Tasselli with a coding assistant",
+    "summary": "Paste one of four prompts and get a small app that exercises the published packages.",
+    "group": "Start here",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.39.1/en/llm-prompts",
+    "content": "pages/llm-prompts.md",
+    "source": "docs/content/llm-prompts.md",
+    "sha256": "b4ff8484cb1656f2d64b0fa0f6d45ec7b14f9d32bb9c13acc3d1c11f5cee1ac5",
+    "headings": [
+      {
+        "id": "try-tasselli-with-a-coding-assistant",
+        "title": "Try Tasselli with a coding assistant",
+        "level": 1
+      },
+      {
+        "id": "before-you-paste",
+        "title": "Before you paste",
+        "level": 2
+      },
+      {
+        "id": "family-recipe-vault-password-sign-in",
+        "title": "Family recipe vault: password sign-in",
+        "level": 2
+      },
+      {
+        "id": "lighthouse-logbook-see-what-the-app-does",
+        "title": "Lighthouse logbook: see what the app does",
+        "level": 2
+      },
+      {
+        "id": "grand-cat-hotel-records-people-change",
+        "title": "Grand cat hotel: records people change",
+        "level": 2
+      },
+      {
+        "id": "dragon-egg-vault-biometric-step-up",
+        "title": "Dragon egg vault: biometric step-up",
+        "level": 2
+      },
+      {
+        "id": "next",
+        "title": "Next",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "prompt",
+      "LLM",
+      "examples"
+    ]
+  },
+  {
     "id": "request-security",
     "title": "Protect browser and machine requests",
     "summary": "Enforce antiforgery, trusted forwarding, key scopes and session revocation.",

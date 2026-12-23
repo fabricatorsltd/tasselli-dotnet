@@ -1,7 +1,7 @@
 # Try Tasselli with a coding assistant
 
 Four prompts to paste into a coding assistant. Each one asks for a small app
-that uses the published 0.39.0 packages, and each one stands on its own, so
+that uses the published 0.39.1 packages, and each one stands on its own, so
 start wherever you like. The later apps cover more of Tasselli and take more
 of your review.
 
@@ -32,7 +32,7 @@ recipes. A member signs in with a login name and a password, sees the list of
 recipes, adds one and signs out. Seed two members and three silly recipes.
 There is no second factor, no passkey, no password reset and no sign-up page.
 
-Use the Tasselli .NET packages from nuget.org, all at version 0.39.0.
+Use the Tasselli .NET packages from nuget.org, all at version 0.39.1.
 
 Stack:
 - .NET 10, ASP.NET Core minimal API, one project.
@@ -57,7 +57,7 @@ Read these pages before you write code:
 Every guide is listed in https://docs.fabricators.dev/tasselli/llms.txt
 Some guides are long. Fetch them in full or section by section, and do not guess
 what a truncated page says. The links show the latest release. If that is newer
-than 0.39.0, use https://docs.fabricators.dev/tasselli/0.39.0/guides/ followed
+than 0.39.1, use https://docs.fabricators.dev/tasselli/0.39.1/guides/ followed
 by the same file name.
 
 Facts to rely on, and to confirm in the guides:
@@ -122,7 +122,7 @@ no second factor. The point of the exercise is that I can see what the app is
 doing: structured logs, metrics, request traces and health checks. Add one
 button, "Foghorn", that makes a slow request with a named span of your own.
 
-Use the Tasselli .NET packages from nuget.org, all at version 0.39.0.
+Use the Tasselli .NET packages from nuget.org, all at version 0.39.1.
 
 Stack:
 - .NET 10, ASP.NET Core minimal API, one project.
@@ -153,7 +153,7 @@ Read these pages before you write code:
 Every guide is listed in https://docs.fabricators.dev/tasselli/llms.txt
 Some guides are long. Fetch them in full or section by section, and do not guess
 what a truncated page says. The links show the latest release. If that is newer
-than 0.39.0, use https://docs.fabricators.dev/tasselli/0.39.0/guides/ followed
+than 0.39.1, use https://docs.fabricators.dev/tasselli/0.39.1/guides/ followed
 by the same file name.
 
 Facts to rely on, and to confirm in the guides:
@@ -233,7 +233,7 @@ trail with the person and a reason. Two people editing the same booking must
 not overwrite each other. Cancelling a booking asks the manager to type the
 cat's name and to confirm with a recent authenticator code.
 
-Use the Tasselli .NET packages from nuget.org, all at version 0.39.0.
+Use the Tasselli .NET packages from nuget.org, all at version 0.39.1.
 
 Stack:
 - .NET 10, ASP.NET Core minimal API, one project.
@@ -263,7 +263,7 @@ Read these pages before you write code:
 Every guide is listed in https://docs.fabricators.dev/tasselli/llms.txt
 Some guides are long. Fetch them in full or section by section, and do not guess
 what a truncated page says. The links show the latest release. If that is newer
-than 0.39.0, use https://docs.fabricators.dev/tasselli/0.39.0/guides/ followed
+than 0.39.1, use https://docs.fabricators.dev/tasselli/0.39.1/guides/ followed
 by the same file name.
 
 Facts to rely on, and to confirm in the guides:
@@ -355,7 +355,7 @@ from the vault is the sensitive step: the keeper types the egg's name and then
 confirms with a passkey, using the fingerprint, face or PIN of their device.
 A password sign-in or an old session must never release an egg.
 
-Use the Tasselli .NET packages from nuget.org, all at version 0.39.0.
+Use the Tasselli .NET packages from nuget.org, all at version 0.39.1.
 
 Stack:
 - .NET 10, ASP.NET Core minimal API, one project.
@@ -381,7 +381,7 @@ Read these pages before you write code:
 Every guide is listed in https://docs.fabricators.dev/tasselli/llms.txt
 Some guides are long. Fetch them in full or section by section, and do not guess
 what a truncated page says. The links show the latest release. If that is newer
-than 0.39.0, use https://docs.fabricators.dev/tasselli/0.39.0/guides/ followed
+than 0.39.1, use https://docs.fabricators.dev/tasselli/0.39.1/guides/ followed
 by the same file name.
 
 Facts to rely on, and to confirm in the guides:
