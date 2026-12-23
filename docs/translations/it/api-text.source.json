@@ -3290,5 +3290,22 @@
   "Requests and caches the app-only Graph token of each connection with the credential TCredentials opens. Register the host's own IMailAccessTokenSource before this call: it keeps every other request.",
   "Adds the check of app-only Graph connections to IConnectedMailConnectionVerifier. It needs AddTasselliGraphConnectionTokens and no other verifier for Graph.",
   "Registers the host's variant texts. With an ICacheService registered, such as the one of AddTasselliCache, the answers are cached. Fails when an IMailTemplateVariants is already registered.",
-  "Registers the host's variant texts with settings, such as the cache switched off."
+  "Registers the host's variant texts with settings, such as the cache switched off.",
+  "An approval a browser asks for and the native app signs, and the row that names a browser's current one.",
+  "A browser request approved from the native app with its device key; MultiFactor, never phishing resistant, for a browser session only.",
+  "One conditional rewrite of a stored challenge, for the state moves of a device key approval. On the row of challenge.Id at expectedVersion, not consumed, not claimed and not expired at now, it stores challenge with its Attempts and ExpiresAt (CreatedAt must be the stored one) and raises the version by one. An expectedVersion of -1 stores a challenge under an id the caller derived: it inserts the row or takes over one that has expired, consumed or not, and leaves a live row as it is. eventCode, when given, is one audit row of the challenge's subject in the same transaction. False is a stale or concurrent decision: nothing was written. A store that does not implement it cannot serve device key approvals.",
+  "Whether a session of this profile can be given an approval signed with a device key: a browser only, when policy.AllowedFactors has both DeviceKey and DeviceKeyApproval and a client that counts owns a key.",
+  "The rules of policy for a session of the native client clientId (null: a browser session or no session). A device key of that client raises the step-up level to MultiFactor, adds DeviceKey to the step-up methods and counts for compliance when policy.AllowedFactors includes it; a key of another client counts for none of them. On a browser session with an approval (HasApprovalFor) DeviceKeyApproval joins the step-up methods and counts for compliance, and only while MFA is required it raises the step-up level.",
+  "The tenant rule for a session of the native client clientId; a device key counts only on its own client and only when policy.AllowedFactors includes it. Null is a browser session, where an approval counts (HasApprovalFor).",
+  "For a session of the native client clientId. A device key of that client counts for compliance when AllowedFactors includes it, and under required MFA it is then what a login must have taken; on another client it counts for neither, and the subject gets the setup restriction a subject with no factor gets. Null is a browser session, where an approval counts the same way (HasApprovalFor).",
+  "The native clients that own a device key; the unset value means the owners were not read, which happens only when DeviceKeyCount is zero or the request is neither a native session nor a browser session whose policy lets an approval count.",
+  "Approvals begun per subject (key device-key-approval.begin.subject); each admitted begin counts.",
+  "How long an approval can be opened, approved and redeemed, 1 to 5 minutes; at sign-in never longer than the continuation.",
+  "The https page the host serves and associates with its app, without user info, query or fragment. The QR code is this link with the approval id in the fragment.",
+  "Wrong numbers that refuse an approval, 1 to 5.",
+  "The origin the app shows and the signed message names: one of the session HTTP BrowserOrigins, or null for the first.",
+  "The polling interval the browser is told, 1 to 10 seconds.",
+  "SecondFactorRequired: Totp, Passkey, DeviceKey (a native client only), DeviceKeyApproval (a browser only) and Recovery as offered.",
+  "Enrolled factors. TOTP or at least one passkey is a factor; recovery codes alone are not. A device key is a factor only on the native client that owns it (HasFactorFor), and through an approval on a browser whose policy allows it (HasApprovalFor).",
+  "Browser requests approved from the native app with its device key, registered with AddTasselliDeviceKeyApprovals."
 ]
