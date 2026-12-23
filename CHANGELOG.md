@@ -114,6 +114,11 @@
   optional and changes no code. A subject erasure must then run with the role of
   the delivery process: with the application's role it reports `Done` and deletes
   too few rows, or none.
+- Fix `dotnet ef migrations add` and `dotnet ef dbcontext optimize`, which failed on
+  a model that calls `IsAuditedRecord`. The model snapshot gains a fixed marker for
+  each audited type and no migration operation, so a `!EF.IsDesignTime` guard around
+  the call can go. A compiled model still cannot hold the audit settings: every
+  `SaveChanges` with one throws `InvalidOperationException`.
 
 ## 0.38.0 (2026-12-22)
 

@@ -145,7 +145,13 @@ possono sottoporre ad audit da soli: sottoponi ad audit il proprietario. Un
 tipo derivato (TPH, TPT o TPC) di un record sottoposto ad audit viene
 sottoposto ad audit con le impostazioni del tipo base più vicino che lo è, con
 l'`EntityType` di quella base, a meno che tu non lo configuri a sé; marca solo
-la base. Le voci di un `SaveChanges` condividono un id di transazione. Una voce può
+la base. `dotnet ef migrations add` scrive nello snapshot del modello un
+marcatore fisso per ogni tipo sottoposto ad audit, e cambiare le impostazioni
+di audit non crea operazioni di migrazione. Non usare un modello compilato
+(`dotnet ef dbcontext optimize`) con record sottoposti ad audit: non può
+contenere le impostazioni, quindi ogni `SaveChanges` su quel contesto lancia
+`InvalidOperationException` invece di salvare senza una voce.
+Le voci di un `SaveChanges` condividono un id di transazione. Una voce può
 contenere al massimo 262.144 caratteri di modifiche serializzate; un valore più
 grande fallisce con `Audit.PayloadTooLarge`, quindi registra i documenti grandi
 come digest più il tuo riferimento di archiviazione.

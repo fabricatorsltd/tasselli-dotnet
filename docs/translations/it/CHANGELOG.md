@@ -130,6 +130,12 @@
   scope. È facoltativa e non cambia il codice. Una cancellazione del soggetto va
   allora eseguita con il ruolo del processo di consegna: con quello
   dell'applicazione riporta `Done` ed elimina troppe poche righe, o nessuna.
+- Corretto: `dotnet ef migrations add` e `dotnet ef dbcontext optimize` fallivano su
+  un modello che chiama `IsAuditedRecord`. Lo snapshot del modello riceve un
+  marcatore fisso per ogni tipo sottoposto ad audit e nessuna operazione di
+  migrazione, quindi una condizione `!EF.IsDesignTime` attorno alla chiamata si può
+  togliere. Un modello compilato continua a non poter contenere le impostazioni di
+  audit: ogni `SaveChanges` che lo usa lancia `InvalidOperationException`.
 
 ## 0.38.0 (2026-12-22)
 

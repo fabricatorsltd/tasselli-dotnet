@@ -137,6 +137,11 @@ states which fields are excluded and why. Owned types cannot be audited on their
 own: audit the owner. A derived type (TPH, TPT or TPC) of an audited record is
 audited with the settings of its nearest audited base type, under that base's
 `EntityType`, unless you configure it itself; mark only the base.
+`dotnet ef migrations add` writes a fixed marker for each audited type in the
+model snapshot, and changing the audit settings creates no migration operation.
+Do not use a compiled model (`dotnet ef dbcontext optimize`) with audited
+records: it cannot hold the settings, so every `SaveChanges` on that context
+throws `InvalidOperationException` instead of saving without an entry.
 Entries of one `SaveChanges` share a transaction id. One
 entry may hold at most 262,144 characters of serialized changes; a larger value
 fails with `Audit.PayloadTooLarge`, so record large documents as a digest plus
