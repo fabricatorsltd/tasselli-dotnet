@@ -274,35 +274,39 @@ At host start Tasselli logs one Information event per signal, category
 `Tasselli.Observability`:
 
 ```text
-Telemetry export for traces is on, from OTEL_EXPORTER_OTLP_ENDPOINT, to https://collector.internal:4318.
+Telemetry export for traces is on, from OTEL_EXPORTER_OTLP_ENDPOINT, to https://collector.internal:4317.
 Telemetry export for logs is off: no endpoint.
 ```
 
 The reason of an off signal is `no endpoint`, `OTEL_SDK_DISABLED` or
 `OTEL_<SIGNAL>_EXPORTER=none`. The event names the source and the host, never
-a path or a header. Check it after every deployment change.
+a path or a header. Check it after every deployment change. It says where
+telemetry goes, not that it arrived: a port that speaks the other protocol shows
+no error in the host log.
 
 An `http` endpoint whose host is not loopback also logs one Warning per
 endpoint, since the OTLP headers travel to it in cleartext:
 
 ```text
-Telemetry export to http://collector.internal:4318 is not encrypted: the OTLP headers are sent in cleartext.
+Telemetry export to http://collector.internal:4317 is not encrypted: the OTLP headers are sent in cleartext.
 ```
 
 A cluster that exports over plain `http` to a service DNS name, such as
-`http://otel-collector:4318`, logs this Warning on every start.
+`http://otel-collector:4317`, logs this Warning on every start.
 
 ### `OtlpEndpoint` is a base URI
 
-`OtlpEndpoint` means what `OTEL_EXPORTER_OTLP_ENDPOINT` means. Over
-`HttpProtobuf`, the default, Tasselli appends `v1/traces`, `v1/metrics` and
-`v1/logs`. Over `Grpc` it uses the URI as given.
+`OtlpEndpoint` means what `OTEL_EXPORTER_OTLP_ENDPOINT` means. The protocol is
+gRPC unless you choose another, so point both at the gRPC port of the collector,
+usually 4317; the URI is used as given. For OTLP over HTTP, usually on port 4318,
+set `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`: Tasselli then appends
+`v1/traces`, `v1/metrics` and `v1/logs`.
 
-Do not put the signal path in the option, or each signal posts to
+Do not put the signal path in the option, or over HTTP each signal posts to
 `.../v1/traces/v1/traces`:
 
 ```csharp
-options.OtlpEndpoint = new Uri("http://collector:4318");
+options.OtlpEndpoint = new Uri("http://collector:4317");
 ```
 
 ### The formatted message
@@ -737,7 +741,7 @@ receives OTLP and routes each signal. Run the contrib distribution of the
 OpenTelemetry Collector with it, then point the host at the collector:
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
 ```
 
 ```yaml

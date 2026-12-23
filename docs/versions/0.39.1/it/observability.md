@@ -309,35 +309,39 @@ All'avvio dell'host Tasselli scrive un evento Information per segnale,
 categoria `Tasselli.Observability`:
 
 ```text
-Telemetry export for traces is on, from OTEL_EXPORTER_OTLP_ENDPOINT, to https://collector.internal:4318.
+Telemetry export for traces is on, from OTEL_EXPORTER_OTLP_ENDPOINT, to https://collector.internal:4317.
 Telemetry export for logs is off: no endpoint.
 ```
 
 Il motivo di un segnale disattivato è `no endpoint`, `OTEL_SDK_DISABLED` o
 `OTEL_<SIGNAL>_EXPORTER=none`. L'evento indica la fonte e l'host, mai un
-percorso o un'intestazione. Controllalo a ogni modifica della distribuzione.
+percorso o un'intestazione. Controllalo a ogni modifica della distribuzione. Dice
+dove va la telemetria, non che è arrivata: una porta che parla l'altro protocollo
+non mostra errori nel log dell'host.
 
 Un endpoint `http` il cui host non è loopback scrive anche un evento Warning per
 endpoint, perché le intestazioni OTLP gli arrivano in chiaro:
 
 ```text
-Telemetry export to http://collector.internal:4318 is not encrypted: the OTLP headers are sent in cleartext.
+Telemetry export to http://collector.internal:4317 is not encrypted: the OTLP headers are sent in cleartext.
 ```
 
 Un cluster che esporta in `http` semplice verso un nome DNS di servizio, come
-`http://otel-collector:4318`, scrive questo Warning a ogni avvio.
+`http://otel-collector:4317`, scrive questo Warning a ogni avvio.
 
 ### `OtlpEndpoint` è un URI di base
 
-`OtlpEndpoint` ha il significato di `OTEL_EXPORTER_OTLP_ENDPOINT`. Con
-`HttpProtobuf`, il valore predefinito, Tasselli aggiunge `v1/traces`,
-`v1/metrics` e `v1/logs`. Con `Grpc` usa l'URI così com'è.
+`OtlpEndpoint` ha il significato di `OTEL_EXPORTER_OTLP_ENDPOINT`. Il protocollo
+è gRPC se non ne scegli un altro, quindi punta entrambi alla porta gRPC del
+collector, di solito la 4317; l'URI viene usato così com'è. Per OTLP su HTTP, di
+solito sulla porta 4318, imposta `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`:
+Tasselli allora aggiunge `v1/traces`, `v1/metrics` e `v1/logs`.
 
-Non scrivere il percorso del segnale nell'opzione, altrimenti ogni segnale
-viene inviato a `.../v1/traces/v1/traces`:
+Non scrivere il percorso del segnale nell'opzione, altrimenti su HTTP ogni
+segnale viene inviato a `.../v1/traces/v1/traces`:
 
 ```csharp
-options.OtlpEndpoint = new Uri("http://collector:4318");
+options.OtlpEndpoint = new Uri("http://collector:4317");
 ```
 
 ### Il messaggio formattato
@@ -796,7 +800,7 @@ riceve OTLP e instrada ogni segnale. Esegui con essa la distribuzione contrib
 dell'OpenTelemetry Collector, poi punta l'host al collector:
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
 ```
 
 ```yaml

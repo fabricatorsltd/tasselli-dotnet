@@ -238,7 +238,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/llm-prompts",
     "content": "pages/llm-prompts.md",
     "source": "docs/content/llm-prompts.md",
-    "sha256": "b4ff8484cb1656f2d64b0fa0f6d45ec7b14f9d32bb9c13acc3d1c11f5cee1ac5",
+    "sha256": "57658ed89fbe25aeda313b12b46c57294f707d0764812e8486e77cb0d3e357be",
     "headings": [
       {
         "id": "try-tasselli-with-a-coding-assistant",
@@ -1642,7 +1642,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/strong-authentication",
     "content": "pages/strong-authentication.md",
     "source": "docs/content/strong-authentication.md",
-    "sha256": "6ee0378b1e775fe151aa4536608b1dfbcf89e81855ffb8fea7d0001ce5ed5d78",
+    "sha256": "01ddf2124b17c123cc02d4f09f5abf1cc86dc8e504202e5b41e948c0ce340420",
     "headings": [
       {
         "id": "integrate-strong-authentication-and-sessions",
@@ -1844,7 +1844,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/identity-http",
     "content": "pages/identity-http.md",
     "source": "docs/content/identity-http.md",
-    "sha256": "ac1dcc4a996b3fa624c3726f451b0717abf9efee49d66b805c9e5c73417f29e4",
+    "sha256": "2f5fd81bf7f5de9155fcf6560f17ea6b124037a5d1945c063ad7c3f9a697e9e1",
     "headings": [
       {
         "id": "map-the-tasselli-identity-routes",
@@ -1855,6 +1855,11 @@
         "id": "register-the-identity",
         "title": "Register the identity",
         "level": 2
+      },
+      {
+        "id": "a-complete-host-with-password-sign-in",
+        "title": "A complete host with password sign-in",
+        "level": 3
       },
       {
         "id": "supply-the-facts",
@@ -2017,7 +2022,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/passwords",
     "content": "pages/passwords.md",
     "source": "docs/content/passwords.md",
-    "sha256": "5e8e67c7880ccee3186673b657dab9286c99dddf08806ada4dddcfb81da0a7fe",
+    "sha256": "ae783d422ec56b85275abf57c217bdebfc761e1cf9b0ded811fb5b348872f84f",
     "headings": [
       {
         "id": "verify-and-store-passwords",
@@ -2493,7 +2498,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/audit-trail",
     "content": "pages/audit-trail.md",
     "source": "docs/content/audit-trail.md",
-    "sha256": "0d4f88dd6c9d248dfffc85380e2635ba7245fef7a3774a9044ad48c3372e0895",
+    "sha256": "0823184140b35eee60d0ec1c90e793dd8dc17ed0e7655b7279d58a607d7a61a7",
     "headings": [
       {
         "id": "keep-a-tamper-evident-audit-trail",
@@ -3482,7 +3487,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/mobile-authentication",
     "content": "pages/mobile-authentication.md",
     "source": "docs/mobile-authentication.md",
-    "sha256": "04dea2dfe92ae9cc143dfbaa0ba8a680271467ccdb2fe6b917ffa3ace161f428",
+    "sha256": "b699e8ea497c33399fe4b0f5da89010a12c7630be20e96985463a2482b70df60",
     "headings": [
       {
         "id": "browser-and-capacitor-authentication",
@@ -3578,7 +3583,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/native-app",
     "content": "pages/native-app.md",
     "source": "docs/content/native-app.md",
-    "sha256": "83e5d700fad9c227a0b7a5890aea2912394ec3134405a73bac5b0638999fbf2e",
+    "sha256": "ec3bace536c4ccb78c0c5a4b849b6855d8b0fd7d6a1a2991235c39442ef0eadf",
     "headings": [
       {
         "id": "build-a-native-app-with-biometric-unlock",
@@ -4875,7 +4880,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/observability",
     "content": "pages/observability.md",
     "source": "docs/content/observability.md",
-    "sha256": "1336c59ef074747156276767edae0dc2669939030f660e7c78c0bf151f30f897",
+    "sha256": "58917485188f3d4ca051e89d6d7dfeec46f248cf7d3620d66706c5aa9924166b",
     "headings": [
       {
         "id": "explain-backend-request-time",

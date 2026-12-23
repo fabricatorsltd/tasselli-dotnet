@@ -33,10 +33,12 @@ and OIDC browser login through [opt-in routes](/tasselli-dotnet/0.39.1/en/identi
 
 ## Register and protect the lifecycle
 
-Compose AddStrongAuthentication, AddNativePasskeys,
-AddStrongAuthenticationStore<TContext>, AddInteractiveSessions and
-AddTasselliSessionHttp. Supply IStrongAuthenticationAuthority and
-ISessionPrincipalSource with current enabled status, roles and policy. Apply the
+Compose AddStrongAuthentication, AddStrongAuthenticationStore<TContext>,
+AddInteractiveSessions and AddTasselliSessionHttp, and AddNativePasskeys only when
+you offer passkeys. Supply IStrongAuthenticationAuthority and
+ISessionPrincipalSource with current enabled status, roles and policy, or let
+[`AddTasselliIdentity`](/tasselli-dotnet/0.39.1/en/identity-http#a-complete-host-with-password-sign-in)
+register both. Apply the
 four authentication mappings (`AuthenticationAccountConfiguration`,
 `AuthenticationCredentialConfiguration`, `AuthenticationChallengeConfiguration`,
 `AuthenticationAuditConfiguration`) and both interactive-session mappings

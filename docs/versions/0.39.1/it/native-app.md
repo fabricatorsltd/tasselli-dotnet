@@ -182,8 +182,8 @@ secondo fattore, verifica rafforzata con passkey e registrazione); rispondono 40
 `Authentication.MethodUnavailable`. `LoginMethods` e `StepUpMethods` possono
 mantenere i valori predefiniti, perché Tasselli li interseca con `Methods`, e
 `/state` allora non elenca alcun metodo passkey. Non lasciare
-`Passkey` in `Methods` senza `AddNativePasskeys`: le route passkey allora non hanno
-un verificatore e falliscono con un errore del server.
+`Passkey` in `Methods` senza `AddNativePasskeys`: `MapTasselliIdentity` allora
+genera un'eccezione all'avvio, perché non è registrato un verificatore di passkey.
 
 Per offrire le passkey, registrale:
 
