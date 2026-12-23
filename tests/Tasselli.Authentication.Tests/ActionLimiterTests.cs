@@ -933,22 +933,24 @@ public sealed class ActionLimiterTests
             }
             return deleted;
         });
-        bool[][] admitted = await Task.WhenAll(
-            keys.Select(key =>
-                Task.WhenAll(
-                    Enumerable
-                        .Range(0, 6)
-                        .Select(_ =>
-                            Task.Run(async () =>
-                                (await AcquireAsync(f, later, key)).IsSuccess
-                            )
-                        )
-                )
-            )
+        // Bounded: the other tests of the run share the server's connections.
+        var admitted = new ConcurrentBag<ActionLimitKey>();
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, 6).SelectMany(_ => keys),
+            new ParallelOptions { MaxDegreeOfParallelism = 32 },
+            async (key, _) =>
+            {
+                if ((await AcquireAsync(f, later, key)).IsSuccess)
+                {
+                    admitted.Add(key);
+                }
+            }
         );
 
         Assert.InRange(await purge, 0, keys.Length);
-        Assert.All(admitted, key => Assert.Equal(3, key.Count(value => value)));
+        Assert.All(keys, key =>
+            Assert.Equal(3, admitted.Count(value => value == key))
+        );
         Assert.Equal(24, await CountAsync(f, keys[0], later));
     }
 
