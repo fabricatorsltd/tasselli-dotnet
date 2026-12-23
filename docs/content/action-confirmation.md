@@ -44,7 +44,8 @@ Each action chooses either requirement, both or neither:
    shows it, so it does nothing against someone who holds the session.
 2. **Recent authentication.** One assurance level and a maximum age, met
    through the account's own methods: a password when it has one, a passkey,
-   TOTP, a device key of a native app or a linked identity provider. A password is never asked of a
+   TOTP, a device key of a native app (or, in a browser, an approval signed with it)
+   or a linked identity provider. A password is never asked of a
    passkey-only or SSO-only user, because the challenge lists only the methods
    the account can use.
 
@@ -364,7 +365,7 @@ here are invented:
 | `resource`, `count` | The first target as resolved, and how many targets there are |
 | `phrase` | What to type, or null when none is required |
 | `assurance` | The effective requirement, or null; `level` is `primary`, `multiFactor` or `phishingResistant` |
-| `methods` | The step-up methods that meet that level for this account, in the vocabulary of `stepUp.methods` in `/state`: `passkey`, `totp`, `deviceKey` (only for a session of the native client that owns a key), `primary`. For `primary`, read the `reauthentication` block of `/state` for the password and providers. Empty when `assurance` is null |
+| `methods` | The step-up methods that meet that level for this account, in the vocabulary of `stepUp.methods` in `/state`: `passkey`, `totp`, `deviceKey` (only for a session of the native client that owns a key), `deviceKeyApproval` (only for a browser session, where the level is `multiFactor` and the policy allows [the approval](doc:strong-authentication#approve-a-browser-request-with-a-device-key)), `primary`. For `primary`, read the `reauthentication` block of `/state` for the password and providers. Empty when `assurance` is null |
 | `attemptsLeft` | Phrase mismatches left before the challenge locks |
 | `expiresAt` | When the challenge stops being accepted |
 
@@ -373,7 +374,8 @@ here are invented:
 host step-up policy, taking the strictest level and the shortest age. When the
 account has no passkey or TOTP and the level is above Primary, the answer is
 403 `Authentication.MfaSetupRequired` and no row is written. A device key of the
-session's client counts as a factor here. When the account's only factor is a device
+session's client counts as a factor here, and so does the approval on a browser
+where the level is MultiFactor. When the account's only factor is a device
 key of another native client, the refusal carries `factorElsewhere: true`, also when
 MFA is not required: a key counts for management on every client, so enrolling a second
 factor elsewhere is a dead end (see
@@ -409,6 +411,7 @@ acknowledgement-only challenge: sending one answers 400
 never in the body; the route takes no password or code of its own. The client
 gets the proof from the existing routes: `/step-up/totp/complete`,
 `/step-up/passkey/complete`, `/step-up/device-key/complete`,
+`/step-up/device-key-approval/complete`,
 `/reauthentication/password` or the provider reauthentication (see
 [the identity routes](doc:identity-http#routes)).
 
@@ -474,8 +477,20 @@ completion mints a MultiFactor proof that carries the action challenge id.
   whose policy sets `AllowElevation`, as any window does.
 
 A custom `IActionConfirmationStore` that validates `ActionVerification.Method` must accept
-uppercase letters, because the method name is `deviceKey`: the rule is
+uppercase letters, because the method names are `deviceKey` and `deviceKeyApproval`: the rule is
 `[A-Za-z0-9.-]`.
+
+### Prove an action with a device key approval
+
+A browser can have the app answer the challenge. It calls
+`POST /auth/identity/step-up/device-key-approval` with `{actionChallengeId}`, shows
+the code, and polls until it receives the proof, as described in
+[the identity routes](doc:identity-http#device-key-approval-routes). The app shows
+the action name, not the resource. As for a device key, the verification accepts
+an approval proof only when it is bound to its own `challengeId`, and every other
+redemption of a bound proof answers 400 `Authentication.InvalidProof` without
+spending it. The ticket and the audit detail record the method
+`deviceKeyApproval`. A policy that asks PhishingResistant never offers it.
 
 ## The ticket
 
@@ -625,7 +640,9 @@ action name, except for `not-configured`, which carries the route pattern:
 
 The device key proofs raise their own signals and counters, listed in
 [intrusion detection](doc:intrusion-detection#device-key-signals) and
-[observability](doc:observability#device-key-counters).
+[observability](doc:observability#device-key-counters); approvals add those of
+[device key approval signals](doc:intrusion-detection#device-key-approval-signals)
+and [their counters](doc:observability#device-key-approval-counters).
 
 The meter `Tasselli.Authentication` publishes three counters. The `action` tag
 is your action name:

@@ -13,6 +13,7 @@ current admission and the business effects of a successful login.
 | Provider SDK token on Capacitor | Native OIDC challenge and token exchange | Native SDK, approved audiences/nonce convention and original client binding |
 | Touch ID, Face ID or a security key | WebAuthn/passkey verification | Native/browser bridge, relying-party associations and credential ownership |
 | Authenticator second factor | TOTP enrollment and verification | User policy, management admission and recovery workflow |
+| Approve a browser request from the app | [Device key approval](doc:strong-authentication#approve-a-browser-request-with-a-device-key): the app signs, the browser polls | The QR code screens, the app and what to tell a person who loses the phone; it can be relayed in real time |
 | Machine integration | Personal API token or confidential machine client | Ownership, permitted scopes, networks and current admission |
 
 A biometric gesture unlocks a device-held credential. Tasselli verifies the

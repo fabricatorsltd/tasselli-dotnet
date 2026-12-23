@@ -19,6 +19,9 @@ Secure Enclave or the Android Keystore whose signature counts as MultiFactor.
 Recovery
 codes are one-use emergency credentials; they do not automatically establish
 MFA or phishing resistance.
+A device key can also
+[approve a browser request](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
+from the app.
 Proprietary push approvals and YubiOTP remain separate integrations.
 
 No method is enabled by default. Mandatory MFA must complete before ordinary
@@ -505,7 +508,8 @@ attestation mode other than `None` has no `IDeviceKeyAttestationVerifier`, when 
 Management (enroll, rename, remove, recovery codes, the bootstrap check) counts keys on every
 client. Step-up, the action challenge, login and MFA compliance count a key only on its owning
 client, and compliance only when the subject's `AllowedFactors` for that tenant include
-`DeviceKey`. A tenant rule through `RequireTasselliTenantMfaAsync` and a policy provider that
+`DeviceKey`. A browser counts it only through
+[an approval in the app](doc:strong-authentication#approve-a-browser-request-with-a-device-key). A tenant rule through `RequireTasselliTenantMfaAsync` and a policy provider that
 varies `AllowedFactors` per tenant follow the same rule. The hint `factorElsewhere` marks the
 refusals where the only factor is a key of another client (see
 [the native app guide](doc:native-app#let-another-client-say-where-the-key-is)); the action
@@ -515,11 +519,12 @@ filter's `MfaSetupRequired` answer carries it also when MFA is not required.
   identity policy evaluator that `AddTasselliIdentity` registers, to read `AllowedFactors`. A
   service built without it answers 403 `Authentication.MethodUnavailable`.
 - A blocked subject whose only factor is a key of the login's client is told that it is
-  blocked only after the key signs, like any subject with a factor. On another client or the
-  browser the key does not count, so it is told at once.
+  blocked only after the key signs, like any subject with a factor. On another client, or on a
+  browser whose login offers no approval, the key does not count, so it is told at once.
 - The deferred OIDC callback of conditional access has no native client. It treats a subject
   whose only factor is a device key as having no factor, so a policy `Deny` ends the callback as
-  a rejected login there instead of after the factor.
+  a rejected login there instead of after the factor. A subject whose policy allows the approval
+  has a factor there.
 - `/elevate` with an action-bound device key proof answers 400
   `Authentication.InvalidProof` with the EF store, and spends nothing: the proof is for the
   verification of its action.
@@ -527,6 +532,120 @@ filter's `MfaSetupRequired` answer carries it also when MFA is not required.
   revoked at the next refresh, as for TOTP subjects. A person who lost the key signs in with a
   recovery code, enrolls the replacement key from that session and signs in again with it.
 - `/revoke-all` touches no factor, so it keeps the keys.
+
+### Approve a browser request with a device key
+
+Defined in RFC 0011. A person whose factor is a device key finishes a browser
+sign-in, step-up, action confirmation or account change from the native app that
+holds the key, with the method `deviceKeyApproval`, value 32 of
+`StrongAuthenticationMethods`. The browser shows a QR code and a two-digit number,
+the app signs, and the browser's own poll receives the login answer or the step-up
+proof. It is off unless you register it, and it needs no table and no migration.
+The app side is in
+[the native app guide](doc:native-app#approve-a-browser-request-from-the-app) and
+the routes are in [the identity routes](doc:identity-http#device-key-approval-routes).
+
+Enable it only with a front end that knows `deviceKeyApproval`: a subject whose
+only method is the approval gets nothing usable from a front end that drops the
+method.
+
+```csharp
+builder.Services.AddStrongAuthentication(options =>
+    options.Methods |= StrongAuthenticationMethods.DeviceKey
+        | StrongAuthenticationMethods.DeviceKeyApproval);
+builder.Services.AddTasselliIdentity(options =>
+{
+    options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey
+        | StrongAuthenticationMethods.DeviceKeyApproval;
+    options.Mfa.AllowedFactors |= StrongAuthenticationMethods.DeviceKey
+        | StrongAuthenticationMethods.DeviceKeyApproval;
+    options.AccountChange.Mode = AccountChangeMode.FreshFactor; // required
+    options.AllowRecoveryFactorReplacement = true; // with Mfa.Required or RequiredRoles
+});
+builder.Services.AddTasselliDeviceKeys(options => options.Clients = ["ios", "android"]);
+builder.Services.AddTasselliDeviceKeyApprovals(options =>
+    options.Link = "https://app.example.com/approve"); // your page
+```
+
+| Option | Default | Bounds |
+| --- | --- | --- |
+| `Link` | none | An absolute https URL without user info, query or fragment. The QR code is this link with the approval id in the fragment |
+| `Origin` | the first `BrowserOrigins` entry | One of `SessionHttpOptions.BrowserOrigins`; the app shows it and the signed message names it |
+| `Lifetime` | 2 minutes | 1 to 5 minutes; at sign-in never past the continuation |
+| `MaximumNumberAttempts` | 3 | 1 to 5 wrong numbers refuse an approval |
+| `RetryAfterSeconds` | 2 | 1 to 10, the polling interval the browser is told |
+| `BeginLimit` | 20 an hour | Approvals per subject, key `device-key-approval.begin.subject` |
+
+Start fails when `DeviceKeyApproval` is in `StrongAuthenticationOptions.Methods`
+without `AddTasselliDeviceKeyApprovals` or the reverse, without
+`AddTasselliDeviceKeys`, when `TasselliIdentityOptions.AccountChange.Mode` is not
+`FreshFactor`, when `Link` is invalid, when `Origin` is not a browser origin or
+none is configured, when a value is out of bounds, and when `StepUpMethods` or
+`Mfa.AllowedFactors` include the method and `Methods` does not. The default
+`AllowedFactors` stays `Totp | Passkey`. While approvals are registered, a policy
+provider that returns the account change mode `Session` is treated as
+`FreshFactor`, so a relayed approval never changes a password or a factor by the
+session alone.
+
+**Where an approval counts.** "Allowed" means that the subject's `AllowedFactors`
+has both `DeviceKey` and `DeviceKeyApproval`, for a tenant rule too, and a client
+of `DeviceKeyOptions.Clients` holds a key.
+
+| Decision | Native, owning client | Browser, approval registered and allowed | Browser otherwise |
+| --- | --- | --- | --- |
+| Method where MultiFactor is asked (endpoint, action, `RequireMultiFactor`) | `deviceKey` | `deviceKeyApproval` | none |
+| MFA compliance under required MFA | counts | counts | does not count, `factorElsewhere` |
+| Login second factor | [as the device key](doc:native-app#sign-in-on-this-device) | asked when required MFA or an access rule asks a factor, never otherwise | none |
+| Step-up level of the session | MultiFactor | MultiFactor under required MFA only | unchanged |
+| Factor management | counts | through an `accountChange` approval, at MultiFactor | the key counts for the first-enrollment check only |
+
+- It is MultiFactor, never PhishingResistant, attested key or not. It is not
+  offered where PhishingResistant is asked, it never signs in on its own, it is
+  never offered to a native client, and it never issues or uses a remembered
+  factor.
+- Outside required MFA, having a key never adds a second factor to a browser
+  login: losing the phone does not lock the person out of the web.
+- Under required MFA, when the approval is the only allowed factor, the login
+  offers it with `recovery` where recovery sessions are allowed. With a TOTP or
+  a passkey too, it is one of the methods.
+- A proof for an action or an account change is bound to it. An account change
+  proof meets the MultiFactor change levels, never a PhishingResistant one.
+- `/revoke-all`, a password or factor change and a security version bump end
+  every open approval of the subject. A newer code ends the previous one of the
+  same sign-in or browser session.
+
+**A tenant rule alone.** The browser login knows no tenant, so it asks for the
+approval only for the global and role rules and for access rules. When only a
+tenant rule (`RequireTasselliTenantMfaAsync`) asks MFA and a person has only a
+device key, the browser signs in without the approval and the tenant rule answers
+401 `Authentication.MfaLoginRequired`, which a step-up cannot satisfy. Declare
+the requirement for those subjects through
+[`IIdentityPolicyProvider`](doc:identity-http#resolve-the-policy-from-the-product),
+so that the login asks for it.
+
+**What it does not prevent.** A real-time phishing proxy can show the real code
+and number to the person, as it can relay a TOTP code. The number makes the
+person look at the screen that asked; it does not prove that the screen is the
+product's. Nothing detects a relay, and this version shows no location. Protect
+sensitive operations with PhishingResistant
+[action confirmation](doc:action-confirmation), which an approval never meets.
+
+**After a "This wasn't me".** The person refused a request that is not theirs.
+Tasselli writes `Authentication.DeviceKeyApprovalReported` and raises the High
+signal `tasselli.device-key-approval.reported`, but changes nothing on the
+account. Neither the audit row nor the signal says what the request was for (the
+app sees it, and only the `purpose` tag of the outcome counter records it). Act
+for both cases: have the person change the password or secure the primary login,
+since a sign-in request means that someone very likely has it, and end the other
+sessions, since a step-up or action request comes from a browser that is already
+signed in.
+
+**For a host with its own store or authority.** `IStrongAuthenticationStore` gains
+`UpdateChallengeAsync`, a default member that throws `NotSupportedException`: the
+EF store implements it, and a host store implements it before it registers
+approvals. A custom `IStrongAuthenticationAuthority` that builds its own policies
+includes `DeviceKeyApproval` in the browser's login and step-up methods, or the
+approval answers `Authentication.MethodUnavailable`.
 
 ### Audit rows
 
@@ -542,6 +661,10 @@ Each row is code-only: no key id, client or signature.
 | `Authentication.FactorRemoved`, `Authentication.FactorRenamed` | A key is removed or renamed, as for any factor |
 | `Authentication.VerificationRejected` | A signature fails, or an attestation refusal spends an attempt |
 | `Authentication.RecoveryRegenerated` | The first key under required MFA issues recovery codes, after the enrollment row |
+| `Authentication.DeviceKeyApproved` | The app's signature approves a browser request, after `Authentication.DeviceKeyVerified`; the browser's redemption writes `Authentication.Verified` |
+| `Authentication.DeviceKeyApprovalRefused` | The app refuses with `cancelled`, or the last wrong number is sent |
+| `Authentication.DeviceKeyApprovalReported` | The app refuses with `notMe` |
+| `Authentication.AccountChangeProofDeviceKeyApproval` | A password or factor change spends the account change proof of an approval |
 
 `Authentication.DeviceKeyVerified` is what lets a reviewer tell a device key use from a TOTP one
 after a stolen unlocked phone, with `lastUsedAt` in the factor list. A key the person

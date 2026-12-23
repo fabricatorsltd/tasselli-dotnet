@@ -605,7 +605,8 @@ and never offers one: `rememberFactor` on its completion answers 400
 the only factor in the subject's `AllowedFactors` for the login, a grant of another kind is
 refused and audited as `Authentication.RememberedFactorRejected` with the reason `policy`.
 Enrolling or removing a key bumps the versions, so it voids the subject's grants as any
-factor write does.
+factor write does. [A device key approval](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
+never issues or offers a grant either, and a grant never replaces a required one.
 
 The `secondFactorRequired` answer carries `rememberFactorOffered: true` and
 `rememberFactorScope: "zone"` after a valid primary whenever every step so far was
@@ -924,10 +925,13 @@ step, with the subject known. Three ideas hold everywhere:
   `AllowedFactors` still applies. For a subject with a factor nothing changes: the
   second factor is already required. `RequireFreshStepUp` at login folds to
   `RequireMultiFactor`. A device key is a factor the rule can ask for on the
-  native client that owns it, so the login asks for it there; on another client or the
-  browser the subject has no factor to give and gets the SetupRequired path. The deferred
-  OIDC callback has no native client, so for a subject whose only factor is a device key
-  a `Deny` there ends the callback as a rejected login instead of after the factor.
+  native client that owns it, so the login asks for it there, and on a browser where the
+  subject's policy allows
+  [the approval](doc:strong-authentication#approve-a-browser-request-with-a-device-key),
+  so the login asks for that; otherwise, there or on another client, the subject has no
+  factor to give and gets the SetupRequired path. The deferred OIDC callback has no native
+  client, so for a subject whose only factor is a device key, and whose policy allows no
+  approval, a `Deny` there ends the callback as a rejected login instead of after the factor.
 - **The strictest result applies.** Evaluation runs at the primary step and again
   at factor completion, and the continuation keeps the strictest decision so far.
   A continuation stored before the upgrade has no decision, so its factor step is

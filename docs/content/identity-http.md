@@ -99,9 +99,9 @@ denies with 403 `Authentication.AccessDenied`:
 | `Mfa.EnforceFrom` | null | The global and role rules apply when null or once the clock reaches it |
 | `Mfa.RestrictSetupRequiredSessions` | true | Issue SetupRequired sessions to subjects that need a factor and have none |
 | `Mfa.SetupSessionLifetime` | 1 hour | 1 minute to 1 day |
-| `Mfa.AllowedFactors` | Totp, Passkey | Factor kinds that count for compliance and may be newly enrolled; `DeviceKey` is also accepted, see [device keys](doc:strong-authentication#device-keys) |
+| `Mfa.AllowedFactors` | Totp, Passkey | Factor kinds that count for compliance and may be newly enrolled; `DeviceKey` and, with it, `DeviceKeyApproval` are also accepted, see [device keys](doc:strong-authentication#device-keys) and [approvals](doc:strong-authentication#approve-a-browser-request-with-a-device-key) |
 | `LoginMethods` | Password, Passkey | Reported in `/state`; Passkey enables passkey login |
-| `StepUpMethods` | Totp, Passkey, Primary | Each must also be in `StrongAuthenticationOptions.Methods`; `DeviceKey` is added by the host |
+| `StepUpMethods` | Totp, Passkey, Primary | Each must also be in `StrongAuthenticationOptions.Methods`; `DeviceKey` and `DeviceKeyApproval` are added by the host |
 | `ReauthenticationMethods` | Password, ExternalProvider | Sources of a Primary step-up |
 | `SessionMaximumAuthenticationAge` | 30 days | 1 minute to 90 days |
 | `StepUpMaximumAge` | 10 minutes | 30 seconds to 1 day |
@@ -298,6 +298,9 @@ same check for code that holds a `SessionIdentity`.
 | POST `/step-up/totp/complete` | session | as above | `{proof, assurance, expiresAt}` |
 | POST `/step-up/passkey` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | session | as above | `{proof, assurance, expiresAt}` |
+| POST `/step-up/device-key-approval` | browser session, only with `AddTasselliDeviceKeyApprovals` | as above | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/step-up/device-key-approval/complete` | as above | as above | 202 `{status, retryAfterSeconds}`, or `{proof, assurance, expiresAt}` |
+| POST `/device-key-approvals/open`, `/begin`, `/complete`, `/refuse` | native session of a listed client, as above | impersonation and restricted sessions refused | see [the approval routes](doc:identity-http#device-key-approval-routes) |
 | POST `/step-up/device-key` | native session of a listed client, only with `AddTasselliDeviceKeys` | as above | `{challengeId, message, expiresAt}` |
 | POST `/step-up/device-key/complete` | as above | as above | `{proof, assurance, expiresAt}` |
 | POST `/action-confirmations/verify` | session, only with `AddTasselliActionConfirmation` | no restricted, impersonation or Recovery session | `{ticket, expiresAt}`; see [confirm a sensitive action](doc:action-confirmation#verify-the-challenge) |
@@ -362,7 +365,7 @@ admits. The overloads without `configure` use the defaults:
 | Property | Routes | Default |
 | --- | --- | --- |
 | `RepairKinds` | password reauthentication, POST `/password`, factor listing, factor enrollment, recovery codes | SetupRequired, EnrollmentOnly, PasswordChangeRequired |
-| `SetupKinds` | the four step-up routes | SetupRequired, EnrollmentOnly |
+| `SetupKinds` | the step-up routes, those of the approval included | SetupRequired, EnrollmentOnly |
 
 When `RepairKinds` admits PasswordChangeRequired and `SetupKinds` is not
 empty, the session scheme lets a PasswordChangeRequired session of a
@@ -413,8 +416,8 @@ default) is accepted like any other.
 
 One proof covers both calls of a TOTP, passkey or device key enrollment:
 
-1. Step up with `/step-up/totp`, `/step-up/passkey` or `/step-up/device-key` and
-   the matching completion route.
+1. Step up with `/step-up/totp`, `/step-up/passkey`, `/step-up/device-key` or
+   `/step-up/device-key-approval` and the matching completion route.
 2. Send the proof in the step-up header to `/factors/totp/enrollment`,
    `/factors/passkeys/enrollment` or `/factors/device-keys/enrollment`. Tasselli redeems it and records it on the
    enrollment challenge, on the server, with the subject, the session binding,
@@ -443,7 +446,8 @@ account change proof only, and the session never counts:
 
 - Begin the step-up with `{"purpose": "accountChange"}` on `/step-up/totp`
   and `/step-up/passkey`, or `{"keyId", "purpose"}` on `/step-up/device-key`,
-  without `actionChallengeId`. `/reauthentication/password`
+  without `actionChallengeId`, and `{"purpose"}` on
+  `/step-up/device-key-approval`. `/reauthentication/password`
   (`{"password", "purpose"}`) and the external reauthentication completion
   routes take the same member and mint a Primary account change proof, which
   serves only a subject without a factor. In `Session` mode the member is
@@ -511,6 +515,72 @@ and `Authentication.StepUpRequired`, 429 `Authentication.AttemptsExceeded`, 409
 `Authentication.RecoveryUnavailable`, 409 `Authentication.ActionChallengeExpired`, 400
 `Authentication.AttestationRejected` and 503 `Authentication.AttestationUnavailable`.
 
+### Device key approval routes
+
+With `AddTasselliDeviceKeyApprovals`, `MapTasselliIdentity` maps two browser
+step-up routes and four app routes, and `MapTasselliLogin` maps two browser login
+routes. A browser asks and polls; the native app of the same subject answers. See
+[approve a browser request with a device key](doc:strong-authentication#approve-a-browser-request-with-a-device-key).
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| POST `/step-up/device-key-approval` | `{actionChallengeId?, purpose?}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/step-up/device-key-approval/complete` | `{approvalId}` | 202, or `{proof, assurance, expiresAt}` |
+| POST `/login/browser/second-factor/device-key-approval` | `{continuation}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/login/browser/second-factor/device-key-approval/complete` | `{continuation, approvalId, requestId, loginInformation?}` | 202, or the login answer |
+| POST `/device-key-approvals/open` | `{approvalId}` | `{approvalId, purpose, origin, action, requestedAt, expiresAt, location}` |
+| POST `/device-key-approvals/begin` | `{approvalId, keyId, number}` | `{message, expiresAt}` |
+| POST `/device-key-approvals/complete` | `{approvalId, signature}` | 204 |
+| POST `/device-key-approvals/refuse` | `{approvalId, reason}` | 204 |
+
+While the app has not approved, a completion route answers 202. `status` is
+`pending`, or `opened` once the app has scanned the code. The poll that finds the
+request approved redeems it and answers 200.
+
+```json
+{ "isSuccess": true, "value": { "status": "pending", "retryAfterSeconds": 2 } }
+```
+
+The four app routes are described in
+[the native app guide](doc:native-app#approve-a-browser-request-from-the-app).
+The step-up routes need a browser session (a native one is refused before the body
+is read) and refuse impersonation. `actionChallengeId` binds the proof to an open
+[action confirmation](doc:action-confirmation) challenge of this subject and
+session; `purpose: "accountChange"` asks for an account change proof. They cannot
+be combined. The login routes exist on the browser profile only, follow the other
+second factor routes, and take no `rememberFactor`.
+
+| Situation at a browser route | Code | Status |
+| --- | --- | --- |
+| Method not allowed or not offered, no key of a listed client, a native session | `Authentication.MethodUnavailable` | 403 |
+| Unknown or redeemed approval, another browser's, another continuation's | `Authentication.InvalidProof` | 400 |
+| Both `actionChallengeId` and `purpose`, another `purpose`, a malformed body | `Authentication.InvalidInput` | 400 |
+| Refused in the app or by wrong numbers, or replaced by a newer code | `Authentication.ApprovalRefused` | 409 |
+| Expired while the browser polls | `Authentication.ApprovalExpired` | 409 |
+| Action challenge unknown, foreign, expired or already verified | `Authentication.ActionChallengeExpired` | 409 |
+| `BeginLimit`, or the second factor limits at sign-in | `Authentication.AttemptsExceeded` | 429 with `Retry-After` |
+
+The browser is never told why a request was refused, or anything about the phone.
+
+**Poll like this.**
+
+- Wait `retryAfterSeconds` between polls, stop at `expiresAt`, at any error and
+  when the screen closes, and do not start a poll while one is in flight.
+- At sign-in, make one `requestId` per code and send it with every poll of that
+  code. When an answer is lost, send the poll again once with the same
+  `requestId`: it gets the same session without reading the approval.
+- A step-up poll has no `requestId`. When its answer is lost the approval is
+  spent and the poll answers `Authentication.InvalidProof`: start a new code, and
+  do not show it as a refusal.
+- An expired row can be pruned, after which a poll answers
+  `Authentication.InvalidProof` instead of `Authentication.ApprovalExpired`.
+
+At sign-in each code takes one of the continuation's attempts and counts against
+the second factor limits, as a passkey begin does, so a refused or expired code
+stays spent. An attempt with another factor on the same sign-in (a TOTP or
+recovery code, a passkey begin) replaces the open code, whose poll then answers
+`Authentication.ApprovalRefused`. A BFF passes the 202 through with its status.
+
 ### Conventions on the returned group
 
 `MapTasselliIdentity` returns the route group, and a convention added to it
@@ -574,6 +644,8 @@ calls), an `IAuthenticationAttemptLimiter` and, for password login, an
 | POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?, rememberFactor?}` | signed in |
 | POST `/login/native/second-factor/device-key` | `{continuation, keyId}` | `{challengeId, message, expiresAt}`; native only |
 | POST `/login/native/second-factor/device-key/complete` | `{continuation, challengeId, signature, requestId, loginInformation?}` | signed in; `rememberFactor` is `InvalidInput` |
+| POST `/login/browser/second-factor/device-key-approval` | `{continuation}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}`; browser only |
+| POST `/login/browser/second-factor/device-key-approval/complete` | `{continuation, approvalId, requestId, loginInformation?}` | 202 `{status, retryAfterSeconds}`, or signed in |
 | POST `/login/{profile}/email-link` | `{login}` | 202 `{}` |
 | POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | signed in, or second factor required |
 | POST `/login/browser/oidc/complete` | `{requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | signed in, or second factor required |
@@ -704,6 +776,7 @@ Every login route answers with a `ResultEnvelope` and the same codes:
 | `Authentication.InvalidProof` | 400 | second factor, email link, OIDC | Restart the login; after a wrong code retry while attempts remain |
 | `Authentication.AssuranceInsufficient` | 400 | passkey complete | Use another factor |
 | `Authentication.Conflict` | 409 | all | Send again with the same `requestId` |
+| `Authentication.ApprovalRefused`, `ApprovalExpired` | 409 | device key approval complete | Offer a new code or another factor |
 | `Authentication.ReauthenticationRequired` | 401 | second factor, email link, OIDC | The primary is older than the login policy allows; restart the login |
 | `Authentication.InvalidSession` | 401 | all | Restart the login |
 | `Authentication.SessionLimit`, `RefreshConflict`, `RefreshSuperseded` | 409 | all | Sign out elsewhere or restart |
@@ -728,7 +801,9 @@ absent, the member is ignored and the login goes on as without it. When MFA is r
 for the subject and `AllowedFactors` counts device keys, the key may be the subject's only
 allowed factor: on the owning client the login then asks for `deviceKey` (and `recovery`
 when allowed) whether or not the body names it, and whatever `AllowLoginSecondFactor`
-says; on any other client or the browser the key does not count, and the subject gets a
+says. On a browser the login asks for `deviceKeyApproval` when the subject's policy allows
+[the approval](doc:strong-authentication#approve-a-browser-request-with-a-device-key);
+otherwise, there and on any other client, the key does not count, and the subject gets a
 SetupRequired session or 403 `Authentication.MfaSetupRequired` with `factorElsewhere:
 true` (see [the native app guide](doc:native-app#let-another-client-say-where-the-key-is)).
 The session `/login` route answers that refusal as a flat `{code, factorElsewhere,
@@ -1247,7 +1322,11 @@ be added to version 2; a breaking change becomes version 3.
 
 `factors.deviceKeys` is the subject's count of device keys on every client,
 `stepUp.methods` lists `deviceKey` after `passkey` for a session of a client that owns a key
-when the method is allowed, and `mfa.allowedFactors` may list `deviceKey`. `mfa.factorElsewhere`
+when the method is allowed, and `mfa.allowedFactors` may list `deviceKey`. On a browser
+session whose policy allows [the approval](doc:strong-authentication#approve-a-browser-request-with-a-device-key),
+`stepUp.methods` lists `deviceKeyApproval`, also while `stepUp.assurance` is `primary`
+(an action challenge offers it only where MultiFactor is asked), and `mfa.allowedFactors`
+may list it; a native session is told neither. `mfa.factorElsewhere`
 is written only when true, for a SetupRequired session whose factor is a device key of another
 native client, so enrolling one here cannot succeed; it names no client, device or key.
 

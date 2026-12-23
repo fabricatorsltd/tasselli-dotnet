@@ -780,6 +780,26 @@ a key id it does not own. A key id that nobody holds is not foreign: it answers 
 outage, not a rejection, and raises no signal. The matching audit codes and counters are in
 [the native app guide](doc:native-app#read-what-the-server-records).
 
+### Device key approval signals
+
+[Approvals](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
+raise three signals, under the same rules as the device key signals: at most once
+per subject and rule in a clock hour, per process, best effort, with no approval
+id, number or key id.
+
+| Rule | Severity | Raised when |
+| --- | --- | --- |
+| `tasselli.device-key-approval.reported` | High | The person refuses a request with "This wasn't me" |
+| `tasselli.device-key-approval.mismatch` | Medium | The last wrong number refuses a request |
+| `tasselli.device-key-approval.foreign` | Low | An app session names the approval of another subject. The signal carries the subject of the session that acted, not the owner of the code |
+
+`reported` means that someone else very likely has the person's password or
+session: see
+[approve a browser request with a device key](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
+for what to do. A `begin` with a key id of another client or account raises
+`tasselli.device-key.foreign`, and a failing signature
+`tasselli.device-key.signature`, as at step-up.
+
 ### Account change signal
 
 In `FreshFactor` mode (see

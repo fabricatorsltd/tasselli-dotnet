@@ -20,6 +20,32 @@
   puts it in the cache key. In the outbox an optional `IMailOutboxVariantResolver`
   chooses the variant of an item. No table changes, and a render without a variant
   works as before.
+- Add the device key approval (#48): a person whose factor is a device key
+  finishes a browser sign-in, step-up, action confirmation or account change
+  from the native app, which scans a QR code, takes a two-digit number and signs
+  with its key, while the browser polls. It is the method `deviceKeyApproval`,
+  registered with `AddTasselliDeviceKeyApprovals`, off by default and allowed
+  per subject or tenant by `AllowedFactors` with both `DeviceKey` and
+  `DeviceKeyApproval`. It is MultiFactor, never phishing resistant, and it can be
+  relayed in real time. It needs `AddTasselliDeviceKeys` and
+  `AccountChange.Mode = FreshFactor`, and while it is registered no subject or
+  tenant gets the `Session` mode. It adds two step-up, two browser login and four
+  app routes, the codes `Authentication.ApprovalMismatch`, `ApprovalRefused` and
+  `ApprovalExpired`, three `tasselli.device-key-approval.*` signals and two
+  `tasselli.device_key_approval.*` counters. No table and no migration. A host
+  that does not register it sees no change (RFC 0011).
+- Upgrade notes for the device key approval: `StrongAuthenticationMethods` gains
+  `DeviceKeyApproval` (32) and `AuthenticationPurpose` gains `DeviceKeyApproval`.
+  `IStrongAuthenticationStore` gains `UpdateChallengeAsync`, which a host store
+  must implement before it registers approvals. A custom
+  `IStrongAuthenticationAuthority` that builds its own policies must include
+  `DeviceKeyApproval` in the browser's login and step-up methods, or the approval
+  answers `MethodUnavailable`. `factorElsewhere` is no longer set on a browser
+  where the approval is allowed. Enable the method only with a front end that
+  already knows it: one that drops an unknown method leaves a person whose only
+  method it is with nothing to do. When only a tenant rule asks MFA of a person
+  with only a device key, the browser login does not ask for the approval: see
+  the strong authentication guide (RFC 0011).
 
 ## 0.38.0 (2026-12-22)
 
