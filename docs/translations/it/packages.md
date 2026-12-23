@@ -50,6 +50,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Validatori e decoratori per gli handler | `Tasselli.Validation` | [Sviluppo](doc:authoring) |
 | Integrazione MCP progressiva nell'applicazione | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [Responsabilità dell'integrazione MCP](doc:mcp) |
 | Documentazione per sviluppatori via MCP | Strumento `Tasselli.DeveloperMcp` | [Configurazione MCP](doc:mcp) |
+| Helper per i test, solo per i progetti di test | `Tasselli.Testing` | [Testare il prodotto](doc:testing) |
 | Convenzioni dei sorgenti | `Tasselli.Authoring`, `Tasselli.Authoring.Tool` | [Controlli per chi contribuisce](doc:authoring) |
 | Esportazione della documentazione | `Tasselli.Documentation`, `Tasselli.Documentation.Tool` | [Contratto dei contenuti](doc:documentation) |
 

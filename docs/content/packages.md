@@ -49,6 +49,7 @@ only in the integration layer that actually needs it.
 | Validators and handler decorators | `Tasselli.Validation` | [Authoring](doc:authoring) |
 | Progressive application MCP | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [MCP boundaries](doc:mcp) |
 | Developer documentation MCP | `Tasselli.DeveloperMcp` tool | [MCP setup](doc:mcp) |
+| Test helpers, for test projects only | `Tasselli.Testing` | [Test your product](doc:testing) |
 | Source conventions | `Tasselli.Authoring`, `Tasselli.Authoring.Tool` | [Checks for contributors](doc:authoring) |
 | Documentation export | `Tasselli.Documentation`, `Tasselli.Documentation.Tool` | [Content contract](doc:documentation) |
 
