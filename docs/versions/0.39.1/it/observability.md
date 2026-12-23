@@ -888,11 +888,12 @@ otlp:
 
 ```bash
 OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://prometheus:9090/api/v1/otlp/v1/metrics
-OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
-Tasselli usa una variabile di endpoint di segnale così com'è, quindi il
-percorso resta intatto. Verifica i nomi delle opzioni sulla versione di
+Usa la variabile generale del protocollo: l'esportatore ignora
+`OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` e parlerebbe gRPC. Tasselli usa una
+variabile di endpoint di segnale così com'è, quindi il percorso resta intatto. Verifica i nomi delle opzioni sulla versione di
 Prometheus che esegui.
 
 ### Dashboard e allarmi

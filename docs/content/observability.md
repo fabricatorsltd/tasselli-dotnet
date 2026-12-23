@@ -826,10 +826,12 @@ otlp:
 
 ```bash
 OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://prometheus:9090/api/v1/otlp/v1/metrics
-OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
-Tasselli sets a signal endpoint variable as given, so the path stays intact.
+Use the general protocol variable: the exporter ignores
+`OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` and would speak gRPC. Tasselli sets a
+signal endpoint variable as given, so the path stays intact.
 Check the option names against the Prometheus version you run.
 
 ### Dashboard and alerts

@@ -77,7 +77,8 @@ Facts to rely on, and to confirm in the guides:
   header. Each sign-in or refresh answer carries a new csrfToken.
 - The access cookie lasts 5 minutes. On a 401, call the context route, then
   POST /auth/session/browser/refresh with its requestId, and repeat the request
-  once.
+  once. The CSRF token lasts 30 minutes: when refresh or sign-out answers 403,
+  call the context route and repeat it once.
 - Answers under /auth/identity are wrapped: the data is in value. Answers under
   /auth/session are not.
 - StrongAuthenticationOptions.Methods is Primary only, LoginMethods is Password
@@ -182,7 +183,8 @@ Facts to rely on, and to confirm in the guides:
   header. Each sign-in or refresh answer carries a new csrfToken.
 - The access cookie lasts 5 minutes. On a 401, call the context route, then
   POST /auth/session/browser/refresh with its requestId, and repeat the request
-  once.
+  once. The CSRF token lasts 30 minutes: when refresh or sign-out answers 403,
+  call the context route and repeat it once.
 - Answers under /auth/identity are wrapped: the data is in value. Answers under
   /auth/session are not.
 - StrongAuthenticationOptions.Methods is Primary only, LoginMethods is Password
@@ -302,7 +304,8 @@ Facts to rely on, and to confirm in the guides:
   header. Each sign-in or refresh answer carries a new csrfToken.
 - The access cookie lasts 5 minutes. On a 401, call the context route, then
   POST /auth/session/browser/refresh with its requestId, and repeat the request
-  once.
+  once. The CSRF token lasts 30 minutes: when refresh or sign-out answers 403,
+  call the context route and repeat it once.
 - Answers under /auth/identity are wrapped: the data is in value. Answers under
   /auth/session are not.
 - StrongAuthenticationOptions.Methods is Primary and Totp. LoginMethods is
@@ -431,13 +434,14 @@ Facts to rely on, and to confirm in the guides:
   header. Each sign-in or refresh answer carries a new csrfToken.
 - The access cookie lasts 5 minutes. On a 401, call the context route, then
   POST /auth/session/browser/refresh with its requestId, and repeat the request
-  once.
+  once. The CSRF token lasts 30 minutes: when refresh or sign-out answers 403,
+  call the context route and repeat it once.
 - Answers under /auth/identity are wrapped: the data is in value. Answers under
   /auth/session are not.
 - AddNativePasskeys serves browsers too. Here RelyingPartyId is "localhost" and
   Origins is ["https://localhost:5201"].
 - StrongAuthenticationOptions.Methods is Primary and Passkey. LoginMethods is
-  Password and Passkey.
+  Password and Passkey. StepUpMethods is Primary and Passkey.
 - Once a keeper has a passkey, a password sign-in answers secondFactorRequired
   with the method passkey. The sign-in page must complete that step.
 - The release action requires AuthenticationAssurance.PhishingResistant with a

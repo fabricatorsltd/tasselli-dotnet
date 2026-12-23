@@ -238,7 +238,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/llm-prompts",
     "content": "pages/llm-prompts.md",
     "source": "docs/content/llm-prompts.md",
-    "sha256": "57658ed89fbe25aeda313b12b46c57294f707d0764812e8486e77cb0d3e357be",
+    "sha256": "15a5e03879314632772ac3cc82fd80d2bf52c9b5087efa49a90bb1578c51e55c",
     "headings": [
       {
         "id": "try-tasselli-with-a-coding-assistant",
@@ -1844,7 +1844,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/identity-http",
     "content": "pages/identity-http.md",
     "source": "docs/content/identity-http.md",
-    "sha256": "2f5fd81bf7f5de9155fcf6560f17ea6b124037a5d1945c063ad7c3f9a697e9e1",
+    "sha256": "03efa7342b6f2261f5638c0cda125d8702a7b7056a9c0d42b4a8e84af1e703ca",
     "headings": [
       {
         "id": "map-the-tasselli-identity-routes",
@@ -3487,7 +3487,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/mobile-authentication",
     "content": "pages/mobile-authentication.md",
     "source": "docs/mobile-authentication.md",
-    "sha256": "b699e8ea497c33399fe4b0f5da89010a12c7630be20e96985463a2482b70df60",
+    "sha256": "2c489438daf55d557286bcd9b9d2ad8f22799e2ae2ccd696c8749434adabefb8",
     "headings": [
       {
         "id": "browser-and-capacitor-authentication",
@@ -4880,7 +4880,7 @@
     "route": "/tasselli-dotnet/0.39.1/en/observability",
     "content": "pages/observability.md",
     "source": "docs/content/observability.md",
-    "sha256": "58917485188f3d4ca051e89d6d7dfeec46f248cf7d3620d66706c5aa9924166b",
+    "sha256": "d799e8d8a0b179d067276c3648a365ac4e6247bf01701e54bf98542e41f9f966",
     "headings": [
       {
         "id": "explain-backend-request-time",

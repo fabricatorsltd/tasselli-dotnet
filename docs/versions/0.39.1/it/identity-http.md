@@ -138,7 +138,6 @@ services.AddScoped<IAuthenticationAccountResolver, DirectoryAccounts>();
 services.AddTasselliIdentity(options =>
 {
     options.LoginMethods = LoginMethods.Password;
-    options.StepUpMethods = StrongAuthenticationMethods.Primary;
 });
 services.AddAuthorization();
 
@@ -251,8 +250,26 @@ public sealed class DirectoryFacts(AppDbContext context) : IAuthenticationFactsS
 Crea la prima password di ogni utente con `PasswordCredentialService.SetPasswordAsync`
 ([imposta una password](/tasselli-dotnet/0.39.1/en/passwords#set-a-password)) e genera la migrazione con
 il tuo tooling EF. La route di accesso è allora
-`POST /auth/identity/login/browser/password`. Per TOTP o passkey aggiungi il
-metodo a `StrongAuthenticationOptions.Methods`: non servono altre tabelle.
+`POST /auth/identity/login/browser/password`. Salva `Login` in minuscolo, perché
+la ricerca converte in minuscolo ciò che la persona scrive. Se gli account possono
+essere disabilitati, restituisci null per un account disabilitato sia da
+`DirectoryAccounts` sia da `DirectoryFacts`.
+
+Per aggiungere un fattore non servono altre tabelle:
+
+- TOTP: aggiungi `Totp` a `StrongAuthenticationOptions.Methods`.
+- Passkey: aggiungi `Passkey` lì e in `LoginMethods`, e chiama
+  `AddNativePasskeys`.
+
+Prima della produzione:
+
+- Cifra il key ring. L'esempio scrive in chiaro in una cartella le chiavi di Data
+  Protection, che proteggono gli hash delle password, i fattori e i token di
+  sessione. Vedi [proteggi il key ring](/tasselli-dotnet/0.39.1/en/secret-protection#register-a-persistent-key-ring).
+- Dietro un reverse proxy configura gli header inoltrati sia per lo schema sia per
+  l'indirizzo del client. Senza lo schema le route di sessione rispondono 403, e
+  senza l'indirizzo tutti condividono un solo limite di rete. Vedi
+  [l'indirizzo attendibile del client](/tasselli-dotnet/0.39.1/en/request-security#trusted-client-address).
 
 ## Fornisci i dati
 

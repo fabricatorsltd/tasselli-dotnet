@@ -131,7 +131,6 @@ services.AddScoped<IAuthenticationAccountResolver, DirectoryAccounts>();
 services.AddTasselliIdentity(options =>
 {
     options.LoginMethods = LoginMethods.Password;
-    options.StepUpMethods = StrongAuthenticationMethods.Primary;
 });
 services.AddAuthorization();
 
@@ -244,8 +243,25 @@ public sealed class DirectoryFacts(AppDbContext context) : IAuthenticationFactsS
 Create each user's first password with `PasswordCredentialService.SetPasswordAsync`
 ([set a password](doc:passwords#set-a-password)), and generate the migration with
 your EF tooling. The sign-in route is then
-`POST /auth/identity/login/browser/password`. For TOTP or passkeys, add the
-method to `StrongAuthenticationOptions.Methods`; they need no further table.
+`POST /auth/identity/login/browser/password`. Store `Login` in lowercase, because
+the lookup lowercases what the person types. When accounts can be disabled,
+return null for a disabled one from both `DirectoryAccounts` and `DirectoryFacts`.
+
+To add a factor, no further table is needed:
+
+- TOTP: add `Totp` to `StrongAuthenticationOptions.Methods`.
+- Passkeys: add `Passkey` there and to `LoginMethods`, and call
+  `AddNativePasskeys`.
+
+Before production:
+
+- Encrypt the key ring. The sample writes the Data Protection keys to a folder in
+  clear, and those keys protect the password hashes, the factors and the session
+  tokens. See [protect the key ring](doc:secret-protection#register-a-persistent-key-ring).
+- Behind a reverse proxy, configure forwarded headers for both the scheme and the
+  client address. Without the scheme the session routes answer 403, and without
+  the address everyone shares one network limit. See
+  [the trusted client address](doc:request-security#trusted-client-address).
 
 ## Supply the facts
 

@@ -121,9 +121,10 @@ synchronizer token dedicato, distinto dal token IAntiforgery di ASP.NET e dalla
 convenzione legacy X-XSRF-TOKEN. La pagina tiene il csrfToken in memoria, quindi
 richiama GET /browser/context dopo una ricarica, prima della prima scrittura. Le
 richieste autenticate che usano questo schema applicano automaticamente il
-controllo sui metodi HTTP non sicuri: senza un token valido una route del prodotto
-risponde 401 Authentication.InvalidSession, come per una sessione scaduta, e le
-route di sessione rispondono 403.
+controllo sui metodi HTTP non sicuri: senza un token valido rispondono 401
+Authentication.InvalidSession, come per una sessione scaduta. Le route di sessione
+anonime (accesso, rinnovo e uscita) rispondono invece 403. In entrambi i casi
+richiama GET /browser/context e ripeti la richiesta una volta.
 Le route di scrittura anonime del prodotto devono applicare una propria policy
 di ammissione e protezione CSRF. Mantieni attivi gli altri controlli di sicurezza
 globali quando adotti l'adattatore di sessione.
@@ -139,7 +140,8 @@ native. CORS usa origini esplicite, consente le credenziali solo per il profilo
 browser e rifiuta le origini estranee.
 
 Genera un nuovo ID richiesta casuale di 43 caratteri per ogni operazione di
-accesso o rinnovo (InteractiveSessionService.NewRequestId). Riusa quell'ID e
+accesso o rinnovo (InteractiveSessionService.NewRequestId oppure, in un browser, base64url senza
+padding di 32 byte casuali). Riusa quell'ID e
 l'input originale per ritentare dopo un esito di rete incerto. Coordina i
 rinnovi all'interno del client. Se un ID diverso tenta di usare in parallelo
 lo stesso token di rinnovo, riceve 409 RefreshConflict. Un risultato
