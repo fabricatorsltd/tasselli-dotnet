@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Aggiunge i token opachi legati a un record tipizzato (#31).
+  `OpaqueTokenProtector<T>` in `Tasselli.Security.DataProtection` emette un token
+  cifrato e adatto agli URL con uno scopo, una versione, una scadenza di al massimo
+  365 giorni e un `OpaqueTokenBinding` al suo proprietario, e lo legge come `Valid`,
+  `Expired` o un solo `Invalid` generico. `ProtectedCursor<T>` lo usa per il cursore
+  di una `CursorRequest`; un cursore scaduto fallisce con
+  `Pagination.CursorExpired`. I token non sono monouso e non si possono revocare uno
+  per uno. I link di disiscrizione e il cursore delle voci di audit mantengono i
+  propri formati, e un host che non usa i nuovi tipi non vede nessun cambiamento.
 - Aggiunge `AddTasselliGraphConnectionTokens`, una fonte opt-in di token Microsoft
   Graph solo applicazione per ogni connessione di posta (RFC 0019). L'host apre la
   credenziale di una connessione con `IGraphConnectionCredentials`; Tasselli

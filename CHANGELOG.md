@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add opaque tokens bound to a typed record (#31). `OpaqueTokenProtector<T>` in
+  `Tasselli.Security.DataProtection` issues an encrypted, URL-safe token with a
+  purpose, a version, an expiry of at most 365 days and an `OpaqueTokenBinding` to
+  its owner, and reads it as `Valid`, `Expired` or one generic `Invalid`.
+  `ProtectedCursor<T>` uses it for the cursor of a `CursorRequest`; an expired
+  cursor fails with `Pagination.CursorExpired`. The tokens are not single use and
+  cannot be revoked one by one. The unsubscribe links and the audit entry cursor
+  keep their formats, and a host that does not use the new types sees no change.
 - Add `AddTasselliGraphConnectionTokens`, an opt-in source of app-only Microsoft
   Graph tokens for each mail connection (RFC 0019). The host opens the credential
   of a connection with `IGraphConnectionCredentials`; Tasselli requests, caches and
