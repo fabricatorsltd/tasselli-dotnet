@@ -458,7 +458,8 @@ dispatcher off in the others:
 builder.Services.AddTasselliWebhookStore<AppDbContext>(options => options.Dispatch = false);
 ```
 
-That process claims, sends and maintains nothing, runs no polling query and
+That process claims, sends and maintains nothing, runs no polling query (unless
+it registers the [queue gauges](doc:outbound-webhooks#watch-the-queue)) and
 builds no HTTP client. Publishing, `IWebhookSubscriptions` and the subject
 erasure work as before, and their rows wait for a process that dispatches.
 
@@ -833,9 +834,98 @@ audited; it is recommended.
 - `tasselli.webhooks.attempt.duration`, a histogram in seconds, for every class
   except `unreachable`.
 
+The counters say what happened, not what waits. For that, add the
+[queue gauges](doc:outbound-webhooks#watch-the-queue).
+
 Tags never carry a scope, URL, host, subscription id or message id. Logs carry
 the delivery id, subscription id, database index, attempt number and class,
 never a URL path or query, a secret or a response body.
+
+### Watch the queue
+
+`AddTasselliWebhookQueueMetrics` adds gauges that show a queue that grows. It is
+opt-in, needs no table or index, and changes nothing in the dispatcher:
+
+```csharp
+builder.Services.AddTasselliWebhookQueueMetrics(options =>
+{
+    options.Interval = TimeSpan.FromMinutes(1);
+    options.CountLimit = 10_000;
+});
+```
+
+| Instrument on `Tasselli.Webhooks` | Meaning |
+| --- | --- |
+| `tasselli.webhooks.queue.deliveries{state}` | Deliveries that have not ended. `due`: a dispatcher can claim it now, also after another one died with it. `later`: it waits for a retry or for a paused subscription, or its subscription is not enabled and the maintenance will end it. `leased`: a dispatcher holds it |
+| `tasselli.webhooks.queue.deliveries.oldest_age` (`s`) | How long the oldest `due` delivery has been due; 0 when none is |
+| `tasselli.webhooks.queue.messages` | Messages not fanned out yet. They have no delivery, so the first two gauges do not show them |
+| `tasselli.webhooks.queue.messages.oldest_age` (`s`) | Age of the oldest of those messages; 0 when there is none |
+| `tasselli.webhooks.subscriptions{state,reason}` | Subscriptions by state: `enabled`, `unverified`, `disabled`. A disabled one also has the reason: `person`, `failing`, `gone`, `host`, `rejected` |
+| `tasselli.webhooks.queue.samples{outcome}` | A counter, one per database and sample: `complete`, `limited`, `failed` |
+
+- **Sampling.** A hosted service reads each database every `Interval` (10 seconds
+  to 1 hour, default 1 minute) and the gauges report the last sample. Reading a
+  gauge never queries a database. A sample that takes longer than a third of the
+  interval fails.
+- **Failures.** A failed sample is counted and logged with the error type only. It
+  stops neither the host nor the dispatcher. A sample older than three intervals is
+  no longer reported, so with one database the gauges go silent instead of showing
+  an old value that looks healthy. Prometheus and the collector can show the last
+  value for about five minutes more.
+- **Cost.** Each count follows the index on state and due time, or on state and
+  creation time, and stops at `CountLimit` rows (100 to 1,000,000, default 10,000)
+  per database and state. It never reads what ended. Finding the `due` deliveries
+  also passes over those a paused subscription holds, as the dispatcher does. The
+  subscriptions have no index on the state, so a sample reads up to `CountLimit`
+  of them, in id order.
+- **Limit.** When a count stops at `CountLimit`, the outcome of the sample is
+  `limited` and its counts mean "at least". With more subscriptions than the limit
+  in one database, every number of the subscription gauge can be too low. Raise the
+  limit if you need the exact numbers. The limit does not change the ages.
+- **Several databases.** The counts are summed and the ages are the highest. No tag
+  names the database, because it can identify a tenant. When one database fails, the
+  others are still reported and the sums leave it out, so alert on `failed` too.
+- **Several nodes.** The queue is in the database, so every node that registers the
+  gauges reports the same queue. Aggregate with `max`, never with `sum`. One process
+  is enough: it needs the `ITenantDatabaseRouter` and the mapped tables, but neither
+  the dispatcher nor `AddTasselliWebhookStore`. A process that does not dispatch
+  can also notice that the dispatching one is gone.
+
+Example alerts, with the names of
+[Prometheus](doc:observability#prometheus-names). The thresholds are starting
+points:
+
+```yaml
+groups:
+  - name: tasselli-webhooks
+    rules:
+      # Nobody fans out: no dispatcher runs, or it cannot keep up.
+      - alert: TasselliWebhookFanOutStuck
+        expr: max by (service_name) (tasselli_webhooks_queue_messages_oldest_age_seconds) > 300
+        for: 5m
+      # Deliveries are ready and nobody sends them.
+      - alert: TasselliWebhookDeliveriesLate
+        expr: max by (service_name) (tasselli_webhooks_queue_deliveries_oldest_age_seconds) > 900
+        for: 10m
+      # The endpoints of tenants keep failing.
+      - alert: TasselliWebhookSubscriptionsFailing
+        expr: max by (service_name) (tasselli_webhooks_subscriptions{state="disabled",reason="failing"}) > 10
+        for: 15m
+      # The gauges leave out at least one database. For an interval of 1 minute:
+      # with a longer one, widen the window so that it holds more than 3 samples.
+      - alert: TasselliWebhookQueueNotSampled
+        expr: sum by (service_name) (increase(tasselli_webhooks_queue_samples_total{outcome="failed"}[15m])) > 3
+      # No gauge at all: the sampler does not run.
+      - alert: TasselliWebhookQueueUnknown
+        expr: absent(tasselli_webhooks_queue_messages)
+        for: 10m
+```
+
+`due` also counts the deliveries that wait for a free slot under `PerScopeInFlight`
+and `PerSubscriptionInFlight`. One tenant with many events and a slow endpoint can
+therefore raise the age while the others are served: look at the delivery log
+before you add nodes. A high `later` alone means that endpoints fail, not that the
+dispatcher is slow.
 
 ## Operations and security
 

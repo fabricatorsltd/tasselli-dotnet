@@ -476,7 +476,9 @@ builder.Services.AddTasselliWebhookStore<AppDbContext>(options => options.Dispat
 ```
 
 Quel processo non prende in carico, non invia e non mantiene nulla, non esegue
-query di polling e non crea alcun client HTTP. La pubblicazione,
+query di polling (a meno che registri i
+[gauge della coda](doc:outbound-webhooks#watch-the-queue)) e non crea alcun client
+HTTP. La pubblicazione,
 `IWebhookSubscriptions` e la cancellazione del soggetto funzionano come prima, e
 le loro righe aspettano un processo che consegna.
 
@@ -871,10 +873,100 @@ Senza l'audit trail nulla è registrato; è consigliato.
 - `tasselli.webhooks.attempt.duration`, un istogramma in secondi, per ogni classe
   tranne `unreachable`.
 
+I contatori dicono che cosa è successo, non che cosa è in attesa. Per questo
+aggiungi i [gauge della coda](doc:outbound-webhooks#watch-the-queue).
+
 I tag non portano mai uno scope, un URL, un host, un id di sottoscrizione o di
 messaggio. I log portano l'id della consegna, l'id della sottoscrizione,
 l'indice del database, il numero del tentativo e la classe, mai un percorso o
 una query dell'URL, un segreto o un corpo di risposta.
+
+### Osservare la coda
+
+`AddTasselliWebhookQueueMetrics` aggiunge dei gauge che mostrano una coda che
+cresce. È opt-in, non richiede tabelle o indici e non cambia nulla nel dispatcher:
+
+```csharp
+builder.Services.AddTasselliWebhookQueueMetrics(options =>
+{
+    options.Interval = TimeSpan.FromMinutes(1);
+    options.CountLimit = 10_000;
+});
+```
+
+| Strumento su `Tasselli.Webhooks` | Significato |
+| --- | --- |
+| `tasselli.webhooks.queue.deliveries{state}` | Consegne non concluse. `due`: un dispatcher può prenderla ora, anche dopo che un altro è morto mentre la teneva. `later`: aspetta un nuovo tentativo o una sottoscrizione in pausa, oppure la sua sottoscrizione non è abilitata e la manutenzione la chiuderà. `leased`: la tiene un dispatcher |
+| `tasselli.webhooks.queue.deliveries.oldest_age` (`s`) | Da quanto tempo è scaduta la più vecchia consegna `due`; 0 se non ce ne sono |
+| `tasselli.webhooks.queue.messages` | Messaggi non ancora distribuiti alle sottoscrizioni. Non hanno consegne, quindi i primi due gauge non li mostrano |
+| `tasselli.webhooks.queue.messages.oldest_age` (`s`) | Età del più vecchio di questi messaggi; 0 se non ce ne sono |
+| `tasselli.webhooks.subscriptions{state,reason}` | Sottoscrizioni per stato: `enabled`, `unverified`, `disabled`. Una disabilitata ha anche il motivo: `person`, `failing`, `gone`, `host`, `rejected` |
+| `tasselli.webhooks.queue.samples{outcome}` | Un contatore, uno per database e campione: `complete`, `limited`, `failed` |
+
+- **Campionamento.** Un servizio ospitato legge ogni database a ogni `Interval` (da
+  10 secondi a 1 ora, predefinito 1 minuto) e i gauge riportano l'ultimo campione.
+  La lettura di un gauge non interroga mai un database. Un campione che dura più di
+  un terzo dell'intervallo fallisce.
+- **Errori.** Un campione fallito viene contato e scritto nel log con il solo tipo di
+  errore. Non ferma né l'host né il dispatcher. Un campione più vecchio di tre
+  intervalli non viene più riportato: con un solo database i gauge tacciono, invece
+  di mostrare un valore vecchio che sembra sano. Prometheus e il collector possono
+  mostrare l'ultimo valore per altri cinque minuti circa.
+- **Costo.** Ogni conteggio segue l'indice su stato e scadenza, o su stato e
+  creazione, e si ferma a `CountLimit` righe (da 100 a 1.000.000, predefinito 10.000)
+  per database e stato. Non legge mai ciò che è concluso. Per trovare le consegne
+  `due` passa anche su quelle trattenute da una sottoscrizione in pausa, come fa il
+  dispatcher. Le sottoscrizioni non hanno un indice sullo stato, quindi un campione
+  ne legge fino a `CountLimit`, in ordine di id.
+- **Limite.** Quando un conteggio si ferma a `CountLimit`, l'esito del campione è
+  `limited` e i suoi conteggi significano "almeno". Con più sottoscrizioni del limite
+  in un database, ogni numero del gauge delle sottoscrizioni può essere troppo basso.
+  Alza il limite se ti servono i numeri esatti. Il limite non cambia le età.
+- **Più database.** I conteggi sono sommati e le età sono le più alte. Nessun tag
+  nomina il database, perché può identificare un tenant. Quando un database
+  fallisce, gli altri sono ancora riportati e le somme non lo comprendono: metti un
+  allarme anche su `failed`.
+- **Più nodi.** La coda è nel database, quindi ogni nodo che registra i gauge riporta
+  la stessa coda. Aggrega con `max`, mai con `sum`. Basta un processo: gli servono
+  `ITenantDatabaseRouter` e le tabelle mappate, ma né il dispatcher né
+  `AddTasselliWebhookStore`. Un processo che non consegna può anche accorgersi che
+  quello che consegna non c'è più.
+
+Esempi di allarmi, con i nomi di
+[Prometheus](doc:observability#prometheus-names). Le soglie sono punti di
+partenza:
+
+```yaml
+groups:
+  - name: tasselli-webhooks
+    rules:
+      # Nobody fans out: no dispatcher runs, or it cannot keep up.
+      - alert: TasselliWebhookFanOutStuck
+        expr: max by (service_name) (tasselli_webhooks_queue_messages_oldest_age_seconds) > 300
+        for: 5m
+      # Deliveries are ready and nobody sends them.
+      - alert: TasselliWebhookDeliveriesLate
+        expr: max by (service_name) (tasselli_webhooks_queue_deliveries_oldest_age_seconds) > 900
+        for: 10m
+      # The endpoints of tenants keep failing.
+      - alert: TasselliWebhookSubscriptionsFailing
+        expr: max by (service_name) (tasselli_webhooks_subscriptions{state="disabled",reason="failing"}) > 10
+        for: 15m
+      # The gauges leave out at least one database. For an interval of 1 minute:
+      # with a longer one, widen the window so that it holds more than 3 samples.
+      - alert: TasselliWebhookQueueNotSampled
+        expr: sum by (service_name) (increase(tasselli_webhooks_queue_samples_total{outcome="failed"}[15m])) > 3
+      # No gauge at all: the sampler does not run.
+      - alert: TasselliWebhookQueueUnknown
+        expr: absent(tasselli_webhooks_queue_messages)
+        for: 10m
+```
+
+`due` conta anche le consegne che aspettano un posto libero sotto
+`PerScopeInFlight` e `PerSubscriptionInFlight`. Un tenant con molti eventi e un
+endpoint lento può quindi alzare l'età mentre gli altri sono serviti: guarda il log
+delle consegne prima di aggiungere nodi. Un `later` alto da solo significa che gli
+endpoint falliscono, non che il dispatcher è lento.
 
 ## Operazioni e sicurezza
 
