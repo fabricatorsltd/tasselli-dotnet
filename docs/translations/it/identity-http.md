@@ -106,9 +106,9 @@ esse nega con 403 `Authentication.AccessDenied`:
 | `Mfa.EnforceFrom` | null | Le regole globali e per ruolo si applicano quando è null o quando l'orologio lo raggiunge |
 | `Mfa.RestrictSetupRequiredSessions` | true | Emette sessioni SetupRequired ai soggetti che richiedono un fattore e non ne hanno |
 | `Mfa.SetupSessionLifetime` | 1 ora | Da 1 minuto a 1 giorno |
-| `Mfa.AllowedFactors` | Totp, Passkey | Tipi di fattore che contano per la conformità e possono essere registrati di nuovo; è accettato anche `DeviceKey`, vedi [chiavi del dispositivo](doc:strong-authentication#device-keys) |
+| `Mfa.AllowedFactors` | Totp, Passkey | Tipi di fattore che contano per la conformità e possono essere registrati di nuovo; sono accettati anche `DeviceKey` e, insieme, `DeviceKeyApproval`, vedi [chiavi del dispositivo](doc:strong-authentication#device-keys) e [approvazioni](doc:strong-authentication#approve-a-browser-request-with-a-device-key) |
 | `LoginMethods` | Password, Passkey | Riportati in `/state`; Passkey abilita il login con passkey |
-| `StepUpMethods` | Totp, Passkey, Primary | Ciascuno deve essere anche in `StrongAuthenticationOptions.Methods`; `DeviceKey` lo aggiunge l'host |
+| `StepUpMethods` | Totp, Passkey, Primary | Ciascuno deve essere anche in `StrongAuthenticationOptions.Methods`; `DeviceKey` e `DeviceKeyApproval` li aggiunge l'host |
 | `ReauthenticationMethods` | Password, ExternalProvider | Fonti di una verifica rafforzata Primary |
 | `SessionMaximumAuthenticationAge` | 30 giorni | Da 1 minuto a 90 giorni |
 | `StepUpMaximumAge` | 10 minuti | Da 30 secondi a 1 giorno |
@@ -319,6 +319,9 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 | POST `/step-up/totp/complete` | sessione | come sopra | `{proof, assurance, expiresAt}` |
 | POST `/step-up/passkey` | sessione | come sopra | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | sessione | come sopra | `{proof, assurance, expiresAt}` |
+| POST `/step-up/device-key-approval` | sessione browser, solo con `AddTasselliDeviceKeyApprovals` | come sopra | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/step-up/device-key-approval/complete` | come sopra | come sopra | 202 `{status, retryAfterSeconds}`, oppure `{proof, assurance, expiresAt}` |
+| POST `/device-key-approvals/open`, `/begin`, `/complete`, `/refuse` | sessione nativa di un client elencato, come sopra | impersonificazione e sessioni con restrizione rifiutate | vedi [le route di approvazione](doc:identity-http#device-key-approval-routes) |
 | POST `/step-up/device-key` | sessione nativa di un client elencato, solo con `AddTasselliDeviceKeys` | come sopra | `{challengeId, message, expiresAt}` |
 | POST `/step-up/device-key/complete` | come sopra | come sopra | `{proof, assurance, expiresAt}` |
 | POST `/action-confirmations/verify` | sessione, solo con `AddTasselliActionConfirmation` | nessuna sessione limitata, di impersonificazione o Recovery | `{ticket, expiresAt}`; vedi [conferma un'azione sensibile](doc:action-confirmation#verify-the-challenge) |
@@ -389,7 +392,7 @@ ammette ogni route. Gli overload senza `configure` usano i valori predefiniti:
 | Proprietà | Route | Predefinito |
 | --- | --- | --- |
 | `RepairKinds` | riautenticazione con password, POST `/password`, elenco dei fattori, registrazione dei fattori, codici di recupero | SetupRequired, EnrollmentOnly, PasswordChangeRequired |
-| `SetupKinds` | le quattro route di verifica rafforzata | SetupRequired, EnrollmentOnly |
+| `SetupKinds` | le route di verifica rafforzata, comprese quelle dell'approvazione | SetupRequired, EnrollmentOnly |
 
 Quando `RepairKinds` ammette PasswordChangeRequired e `SetupKinds` non è vuota,
 lo schema di sessione lascia arrivare una sessione PasswordChangeRequired di un
@@ -445,8 +448,9 @@ impostazione predefinita) viene accettata come ogni altra.
 Una sola prova copre entrambe le chiamate della registrazione di un TOTP, di
 una passkey o di una chiave del dispositivo:
 
-1. Esegui la verifica rafforzata con `/step-up/totp`, `/step-up/passkey` o
-   `/step-up/device-key` e la route di completamento corrispondente.
+1. Esegui la verifica rafforzata con `/step-up/totp`, `/step-up/passkey`,
+   `/step-up/device-key` o
+   `/step-up/device-key-approval` e la route di completamento corrispondente.
 2. Invia la prova nell'header di verifica rafforzata a
    `/factors/totp/enrollment`, `/factors/passkeys/enrollment` o
    `/factors/device-keys/enrollment`. Tasselli la
@@ -479,7 +483,8 @@ accettano solo una prova di modifica dell'account, e la sessione non conta mai:
 
 - Avvia la verifica rafforzata con `{"purpose": "accountChange"}` su
   `/step-up/totp` e `/step-up/passkey`, o `{"keyId", "purpose"}` su
-  `/step-up/device-key`, senza `actionChallengeId`.
+  `/step-up/device-key`, senza `actionChallengeId`, e `{"purpose"}` su
+  `/step-up/device-key-approval`.
   `/reauthentication/password` (`{"password", "purpose"}`) e le route di
   completamento della riautenticazione esterna accettano lo stesso membro ed
   emettono una prova di modifica dell'account Primary, che serve solo a un
@@ -552,6 +557,76 @@ Il messaggio e le codifiche sono nella
 `Authentication.RecoveryUnavailable`, 409 `Authentication.ActionChallengeExpired`, 400
 `Authentication.AttestationRejected` e 503 `Authentication.AttestationUnavailable`.
 
+### Route dell'approvazione con la chiave del dispositivo
+
+Con `AddTasselliDeviceKeyApprovals`, `MapTasselliIdentity` mappa due route di verifica
+rafforzata del browser e quattro route dell'app, e `MapTasselliLogin` mappa due route
+di login del browser. Il browser chiede e interroga; l'app nativa dello stesso soggetto
+risponde. Vedi
+[approva una richiesta del browser con una chiave del dispositivo](doc:strong-authentication#approve-a-browser-request-with-a-device-key).
+
+| Metodo e percorso | Corpo | Risposta |
+| --- | --- | --- |
+| POST `/step-up/device-key-approval` | `{actionChallengeId?, purpose?}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/step-up/device-key-approval/complete` | `{approvalId}` | 202, oppure `{proof, assurance, expiresAt}` |
+| POST `/login/browser/second-factor/device-key-approval` | `{continuation}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/login/browser/second-factor/device-key-approval/complete` | `{continuation, approvalId, requestId, loginInformation?}` | 202, oppure la risposta del login |
+| POST `/device-key-approvals/open` | `{approvalId}` | `{approvalId, purpose, origin, action, requestedAt, expiresAt, location}` |
+| POST `/device-key-approvals/begin` | `{approvalId, keyId, number}` | `{message, expiresAt}` |
+| POST `/device-key-approvals/complete` | `{approvalId, signature}` | 204 |
+| POST `/device-key-approvals/refuse` | `{approvalId, reason}` | 204 |
+
+Finché l'app non ha approvato, una route di completamento risponde 202. `status` è
+`pending`, oppure `opened` dopo che l'app ha scansionato il codice. Il polling che
+trova la richiesta approvata la riscatta e risponde 200.
+
+```json
+{ "isSuccess": true, "value": { "status": "pending", "retryAfterSeconds": 2 } }
+```
+
+Le quattro route dell'app sono descritte nella
+[guida all'app nativa](doc:native-app#approve-a-browser-request-from-the-app). Le route
+di verifica rafforzata richiedono una sessione browser (una nativa è rifiutata prima di
+leggere il corpo) e rifiutano l'impersonificazione. `actionChallengeId` lega la prova a
+una sfida di [conferma di azione](doc:action-confirmation) aperta di questo soggetto e
+di questa sessione; `purpose: "accountChange"` chiede una prova di modifica
+dell'account. Non si possono combinare. Le route di login esistono solo sul profilo
+browser, seguono le altre route del secondo fattore e non accettano `rememberFactor`.
+
+| Situazione su una route del browser | Codice | Stato |
+| --- | --- | --- |
+| Metodo non consentito o non offerto, nessuna chiave di un client elencato, una sessione nativa | `Authentication.MethodUnavailable` | 403 |
+| Approvazione sconosciuta o già riscattata, di un altro browser, di un'altra continuazione | `Authentication.InvalidProof` | 400 |
+| `actionChallengeId` e `purpose` insieme, un altro `purpose`, un corpo malformato | `Authentication.InvalidInput` | 400 |
+| Rifiutata nell'app o per numeri errati, oppure sostituita da un codice più recente | `Authentication.ApprovalRefused` | 409 |
+| Scaduta mentre il browser interroga | `Authentication.ApprovalExpired` | 409 |
+| Sfida di azione sconosciuta, altrui, scaduta o già verificata | `Authentication.ActionChallengeExpired` | 409 |
+| `BeginLimit`, oppure i limiti del secondo fattore all'accesso | `Authentication.AttemptsExceeded` | 429 con `Retry-After` |
+
+Al browser non viene mai detto perché una richiesta è stata rifiutata, né nulla sul
+telefono.
+
+**Interroga così.**
+
+- Aspetta `retryAfterSeconds` tra un polling e l'altro, fermati a `expiresAt`, a
+  qualsiasi errore e quando la schermata si chiude, e non avviare un polling mentre un
+  altro è in corso.
+- All'accesso, crea un `requestId` per codice e invialo con ogni polling di quel codice.
+  Quando una risposta va persa, invia di nuovo il polling una volta con lo stesso
+  `requestId`: ottiene la stessa sessione senza leggere l'approvazione.
+- Il polling di una verifica rafforzata non ha `requestId`. Quando la sua risposta va
+  persa, l'approvazione è consumata e il polling risponde `Authentication.InvalidProof`:
+  avvia un nuovo codice e non mostrarlo come un rifiuto.
+- Una riga scaduta può essere eliminata, dopodiché un polling risponde
+  `Authentication.InvalidProof` invece di `Authentication.ApprovalExpired`.
+
+All'accesso ogni codice usa uno dei tentativi della continuazione e conta nei limiti
+del secondo fattore, come l'avvio di una passkey, quindi un codice rifiutato o scaduto
+resta speso. Un tentativo con un altro fattore sullo stesso accesso (un codice TOTP o
+di recupero, l'avvio di una passkey) sostituisce il codice aperto, il cui polling
+risponde allora `Authentication.ApprovalRefused`. Un BFF inoltra il 202 con il suo
+stato.
+
 ### Convenzioni sul gruppo restituito
 
 `MapTasselliIdentity` restituisce il gruppo di route, e una convenzione
@@ -616,6 +691,8 @@ chiama), un `IAuthenticationAttemptLimiter` e, per il login con password, un
 | POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?, rememberFactor?}` | accesso effettuato |
 | POST `/login/native/second-factor/device-key` | `{continuation, keyId}` | `{challengeId, message, expiresAt}`; solo nativo |
 | POST `/login/native/second-factor/device-key/complete` | `{continuation, challengeId, signature, requestId, loginInformation?}` | accesso effettuato; `rememberFactor` è `InvalidInput` |
+| POST `/login/browser/second-factor/device-key-approval` | `{continuation}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}`; solo browser |
+| POST `/login/browser/second-factor/device-key-approval/complete` | `{continuation, approvalId, requestId, loginInformation?}` | 202 `{status, retryAfterSeconds}`, oppure accesso effettuato |
 | POST `/login/{profile}/email-link` | `{login}` | 202 `{}` |
 | POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | accesso effettuato, oppure secondo fattore richiesto |
 | POST `/login/browser/oidc/complete` | `{requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | accesso effettuato, oppure secondo fattore richiesto |
@@ -760,6 +837,7 @@ Ogni route di login risponde con un `ResultEnvelope` e gli stessi codici:
 | `Authentication.InvalidProof` | 400 | secondo fattore, link via email, OIDC | Riavvia il login; dopo un codice errato riprova finché restano tentativi |
 | `Authentication.AssuranceInsufficient` | 400 | completamento passkey | Usa un altro fattore |
 | `Authentication.Conflict` | 409 | tutte | Invia di nuovo con lo stesso `requestId` |
+| `Authentication.ApprovalRefused`, `ApprovalExpired` | 409 | completamento dell'approvazione con chiave del dispositivo | Offri un nuovo codice o un altro fattore |
 | `Authentication.ReauthenticationRequired` | 401 | secondo fattore, link via email, OIDC | Il primario è più vecchio di quanto la policy di login consenta; riavvia il login |
 | `Authentication.InvalidSession` | 401 | tutte | Riavvia il login |
 | `Authentication.SessionLimit`, `RefreshConflict`, `RefreshSuperseded` | 409 | tutte | Esci altrove o riavvia |
@@ -786,8 +864,11 @@ trova o manca, il membro viene ignorato e il login prosegue come senza. Quando l
 richiesta per il soggetto e `AllowedFactors` conta le chiavi del dispositivo, la chiave
 può essere l'unico fattore ammesso del soggetto: sul client proprietario il login chiede
 allora `deviceKey` (e `recovery` quando ammesso) che il corpo la nomini o no, e
-qualunque cosa dica `AllowLoginSecondFactor`; su qualsiasi altro client o sul browser la
-chiave non conta, e il soggetto ottiene una sessione SetupRequired o 403
+qualunque cosa dica `AllowLoginSecondFactor`. Su un browser il login chiede
+`deviceKeyApproval` quando la policy del soggetto consente
+[l'approvazione](doc:strong-authentication#approve-a-browser-request-with-a-device-key);
+altrimenti, lì e su qualsiasi altro client, la chiave non conta, e il soggetto ottiene
+una sessione SetupRequired o 403
 `Authentication.MfaSetupRequired` con `factorElsewhere: true` (vedi
 [la guida all'app nativa](doc:native-app#let-another-client-say-where-the-key-is)).
 La route `/login` di sessione risponde quel rifiuto con un corpo piatto
@@ -1342,7 +1423,12 @@ Con `RememberedFactor` o `ZoneStepUp`, `access` porta anche
 `factors.deviceKeys` è il numero di chiavi del dispositivo del soggetto su
 ogni client, `stepUp.methods` elenca `deviceKey` dopo `passkey` per una sessione di un
 client che possiede una chiave quando il metodo è ammesso, e `mfa.allowedFactors` può
-elencare `deviceKey`. `mfa.factorElsewhere` è scritto solo quando è vero, per una sessione
+elencare `deviceKey`. In una sessione browser la cui policy consente
+[l'approvazione](doc:strong-authentication#approve-a-browser-request-with-a-device-key),
+`stepUp.methods` elenca `deviceKeyApproval`, anche mentre `stepUp.assurance` è `primary`
+(una sfida di azione la offre solo dove è richiesto MultiFactor), e `mfa.allowedFactors`
+può elencarla; a una sessione nativa non viene detta né l'una né l'altra.
+`mfa.factorElsewhere` è scritto solo quando è vero, per una sessione
 SetupRequired il cui fattore è una chiave del dispositivo di un altro client nativo, così
 che registrarne una qui non può riuscire; non nomina nessun client, dispositivo o chiave.
 

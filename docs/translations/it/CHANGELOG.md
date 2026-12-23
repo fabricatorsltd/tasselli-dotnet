@@ -21,6 +21,38 @@
   mette nella chiave della cache. Nell'outbox un `IMailOutboxVariantResolver`
   facoltativo sceglie la variante di un elemento. Nessuna tabella cambia, e un
   rendering senza variante funziona come prima.
+- Aggiunge l'approvazione con la chiave del dispositivo (#48): una persona il cui
+  fattore è una chiave del dispositivo completa un accesso, una verifica
+  rafforzata, una conferma di azione o una modifica dell'account avviati nel
+  browser dall'app nativa, che scansiona un codice QR, riceve un numero di due
+  cifre e firma con la propria chiave, mentre il browser interroga il server. È
+  il metodo `deviceKeyApproval`, registrato con
+  `AddTasselliDeviceKeyApprovals`, disattivato per impostazione predefinita e
+  consentito per soggetto o tenant da `AllowedFactors` con sia `DeviceKey` sia
+  `DeviceKeyApproval`. È MultiFactor, mai resistente al phishing, e può essere
+  inoltrata in tempo reale da un attaccante. Richiede `AddTasselliDeviceKeys` e
+  `AccountChange.Mode = FreshFactor`, e finché è registrata nessun soggetto o
+  tenant ottiene la modalità `Session`. Aggiunge due route di verifica
+  rafforzata, due di login del browser e quattro dell'app, i codici
+  `Authentication.ApprovalMismatch`, `ApprovalRefused` e `ApprovalExpired`, tre
+  segnali `tasselli.device-key-approval.*` e due contatori
+  `tasselli.device_key_approval.*`. Nessuna tabella e nessuna migrazione. Un
+  host che non la registra non vede nessun cambiamento (RFC 0011).
+- Note di aggiornamento per l'approvazione con la chiave del dispositivo:
+  `StrongAuthenticationMethods` acquisisce `DeviceKeyApproval` (32) e
+  `AuthenticationPurpose` acquisisce `DeviceKeyApproval`.
+  `IStrongAuthenticationStore` acquisisce `UpdateChallengeAsync`, che uno store
+  dell'host deve implementare prima di registrare le approvazioni. Una
+  `IStrongAuthenticationAuthority` personalizzata che costruisce le proprie
+  policy deve includere `DeviceKeyApproval` nei metodi di login e di verifica
+  rafforzata del browser, altrimenti l'approvazione risponde
+  `MethodUnavailable`. `factorElsewhere` non viene più impostato su un browser
+  dove l'approvazione è consentita. Abilita il metodo solo con un front end che
+  lo conosce già: uno che scarta un metodo sconosciuto lascia senza niente da
+  fare una persona che ha solo quel metodo. Quando solo una regola di tenant
+  chiede l'MFA a una persona con la sola chiave del dispositivo, il login del
+  browser non chiede l'approvazione: vedi la guida all'autenticazione forte
+  (RFC 0011).
 
 ## 0.38.0 (2026-12-22)
 

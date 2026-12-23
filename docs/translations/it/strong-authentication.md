@@ -21,7 +21,9 @@ anticipo deve sincronizzarlo. Un'app nativa può avere anche una
 nel Secure Enclave o nell'Android Keystore la cui firma conta come MultiFactor. I
 codici di recupero sono credenziali
 di emergenza monouso. Il loro uso non attesta automaticamente MFA o
-resistenza al phishing. Le approvazioni push proprietarie e YubiOTP
+resistenza al phishing. Una chiave del dispositivo può anche
+[approvare una richiesta del browser](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
+dall'app. Le approvazioni push proprietarie e YubiOTP
 richiedono integrazioni separate.
 
 Per impostazione predefinita, i metodi sono disabilitati. Quando l'MFA è
@@ -569,7 +571,8 @@ La gestione (registrare, rinominare, rimuovere, codici di recupero, il controllo
 bootstrap) conta le chiavi su ogni client. La verifica rafforzata, la sfida di azione,
 il login e la conformità MFA contano una chiave solo sul client proprietario, e la
 conformità solo quando gli `AllowedFactors` del soggetto per quel tenant includono
-`DeviceKey`. Una regola di tenant tramite `RequireTasselliTenantMfaAsync` e un
+`DeviceKey`. Un browser la conta solo tramite
+[un'approvazione nell'app](doc:strong-authentication#approve-a-browser-request-with-a-device-key). Una regola di tenant tramite `RequireTasselliTenantMfaAsync` e un
 provider di policy che varia `AllowedFactors` per tenant seguono la stessa regola. Il
 suggerimento `factorElsewhere` segnala i rifiuti in cui l'unico fattore è una chiave di
 un altro client (vedi la [guida all'app nativa](doc:native-app#let-another-client-say-where-the-key-is));
@@ -582,12 +585,12 @@ richiesta.
   esso risponde 403 `Authentication.MethodUnavailable`.
 - Un soggetto bloccato il cui unico fattore è una chiave del client del login viene
   informato del blocco solo dopo che la chiave ha firmato, come qualsiasi soggetto con
-  un fattore. Su un altro client o sul browser la chiave non conta, quindi viene
-  informato subito.
+  un fattore. Su un altro client, o su un browser il cui login non offre
+  l'approvazione, la chiave non conta, quindi viene informato subito.
 - Il callback OIDC differito dell'accesso condizionale non ha un client nativo. Tratta
   un soggetto il cui unico fattore è una chiave del dispositivo come privo di fattori,
   quindi un `Deny` della policy termina il callback come login rifiutato lì invece che
-  dopo il fattore.
+  dopo il fattore. Un soggetto la cui policy consente l'approvazione lì ha un fattore.
 - `/elevate` con una prova con chiave del dispositivo legata a un'azione risponde 400
   `Authentication.InvalidProof` con lo store EF, e non consuma nulla: la prova serve
   alla verifica della sua azione.
@@ -596,6 +599,123 @@ richiesta.
   soggetti con TOTP. Chi ha perso la chiave accede con un codice di recupero,
   registra la chiave sostitutiva da quella sessione e accede di nuovo con essa.
 - `/revoke-all` non tocca nessun fattore, quindi mantiene le chiavi.
+
+### Approva una richiesta del browser con una chiave del dispositivo
+
+Definita nella RFC 0011. Una persona il cui fattore è una chiave del dispositivo
+completa un accesso, una verifica rafforzata, una conferma di azione o una modifica
+dell'account avviati nel browser dall'app nativa che possiede la chiave, con il metodo
+`deviceKeyApproval`, valore 32 di `StrongAuthenticationMethods`. Il browser mostra un
+codice QR e un numero di due cifre, l'app firma, e il polling del browser stesso
+riceve la risposta del login o la prova di verifica rafforzata. È disattivata finché
+non la registri e non richiede né tabelle né migrazioni. Il lato app è nella
+[guida all'app nativa](doc:native-app#approve-a-browser-request-from-the-app) e le
+route sono nelle [route di identità](doc:identity-http#device-key-approval-routes).
+
+Abilitala solo con un front end che conosce `deviceKeyApproval`: un soggetto il cui
+unico metodo è l'approvazione non ottiene nulla di utilizzabile da un front end che
+scarta il metodo.
+
+```csharp
+builder.Services.AddStrongAuthentication(options =>
+    options.Methods |= StrongAuthenticationMethods.DeviceKey
+        | StrongAuthenticationMethods.DeviceKeyApproval);
+builder.Services.AddTasselliIdentity(options =>
+{
+    options.StepUpMethods |= StrongAuthenticationMethods.DeviceKey
+        | StrongAuthenticationMethods.DeviceKeyApproval;
+    options.Mfa.AllowedFactors |= StrongAuthenticationMethods.DeviceKey
+        | StrongAuthenticationMethods.DeviceKeyApproval;
+    options.AccountChange.Mode = AccountChangeMode.FreshFactor; // obbligatorio
+    options.AllowRecoveryFactorReplacement = true; // con Mfa.Required o RequiredRoles
+});
+builder.Services.AddTasselliDeviceKeys(options => options.Clients = ["ios", "android"]);
+builder.Services.AddTasselliDeviceKeyApprovals(options =>
+    options.Link = "https://app.example.com/approve"); // la tua pagina
+```
+
+| Opzione | Predefinito | Limiti |
+| --- | --- | --- |
+| `Link` | nessuno | Un URL https assoluto senza informazioni utente, query o frammento. Il codice QR è questo link con l'id dell'approvazione nel frammento |
+| `Origin` | la prima voce di `BrowserOrigins` | Una di `SessionHttpOptions.BrowserOrigins`; l'app la mostra e il messaggio firmato la nomina |
+| `Lifetime` | 2 minuti | Da 1 a 5 minuti; all'accesso mai oltre la continuazione |
+| `MaximumNumberAttempts` | 3 | Da 1 a 5 numeri errati rifiutano un'approvazione |
+| `RetryAfterSeconds` | 2 | Da 1 a 10, l'intervallo di polling comunicato al browser |
+| `BeginLimit` | 20 all'ora | Approvazioni per soggetto, chiave `device-key-approval.begin.subject` |
+
+L'avvio fallisce quando `DeviceKeyApproval` è in `StrongAuthenticationOptions.Methods`
+senza `AddTasselliDeviceKeyApprovals` o il contrario, senza `AddTasselliDeviceKeys`,
+quando `TasselliIdentityOptions.AccountChange.Mode` non è `FreshFactor`, quando `Link`
+non è valido, quando `Origin` non è un'origine del browser o non ne è configurata
+nessuna, quando un valore è fuori dai limiti e quando `StepUpMethods` o
+`Mfa.AllowedFactors` includono il metodo e `Methods` no. Il valore predefinito di
+`AllowedFactors` resta `Totp | Passkey`. Finché le approvazioni sono registrate, un
+provider di policy che restituisce la modalità di modifica dell'account `Session` è
+trattato come `FreshFactor`, quindi un'approvazione inoltrata da un attaccante non
+cambia mai una password o un fattore con la sola sessione.
+
+**Dove conta un'approvazione.** "Consentita" significa che gli `AllowedFactors` del
+soggetto hanno sia `DeviceKey` sia `DeviceKeyApproval`, anche per una regola di tenant,
+e che un client di `DeviceKeyOptions.Clients` possiede una chiave.
+
+| Decisione | Nativo, client proprietario | Browser, approvazione registrata e consentita | Browser negli altri casi |
+| --- | --- | --- | --- |
+| Metodo dove è richiesto MultiFactor (endpoint, azione, `RequireMultiFactor`) | `deviceKey` | `deviceKeyApproval` | nessuno |
+| Conformità MFA con MFA richiesta | conta | conta | non conta, `factorElsewhere` |
+| Secondo fattore al login | [come la chiave del dispositivo](doc:native-app#sign-in-on-this-device) | richiesta quando l'MFA richiesta o una regola di accesso chiede un fattore, mai altrimenti | nessuno |
+| Livello di verifica rafforzata della sessione | MultiFactor | MultiFactor solo con MFA richiesta | invariato |
+| Gestione dei fattori | conta | tramite un'approvazione `accountChange`, a MultiFactor | la chiave conta solo per il controllo della prima registrazione |
+
+- È MultiFactor, mai PhishingResistant, con o senza attestazione. Non è offerta dove è
+  richiesto PhishingResistant, non è mai un accesso a sé stante, non è mai offerta a un
+  client nativo e non emette né usa mai un fattore ricordato.
+- Senza MFA richiesta, avere una chiave non aggiunge mai un secondo fattore al login
+  del browser: perdere il telefono non chiude la persona fuori dal web.
+- Con MFA richiesta, quando l'approvazione è l'unico fattore consentito, il login la
+  offre con `recovery` dove le sessioni di recupero sono ammesse. Se ci sono anche un
+  TOTP o una passkey, è uno dei metodi.
+- Una prova per un'azione o per una modifica dell'account è legata a quella. Una prova
+  di modifica dell'account soddisfa i livelli di modifica MultiFactor, mai uno
+  PhishingResistant.
+- `/revoke-all`, una modifica della password o di un fattore e un incremento della
+  versione di sicurezza chiudono tutte le approvazioni aperte del soggetto. Un codice
+  più recente chiude il precedente dello stesso accesso o della stessa sessione del
+  browser.
+
+**Una sola regola di tenant.** Il login del browser non conosce nessun tenant, quindi
+chiede l'approvazione solo per le regole globali e di ruolo e per le regole di accesso.
+Quando solo una regola di tenant (`RequireTasselliTenantMfaAsync`) chiede l'MFA e una
+persona ha solo una chiave del dispositivo, il browser accede senza l'approvazione e la
+regola di tenant risponde 401 `Authentication.MfaLoginRequired`, che una verifica
+rafforzata non può soddisfare. Dichiara il requisito per quei soggetti tramite
+[`IIdentityPolicyProvider`](doc:identity-http#resolve-the-policy-from-the-product),
+così il login la chiede.
+
+**Che cosa non impedisce.** Un proxy di phishing in tempo reale può mostrare alla
+persona il codice e il numero veri, come può inoltrare un codice TOTP. Il numero
+obbliga la persona a guardare lo schermo che ha chiesto l'approvazione; non prova che
+quello schermo sia del prodotto. Nulla rileva un inoltro, e questa versione non mostra
+nessuna posizione. Proteggi le operazioni sensibili con la
+[conferma di azione](doc:action-confirmation) PhishingResistant, che un'approvazione
+non soddisfa mai.
+
+**Dopo un "Non sono stato io".** La persona ha rifiutato una richiesta che non è sua.
+Tasselli scrive `Authentication.DeviceKeyApprovalReported` e alza il segnale High
+`tasselli.device-key-approval.reported`, ma non cambia nulla sull'account. Né la riga
+di audit né il segnale dicono per che cosa fosse la richiesta (l'app lo vede, e solo il
+tag `purpose` del contatore degli esiti lo registra). Agisci per entrambi i casi: fai
+cambiare alla persona la password o metti al sicuro il login primario, perché una
+richiesta di accesso significa che qualcuno molto probabilmente lo possiede, e chiudi
+le altre sessioni, perché una richiesta di verifica rafforzata o di azione viene da un
+browser che ha già effettuato l'accesso.
+
+**Per un host con un proprio store o una propria authority.**
+`IStrongAuthenticationStore` acquisisce `UpdateChallengeAsync`, un membro predefinito
+che lancia `NotSupportedException`: lo store EF lo implementa, e uno store dell'host lo
+implementa prima di registrare le approvazioni. Una
+`IStrongAuthenticationAuthority` personalizzata che costruisce le proprie policy
+include `DeviceKeyApproval` nei metodi di login e di verifica rafforzata del browser,
+altrimenti l'approvazione risponde `Authentication.MethodUnavailable`.
 
 ### Righe di audit
 
@@ -611,6 +731,10 @@ Ogni riga contiene solo il codice: nessun id di chiave, client o firma.
 | `Authentication.FactorRemoved`, `Authentication.FactorRenamed` | Una chiave è rimossa o rinominata, come per ogni fattore |
 | `Authentication.VerificationRejected` | Una firma fallisce, oppure un rifiuto di attestazione consuma un tentativo |
 | `Authentication.RecoveryRegenerated` | La prima chiave con MFA richiesta emette codici di recupero, dopo la riga di registrazione |
+| `Authentication.DeviceKeyApproved` | La firma dell'app approva una richiesta del browser, dopo `Authentication.DeviceKeyVerified`; il riscatto da parte del browser scrive `Authentication.Verified` |
+| `Authentication.DeviceKeyApprovalRefused` | L'app rifiuta con `cancelled`, o viene inviato l'ultimo numero errato |
+| `Authentication.DeviceKeyApprovalReported` | L'app rifiuta con `notMe` |
+| `Authentication.AccountChangeProofDeviceKeyApproval` | Una modifica di password o di fattori consuma la prova di modifica dell'account di un'approvazione |
 
 `Authentication.DeviceKeyVerified` permette a chi controlla di distinguere un uso di
 chiave del dispositivo da uno TOTP dopo il furto di un telefono sbloccato, con

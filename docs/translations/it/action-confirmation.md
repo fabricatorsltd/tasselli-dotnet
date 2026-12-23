@@ -44,7 +44,8 @@ Ogni azione sceglie l'uno o l'altro requisito, entrambi o nessuno:
    mostra, quindi non protegge da chi possiede la sessione.
 2. **Autenticazione recente.** Un livello di garanzia e un'età massima, soddisfatti
    con i metodi propri dell'account: una password se ne ha una, una passkey, TOTP,
-   una chiave del dispositivo di un'app nativa o un identity provider
+   una chiave del dispositivo di un'app nativa (o, in un browser, un'approvazione firmata con
+   essa) o un identity provider
    collegato. La password non viene mai chiesta a chi usa
    solo una passkey o solo SSO, perché la challenge elenca soltanto i metodi che
    l'account può usare.
@@ -370,7 +371,7 @@ e i valori qui sono inventati:
 | `resource`, `count` | Il primo target come risolto, e quanti target ci sono |
 | `phrase` | Cosa digitare, o null quando non ne serve una |
 | `assurance` | Il requisito effettivo, o null; `level` è `primary`, `multiFactor` oppure `phishingResistant` |
-| `methods` | I metodi di verifica rafforzata che raggiungono quel livello per questo account, nel vocabolario di `stepUp.methods` in `/state`: `passkey`, `totp`, `deviceKey` (solo per una sessione del client nativo che possiede una chiave), `primary`. Per `primary` leggi il blocco `reauthentication` di `/state` per password e provider. Vuoto quando `assurance` è null |
+| `methods` | I metodi di verifica rafforzata che raggiungono quel livello per questo account, nel vocabolario di `stepUp.methods` in `/state`: `passkey`, `totp`, `deviceKey` (solo per una sessione del client nativo che possiede una chiave), `deviceKeyApproval` (solo per una sessione browser, dove il livello è `multiFactor` e la policy consente [l'approvazione](doc:strong-authentication#approve-a-browser-request-with-a-device-key)), `primary`. Per `primary` leggi il blocco `reauthentication` di `/state` per password e provider. Vuoto quando `assurance` è null |
 | `attemptsLeft` | Frasi errate rimaste prima che la challenge si blocchi |
 | `expiresAt` | Quando la challenge smette di essere accettata |
 
@@ -379,7 +380,8 @@ e i valori qui sono inventati:
 verifica rafforzata dell'host, prendendo il livello più rigoroso e l'età più
 breve. Se l'account non ha passkey né TOTP e il livello è sopra Primary, la
 risposta è 403 `Authentication.MfaSetupRequired` e non viene scritta alcuna riga. Una
-chiave del dispositivo del client della sessione conta qui come fattore. Quando l'unico
+chiave del dispositivo del client della sessione conta qui come fattore, e così
+l'approvazione su un browser dove il livello è MultiFactor. Quando l'unico
 fattore dell'account è una chiave del dispositivo di un altro client nativo, il rifiuto
 porta `factorElsewhere: true`, anche quando l'MFA non è richiesta: una chiave conta per la
 gestione su ogni client, quindi registrare un secondo fattore altrove è un vicolo cieco
@@ -415,6 +417,7 @@ conferma: inviarla risponde 400 `Authentication.InvalidInput`. La prova di verif
 rafforzata viaggia in `X-Tasselli-Step-Up`, mai nel corpo; la route non accetta
 password o codici propri. Il client ottiene la prova dalle route esistenti:
 `/step-up/totp/complete`, `/step-up/passkey/complete`,
+`/step-up/device-key-approval/complete`,
 `/step-up/device-key/complete`, `/reauthentication/password` oppure la
 riautenticazione tramite provider (vedi [le route di identità](doc:identity-http#routes)).
 
@@ -489,8 +492,20 @@ azione.
   finestra.
 
 Un `IActionConfirmationStore` personalizzato che convalida `ActionVerification.Method`
-deve accettare le lettere maiuscole, perché il nome del metodo è `deviceKey`: la regola
+deve accettare le lettere maiuscole, perché i nomi dei metodi sono `deviceKey` e `deviceKeyApproval`: la regola
 è `[A-Za-z0-9.-]`.
+
+### Prova un'azione con un'approvazione della chiave del dispositivo
+
+Un browser può far rispondere alla sfida dall'app. Chiama
+`POST /auth/identity/step-up/device-key-approval` con `{actionChallengeId}`, mostra il
+codice e interroga finché riceve la prova, come descritto nelle
+[route di identità](doc:identity-http#device-key-approval-routes). L'app mostra il nome
+dell'azione, non la risorsa. Come per una chiave del dispositivo, la verifica accetta
+una prova di approvazione solo quando è legata al proprio `challengeId`, e ogni altro
+riscatto di una prova legata risponde 400 `Authentication.InvalidProof` senza
+consumarla. Il ticket e il dettaglio di audit registrano il metodo
+`deviceKeyApproval`. Una policy che richiede PhishingResistant non la offre mai.
 
 ## Il ticket
 
@@ -645,7 +660,9 @@ nome dell'azione, tranne per `not-configured`, che riporta il pattern della rout
 
 Le prove con chiave del dispositivo emettono segnali e contatori propri, elencati nel
 [rilevamento delle intrusioni](doc:intrusion-detection#device-key-signals) e
-nell'[osservabilità](doc:observability#device-key-counters).
+nell'[osservabilità](doc:observability#device-key-counters); le approvazioni aggiungono i
+[segnali dell'approvazione](doc:intrusion-detection#device-key-approval-signals) e
+[i loro contatori](doc:observability#device-key-approval-counters).
 
 Il meter `Tasselli.Authentication` pubblica tre contatori. Il tag `action` è il nome
 della tua azione:

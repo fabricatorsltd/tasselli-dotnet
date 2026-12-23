@@ -1093,7 +1093,10 @@ nessun foglio di sistema e prova questo dispositivo, non il titolare dell'accoun
 ovunque la passkey si sia sincronizzata.
 
 - È MultiFactor, mai PhishingResistant.
-- Conta solo sul client nativo da cui è stata registrata (il client proprietario).
+- Conta solo sul client nativo da cui è stata registrata (il client proprietario),
+  e su un browser solo tramite
+  [un'approvazione nell'app](doc:native-app#approve-a-browser-request-from-the-app),
+  quando l'host la registra.
 - Non è mai un accesso a sé stante. Al login può essere solo un secondo fattore,
   dopo la password.
 - Tasselli non richiede nessun SDK sul dispositivo. Le chiamate sono JSON su HTTPS
@@ -1173,7 +1176,11 @@ La gestione conta ovunque perché chi ruba una password non possa registrare un 
 sul web con una sessione Primary fresca e poi verificare ovunque. La verifica
 rafforzata conta solo sul client proprietario perché una sessione web non può usare
 la chiave: la chiave non alza a MultiFactor la verifica rafforzata web di quella
-persona.
+persona. L'unica
+eccezione è [un'approvazione nell'app](doc:native-app#approve-a-browser-request-from-the-app),
+disattivata finché l'host non la registra e gli `AllowedFactors` del soggetto non
+includono sia `DeviceKey` sia `DeviceKeyApproval`. Alza il livello di verifica
+rafforzata di un browser solo con MFA richiesta.
 
 Il client di una sessione lo sceglie chi chiama: chi conosce la password può aprire
 una sessione come un altro client elencato, o come browser, dove la chiave non
@@ -1723,8 +1730,10 @@ come `Authentication.RememberedFactorRejected` con il motivo `policy`.
 
 Un soggetto bloccato il cui unico fattore è una chiave di questo client viene
 informato del blocco solo dopo che la chiave ha firmato, come qualsiasi soggetto con
-un fattore. Su un altro client, o sul browser, la chiave non conta, quindi il
-soggetto viene informato subito.
+un fattore. Su un altro client la chiave non conta, quindi il soggetto viene
+informato subito. Lo stesso vale su un browser, a meno che il login del browser
+offra al soggetto
+[un'approvazione](doc:native-app#approve-a-browser-request-from-the-app).
 
 ### Lascia che un altro client dica dov'è la chiave
 
@@ -1742,7 +1751,9 @@ membro in più, `factorElsewhere: true`:
   `setupRequired`.
 
 Il membro è scritto solo per questo caso e non nomina nessun client, dispositivo o
-chiave. È un booleano sull'account di chi chiama. Leggilo per dire "completa questo
+chiave. Su un browser, un soggetto la cui policy consente
+[l'approvazione](doc:native-app#approve-a-browser-request-from-the-app) non riceve
+il membro: lì il fattore è utilizzabile. Il membro è un booleano sull'account di chi chiama. Leggilo per dire "completa questo
 nell'app" invece di offrire una registrazione che non può riuscire. La risposta
 `MfaSetupRequired` del filtro di azione lo porta anche quando l'MFA non è richiesta:
 una chiave conta per la gestione su ogni client, quindi registrare un secondo fattore
@@ -1918,8 +1929,10 @@ Ogni uso è visibile senza un id di chiave nei log o nelle metriche:
 - Una chiave del dispositivo non è una passkey: nessun accesso con la sola chiave e
   nessun livello PhishingResistant.
 - Conta solo sul client proprietario per verifica rafforzata, azioni, login e
-  conformità, e una chiave di un client che l'opzione non elenca più non conta da
-  nessuna parte.
+  conformità, e su un browser solo tramite
+  [un'approvazione](doc:native-app#approve-a-browser-request-from-the-app) che
+  l'host registra e la policy del soggetto consente. Una chiave di un client che
+  l'opzione non elenca più non conta da nessuna parte.
 - Una sessione browser non vede mai `deviceKey` in una sfida, in una risposta di
   login o in `stepUp.methods`.
 - Senza attestazione, il server non vede le impostazioni hardware o biometriche
@@ -1927,6 +1940,306 @@ Ogni uso è visibile senza un id di chiave nei log o nelle metriche:
 - Il Kit non serve le chiavi del dispositivo. Il suo pannello di sicurezza elenca una
   chiave con il suo nome, per esempio "iPhone", e non legge ancora
   `mfa.factorElsewhere`.
+
+## Approva una richiesta del browser dall'app
+
+Definita nella RFC 0011. Una persona il cui fattore è una chiave del dispositivo può
+completare dall'app che possiede la chiave un accesso, una verifica rafforzata, una
+conferma di azione o una modifica dell'account avviati nel browser. Il browser mostra
+un codice QR e un numero di due cifre; l'app scansiona il codice, riceve il numero e
+firma un messaggio con la stessa chiave. L'approvazione è MultiFactor, mai
+PhishingResistant, e può essere inoltrata in tempo reale da un attaccante: non
+presentarla alle persone come resistente al phishing. Il lato host è in
+[approva una richiesta del browser con una chiave del dispositivo](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
+e le route del browser sono nelle
+[route di identità](doc:identity-http#device-key-approval-routes).
+
+### Leggi il link
+
+Il codice QR e il link "Apri nell'app" del browser portano la stessa stringa,
+`DeviceKeyApprovalOptions.Link`, poi `#`, poi l'id dell'approvazione:
+
+```text
+https://app.example.com/approve#Q2hhbGxlbmdlLWlkLWV4YW1wbGUtMDEyMzQ1Njc4OTA
+```
+
+- Accetta un link scansionato o ricevuto solo quando inizia con l'esatto `Link`
+  per cui l'app è stata compilata seguito da `#`, e il resto è di 43 caratteri
+  base64url. Controllare solo `Link` accetterebbe anche un altro percorso che inizia
+  allo stesso modo.
+- Non mostrare nulla che venga dal link, e non contattare mai un host perché lo nomina
+  un codice. Ciò che l'app mostra viene dalla chiamata open, inviata all'host su cui
+  la persona ha effettuato l'accesso.
+- Perché un tocco sullo stesso dispositivo apra l'app, associa il percorso di `Link`
+  all'app con gli Universal Links e gli Android App Links. I file di
+  `MapTasselliAppAssociations` non contengono questa voce (vedi
+  [servi le associazioni dell'app](doc:native-app#serve-the-app-associations)), quindi
+  la serve il tuo host. Il frammento non arriva mai a un server, quindi alla pagina in
+  `Link` basta dire che il codice è per l'app.
+
+### Rispondi
+
+Le quattro chiamate richiedono una sessione di un client in `DeviceKeyOptions.Clients`
+e l'header di binding. Le sessioni con restrizione e di impersonificazione sono
+rifiutate. La garanzia propria della sessione non conta: il fattore è la firma.
+
+| Chiamata | Corpo | Risposta |
+| --- | --- | --- |
+| `POST /auth/identity/device-key-approvals/open` | `{approvalId}` | `{approvalId, purpose, origin, action, requestedAt, expiresAt, location}` |
+| `POST /auth/identity/device-key-approvals/begin` | `{approvalId, keyId, number}` | `{message, expiresAt}` |
+| `POST /auth/identity/device-key-approvals/complete` | `{approvalId, signature}` | 204 |
+| `POST /auth/identity/device-key-approvals/refuse` | `{approvalId, reason}` | 204; `reason` è `notMe` o `cancelled` |
+
+1. **Open.** La prima sessione che apre un codice è l'unica che può rispondere, e può
+   riaprirlo. Mostra `origin`, `requestedAt` e ciò che `purpose` indica. `action` è il
+   nome dell'azione della RFC 0001 per `action`, per esempio `project.delete`, ed è
+   null negli altri casi; la risposta non nomina nessuna risorsa. In questa versione
+   `location` è sempre null.
+
+   | `purpose` | Che cosa chiede l'app |
+   | --- | --- |
+   | `sign-in` | Accedere a `origin` |
+   | `step-up` | Confermare che sei tu su `origin` |
+   | `action` | Approvare `action` su `origin` |
+   | `account-change` | Cambiare la password o i metodi di accesso dell'account su `origin`, con uno stile distinto da quello di un accesso |
+
+2. **Chiedi il numero** che mostra il browser, in un campo di testo. Il server non lo
+   invia mai all'app. Sono esattamente due cifre: qualsiasi altra cosa risponde 400
+   `Authentication.InvalidInput` e non costa un tentativo. Un numero errato risponde
+   400 `Authentication.ApprovalMismatch`; richiedilo. L'ultimo errato
+   (`MaximumNumberAttempts`, 3 per impostazione predefinita) risponde 409
+   `Authentication.ApprovalRefused` e chiude l'approvazione.
+3. **Controlla il messaggio**, poi firmalo dietro il prompt biometrico, indicando nel
+   prompt lo scopo e l'origine, e chiama complete.
+4. **"Non sono stato io"** è un pulsante a sé nella stessa schermata, non una voce di
+   menu. Chiama refuse con `notMe`, che funziona prima o dopo il numero. "Annulla" lo
+   chiama con `cancelled`.
+
+Il browser scrive la richiesta come `purpose: "accountChange"`; il messaggio e la
+risposta di open la chiamano `account-change`.
+
+### Controlla il messaggio di approvazione
+
+`message` è base64url senza padding. I byte sono ASCII, un `nome:valore` per riga,
+ogni riga terminata da LF, dodici righe in quest'ordine:
+
+| Riga | Valore | L'app controlla |
+| --- | --- | --- |
+| 1 | `tasselli-device-key-approval/1` | Uguaglianza esatta |
+| 2 | `purpose:` `sign-in`, `step-up`, `action` o `account-change` | Lo scopo della risposta di open |
+| 3 | `client:` l'id del client nativo dell'app | Il proprio |
+| 4 | `key:` l'id della chiave | Il proprio |
+| 5 | `binding:` un hash del binding della sessione dell'app, come nel [messaggio della chiave del dispositivo](doc:native-app#read-the-signed-message) | Presente |
+| 6 | `approval:` l'id dell'approvazione | L'id del link |
+| 7 | `expires:` la scadenza, UTC | Presente; la impone il server |
+| 8 | `requester:` un hash del binding del browser, che l'app non può calcolare | Presente |
+| 9 | `origin:` `DeviceKeyApprovalOptions.Origin` | L'origine che ha mostrato |
+| 10 | `number:` le due cifre | Quello che la persona ha digitato |
+| 11 | `action:` il nome dell'azione, o `-` | L'azione che ha mostrato, o `-` |
+| 12 | `confirmation:` l'id della sfida di azione per `action`, altrimenti `-` | `-` a meno che lo scopo sia `action` |
+
+Rifiuta di firmare tutto ciò che non supera un controllo, e firma esattamente i byte
+decodificati. La prima riga è diversa dal `tasselli-device-key/1` degli altri messaggi
+della chiave del dispositivo, quindi l'uno non viene mai accettato come l'altro. La
+firma ha la codifica del
+[messaggio della chiave del dispositivo](doc:native-app#read-the-signed-message).
+
+### Approva in Swift
+
+`DeviceKey` e `api.post` sono quelli di
+[crea la chiave e registrala](doc:native-app#create-the-key-and-enroll-it), e
+`ApiError` o `ApiException` sta per ciò che il tuo helper lancia, con il `code`
+della busta. `approvalLink` è il `Link` per cui l'app è stata compilata. `askChoice`
+mostra i dettagli, il campo del numero, "Non sono stato io" e "Annulla", e
+restituisce che cosa ha fatto la persona. Un numero errato mantiene la stessa
+approvazione, quindi l'esempio lo richiede finché il server non la rifiuta.
+
+```swift
+func approvalId(from scanned: String) -> String? {
+    let prefix = approvalLink + "#"
+    guard scanned.hasPrefix(prefix) else { return nil }
+    let id = String(scanned.dropFirst(prefix.count))
+    let valid = id.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression)
+    return valid == nil ? nil : id
+}
+
+extension DeviceKey {
+    static func checkApproval(
+        _ message: String, purpose: String, client: String, keyId: String,
+        approvalId: String, origin: String, number: String, action: String?
+    ) throws {
+        let lines = String(decoding: Data(base64URL: message)!, as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count == 13, // dodici righe e il resto vuoto dopo l'ultimo LF
+              lines[0] == "tasselli-device-key-approval/1",
+              lines[1] == "purpose:\(purpose)",
+              lines[2] == "client:\(client)",
+              lines[3] == "key:\(keyId)",
+              lines[4].hasPrefix("binding:"),
+              lines[5] == "approval:\(approvalId)",
+              lines[6].hasPrefix("expires:"),
+              lines[7].hasPrefix("requester:"),
+              lines[8] == "origin:\(origin)",
+              lines[9] == "number:\(number)",
+              lines[10] == "action:\(action ?? "-")",
+              lines[11].hasPrefix("confirmation:"),
+              (purpose == "action") == (lines[11] != "confirmation:-"),
+              lines[12].isEmpty
+        else { throw DeviceKeyError.unexpectedMessage }
+    }
+}
+
+// Che cosa ha fatto la persona nella schermata che mostra la richiesta.
+enum Choice {
+    case number(String)
+    case refuse(String) // "notMe" o "cancelled"
+}
+
+func approve(scanned: String, keyId: String, client: String) async throws {
+    guard let id = approvalId(from: scanned) else { return }
+    let open = try await api.post("/auth/identity/device-key-approvals/open", ["approvalId": id])
+    let purpose = open["purpose"] as! String
+    let origin = open["origin"] as! String
+    let action = open["action"] as? String
+
+    var number = ""
+    var message: String?
+    while message == nil {
+        switch await askChoice(open) {
+        case .number(let typed): number = typed
+        case .refuse(let reason):
+            try await refuse(approvalId: id, reason: reason)
+            return
+        }
+        do {
+            let begin = try await api.post(
+                "/auth/identity/device-key-approvals/begin",
+                ["approvalId": id, "keyId": keyId, "number": number]
+            )
+            message = begin["message"] as? String
+        } catch let error as ApiError where error.code == "Authentication.ApprovalMismatch" {
+            // Richiedilo: la stessa approvazione, con un tentativo in meno.
+        }
+    }
+    try DeviceKey.checkApproval(
+        message!, purpose: purpose, client: client, keyId: keyId,
+        approvalId: id, origin: origin, number: number, action: action
+    )
+    let key = try DeviceKey.load(reason: "Approva \(action ?? purpose) su \(origin)")
+    _ = try await api.post(
+        "/auth/identity/device-key-approvals/complete",
+        ["approvalId": id, "signature": try DeviceKey.sign(message!, with: key)]
+    )
+}
+
+// reason è "notMe" o "cancelled".
+func refuse(approvalId: String, reason: String) async throws {
+    _ = try await api.post(
+        "/auth/identity/device-key-approvals/refuse",
+        ["approvalId": approvalId, "reason": reason]
+    )
+}
+```
+
+### Approva in Kotlin
+
+```kotlin
+fun approvalId(scanned: String): String? {
+    val prefix = "$APPROVAL_LINK#"
+    if (!scanned.startsWith(prefix)) return null
+    return scanned.removePrefix(prefix).takeIf { Regex("[A-Za-z0-9_-]{43}").matches(it) }
+}
+
+fun checkApproval(
+    message: String, purpose: String, client: String, keyId: String,
+    approvalId: String, origin: String, number: String, action: String?
+) {
+    val lines = String(Base64.getUrlDecoder().decode(message), Charsets.US_ASCII).split("\n")
+    require(
+        lines.size == 13 && // dodici righe e il resto vuoto dopo l'ultimo LF
+            lines[0] == "tasselli-device-key-approval/1" &&
+            lines[1] == "purpose:$purpose" &&
+            lines[2] == "client:$client" &&
+            lines[3] == "key:$keyId" &&
+            lines[4].startsWith("binding:") &&
+            lines[5] == "approval:$approvalId" &&
+            lines[6].startsWith("expires:") &&
+            lines[7].startsWith("requester:") &&
+            lines[8] == "origin:$origin" &&
+            lines[9] == "number:$number" &&
+            lines[10] == "action:${action ?: "-"}" &&
+            lines[11].startsWith("confirmation:") &&
+            (purpose == "action") == (lines[11] != "confirmation:-") &&
+            lines[12].isEmpty()
+    ) { "Unexpected device key approval message" }
+}
+
+// Che cosa ha fatto la persona nella schermata che mostra la richiesta.
+sealed interface Choice
+data class Typed(val number: String) : Choice
+data class Refuse(val reason: String) : Choice // "notMe" o "cancelled"
+
+suspend fun approve(activity: FragmentActivity, scanned: String, keyId: String, client: String) {
+    val id = approvalId(scanned) ?: return
+    val open = api.post("/auth/identity/device-key-approvals/open", mapOf("approvalId" to id))
+    val purpose = open["purpose"] as String
+    val origin = open["origin"] as String
+    val action = open["action"] as String?
+
+    var number = ""
+    var message: String? = null
+    while (message == null) {
+        when (val choice = askChoice(open)) {
+            is Refuse -> return refuse(id, choice.reason)
+            is Typed -> number = choice.number
+        }
+        try {
+            val begin = api.post(
+                "/auth/identity/device-key-approvals/begin",
+                mapOf("approvalId" to id, "keyId" to keyId, "number" to number)
+            )
+            message = begin["message"] as String
+        } catch (error: ApiException) {
+            if (error.code != "Authentication.ApprovalMismatch") throw error
+            // Richiedilo: la stessa approvazione, con un tentativo in meno.
+        }
+    }
+    checkApproval(message, purpose, client, keyId, id, origin, number, action)
+    api.post(
+        "/auth/identity/device-key-approvals/complete",
+        mapOf(
+            "approvalId" to id,
+            "signature" to DeviceKey.sign(activity, message, "Approva ${action ?: purpose} su $origin"),
+        )
+    )
+}
+
+// reason è "notMe" o "cancelled".
+suspend fun refuse(approvalId: String, reason: String) {
+    api.post(
+        "/auth/identity/device-key-approvals/refuse",
+        mapOf("approvalId" to approvalId, "reason" to reason)
+    )
+}
+```
+
+### Gestisci gli errori di approvazione
+
+| Situazione | Codice | Stato |
+| --- | --- | --- |
+| Sessione browser, client non elencato, nessuna chiave di questo client a open, un `keyId` che non è di questo client | `Authentication.MethodUnavailable` | 403 |
+| Sessione con restrizione | `Authentication.SessionRestricted` | 403 |
+| Id sconosciuto, di un altro account, scaduto, sostituito, rifiutato o già approvato, aperto da un'altra sessione, firma errata, nessun tentativo di firma rimasto | `Authentication.InvalidProof` | 400 |
+| Corpo malformato, un numero che non ha due cifre, un altro `reason` | `Authentication.InvalidInput` | 400 |
+| Numero errato, restano tentativi | `Authentication.ApprovalMismatch` | 400 |
+| Ultimo numero errato | `Authentication.ApprovalRefused` | 409 |
+
+I corpi sono al massimo di 4 KB e i membri sconosciuti sono rifiutati. Se la risposta
+di complete va persa, inviarla di nuovo risponde `Authentication.InvalidProof` anche se
+l'approvazione è riuscita: di' alla persona di guardare il browser, non che la
+richiesta è stata rifiutata. Una firma che non si verifica consuma uno dei
+`MaximumAttempts`; quando finiscono, il browser continua ad aspettare fino alla
+scadenza del codice. Un host senza la registrazione non mappa queste route.
 
 ## Accesso condizionale e sessioni native
 

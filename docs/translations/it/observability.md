@@ -687,6 +687,30 @@ può usare e `invalid` è ogni altro rifiuto, compresa una firma che fallisce. U
 viene contato. Nessun id di chiave, soggetto o client è mai un tag o compare in una riga di
 log.
 
+### Contatori dell'approvazione con la chiave del dispositivo
+
+Le [approvazioni](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
+aggiungono due contatori al meter `Tasselli.Authentication`.
+
+| Strumento | Tag e valori |
+| --- | --- |
+| `tasselli.device_key_approval.requests` | `purpose`: `sign-in`, `step-up`, `action`, `account-change` |
+| `tasselli.device_key_approval.outcomes` | `purpose` come sopra; `outcome`: `approved`, `redeemed`, `refused`, `reported`, `mismatch`, `expired` |
+
+`requests` conta i codici avviati da un browser. `refused` è un rifiuto `cancelled`
+nell'app, `reported` uno `notMe` e `mismatch` l'ultimo numero errato. `expired` è
+contato quando un browser interroga un codice dopo la scadenza, una volta per
+approvazione per processo. Un'approvazione conta `approved` e poi anche `redeemed`,
+oppure `expired` quando non è mai stata riscattata. Un codice sostituito da uno più
+recente, o mai interrogato dopo la scadenza, non ha un esito, quindi la somma degli
+esiti non corrisponde alle richieste. Nessun id, numero, id della chiave o soggetto è
+mai un tag o compare in una riga di log.
+
+All'accesso ogni polling è uno span `tasselli.authentication.login` con
+`tasselli.login.step` `second_factor` e `tasselli.login.factor` `DeviceKeyApproval`; un
+polling ancora in attesa ha l'esito `second_factor_required`. Conta i login dagli span
+con `signed_in`.
+
 ### Contatore delle modifiche dell'account
 
 In modalità `FreshFactor` (vedi

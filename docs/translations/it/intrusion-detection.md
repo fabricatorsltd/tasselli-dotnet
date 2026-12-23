@@ -821,6 +821,26 @@ scade è un'interruzione, non un rifiuto, e non emette alcun segnale. I codici d
 i contatori corrispondenti sono nella
 [guida all'app nativa](doc:native-app#read-what-the-server-records).
 
+### Segnali dell'approvazione con la chiave del dispositivo
+
+Le [approvazioni](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
+alzano tre segnali, con le stesse regole dei segnali della chiave del dispositivo: al
+massimo una volta per soggetto e regola in un'ora di orologio, per processo, best
+effort, senza id dell'approvazione, numero o id della chiave.
+
+| Regola | Gravità | Alzata quando |
+| --- | --- | --- |
+| `tasselli.device-key-approval.reported` | High | La persona rifiuta una richiesta con "Non sono stato io" |
+| `tasselli.device-key-approval.mismatch` | Medium | L'ultimo numero errato rifiuta una richiesta |
+| `tasselli.device-key-approval.foreign` | Low | Una sessione dell'app nomina l'approvazione di un altro soggetto. Il segnale porta il soggetto della sessione che ha agito, non il proprietario del codice |
+
+`reported` significa che molto probabilmente qualcun altro ha la password o la sessione
+della persona: per che cosa fare vedi
+[approva una richiesta del browser con una chiave del dispositivo](doc:strong-authentication#approve-a-browser-request-with-a-device-key).
+Un `begin` con l'id di una chiave di un altro client o account alza
+`tasselli.device-key.foreign`, e una firma che non si verifica alza
+`tasselli.device-key.signature`, come alla verifica rafforzata.
+
 ### Segnale delle modifiche dell'account
 
 In modalità `FreshFactor` (vedi

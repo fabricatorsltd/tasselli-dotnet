@@ -648,7 +648,10 @@ richiesta. Quando la chiave è l'unico fattore negli `AllowedFactors` del sogget
 login, una concessione di un altro tipo viene rifiutata e registrata come
 `Authentication.RememberedFactorRejected` con il motivo `policy`. Registrare o rimuovere
 una chiave incrementa le versioni, quindi annulla le concessioni del soggetto come ogni
-scrittura di un fattore.
+scrittura di un fattore. Anche
+[un'approvazione con la chiave del dispositivo](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
+non emette né offre mai una concessione, e una concessione non ne sostituisce mai una
+richiesta.
 
 La risposta `secondFactorRequired` porta `rememberFactorOffered: true` e
 `rememberFactorScope: "zone"` dopo un primario valido ogni volta che tutti i passi
@@ -989,11 +992,14 @@ passaggio primario, con il soggetto noto. Tre idee valgono ovunque:
   un soggetto con un fattore nulla cambia: il secondo fattore è già richiesto.
   `RequireFreshStepUp` al login si riduce a `RequireMultiFactor`. Una chiave del
   dispositivo è un fattore che la regola può richiedere sul client nativo che la
-  possiede, quindi lì il login la richiede; su un altro client o sul browser il soggetto
-  non ha un fattore da dare e segue il percorso SetupRequired. Il callback OIDC differito
-  non ha un client nativo, quindi per un soggetto il cui unico fattore è una chiave del
-  dispositivo un `Deny` lì termina il callback come login rifiutato invece che dopo il
-  fattore.
+  possiede, quindi lì il login la richiede, e su un browser dove la policy del soggetto
+  consente
+  [l'approvazione](doc:strong-authentication#approve-a-browser-request-with-a-device-key),
+  quindi il login richiede quella; altrimenti, lì o su un altro client, il soggetto non ha
+  un fattore da dare e segue il percorso SetupRequired. Il callback OIDC differito non ha
+  un client nativo, quindi per un soggetto il cui unico fattore è una chiave del
+  dispositivo, e la cui policy non consente l'approvazione, un `Deny` lì termina il
+  callback come login rifiutato invece che dopo il fattore.
 - **Si applica il risultato più severo.** La valutazione viene eseguita al
   passaggio primario e di nuovo al completamento del fattore, e la continuazione
   mantiene la decisione più severa finora. Una continuazione salvata prima
