@@ -176,6 +176,9 @@ Facts to rely on, and to confirm in the guides:
   interceptor, with IncludeDatabaseTraces on and
   AddTasselliDatabaseTracing for the app context.
 - AddTasselliHttpDiagnostics adds the X-Tasselli-TraceId response header.
+- Your own spans are exported only if you add their ActivitySource with
+  AddOpenTelemetry().WithTracing(...) after AddTasselliObservability. Do not
+  set up a second pipeline or exporter.
 - The database check needs a tenant database router. For one database, that is
   AddTasselliSingleTenantDatabase.
 
@@ -205,7 +208,8 @@ Do not:
   messages.
 
 Done when I can see all of this:
-- The console shows JSON logs with the service name and a trace id.
+- The console shows JSON logs with a trace id, and the collector shows the
+  service name.
 - I copy X-Tasselli-TraceId from a response, search for it in the collector and
   find that request, with at least one database span under it.
 - The database span shows no SQL text and no parameter values.
@@ -295,7 +299,7 @@ Facts to rely on, and to confirm in the guides:
 - AddTasselliAuditExport registers AuditChainVerifier.
 - The cancellation requires MultiFactor with a maximum age of one minute. The
   verification route also accepts the session's own authentication while it is
-  that recent, so no new code is asked right after one.
+  that recent, so no new code is asked right after signing in with one.
 
 Steps:
 1. Write a short plan: roles, permissions, routes, which checks protect each
@@ -328,14 +332,14 @@ Done when I can see all of this:
 - A wrong password is refused. A new manager cannot open a booking before
   enrolling TOTP.
 - Reception gets 403 when it tries to change a price or cancel.
-- A change to an existing booking without If-Match gets 428. A second edit made from an old copy gets
-  412 and changes nothing.
+- Right after signing in with a code, a price change without If-Match gets 428.
+  A second edit made from an old copy gets 412 and changes nothing.
 - The history shows who changed what, when and why.
 - Cancel with a wrong name is refused. More than a minute after my last code,
   cancel asks for a new one, and without it nothing is cancelled.
-- About 10 seconds after the last change, "check the books" reports no issue. Then tell me how to edit one value in one
-  stored audit entry with a SQLite viewer. After I do it, the check reports
-  ContentAltered.
+- About 10 seconds after the last change, "check the books" reports no issue.
+  Then tell me how to edit one value in one stored audit entry with a SQLite
+  viewer. After I do it, the check reports ContentAltered.
 - Say in the README that on SQLite the app can write its own seals, so this is
   detection only.
 ```
@@ -402,6 +406,8 @@ Facts to rely on, and to confirm in the guides:
   Origins is ["https://localhost:5201"].
 - StrongAuthenticationOptions.Methods is Primary and Passkey. LoginMethods is
   Password and Passkey.
+- Once a keeper has a passkey, a password sign-in answers secondFactorRequired
+  with the method passkey. The sign-in page must complete that step.
 - The release action requires AuthenticationAssurance.PhishingResistant with a
   maximum age of one minute. A passkey step-up without user verification only
   reaches Primary and must not release an egg.
@@ -440,8 +446,8 @@ Done when I can see all of this:
 - I enroll a passkey and then sign in with it.
 - More than a minute after signing in, releasing an egg asks for the name and
   then for my fingerprint, face or PIN.
-- A wrong name is refused. At that point, cancelling the passkey prompt
-  releases nothing.
+- A wrong name is refused and releases nothing.
+- With the right name, cancelling the passkey prompt releases nothing.
 - A release request with no ticket gets a 403 challenge, and a used ticket
   cannot release a second egg.
 - A keeper with no passkey cannot release anything.
@@ -451,11 +457,13 @@ a native app (SwiftUI or Kotlin) that signs in to the same server and confirms
 a lesser action, moving an egg to another nest, with a device key. That action
 requires MultiFactor. A device key is never PhishingResistant, so releasing an
 egg stays passkey only: do not lower it. Register AddTasselliDeviceKeys. Read
-https://docs.fabricators.dev/tasselli/guides/native-app.md first, mainly "Register the native clients" and
-"Use a device key as a factor". Tell me before you start what it needs: a
-physical phone with biometrics, an Apple team id or an Android signing
-certificate fingerprint, and an HTTPS address with a trusted certificate that
-the phone can reach.
+https://docs.fabricators.dev/tasselli/guides/native-app.md first, mainly
+"Register the native clients" and "Use a device key as a factor". Tell me before
+you start what it needs: a physical phone with biometrics, an Apple team id or
+an Android signing certificate fingerprint, and an HTTPS address with a trusted
+certificate that the phone can reach. RelyingPartyId, Origins and BrowserOrigins
+then change from localhost to that host. Passkeys made for localhost do not work
+there, so each keeper enrolls a new one.
 ```
 
 ## Passi successivi
