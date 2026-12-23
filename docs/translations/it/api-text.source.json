@@ -718,7 +718,7 @@
   "Deletes pending rows recorded between now minus OrphanWindow and now minus OrphanAge that match no chained event of their chain, or whose event is already sealed; returns how many.",
   "Deletes pending rows recorded within OrphanWindow and older than OrphanAge that point to no entry of their chain, or to an entry already sealed; returns how many.",
   "Deletes rows attempted before the instant, in bounded batches, and returns the count.",
-  "Deletes rows whose every acquisition is outside its window.",
+  "Deletes rows whose every acquisition is outside its window. Call it outside a transaction, which would hold the lock of every deleted row.",
   "Deletes the entries of one session of the subject or, without a session id, every entry of the subject except those of keepSessionId; returns the pairs whose deletes removed rows.",
   "Deletes the entry of the client in the session; returns the removed row's group, or null when none was removed.",
   "Deletes the optional product row of a planted credential; a missing row counts as deleted.",

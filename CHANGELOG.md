@@ -46,6 +46,10 @@
   method it is with nothing to do. When only a tenant rule asks MFA of a person
   with only a device key, the browser login does not ask for the approval: see
   the strong authentication guide (RFC 0011).
+- Fix a deadlock on SQL Server between `EfActionLimiter.PurgeAsync` and
+  acquisitions of the same expired keys, which could make an attempt, such as a
+  sign-in, fail with a database error. The purge now deletes one row per
+  statement, so a large backlog takes longer.
 
 ## 0.38.0 (2026-12-22)
 

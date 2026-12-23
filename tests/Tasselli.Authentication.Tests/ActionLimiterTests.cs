@@ -701,7 +701,7 @@ public sealed class ActionLimiterTests
             Start,
             [
                 .. Enumerable
-                    .Range(0, 5)
+                    .Range(0, 6)
                     .Select(i => new ActionLimitKey(
                         "a",
                         "p" + i,
@@ -729,11 +729,13 @@ public sealed class ActionLimiterTests
             limiter.PurgeAsync(Start.AddHours(1), stop.Token)
         );
         commands.After = null;
-        Assert.Equal(4, await db.Set<ActionLimitRecord>().CountAsync());
+        Assert.Equal(6, await db.Set<ActionLimitRecord>().CountAsync());
 
+        // Two full batches and a partial one, one statement per row.
         commands.Clear();
-        Assert.Equal(3, await limiter.PurgeAsync(Start.AddHours(1)));
-        Assert.Equal(2, commands.Of("DELETE", "action_limits"));
+        Assert.Equal(5, await limiter.PurgeAsync(Start.AddHours(1)));
+        Assert.Equal(3, commands.Of("SELECT", "action_limits"));
+        Assert.Equal(5, commands.Of("DELETE", "action_limits"));
         Assert.Equal(1, await db.Set<ActionLimitRecord>().CountAsync());
 
         // Nothing left to delete, so nothing is deleted.

@@ -77,8 +77,7 @@ public sealed class EfActionLimiter<TContext>(
                 ["The action limit partition key needs at least 32 bytes."]
             );
 
-    // The rows one purge statement deletes at most, so a long backlog never
-    // holds its locks in one statement.
+    // The keys one purge query reads at most.
     internal int PurgeBatchSize { get; init; } = 500;
 
     public async Task<Result> TryAcquireAsync(
@@ -158,7 +157,10 @@ public sealed class EfActionLimiter<TContext>(
         return Result.Success();
     }
 
-    /// <summary>Deletes rows whose every acquisition is outside its window.</summary>
+    /// <summary>
+    /// Deletes rows whose every acquisition is outside its window. Call it
+    /// outside a transaction, which would hold the lock of every deleted row.
+    /// </summary>
     public async Task<int> PurgeAsync(
         DateTimeOffset now,
         CancellationToken cancellationToken = default
@@ -182,10 +184,20 @@ public sealed class EfActionLimiter<TContext>(
             {
                 return total;
             }
-            // The expiry again: a row renewed since the read stays.
-            total += await purgeable
-                .Where(row => keys.Contains(row.KeyHash))
-                .ExecuteDeleteAsync(cancellationToken);
+            // One row per statement, by primary key: a delete of the whole
+            // batch may start from the expiry index and then wait on a row an
+            // acquisition holds while that acquisition waits on the index, a
+            // deadlock on SQL Server. Digest order, as acquisitions lock.
+            // WindowTicks, always positive, is not in the expiry index, so
+            // that index never serves the delete as cheaply as the key.
+            Array.Sort(keys, StringComparer.Ordinal);
+            foreach (string key in keys)
+            {
+                // The expiry again: a row renewed since the read stays.
+                total += await purgeable
+                    .Where(row => row.KeyHash == key && row.WindowTicks > 0)
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
             if (keys.Length < PurgeBatchSize)
             {
                 return total;

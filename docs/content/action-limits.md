@@ -170,7 +170,9 @@ the limit, never the partition.
 Call `EfActionLimiter<TContext>.PurgeAsync(now)` from a background job: resolve
 `EfActionLimiter<AppDbContext>` from a scope, or construct it on a context. It
 deletes rows whose acquisitions are all outside their window, which loses no
-limit state.
+limit state. Each row is its own statement, by primary key, so the purge does not
+deadlock with acquisitions. Call it outside a transaction and often enough that
+the backlog stays small: it takes one round trip per row.
 
 Next: [single-use emailed links](doc:one-time-intents) and
 [request security](doc:request-security).

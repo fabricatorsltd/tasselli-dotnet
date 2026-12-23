@@ -53,6 +53,10 @@
   chiede l'MFA a una persona con la sola chiave del dispositivo, il login del
   browser non chiede l'approvazione: vedi la guida all'autenticazione forte
   (RFC 0011).
+- Corretto: un deadlock su SQL Server tra `EfActionLimiter.PurgeAsync` e le
+  acquisizioni delle stesse chiavi scadute, che poteva far fallire un tentativo,
+  per esempio un login, con un errore del database. La pulizia ora elimina una
+  riga per istruzione, quindi un arretrato grande richiede più tempo.
 
 ## 0.38.0 (2026-12-22)
 

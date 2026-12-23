@@ -179,7 +179,10 @@ partizione.
 Chiama `EfActionLimiter<TContext>.PurgeAsync(now)` da un job in background:
 risolvi `EfActionLimiter<AppDbContext>` da uno scope oppure costruiscilo su un
 contesto. Elimina le righe le cui acquisizioni sono tutte fuori dalla finestra,
-senza perdere lo stato dei limiti.
+senza perdere lo stato dei limiti. Ogni riga è un'istruzione a sé, per chiave
+primaria, quindi la pulizia non va in deadlock con le acquisizioni. Chiamala
+fuori da una transazione e abbastanza spesso da tenere piccolo l'arretrato: fa
+una chiamata al database per riga.
 
 Avanti: [link monouso per email](doc:one-time-intents) e
 [sicurezza delle richieste](doc:request-security).
