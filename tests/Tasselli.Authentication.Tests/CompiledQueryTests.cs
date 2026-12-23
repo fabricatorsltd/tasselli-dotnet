@@ -77,9 +77,12 @@ public sealed class CompiledQueryTests
     [Fact]
     public async Task ARetryingContextDoesNotShareTheQueryOfOneThatDoesNot()
     {
-        await using PasswordContext direct = Context(retries: false);
-        await using PasswordContext again = Context(retries: false);
-        await using PasswordContext retrying = Context(retries: true);
+        // The models of the tests beside this one can push a model out of the
+        // cache EF shares.
+        using var models = new MemoryCache(new MemoryCacheOptions());
+        await using PasswordContext direct = Context(models, retries: false);
+        await using PasswordContext again = Context(models, retries: false);
+        await using PasswordContext retrying = Context(models, retries: true);
         var query = new CompiledQuery<PasswordContext, Func<object>>(() =>
         {
             object made = new();
@@ -198,9 +201,10 @@ public sealed class CompiledQueryTests
         Assert.Equal(runs[2], runs[3]);
     }
 
-    private static PasswordContext Context(bool retries) =>
+    private static PasswordContext Context(IMemoryCache models, bool retries) =>
         new(
             new DbContextOptionsBuilder<PasswordContext>()
+                .UseMemoryCache(models)
                 .UseSqlite("Data Source=:memory:", sqlite =>
                 {
                     if (retries)
