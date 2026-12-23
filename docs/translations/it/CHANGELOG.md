@@ -74,6 +74,20 @@
   prodotto. Risolve solo i nomi che il test elenca e si connette solo a una porta di
   127.0.0.1, con ogni regola attiva. Nessuna opzione o registrazione lo seleziona
   (RFC 0012).
+- Nuovo: `AddTasselliIdentityCleanup`, una pulizia in background facoltativa di
+  continuazioni di login, intenti monouso, intenti di login dei provider e limiti
+  delle azioni scaduti, dagli store registrati dall'host.
+  `IdentityCleanupOptions.Interval` è di 15 minuti se non lo cambi. Gli intenti
+  monouso vengono eliminati un giorno dopo la scadenza. Uno store che fallisce viene
+  contato in `tasselli.identity_cleanup.failures` e gli altri vengono puliti
+  comunque. Un host che chiama `PurgeAsync` da sé non deve cambiare nulla.
+- Corretto: un possibile deadlock tra `EfOneTimeIntentStore.PurgeAsync` e una nuova
+  conferma email di una persona la cui ultima era scaduta. La pulizia ora elimina
+  una riga per istruzione.
+- Corretto: lo stesso possibile deadlock su SQL Server tra `PruneSessionsAsync` e il
+  rinnovo di una challenge scaduta, che fanno solo le approvazioni con la chiave del
+  dispositivo. La pulizia inoltre non elimina più una challenge rinnovata dopo la
+  lettura di quelle scadute.
 
 ## 0.38.0 (2026-12-22)
 

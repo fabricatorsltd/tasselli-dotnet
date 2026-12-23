@@ -64,6 +64,18 @@
 - Add `GuardedHttpTestClient` (#40), which creates the guarded client for a product's
   tests. It resolves only the names the test lists and connects only to one port of
   127.0.0.1, with every rule on. No option or registration selects it (RFC 0012).
+- Add `AddTasselliIdentityCleanup`, an opt-in background cleanup of expired login
+  continuations, one-time intents, provider login intents and action limits, from
+  the stores the host registered. `IdentityCleanupOptions.Interval` is 15 minutes
+  by default. One-time intents go one day after their expiry. A store that fails is
+  counted on `tasselli.identity_cleanup.failures` and the others still run. A host
+  that calls `PurgeAsync` itself needs no change.
+- Fix a possible deadlock between `EfOneTimeIntentStore.PurgeAsync` and a new email
+  confirmation of a person whose last one had expired. The purge now deletes one
+  row per statement.
+- Fix the same possible deadlock on SQL Server between `PruneSessionsAsync` and the
+  renewal of an expired challenge, which only device key approvals do. The prune
+  also no longer deletes a challenge renewed after it read the expired ones.
 
 ## 0.38.0 (2026-12-22)
 
