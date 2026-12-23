@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fix a recorded use that answered `Usage.Unavailable` on SQL Server although it
+  was stored. When one person used several items at the same moment with the scope
+  at `MaximumEntriesPerScope`, two trims could deadlock and one request failed. The
+  refused trim is now left to the next use that adds an item.
+
 ## 0.39.0 (2026-12-23)
 
 - Add opaque tokens bound to a typed record (#31). `OpaqueTokenProtector<T>` in

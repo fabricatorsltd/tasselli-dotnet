@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Corretto un uso registrato che su SQL Server rispondeva `Usage.Unavailable` pur
+  essendo stato salvato. Quando una persona usava più elementi nello stesso momento
+  e lo scope era a `MaximumEntriesPerScope`, due riduzioni potevano bloccarsi a
+  vicenda e una richiesta falliva. Ora la riduzione rifiutata viene lasciata al
+  prossimo uso che aggiunge un elemento.
+
 ## 0.39.0 (2026-12-23)
 
 - Aggiunge i token opachi legati a un record tipizzato (#31).

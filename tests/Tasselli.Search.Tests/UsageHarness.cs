@@ -97,6 +97,9 @@ internal sealed class UsageDatabase : IAsyncDisposable
     {
         public bool On { get; set; }
 
+        // While set, fails only the deletes on the usage tables, with this.
+        public Exception? Deletes { get; set; }
+
         // While on, the most parameters of any one command are recorded.
         public bool Measure { get; set; }
 
@@ -149,6 +152,16 @@ internal sealed class UsageDatabase : IAsyncDisposable
                     MostParameters,
                     command.Parameters.Count
                 );
+            }
+            if (
+                Deletes is { } failure
+                && command.CommandText.Contains(
+                    "DELETE FROM",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                throw failure;
             }
             if (
                 On

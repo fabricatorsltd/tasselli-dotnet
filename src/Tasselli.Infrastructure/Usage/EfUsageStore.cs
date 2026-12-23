@@ -1,7 +1,9 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Usage;
@@ -366,32 +368,41 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
             IQueryable<UsageEntryRecord> all = context.Set<UsageEntryRecord>();
-            return await mine.Where(row =>
-                    candidates.Contains(row.ItemKey)
-                    && all.Count(above =>
-                        above.SubjectKey == subjectKey
-                        && above.ScopeKey == scopeKey
-                        && (
-                            above.Rank > row.Rank
-                            || above.Rank == row.Rank
-                                && (
-                                    above.LastUsedUtcTicks
-                                        > row.LastUsedUtcTicks
-                                    || above.LastUsedUtcTicks
-                                        == row.LastUsedUtcTicks
-                                        && (
-                                            above.Kind > row.Kind
-                                            || above.Kind == row.Kind
-                                                && above.ItemKey.CompareTo(
-                                                    row.ItemKey
-                                                ) > 0
-                                        )
-                                )
-                        )
-                    ) >= maximumEntries
-                )
-                .ExecuteDeleteAsync(cancellationToken)
-                .ConfigureAwait(false);
+            try
+            {
+                return await mine.Where(row =>
+                        candidates.Contains(row.ItemKey)
+                        && all.Count(above =>
+                            above.SubjectKey == subjectKey
+                            && above.ScopeKey == scopeKey
+                            && (
+                                above.Rank > row.Rank
+                                || above.Rank == row.Rank
+                                    && (
+                                        above.LastUsedUtcTicks
+                                            > row.LastUsedUtcTicks
+                                        || above.LastUsedUtcTicks
+                                            == row.LastUsedUtcTicks
+                                            && (
+                                                above.Kind > row.Kind
+                                                || above.Kind == row.Kind
+                                                    && above.ItemKey.CompareTo(
+                                                        row.ItemKey
+                                                    ) > 0
+                                            )
+                                    )
+                            )
+                        ) >= maximumEntries
+                    )
+                    .ExecuteDeleteAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception error) when (IsStoreFailure(error))
+            {
+                // Two trims of one scope can deadlock on SQL Server. The use
+                // is stored by now, and the next insert trims again.
+                return 0;
+            }
         }
     }
 
@@ -833,6 +844,14 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
         }
         return removed;
     }
+
+    // A driver error, the transient failure the default execution strategy
+    // wraps, or the one a retrying strategy gave up on.
+    private static bool IsStoreFailure(Exception error) =>
+        error
+            is DbException
+                or RetryLimitExceededException
+                or InvalidOperationException { InnerException: DbException };
 
     private static UsageRow Row(UsageEntryRecord row) =>
         new(

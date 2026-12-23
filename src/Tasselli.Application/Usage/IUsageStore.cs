@@ -79,7 +79,8 @@ public interface IUsageStore
     /// When the subject holds more than maximumEntries rows in the scope,
     /// deletes up to 32 of the lowest-ranked rows beyond the cap, each only
     /// while at least maximumEntries rows rank above it, so concurrent trims
-    /// never go below the cap; returns the rows deleted.
+    /// never go below the cap; returns the rows deleted. A delete the database
+    /// refuses, for example a deadlock victim, returns 0: the next insert trims.
     /// </summary>
     Task<int> TrimAsync(
         string subjectKey,

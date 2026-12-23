@@ -140,6 +140,37 @@ public sealed class UsageStoreTests
         );
     }
 
+    // SQL Server picks a deadlock victim between two trims of one scope, and
+    // the default execution strategy wraps its error.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATrimTheDatabaseRefusesIsLeftToTheNextInsert(bool wrapped)
+    {
+        await using UsageDatabase database = await UsageDatabase.CreateAsync(
+            false
+        );
+        EfUsageStore<UsageContext> store = database.Store();
+        for (int row = 0; row < 3; row++)
+        {
+            await store.InsertAsync(
+                Subject,
+                ScopeKey,
+                TenantKey,
+                Row("s" + row, row + 1, row)
+            );
+        }
+        var refused = new UsageDatabase.FaultInjector.Busy();
+        database.Faults.Deletes = wrapped
+            ? new InvalidOperationException("transient", refused)
+            : refused;
+
+        Assert.Equal(0, await store.TrimAsync(Subject, ScopeKey, 2));
+
+        database.Faults.Deletes = null;
+        Assert.Equal(1, await store.TrimAsync(Subject, ScopeKey, 2));
+    }
+
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task TwoConcurrentSweepsDeleteEachRowOnce()
     {
