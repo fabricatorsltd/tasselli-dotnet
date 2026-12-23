@@ -93,6 +93,13 @@
 - Fix the same possible deadlock on SQL Server between `PruneSessionsAsync` and the
   renewal of an expired challenge, which only device key approvals do. The prune
   also no longer deletes a challenge renewed after it read the expired ones.
+- Add `AddTasselliWebhookQueueMetrics`, opt-in gauges of the outbound webhook queue:
+  deliveries by state (`due`, `later`, `leased`), how long the oldest due one has
+  waited, messages not fanned out yet and their age, and subscriptions by state and
+  reason. A sampler reads each database at an interval, one minute by default, and
+  the gauges report nothing when its last sample is too old. Every node reports the
+  same queue, so aggregate with `max`. No table or index changes, and a host that
+  does not register it sees no change.
 
 ## 0.38.0 (2026-12-22)
 

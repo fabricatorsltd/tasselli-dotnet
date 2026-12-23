@@ -108,6 +108,14 @@
   rinnovo di una challenge scaduta, che fanno solo le approvazioni con la chiave del
   dispositivo. La pulizia inoltre non elimina più una challenge rinnovata dopo la
   lettura di quelle scadute.
+- Aggiunge `AddTasselliWebhookQueueMetrics`, gauge opt-in della coda dei webhook in
+  uscita: consegne per stato (`due`, `later`, `leased`), da quanto aspetta la più
+  vecchia già scaduta, messaggi non ancora distribuiti e la loro età, e
+  sottoscrizioni per stato e motivo. Un campionatore legge ogni database a
+  intervalli, un minuto se non configurato, e i gauge non riportano nulla quando
+  l'ultimo campione è troppo vecchio. Ogni nodo riporta la stessa coda, quindi
+  aggrega con `max`. Nessuna tabella o indice cambia, e un host che non lo registra
+  non vede nessun cambiamento.
 
 ## 0.38.0 (2026-12-22)
 
