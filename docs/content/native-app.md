@@ -2186,8 +2186,8 @@ The bodies are at most 4 KB and unknown members are rejected. If the answer to
 complete is lost, sending it again answers `Authentication.InvalidProof` although
 the approval succeeded: tell the person to look at the browser, not that the
 request was refused. A signature that does not verify spends one of
-`MaximumAttempts`; with none left the browser keeps waiting until the code
-expires. A host without the registration does not map these routes.
+`MaximumAttempts`; the last one ends the approval, and the browser is told that it
+was refused. A host without the registration does not map these routes.
 
 ## Conditional access and native sessions
 

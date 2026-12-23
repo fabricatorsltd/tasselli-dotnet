@@ -555,7 +555,7 @@ second factor routes, and take no `rememberFactor`.
 | Method not allowed or not offered, no key of a listed client, a native session | `Authentication.MethodUnavailable` | 403 |
 | Unknown or redeemed approval, another browser's, another continuation's | `Authentication.InvalidProof` | 400 |
 | Both `actionChallengeId` and `purpose`, another `purpose`, a malformed body | `Authentication.InvalidInput` | 400 |
-| Refused in the app or by wrong numbers, or replaced by a newer code | `Authentication.ApprovalRefused` | 409 |
+| Refused in the app, ended by wrong numbers or bad signatures, or replaced by a newer code | `Authentication.ApprovalRefused` | 409 |
 | Expired while the browser polls | `Authentication.ApprovalExpired` | 409 |
 | Action challenge unknown, foreign, expired or already verified | `Authentication.ActionChallengeExpired` | 409 |
 | `BeginLimit`, or the second factor limits at sign-in | `Authentication.AttemptsExceeded` | 429 with `Retry-After` |

@@ -647,8 +647,10 @@ L'avvio fallisce quando `DeviceKeyApproval` è in `StrongAuthenticationOptions.M
 senza `AddTasselliDeviceKeyApprovals` o il contrario, senza `AddTasselliDeviceKeys`,
 quando `TasselliIdentityOptions.AccountChange.Mode` non è `FreshFactor`, quando `Link`
 non è valido, quando `Origin` non è un'origine del browser o non ne è configurata
-nessuna, quando un valore è fuori dai limiti e quando `StepUpMethods` o
-`Mfa.AllowedFactors` includono il metodo e `Methods` no. Il valore predefinito di
+nessuna, quando un valore è fuori dai limiti, quando `StepUpMethods` o
+`Mfa.AllowedFactors` includono il metodo e `Methods` no, e quando lo include
+`Mfa.AllowedFactors` e non `StepUpMethods`. Anche un provider di policy che lo
+permette ha bisogno del metodo in `StepUpMethods`, e l'avvio non può controllarlo. Il valore predefinito di
 `AllowedFactors` resta `Totp | Passkey`. Finché le approvazioni sono registrate, un
 provider di policy che restituisce la modalità di modifica dell'account `Session` è
 trattato come `FreshFactor`, quindi un'approvazione inoltrata da un attaccante non

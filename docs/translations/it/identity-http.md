@@ -598,7 +598,7 @@ browser, seguono le altre route del secondo fattore e non accettano `rememberFac
 | Metodo non consentito o non offerto, nessuna chiave di un client elencato, una sessione nativa | `Authentication.MethodUnavailable` | 403 |
 | Approvazione sconosciuta o già riscattata, di un altro browser, di un'altra continuazione | `Authentication.InvalidProof` | 400 |
 | `actionChallengeId` e `purpose` insieme, un altro `purpose`, un corpo malformato | `Authentication.InvalidInput` | 400 |
-| Rifiutata nell'app o per numeri errati, oppure sostituita da un codice più recente | `Authentication.ApprovalRefused` | 409 |
+| Rifiutata nell'app, chiusa da numeri errati o firme non valide, oppure sostituita da un codice più recente | `Authentication.ApprovalRefused` | 409 |
 | Scaduta mentre il browser interroga | `Authentication.ApprovalExpired` | 409 |
 | Sfida di azione sconosciuta, altrui, scaduta o già verificata | `Authentication.ActionChallengeExpired` | 409 |
 | `BeginLimit`, oppure i limiti del secondo fattore all'accesso | `Authentication.AttemptsExceeded` | 429 con `Retry-After` |

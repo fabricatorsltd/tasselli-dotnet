@@ -580,8 +580,10 @@ Start fails when `DeviceKeyApproval` is in `StrongAuthenticationOptions.Methods`
 without `AddTasselliDeviceKeyApprovals` or the reverse, without
 `AddTasselliDeviceKeys`, when `TasselliIdentityOptions.AccountChange.Mode` is not
 `FreshFactor`, when `Link` is invalid, when `Origin` is not a browser origin or
-none is configured, when a value is out of bounds, and when `StepUpMethods` or
-`Mfa.AllowedFactors` include the method and `Methods` does not. The default
+none is configured, when a value is out of bounds, when `StepUpMethods` or
+`Mfa.AllowedFactors` include the method and `Methods` does not, and when
+`Mfa.AllowedFactors` includes it and `StepUpMethods` does not. A policy provider
+that allows it needs it in `StepUpMethods` too, which start cannot check. The default
 `AllowedFactors` stays `Totp | Passkey`. While approvals are registered, a policy
 provider that returns the account change mode `Session` is treated as
 `FreshFactor`, so a relayed approval never changes a password or a factor by the

@@ -2238,8 +2238,8 @@ I corpi sono al massimo di 4 KB e i membri sconosciuti sono rifiutati. Se la ris
 di complete va persa, inviarla di nuovo risponde `Authentication.InvalidProof` anche se
 l'approvazione è riuscita: di' alla persona di guardare il browser, non che la
 richiesta è stata rifiutata. Una firma che non si verifica consuma uno dei
-`MaximumAttempts`; quando finiscono, il browser continua ad aspettare fino alla
-scadenza del codice. Un host senza la registrazione non mappa queste route.
+`MaximumAttempts`; l'ultimo chiude l'approvazione e al browser viene detto che è
+stata rifiutata. Un host senza la registrazione non mappa queste route.
 
 ## Accesso condizionale e sessioni native
 
