@@ -14,8 +14,9 @@ This RFC adds named network zones and a deterministic access policy. A host
 declares where the client address comes from, names the networks it trusts,
 such as an office or a VPN egress, and writes rules that add friction
 depending on the zone: require a second factor, require a fresh step-up, or
-deny. The policy runs at login, session refresh, tenant entry and step-up,
-not on every request. Version 0.34.0 also adds manual and standing source
+deny. The policy runs at login, session refresh, tenant entry and step-up. Since
+0.39.0 a host can also apply it to every request of a session; that is an option,
+off by default. Version 0.34.0 also adds manual and standing source
 blocks, tenant deny zones and deny-only country conditions through a
 host-supplied resolver. Rules only add friction; two opt-in relaxations, a
 remembered second factor (in a zone or on any network) and a longer step-up
@@ -135,7 +136,7 @@ login, session refresh, tenant entry and step-up, audit and detection
 signals, the wire fields the Kit reads, and two opt-in relaxations:
 a remembered second factor and a longer step-up inside a zone. Out of scope:
 device compliance or MDM posture, a bundled geolocation or ASN database, risk
-scoring by machine learning, per-request network pinning of a session, and
+scoring by machine learning, pinning a session to the address it started from, and
 API credentials (they keep their own allow-list, see below).
 
 ### Background: current source boundaries
@@ -423,6 +424,7 @@ public sealed class TasselliAccessOptions
     public bool AllowTenantZones { get; set; }                      // off
     public bool AllowTenantRelaxation { get; set; }                 // off: no tenant can opt in; needs AllowTenantZones
     public bool ReevaluateOnRefresh { get; set; } = true;
+    public bool EvaluateEveryRequest { get; set; }                  // off (0.39.0)
     public RememberedFactorOptions? RememberedFactor { get; set; }  // null: off
     public ZoneStepUpOptions? ZoneStepUp { get; set; }              // null: off
     public ImmutableArray<StandingBlock> StandingBlocks { get; set; } = []; // no expiry, no count cap
@@ -524,7 +526,7 @@ it is `Unavailable` once the runtime block snapshot is older than 5 minutes (see
 `PreSessionAsync(point)` folds the block result, the host country conditions and
 the host rules that name that point and have no `SubjectRoles`; it calls
 `ICountryResolver` only when a route asks, so product requests never resolve a
-country. `Unavailable` answers 503 `Authentication.AccessPolicyUnavailable` on
+country unless `EvaluateEveryRequest` is on. `Unavailable` answers 503 `Authentication.AccessPolicyUnavailable` on
 every route. Every route without a session, the login routes included, consults
 `PreSessionAsync(AccessPoint.Anonymous)` before it reads its body, an account or
 an attempt window; `Login` rules run later, in the login flow, so a Deny for a
@@ -1443,11 +1445,12 @@ outcome `allow` and the zone id, and counted.
 
 ### Session behavior when the address changes
 
-There is no per-request address check. The policy is re-evaluated on
+By default there is no per-request address check. The policy is re-evaluated on
 refresh (`ReevaluateOnRefresh`, on by default) and at every step-up and
-tenant entry. Refresh re-evaluation is the only check that bounds a stolen
-Deny-covered session outside the zone, so turning it off is a host choice that
-the guide marks as weaker. The grant check of a remembered session runs at
+tenant entry. Unless `EvaluateEveryRequest` is on (see
+[Check of every request (0.39.0)](#check-of-every-request-0390)), refresh
+re-evaluation is the only check that bounds a stolen Deny-covered session outside
+the zone, so turning it off is a host choice that the guide marks as weaker. The grant check of a remembered session runs at
 refresh whatever that option says.
 
 The refresh seam. `InteractiveSessionService.RefreshAsync(token, requestId,
@@ -1558,6 +1561,55 @@ exact; an any-network grant has no zone to hold its session to). A
 session whose login presented a live factor keeps working outside the zone
 until it expires or is revoked, unless a Deny rule covers refresh; that is
 the same exposure as today.
+
+### Check of every request (0.39.0)
+
+This section amends the RFC. Before it, a stolen session or access token worked
+outside the zone until its next refresh or until the access token expired, and a
+block added during a session had the same delay. `EvaluateEveryRequest` closes that
+window for hosts that ask for it.
+
+It is off by default because of two costs. A person who changes network, such as a
+phone that leaves the office Wi-Fi, is refused in the middle of their work. And the
+policy becomes a dependency of every request: work on each one, and 503 on each one
+when the block list is older than 5 minutes.
+
+- **Where.** `InteractiveSessionHandler`, the session scheme, runs the check after it
+  read the session and before it hands the identity to the request. No order of
+  middleware skips it, and a missing, late or untrusted gate is 503. A refused
+  session leaves no identity, so routes that allow anonymous callers still answer.
+  `/logout` is one of them and stays reachable.
+- **What.** The source blocks, the host country lists and the host rules of the
+  `Refresh` point. There is no new `AccessPoint` value: stored tenant rules, their
+  JSON and the validator do not change, and a host that already has a `Refresh` rule
+  only sets the option.
+- **No store read.** Everything is in the memory snapshot of the gate and the
+  evaluator. Tenant rules need `CanSelectContextAsync` and `GetTenantAsync`, which
+  are reads of the product, so they are left out, and so are host rules with
+  `TenantRoles`. A country list uses the resolver's 10-minute cache.
+- **Answer.** 403 `Authentication.AccessDenied` for a block, a country and a rule.
+  Nothing is revoked. A 401 would make the client refresh, and a refresh from
+  outside a Deny ends the session, so a phone that changed network for one request
+  would be signed out for good. A policy that cannot be read is 503
+  `Authentication.AccessPolicyUnavailable`. Refresh keeps its own behavior.
+- **Factor outcomes.** `RequireMultiFactor` and `RequireFreshStepUp` refuse the
+  sessions that a refresh would end for them: those below MultiFactor, except a
+  SetupRequired session, and those a remembered factor admitted. A MultiFactor
+  session goes on. The age of `RequireFreshStepUp` is not measured, because a step-up
+  on every request could not be met.
+- **Remembered sessions.** The zone of the grant, its fingerprint, the excluded roles
+  and the option are compared in memory. The grant itself is read at refresh.
+  `ZoneStepUp` does not change.
+- **Impersonation.** The staff actor's roles count, as at refresh. The scheme already
+  read them to keep the impersonation alive.
+- **Hub connections.** The handshake and each long polling request are checked. The
+  registry's own check of an open connection is not a request and is left alone. An
+  open socket keeps its peer and closes when its access token expires.
+- **Credentials.** Personal access tokens and API keys keep their own network policy.
+- **Audit.** No row per refused request, which a client that polls would turn into a
+  flood. Blocks and host countries count in the existing hourly row. A rule's
+  refusal is counted on `tasselli.access.decisions` with `point` `request`, and is
+  audited when a refresh meets it.
 
 ### Audit and detection
 
@@ -1991,7 +2043,8 @@ AspNetCore package, as the action confirmation sweep does.
 - Gate position: the gate installed whenever `AddTasselliAccess` is registered,
   with no zone, block or country configured; a block created over HTTP later
   refusing at once; the gate refusing nothing and each route consulting its
-  decision before reading the body; no country resolution on a product request;
+  decision before reading the body; no country resolution on a product request
+  while `EvaluateEveryRequest` is off;
   auto-install puts address resolution and the gate before every `Program.cs`
   middleware and after correlation; startup fails when a filter with
   `IRequestCorrelationStartupFilter` is registered after access, and under
@@ -2091,7 +2144,7 @@ bounded and audited options; a network never replaces an enrolled factor with
 | Tenant rule that locks out its administrators | A tenant admin adds a `Deny` rule for every point, and no admin route that would remove it answers | On the tenant admin routes and the host admin routes a caller whom `AuthorizeHostAdmin` also admits is held to the host's rules alone, so the host can always remove the rule and reach the host routes; a tenant-only administrator stays bound by it. |
 | Personal access token minted in the zone, used outside it | A user whom a host Deny rule keeps in the office takes an Unrestricted token home | Issuance refuses `CredentialNetworkMode.Unrestricted`, and any `AllowList` network outside the zones the rule admits (`0.0.0.0/0` included), for a subject a zone-based host Deny rule covers (`Credentials.InvalidNetworkPolicy`), so the token's `AllowList`, which `CredentialNetworkPolicy` enforces on every use, stays inside the office networks. |
 | Tenant admin probing host zones | A tenant admin learns the host's office networks through rule validation or the test route | Host zones are invisible to tenants unless marked `TenantReferable`; an unknown and an unmarked id give the same error; the test route evaluates only the tenant's zones and marked host zones, under `ZoneTestLimit`. |
-| MCP endpoint used from outside the zone | Tools reached with a token the access policy never sees | MCP authorizes through the host's authentication and policy, and access rules do not run there; Tasselli API credentials keep their network policy and the token refusal above, and a host that admits other tokens applies its own network control. |
+| MCP endpoint used from outside the zone | Tools reached with a token the access policy never sees | MCP authorizes through the host's authentication and policy, and access rules do not run there, except the check of every request where that policy authenticates with the Tasselli session; Tasselli API credentials keep their network policy and the token refusal above, and a host that admits other tokens applies its own network control. |
 | Country spoofing through a VPN or proxy | Country conditions bypassed trivially | Countries only deny, as a noise filter: a country never grants `Allow`, never skips a factor and never relaxes anything. |
 
 ## Drawbacks
@@ -2099,9 +2152,10 @@ bounded and audited options; a network never replaces an enrolled factor with
 - An IP address is not an identity. A zone is an administrator assertion, and
   a shared NAT or VPN egress inside a zone admits everyone behind it. The
   width limits reduce this; they do not remove it.
-- There is no per-request address check. A session whose login presented a
-  live factor keeps working outside the zone until it expires or is revoked,
-  unless a Deny rule covers refresh.
+- By default there is no per-request address check. A session whose login
+  presented a live factor keeps working outside the zone until it expires or is
+  revoked, unless a Deny rule covers refresh. `EvaluateEveryRequest` closes this
+  for the host's rules, at the cost of refusing people who change network.
 - Native clients that reach the API through a load balancer without a BFF are
   outside every zone.
 - A gate placed by hand is checked on the first request, not at startup, and
@@ -2135,11 +2189,14 @@ bounded and audited options; a network never replaces an enrolled factor with
 - Rules only add friction. Relaxations are separate, named options that need
   an acknowledgement, and ship in the same release as the strictening half (see
   [Delivery plan](#delivery-plan)).
-- Re-evaluation happens at refresh, step-up and tenant entry, not per
-  request: a per-request check would break mobile and roaming users and add
-  a store read to every request. Refresh re-evaluation is on by default
-  because it is the only check that bounds a stolen Deny-covered session outside
-  the zone; a remembered session is bounded by its grant at every refresh
+- By default re-evaluation happens at refresh, step-up and tenant entry, not per
+  request. The first version of this RFC rejected a per-request check, because it
+  would break mobile and roaming users and add a store read to every request.
+  Version 0.39.0 adds it as an option, `EvaluateEveryRequest`. The first reason
+  still holds, so it is off by default. The second is avoided by leaving out what
+  needs a read: the tenant's rules and the grant of a remembered session. Refresh
+  re-evaluation is on by default because without the option it is the only check
+  that bounds a stolen Deny-covered session outside the zone; a remembered session is bounded by its grant at every refresh
   either way (see
   [Session behavior when the address changes](#session-behavior-when-the-address-changes)).
 - Countries only deny, because a VPN or proxy defeats them trivially. A

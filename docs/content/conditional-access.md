@@ -4,8 +4,9 @@ You name the networks you trust, such as an office
 or a VPN egress, and write rules that add friction depending on where the
 request comes from: a second factor, a fresh step-up, or a refusal. You can
 also block a source that is guessing passwords and deny whole countries. The
-policy runs at login, session refresh, tenant entry and step-up, not on every
-request. Rules only add friction: a rule never lets a request skip a factor it
+policy runs at login, session refresh, tenant entry and step-up. An option, off by
+default, also [checks every request](doc:conditional-access#check-every-request) of a
+session. Rules only add friction: a rule never lets a request skip a factor it
 would otherwise present. Two separate options, each behind an acknowledgement
 and off by default, can relax a step on purpose: a remembered second factor and
 a longer step-up inside a zone (see
@@ -348,6 +349,8 @@ is read. It behaves like an implicit host `Deny` rule at
 `Anonymous | Login | Refresh`. The `StepUp` and `TenantEntry` points do not
 check blocks, so a session that exists when a block is added keeps working on
 protected endpoints until its next refresh, or until its access token expires.
+With `EvaluateEveryRequest` a block also refuses the session's next request (see
+[check every request](doc:conditional-access#check-every-request)).
 
 **Standing blocks** are in options. They have no expiry and no count cap, so they
 fit lists of thousands of CIDRs, and they change only by deploy. Start validates
@@ -495,7 +498,7 @@ access.Countries = new CountryConditions(
 
 Codes are uppercase ISO 3166-1 alpha-2, at most 250 per list. Tasselli calls the
 resolver only when a route asks for the decision, so product requests never
-resolve a country. It caches results for 10 minutes per IPv4 address and per
+resolve a country unless `EvaluateEveryRequest` is on. It caches results for 10 minutes per IPv4 address and per
 IPv6 `/64`, at most 100,000 entries, and allows the resolver 200 ms. A lookup has
 three results: a country, no country (the resolver answered null, or the address
 is null), or a failed resolution (an error or a timeout). A failed resolution is
@@ -968,8 +971,9 @@ With `ReevaluateOnRefresh` on (the default) every refresh evaluates the host
 rules and, for the session's selected context, that tenant's. The decision is made
 inside `RefreshAsync`, after the principal is read and before the token rotates,
 so a refusal never leaves a rotated token behind. Turning it off is a weaker
-choice: refresh re-evaluation is the only check that bounds a stolen session
-outside the zone. Source blocks still refuse a refresh when it is off.
+choice: unless `EvaluateEveryRequest` is on, refresh re-evaluation is the only
+check that bounds a stolen session outside the zone. Source blocks still refuse a
+refresh when it is off.
 
 A session has a selected context only through `POST /session-context`, which
 `MapTasselliSessionContext` maps after `AddTasselliSessionAssertions` (see
@@ -1038,6 +1042,126 @@ unspent. A factor outcome changes nothing there: the level and the age are
 measured where an endpoint requires them, and that check counts the elevation
 window too. With `ZoneStepUp`, the window records the listed zone the `/elevate`
 request was inside, which is what a later check compares.
+
+### Check every request
+
+By default a session is judged at refresh, so a stolen session or access token
+still works outside the zone until its next refresh or until the access token
+expires. `EvaluateEveryRequest` closes that window: the policy is applied to every
+request that a Tasselli session authenticates.
+
+```csharp
+builder.Services.AddTasselliAccess(access =>
+{
+    // The address source, the zones and the rules, as above.
+    access.HostRules =
+    [
+        new AccessRule("staff-in-office", AccessPoint.Login | AccessPoint.Refresh,
+            AccessOutcome.Deny)
+        {
+            Zone = ZoneCondition.OutsideZone,
+            ZoneId = "main-office",
+            SubjectRoles = ["staff"],
+        },
+    ];
+    access.EvaluateEveryRequest = true;
+});
+```
+
+It applies your source blocks, your host country lists and the host rules that name
+the `Refresh` point. There is no separate point: a rule that does not name
+`Refresh` is not checked on each request. The rule of thumb is that a request is
+refused when a refresh from the same address would be refused by the host, but
+nothing is revoked.
+
+| Decision on a request | Answer |
+| --- | --- |
+| `Allow` | The request goes on |
+| Source block, host country or host `Deny` | 403 `Authentication.AccessDenied`, nothing revoked |
+| Host `RequireMultiFactor` or `RequireFreshStepUp`, session at MultiFactor | The request goes on. The age is not measured: a step-up on every request could not be met |
+| Host `RequireMultiFactor` or `RequireFreshStepUp`, session below MultiFactor | 403 `Authentication.AccessDenied`, nothing revoked. The next refresh asks for a new login with a factor. A restricted setup session goes on, as at refresh |
+| Remembered session outside the zone of its grant, or whose zone or role the options no longer accept | 403 `Authentication.AccessDenied`. The grant itself is read only at refresh |
+| Block list older than 5 minutes, an allow-only country that cannot be resolved, an evaluator that fails, a missing, late or untrusted gate | 503 `Authentication.AccessPolicyUnavailable`, nothing revoked |
+
+The answer is 403 and not 401 on purpose. A client answers a 401 by refreshing, and
+a refresh from outside the zone can end the session for good. With a 403 the client
+keeps its session, and the same request works again from a network the policy allows.
+
+**What it covers**
+
+- Browser cookies and native bearer access tokens, on every endpoint that asks for
+  the session: yours, `/state`, `/me`, `/elevate`, the revoke routes, and MCP when
+  its policy uses the session.
+- The handshake of a hub connection and each request of a long polling one. A
+  WebSocket that is already open is not checked again: it keeps the address it was
+  opened from, and it closes when its access token expires.
+- Sign-out always works. `/logout` takes the refresh token and no session, so a
+  person can sign out from anywhere, blocked addresses included. The routes that
+  revoke other sessions are refused outside the zone.
+- An endpoint that allows anonymous callers still answers, but sees no signed-in
+  user when the session is refused.
+
+**What it does not cover**
+
+- Personal access tokens and API keys, which keep
+  [their own network rules](doc:conditional-access#personal-access-tokens).
+- Tenant rules, tenant deny zones, tenant countries and host rules with
+  `TenantRoles`. They need the membership and the roles that your product reads, and
+  this check sends no database command. They apply at refresh, step-up and tenant
+  entry.
+- A session assertion that a BFF or another service verifies offline, until its
+  `exp`.
+- Code that calls `InteractiveSessionService` directly instead of the
+  `TasselliSession` scheme.
+
+The session scheme runs the check, so no order of middleware skips it. Without the
+gate the request answers 503 and `tasselli.access.gate.missing` is raised.
+
+**What it costs**
+
+- **People who move are refused.** A phone that leaves the office Wi-Fi for the
+  mobile network is outside the zone at once, in the middle of its work, and works
+  again when it returns. That is the purpose of the option, and the reason it is off
+  by default. Use it for roles that work from known networks, with
+  `SubjectRoles` on the rule, and not for everyone.
+- **A person who stays outside is still signed out by the refresh.** With
+  `ReevaluateOnRefresh` on, the first refresh from outside a `Deny` ends the session.
+  With it off, the session survives and stays useless until the person returns. In
+  exchange you give up the factor and tenant decisions at refresh. A thief can then
+  also keep the stolen session alive from outside, and it works again from any
+  address inside the zone.
+- **IPv6 needs its own networks.** A device often has both an IPv4 and an IPv6
+  address and can change between them from one request to the next. A zone that lists
+  only the IPv4 network then refuses some requests and not others. Add the IPv6
+  prefix of the office, not single addresses, because a device changes its address
+  inside the prefix.
+- **Proxies and VPNs decide what you see.** A split VPN, a privacy relay or a carrier
+  that changes its outgoing address moves a person out of the zone without them
+  doing anything. Behind a load balancer or a BFF, check
+  [the address source](doc:conditional-access#say-where-the-client-address-comes-from)
+  first: a wrong one refuses everybody on every request, not only at login.
+- **Every request depends on the block list.** If the store cannot be read for 5
+  minutes, every request of a session answers 503, not only the routes without a
+  session.
+- **Work on each request.** It is an in-memory lookup over the blocks, the zones and
+  the rules, with no read of the store. A country list calls your `ICountryResolver`
+  for an address that is not in its cache, and an address that cannot be resolved is
+  asked again on each request, up to 200 ms each time. An
+  `IAccessPolicyEvaluator` of your own is called on every request, at the `Refresh`
+  point, so keep it in memory too.
+
+Refused requests write no audit row of their own, because a page that polls would
+write one per call. A block or a country counts in
+[its hourly row](doc:conditional-access#audit). A refusal by a rule is only counted,
+on `tasselli.access.decisions` with `point` `request`, until a refresh from the same
+address writes its `Authentication.AccessEvaluated` row.
+
+An impersonation session is judged with the roles of the user and of the staff
+member, as at refresh. `ZoneStepUp` does not change: it already compares the address
+of each request.
+
+Before you turn it on, watch `tasselli.access.decisions` with `point` `refresh` for a
+few days: the people it refuses there are the ones this option refuses at once.
 
 ### Step-up and tenant entry
 
@@ -1175,7 +1299,8 @@ reads host rules only: tenant zones and rules never constrain a personal access
 token.
 
 MCP requests are authorized by the host's authentication and policy, so access
-rules never run on them (see [MCP](doc:mcp)). A host that admits Tasselli API
+rules never run on them (see [MCP](doc:mcp)), except that `EvaluateEveryRequest`
+covers a policy that authenticates with the Tasselli session. A host that admits Tasselli API
 credentials there gets their network policy and the refusal above. A host that
 admits other tokens applies its own network control.
 
@@ -1269,7 +1394,8 @@ identity route from the request's address and omitted otherwise:
 
 `zone` is null outside every host zone, for an unknown address, and when the gate
 cannot be trusted for the request; `/state` never answers 503 for this and is not
-counted or audited as a decision. No network is ever on the wire. `reason` is null
+counted or audited as a decision. With `EvaluateEveryRequest` the route is a request
+of the session like any other, so it answers 403 or 503 before it reads the zone. No network is ever on the wire. `reason` is null
 unless you read `GET /state?tenantId=` and the policy refuses this session's entry
 to that tenant: then it is `outsideZone`, `unknownAddress`, `rule` or `country`.
 Blocks are host-only and never apply at tenant entry. That is the only place a
@@ -1349,12 +1475,13 @@ is left to meet; at a step-up check or a tenant entry a factor the session's own
 login meets, with no proof in play) is written at most once per access point,
 session, tenant and outcome per clock hour. The throttle lives in memory on each
 node, so such a row never hides a refusal. Refusals, revocations, cleared contexts
-and a factor outcome met only with a proof are always written. A row that cannot be
+and a factor outcome met only with a proof are always written, except the refusals of
+[the check of every request](doc:conditional-access#check-every-request). A row that cannot be
 written for a decision that lets the request go on answers 503 before anything is
 redeemed, minted or stored. A refusal is still answered as the refusal.
 
 **Refused-hour rows.** A block or a host country denial on a route without a session
-has no subject. Each node counts them in memory per block or country and hour, and
+has no subject, and one of the check of every request writes no row of its own. Each node counts them in memory per block or country and hour, and
 its hosted service writes one `AccessEvaluated` row per block or country when the
 hour closes, and flushes the open hour when the host stops (the flush instant is the
 hour end). The row is never updated, as the hash chain requires. It has a null
@@ -1406,7 +1533,7 @@ The `Tasselli.Authentication` meter adds:
 
 | Instrument | Tags | Counts |
 | --- | --- | --- |
-| `tasselli.access.decisions` | `point`, `outcome`, `reason` | Every decision a point asks for. `point` is `login`, `refresh`, `tenant_entry`, `step_up` or `anonymous`; `outcome` is `allow`, `require_multi_factor`, `require_fresh_step_up`, `deny` or `unavailable`; `reason` is `none`, `outside_zone`, `unknown_address`, `rule`, `block` or `country` |
+| `tasselli.access.decisions` | `point`, `outcome`, `reason` | Every decision a point asks for. `point` is `login`, `refresh`, `tenant_entry`, `step_up`, `anonymous` or, with `EvaluateEveryRequest`, `request`; `outcome` is `allow`, `require_multi_factor`, `require_fresh_step_up`, `deny` or `unavailable`; `reason` is `none`, `outside_zone`, `unknown_address`, `rule`, `block` or `country` |
 | `tasselli.access.unknown_address` | `bff_peer` | Requests the gate left without an address |
 | `tasselli.access.zone_store.errors` | none | Failed reads of the zone store or the zone source |
 | `tasselli.access.block.hits` | `block` | Decisions a block refused; `standing` for every standing block |
@@ -1578,9 +1705,11 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
 - An IP address is not an identity. A zone is an administrator assertion, and a
   shared NAT or VPN egress inside a zone admits everyone behind it. Width limits
   reduce this and do not remove it.
-- There is no per-request address check. A session whose login presented a live
-  factor keeps working outside the zone until it expires or is revoked, unless a
-  `Deny` rule covers `Refresh`.
+- By default there is no per-request address check. A session whose login presented
+  a live factor keeps working outside the zone until it expires or is revoked, unless
+  a `Deny` rule covers `Refresh`, and then until its next refresh.
+  `EvaluateEveryRequest` refuses it at once, with the costs in
+  [check every request](doc:conditional-access#check-every-request).
 - Native clients that reach the API through a load balancer without a BFF are
   outside every zone.
 - A gate that you place by hand is checked on the first request, not at start.
@@ -1595,7 +1724,7 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
   `MaximumSessions`.
 - Blocks are not checked at the `StepUp` and `TenantEntry` points: a session that
   exists when a block is added keeps working on protected endpoints until its next
-  refresh or until its access token expires.
+  refresh or until its access token expires, unless `EvaluateEveryRequest` is on.
 - A zone `Deny` for a subject without a factor answers like a wrong password, so a
   user with the right password who is refused for the network sees a wrong-password
   message and may reset a password that was correct.
@@ -1647,6 +1776,9 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
     that asks for a factor, still asks a remembered session for a live factor at
     tenant entry.
 11. Your logs hold no `X-Tasselli-Remembered-Factor` header and no `rf` cookie.
+12. With `EvaluateEveryRequest`: a signed-in request from outside the zone answers 403
+    `Authentication.AccessDenied`, the same session works again from inside, and
+    sign-out works from both. Try it over IPv4 and over IPv6.
 
 To see a step-up sooner in a test environment you may lower `StepUpMaximumAge`
 (30 seconds to 1 day), but other values are tied to it:

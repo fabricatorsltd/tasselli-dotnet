@@ -2213,6 +2213,11 @@ A request with no address is outside every zone. This means:
 - A host rule such as `RequireMultiFactor` for `ZoneCondition.OutsideAll` at
   `Login` and `Refresh` matches every such request. A session below MultiFactor
   then ends at refresh with 401 `Authentication.MfaLoginRequired`.
+- With `EvaluateEveryRequest` the host rules of `Refresh` apply to every request of
+  the app: 403 `Authentication.AccessDenied` refuses the request and leaves the
+  session as it is. Keep the tokens, do not refresh because of it, and try again when
+  the network changes (see
+  [check every request](doc:conditional-access#check-every-request)).
 
 A grant with `AnyNetwork` works without an address. A trusted proxy that you list
 in `BffPeers` and that sends `X-Bff-Client-IP` and `X-Bff-Secret` gives native
