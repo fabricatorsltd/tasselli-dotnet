@@ -289,9 +289,7 @@ Facts to rely on, and to confirm in the guides:
   and the body of POST /auth/identity/factors/totp/enrollment needs a name.
 - An audited entity needs the [AuditedRecord] attribute, IsAuditedRecord in the
   model and, for updates of detached entities, a concurrency token.
-- With 0.39.0, dotnet ef migrations add fails on a model that calls
-  IsAuditedRecord ("Cannot scaffold C# literals"). Call it only when
-  EF.IsDesignTime is false. It adds no table or column. Apply migrations with
+- IsAuditedRecord adds no table or column. Apply migrations with
   dotnet ef database update.
 - The audit sealer signs checkpoints with an ES256 (P-256) PEM key. Generate
   one and keep it in user secrets. Set CheckpointEvery to 1 for this demo.
