@@ -106,3 +106,4 @@ Proposed until a change accepts it.
 | [0018](0018-framework-free-kit-core.md) | A framework-free core for the Kit | Proposed | Not scheduled |
 | [0019](0019-mail-for-many-mailboxes.md) | Mail for many mailboxes | Accepted | 0.39.0 |
 | [0020](0020-reading-mailboxes.md) | Reading connected mailboxes | Proposed | Not scheduled |
+| [0021](0021-recovery-after-a-restore.md) | Recovery after a restore | Proposed | Not scheduled |
