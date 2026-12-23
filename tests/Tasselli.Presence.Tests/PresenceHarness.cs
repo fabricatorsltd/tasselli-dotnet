@@ -6,7 +6,6 @@ using Tasselli.Application.Notifications;
 using Tasselli.Application.Presence;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Infrastructure.Presence;
-using Tasselli.Integrations.Tests;
 
 namespace Tasselli.Presence.Tests;
 

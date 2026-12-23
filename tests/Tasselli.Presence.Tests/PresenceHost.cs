@@ -14,7 +14,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Tasselli.Application.Presence;
 using Tasselli.Infrastructure.Presence;
-using Tasselli.Integrations.Tests;
 using Tasselli.Kernel.AspNetCore;
 using Tasselli.Presence.AspNetCore;
 using static Tasselli.Presence.Tests.PresenceHarness;
