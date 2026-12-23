@@ -811,6 +811,8 @@ public sealed class WebhookQueueMetricsTests
         private readonly ConcurrentQueue<string> _outcomes = new();
         private readonly WebhookQueueSampler _sampler;
 
+        public string[] Outcomes => [.. _outcomes];
+
         public Gauges(WebhookQueueSampler sampler)
         {
             _sampler = sampler;
@@ -829,8 +831,6 @@ public sealed class WebhookQueueMetricsTests
             );
             _listener.Start();
         }
-
-        public string[] Outcomes => [.. _outcomes];
 
         public async Task SampleAsync(
             short database = 0,
