@@ -107,6 +107,12 @@
   `TestDatabase`, which makes a unique database name and its connection string. It
   depends on `xunit.extensibility.core` 2.9.3 and on no database provider, and does
   not work with xunit v3. No other package depends on it.
+- Document row-level security on PostgreSQL for the webhook tables: the roles of
+  the application, of the process that delivers and of the inbound receipts,
+  their rights and policies, and how the application sets the scope. It is
+  optional and changes no code. A subject erasure must then run with the role of
+  the delivery process: with the application's role it reports `Done` and deletes
+  too few rows, or none.
 
 ## 0.38.0 (2026-12-22)
 

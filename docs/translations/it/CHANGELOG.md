@@ -123,6 +123,12 @@
   di connessione. Dipende da `xunit.extensibility.core` 2.9.3 e da nessun provider
   di database, e non funziona con xunit v3. Nessun altro pacchetto dipende da
   questo.
+- Documentata la row-level security su PostgreSQL per le tabelle dei webhook: i
+  ruoli dell'applicazione, del processo che consegna e delle receipt in
+  ingresso, i loro diritti e le loro policy, e come l'applicazione imposta lo
+  scope. È facoltativa e non cambia il codice. Una cancellazione del soggetto va
+  allora eseguita con il ruolo del processo di consegna: con quello
+  dell'applicazione riporta `Done` ed elimina troppe poche righe, o nessuna.
 
 ## 0.38.0 (2026-12-22)
 
