@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Net;
+using System.Security.Cryptography.X509Certificates;
 
 namespace Tasselli.Kernel.Net;
 
@@ -105,6 +106,10 @@ public sealed class GuardedHttpOptions
 
     /// <summary>Answers true for an address to refuse on top of the address rule, null by default. It sees each IP literal host and each resolved address, IPv4-mapped ones as IPv4; true or an exception refuses it as a non-public address.</summary>
     public Func<IPAddress, bool>? DenyAddress { get; set; }
+
+    /// <summary>The only root certificates this client trusts for TLS, empty by default for the system roots. When set, they replace the system roots, so a public certificate is refused. Each one is a self-issued CA certificate without its private key, and at least one is valid now. Host name, dates and key usage are still checked; intermediates come from the server and are never downloaded; revocation is not checked, as by default.</summary>
+    public ImmutableArray<X509Certificate2> ExclusiveTrustedRoots { get; set; } =
+    [];
 
     /// <summary>How many resolved addresses are tried, in order, 1 to 16; 4 by default.</summary>
     public int MaximumCandidates { get; set; } = 4;

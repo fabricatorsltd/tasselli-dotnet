@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 
 namespace Tasselli.Kernel.Net;
 
@@ -13,6 +15,8 @@ public static class GuardedHttpClientFactory
     private const int MaximumUriLength = 2048;
     private const int MaximumHostLength = 253;
     private const int MaximumBodyLimit = 16 * 1024 * 1024;
+
+    private const string ServerAuthentication = "1.3.6.1.5.5.7.3.1";
 
     // The IANA IPv4 Special-Purpose Address Registry as of its update of
     // 2026-12-08 and the IPv6 one as of its update of 2025-10-09, with the
@@ -149,6 +153,12 @@ public static class GuardedHttpClientFactory
             snapshot.MaximumResponseHeadersKilobytes;
         // A body left unread closes the connection instead of being drained.
         network.MaxResponseDrainSize = 0;
+        if (!snapshot.ExclusiveTrustedRoots.IsEmpty)
+        {
+            network.SslOptions.CertificateChainPolicy = TrustOnly(
+                snapshot.ExclusiveTrustedRoots
+            );
+        }
         if (snapshot.SuppressActivityHeaders)
         {
             network.ActivityHeadersPropagator = null;
@@ -277,6 +287,54 @@ public static class GuardedHttpClientFactory
             && network.BaseAddress is { IsIPv4MappedToIPv6: false }
         );
 
+    // The chain policy of a client with its own roots. Revocation is not
+    // checked, as the handler does without a policy. Nothing is downloaded:
+    // the server's certificate names the issuer URL, and that fetch would not
+    // pass the address rule. Each handshake works on a copy of the policy.
+    private static X509ChainPolicy TrustOnly(
+        ImmutableArray<X509Certificate2> roots
+    )
+    {
+        var policy = new X509ChainPolicy
+        {
+            TrustMode = X509ChainTrustMode.CustomRootTrust,
+            RevocationMode = X509RevocationMode.NoCheck,
+            DisableCertificateDownloads = true,
+        };
+        policy.ApplicationPolicy.Add(new Oid(ServerAuthentication));
+        // Copies, so the caller may dispose its certificates. They are not
+        // disposed with the client, since a handshake may still use them.
+        foreach (X509Certificate2 root in roots)
+        {
+            policy.CustomTrustStore.Add(
+                X509CertificateLoader.LoadCertificate(root.RawData)
+            );
+        }
+        return policy;
+    }
+
+    // An intermediate is refused: in a custom trust store it anchors nothing.
+    private static bool IsRoot(X509Certificate2 certificate) =>
+        certificate is { HasPrivateKey: false }
+        && certificate
+            .SubjectName.RawData.AsSpan()
+            .SequenceEqual(certificate.IssuerName.RawData)
+        && certificate
+            .Extensions.OfType<X509BasicConstraintsExtension>()
+            .Any(constraints => constraints.CertificateAuthority)
+        && certificate
+            .Extensions.OfType<X509KeyUsageExtension>()
+            .All(usage =>
+                usage.KeyUsages.HasFlag(X509KeyUsageFlags.KeyCertSign)
+            );
+
+    private static bool IsValidNow(X509Certificate2 certificate)
+    {
+        DateTime now = DateTime.UtcNow;
+        return certificate.NotBefore.ToUniversalTime() <= now
+            && now <= certificate.NotAfter.ToUniversalTime();
+    }
+
     private static bool NameAcceptable(string host, bool allowSingleLabel)
     {
         string name = host.TrimEnd('.');
@@ -359,7 +417,8 @@ public static class GuardedHttpClientFactory
         int MaxConnectionsPerServer,
         bool SuppressActivityHeaders,
         ImmutableArray<IPNetwork> DeniedNetworks,
-        Func<IPAddress, bool>? DenyAddress
+        Func<IPAddress, bool>? DenyAddress,
+        ImmutableArray<X509Certificate2> ExclusiveTrustedRoots
     )
     {
         public static Snapshot From(GuardedHttpOptions options)
@@ -383,7 +442,8 @@ public static class GuardedHttpClientFactory
                 options.MaxConnectionsPerServer,
                 options.SuppressActivityHeaders,
                 options.DeniedNetworks,
-                options.DenyAddress
+                options.DenyAddress,
+                options.ExclusiveTrustedRoots
             );
             Check(
                 Enum.IsDefined(destinations),
@@ -454,6 +514,18 @@ public static class GuardedHttpClientFactory
             Check(
                 DeniedNetworksValid(snapshot.DeniedNetworks),
                 "DeniedNetworks holds networks, IPv4 ones in IPv4 form, and no default entry or 0.0.0.0/0; refuse IPv4 with AddressFamilies or DenyAddress."
+            );
+            Check(
+                !snapshot.ExclusiveTrustedRoots.IsDefault
+                    && snapshot.ExclusiveTrustedRoots.All(IsRoot),
+                "ExclusiveTrustedRoots holds self-issued CA certificates without a private key."
+            );
+            // One is enough, so an old root that expires during a rotation
+            // does not stop the host at its next start.
+            Check(
+                snapshot.ExclusiveTrustedRoots.IsEmpty
+                    || snapshot.ExclusiveTrustedRoots.Any(IsValidNow),
+                "ExclusiveTrustedRoots needs a certificate that is valid now."
             );
             return snapshot;
         }
