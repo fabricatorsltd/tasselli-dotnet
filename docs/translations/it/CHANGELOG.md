@@ -78,7 +78,8 @@
   continuazioni di login, intenti monouso, intenti di login dei provider e limiti
   delle azioni scaduti, dagli store registrati dall'host.
   `IdentityCleanupOptions.Interval` è di 15 minuti se non lo cambi. Gli intenti
-  monouso vengono eliminati un giorno dopo la scadenza. Uno store che fallisce viene
+  monouso vengono eliminati `OneTimeIntentRetention` dopo la scadenza, un giorno se
+  non lo cambi. Uno store che fallisce viene
   contato in `tasselli.identity_cleanup.failures` e gli altri vengono puliti
   comunque. Un host che chiama `PurgeAsync` da sé non deve cambiare nulla.
 - Corretto: un possibile deadlock tra `EfOneTimeIntentStore.PurgeAsync` e una nuova

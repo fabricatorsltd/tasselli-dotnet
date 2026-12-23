@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Application.Security.OpenIdConnect;
@@ -9,14 +10,20 @@ using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Authentication;
 
-/// <summary>Pace of the background cleanup of expired identity rows.</summary>
+/// <summary>Pace and retention of the background cleanup of expired identity rows.</summary>
 public sealed class IdentityCleanupOptions
 {
     /// <summary>Time between two runs of an instance, plus a random part of up to a quarter; 1 minute to 1 day, default 15 minutes.</summary>
     public TimeSpan Interval { get; set; } = TimeSpan.FromMinutes(15);
 
+    /// <summary>How long a one-time intent stays after its expiry, so that a retry of a used link or a late click still gets the right answer; 1 to 365 days, default 1 day.</summary>
+    public TimeSpan OneTimeIntentRetention { get; set; } = TimeSpan.FromDays(1);
+
     internal bool IsValid() =>
-        Interval >= TimeSpan.FromMinutes(1) && Interval <= TimeSpan.FromDays(1);
+        Interval >= TimeSpan.FromMinutes(1)
+        && Interval <= TimeSpan.FromDays(1)
+        && OneTimeIntentRetention >= TimeSpan.FromDays(1)
+        && OneTimeIntentRetention <= TimeSpan.FromDays(365);
 }
 
 // A store whose public contract has no purge: the EF stores of the login
@@ -37,15 +44,11 @@ internal interface IExpiredRowPurge
 internal sealed partial class IdentityCleanupWork(
     IServiceScopeFactory scopes,
     IServiceProviderIsService services,
+    IOptions<IdentityCleanupOptions> options,
     TimeProvider clock,
     ILogger<IdentityCleanupWork> logger
 )
 {
-    // How long a one-time intent stays after its expiry: a retry of a link
-    // consumed just before it still reads the row, and a late click is told
-    // that the link expired.
-    internal static readonly TimeSpan IntentRetention = TimeSpan.FromDays(1);
-
     private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> Failures =
@@ -59,15 +62,15 @@ internal sealed partial class IdentityCleanupWork(
         new(
             "login_continuations",
             typeof(ILoginContinuationStore),
-            (store, now, token) =>
+            (store, now, _, token) =>
                 ((ILoginContinuationStore)store).PurgeAsync(now, token)
         ),
         new(
             "one_time_intents",
             typeof(IOneTimeIntentStore),
-            (store, now, token) =>
+            (store, now, options, token) =>
                 ((IOneTimeIntentStore)store).PurgeAsync(
-                    now - IntentRetention,
+                    now - options.OneTimeIntentRetention,
                     token
                 )
         ),
@@ -99,6 +102,7 @@ internal sealed partial class IdentityCleanupWork(
                     Task<int>? purge = store.Purge(
                         scope.ServiceProvider.GetRequiredService(store.Service),
                         clock.GetUtcNow(),
+                        options.Value,
                         cancellationToken
                     );
                     if (purge is not null)
@@ -131,6 +135,7 @@ internal sealed partial class IdentityCleanupWork(
     private static Task<int>? Purge(
         object store,
         DateTimeOffset now,
+        IdentityCleanupOptions options,
         CancellationToken cancellationToken
     ) => (store as IExpiredRowPurge)?.PurgeExpiredAsync(now, cancellationToken);
 
@@ -153,6 +158,12 @@ internal sealed partial class IdentityCleanupWork(
     private sealed record Store(
         string Name,
         Type Service,
-        Func<object, DateTimeOffset, CancellationToken, Task<int>?> Purge
+        Func<
+            object,
+            DateTimeOffset,
+            IdentityCleanupOptions,
+            CancellationToken,
+            Task<int>?
+        > Purge
     );
 }

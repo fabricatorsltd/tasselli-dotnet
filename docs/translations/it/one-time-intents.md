@@ -186,6 +186,7 @@ fa in background, su ogni istanza che lo chiama:
 builder.Services.AddTasselliIdentityCleanup(options =>
 {
     options.Interval = TimeSpan.FromMinutes(15); // the default
+    options.OneTimeIntentRetention = TimeSpan.FromDays(1); // the default
 });
 ```
 
@@ -197,9 +198,10 @@ si avvia.
 
 - `Interval` va da 1 minuto a 1 giorno. Ogni attesa aggiunge una parte casuale fino
   a un quarto, e la prima esecuzione arriva dopo la prima attesa.
-- Un intento monouso viene eliminato un giorno dopo la scadenza, così un nuovo
-  tentativo con un link usato poco prima, o un clic in ritardo, riceve ancora la
-  risposta giusta. Le altre righe vengono eliminate una volta scadute.
+- Un intento monouso viene eliminato `OneTimeIntentRetention` dopo la scadenza, da 1
+  a 365 giorni, così un nuovo tentativo con un link usato poco prima, o un clic in
+  ritardo, riceve ancora la risposta giusta. Aumentalo se il tuo audit ha bisogno
+  delle righe più a lungo. Le altre righe vengono eliminate una volta scadute.
 - Uno store che fallisce viene registrato nel log e contato in
   [`tasselli.identity_cleanup.failures`](doc:observability#identity-cleanup-counter);
   gli altri vengono puliti comunque e l'esecuzione successiva riprova.
@@ -211,11 +213,9 @@ si avvia.
 - Ogni store viene risolto in uno scope senza richiesta. Se il tuo contesto ha
   bisogno di un tenant per aprire il database, chiama tu le pulizie per ogni tenant.
 
-Senza di essa, o per conservare gli intenti più a lungo per le tue esigenze di audit,
-chiama `IOneTimeIntentStore.PurgeAsync(cutoff)` da un tuo job in background. Elimina
-gli intenti scaduti prima del limite indicato. Tieni il limite almeno un giorno nel
-passato. Non combinare un limite più lontano con `AddTasselliIdentityCleanup`, che
-elimina dopo un giorno.
+Senza di essa, chiama `IOneTimeIntentStore.PurgeAsync(cutoff)` da un tuo job in
+background. Elimina gli intenti scaduti prima del limite indicato. Tieni il limite
+almeno un giorno nel passato.
 
 Lo store EF elimina ogni riga con un'istruzione a sé, per chiave primaria, quindi la
 pulizia non va in deadlock con una sostituzione che rinnova una riga slot scaduta. Fa

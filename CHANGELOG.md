@@ -67,8 +67,8 @@
 - Add `AddTasselliIdentityCleanup`, an opt-in background cleanup of expired login
   continuations, one-time intents, provider login intents and action limits, from
   the stores the host registered. `IdentityCleanupOptions.Interval` is 15 minutes
-  by default. One-time intents go one day after their expiry. A store that fails is
-  counted on `tasselli.identity_cleanup.failures` and the others still run. A host
+  by default. One-time intents go `OneTimeIntentRetention` after their expiry, one
+  day by default. A store that fails is counted on `tasselli.identity_cleanup.failures` and the others still run. A host
   that calls `PurgeAsync` itself needs no change.
 - Fix a possible deadlock between `EfOneTimeIntentStore.PurgeAsync` and a new email
   confirmation of a person whose last one had expired. The purge now deletes one

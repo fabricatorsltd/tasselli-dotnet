@@ -177,6 +177,7 @@ it in the background, on every instance that calls it:
 builder.Services.AddTasselliIdentityCleanup(options =>
 {
     options.Interval = TimeSpan.FromMinutes(15); // the default
+    options.OneTimeIntentRetention = TimeSpan.FromDays(1); // the default
 });
 ```
 
@@ -188,9 +189,10 @@ start.
 
 - `Interval` goes from 1 minute to 1 day. Each wait adds a random part of up to a
   quarter, and the first run comes after the first wait.
-- A one-time intent goes one day after its expiry, so that a retry of a link used
-  just before it, or a late click, still gets the right answer. The other rows go
-  once they expired.
+- A one-time intent goes `OneTimeIntentRetention` after its expiry, from 1 to 365
+  days, so that a retry of a link used just before it, or a late click, still gets
+  the right answer. Raise it when your audit needs the rows for longer. The other
+  rows go once they expired.
 - A store that fails is logged and counted on
   [`tasselli.identity_cleanup.failures`](doc:observability#identity-cleanup-counter);
   the others still run, and the next run tries again.
@@ -202,11 +204,9 @@ start.
 - Each store is resolved in a scope without a request. When your context needs a
   tenant to open its database, call the purges yourself for each tenant instead.
 
-Without it, or to keep intents longer for your audit needs, call
-`IOneTimeIntentStore.PurgeAsync(cutoff)` from your own background job. It deletes
-intents that expired before the cutoff. Keep the cutoff at least one day in the
-past. Do not combine a longer cutoff with `AddTasselliIdentityCleanup`, which
-deletes after one day.
+Without it, call `IOneTimeIntentStore.PurgeAsync(cutoff)` from your own background
+job. It deletes intents that expired before the cutoff. Keep the cutoff at least one
+day in the past.
 
 The EF store deletes each row in its own statement, by primary key, so the purge
 does not deadlock with a replacement that renews an expired slot row. It takes one

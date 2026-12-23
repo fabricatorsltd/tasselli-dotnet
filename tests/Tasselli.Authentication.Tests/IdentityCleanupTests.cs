@@ -274,6 +274,48 @@ public sealed class IdentityCleanupTests
         Assert.Empty(log.Warnings);
     }
 
+    [Fact]
+    public async Task AOneTimeIntentStaysForTheConfiguredRetention()
+    {
+        var calls = new ConcurrentQueue<DateTimeOffset>();
+        await using ServiceProvider provider = Provider(
+            new ManualClock(),
+            new WarningLog(),
+            services =>
+                services.AddScoped(_ =>
+                    Store<IOneTimeIntentStore>(
+                        (cutoff, _) =>
+                        {
+                            calls.Enqueue(cutoff);
+                            return Task.FromResult(0);
+                        }
+                    )
+                ),
+            options => options.OneTimeIntentRetention = TimeSpan.FromDays(90)
+        );
+
+        await provider
+            .GetRequiredService<IdentityCleanupWork>()
+            .CleanOnceAsync(default);
+
+        Assert.Equal([Now.AddDays(-90)], calls);
+    }
+
+    [Theory]
+    [InlineData(23, false)]
+    [InlineData(24, true)]
+    [InlineData(365 * 24, true)]
+    [InlineData(365 * 24 + 1, false)]
+    public void TheRetentionIsBounded(int hours, bool valid)
+    {
+        var options = new IdentityCleanupOptions
+        {
+            OneTimeIntentRetention = TimeSpan.FromHours(hours),
+        };
+
+        Assert.Equal(valid, options.IsValid());
+    }
+
     [Theory]
     [InlineData(59, false)]
     [InlineData(60, true)]
