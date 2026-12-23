@@ -372,7 +372,11 @@ public sealed class WebhookObservabilityTests
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meterListener) =>
         {
-            if (instrument.Meter.Name == "Tasselli.Webhooks")
+            // The queue gauges have their own tests, which can run meanwhile.
+            if (
+                instrument.Meter.Name == "Tasselli.Webhooks"
+                && !instrument.IsObservable
+            )
             {
                 meterListener.EnableMeasurementEvents(instrument);
             }
@@ -427,7 +431,6 @@ public sealed class WebhookObservabilityTests
         fixture.Receiver.Answer = _ => new ReceiverAnswer(500);
         await fixture.PublishAsync("tenant-secret-name");
         await fixture.PassAsync();
-        listener.RecordObservableInstruments();
         string[] names;
         string[] tags;
         lock (seen)

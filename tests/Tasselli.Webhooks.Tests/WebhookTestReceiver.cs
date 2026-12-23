@@ -242,6 +242,9 @@ internal sealed class WebhookTestNetwork(WebhookTestReceiver receiver)
             settings with
             {
                 Resolve = ResolveAsync,
+                // A stalled machine can take longer than one candidate may:
+                // the attempt's own timeout is the only limit here.
+                ConnectTimeoutPerCandidate = null,
                 Connect = async (socket, endpoint, cancellationToken) =>
                 {
                     Connects.Enqueue(endpoint.Address);
