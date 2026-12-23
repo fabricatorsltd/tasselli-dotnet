@@ -259,8 +259,9 @@ login was validated.
   and does not spend it.
 - The rows live in `authentication_login_continuations` under one placeholder
   account row (authority `foundation.oidc-registration`), so there is no schema
-  change. `ILoginContinuationStore.PurgeAsync` removes expired ones with the
-  other continuations.
+  change. `AddTasselliIdentityCleanup`, or your own call of
+  `ILoginContinuationStore.PurgeAsync`, removes expired ones with the other
+  continuations.
 - Tasselli never links by email and runs no product hook during the login.
 
 `VerifiedAt` is the Tasselli validation time, not the provider's `auth_time`,

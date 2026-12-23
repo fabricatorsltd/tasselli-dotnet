@@ -756,9 +756,11 @@ challenges, so it would allow unlimited code guesses per password.
 - **Blocked accounts.** For a blocked subject with a second factor the 403
   `Authentication.AccountBlocked` waits until the factor succeeded; see
   [report a blocked account](doc:passwords#report-a-blocked-account).
-- **Purge.** Expired continuations are not deleted for you. Call
+- **Purge.** Expired continuations stay until the host asks for their cleanup:
+  register [`AddTasselliIdentityCleanup`](doc:one-time-intents#clean-up). Without
+  it, call
   `ILoginContinuationStore.PurgeAsync(clock.GetUtcNow(), cancellationToken)` from
-  the pruning job you already run for [one-time intents](doc:one-time-intents).
+  your own job.
   The EF store deletes a backlog in batches of 500 rows, each its own
   statement; pass a batch size from 1 to 1000 to
   `AddTasselliLoginContinuationStore<TContext>(purgeBatchSize)` to change it.

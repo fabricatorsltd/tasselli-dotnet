@@ -176,10 +176,13 @@ partizione.
 
 ## Pulizia
 
-Chiama `EfActionLimiter<TContext>.PurgeAsync(now)` da un job in background:
-risolvi `EfActionLimiter<AppDbContext>` da uno scope oppure costruiscilo su un
-contesto. Elimina le righe le cui acquisizioni sono tutte fuori dalla finestra,
-senza perdere lo stato dei limiti. Ogni riga è un'istruzione a sé, per chiave
+`AddTasselliIdentityCleanup` elimina le righe le cui acquisizioni sono tutte fuori
+dalla finestra, senza perdere lo stato dei limiti, insieme alle altre righe di
+identità scadute; vedi [pulizia](doc:one-time-intents#clean-up).
+
+Senza di essa, chiama `EfActionLimiter<TContext>.PurgeAsync(now)` da un tuo job in
+background: risolvi `EfActionLimiter<AppDbContext>` da uno scope oppure costruiscilo
+su un contesto. Ogni riga è un'istruzione a sé, per chiave
 primaria, quindi la pulizia non va in deadlock con le acquisizioni. Chiamala
 fuori da una transazione e abbastanza spesso da tenere piccolo l'arretrato: fa
 una chiamata al database per riga.

@@ -167,10 +167,13 @@ the limit, never the partition.
 
 ## Clean up
 
-Call `EfActionLimiter<TContext>.PurgeAsync(now)` from a background job: resolve
-`EfActionLimiter<AppDbContext>` from a scope, or construct it on a context. It
-deletes rows whose acquisitions are all outside their window, which loses no
-limit state. Each row is its own statement, by primary key, so the purge does not
+`AddTasselliIdentityCleanup` deletes rows whose acquisitions are all outside
+their window, which loses no limit state, together with the other expired identity
+rows; see [clean up](doc:one-time-intents#clean-up).
+
+Without it, call `EfActionLimiter<TContext>.PurgeAsync(now)` from your own
+background job: resolve `EfActionLimiter<AppDbContext>` from a scope, or construct
+it on a context. Each row is its own statement, by primary key, so the purge does not
 deadlock with acquisitions. Call it outside a transaction and often enough that
 the backlog stays small: it takes one round trip per row.
 

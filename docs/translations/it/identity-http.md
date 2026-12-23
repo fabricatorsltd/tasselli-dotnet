@@ -816,10 +816,11 @@ consentirebbe tentativi illimitati di codice per password.
 - **Account bloccati.** Per un soggetto bloccato con un secondo fattore il 403
   `Authentication.AccountBlocked` attende che il fattore sia riuscito; consulta
   [segnala un account bloccato](doc:passwords#report-a-blocked-account).
-- **Pulizia.** Le continuazioni scadute non vengono eliminate al posto tuo.
-  Chiama `ILoginContinuationStore.PurgeAsync(clock.GetUtcNow(), cancellationToken)`
-  dal job di pulizia che già esegui per gli
-  [intenti monouso](doc:one-time-intents).
+- **Pulizia.** Le continuazioni scadute restano finché l'host non ne chiede la
+  pulizia: registra [`AddTasselliIdentityCleanup`](doc:one-time-intents#clean-up).
+  Senza di essa, chiama
+  `ILoginContinuationStore.PurgeAsync(clock.GetUtcNow(), cancellationToken)`
+  da un tuo job.
   Lo store EF elimina un arretrato a blocchi di 500 righe, ognuno con una
   propria istruzione; passa una dimensione del blocco da 1 a 1000 a
   `AddTasselliLoginContinuationStore<TContext>(purgeBatchSize)` per cambiarla.

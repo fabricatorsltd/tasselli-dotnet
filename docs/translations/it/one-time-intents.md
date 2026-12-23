@@ -172,13 +172,55 @@ Nulla resta a metà e non restano mai aperte due conferme. Senza una strategia
 di esecuzione con nuovi tentativi la sostituzione si ripete da sola fino a tre
 volte su un errore del provider; con una strategia, per esempio
 `EnableRetryOnFailure()`, ci pensa la strategia. Su SQL Server usa una
-strategia con nuovi tentativi, così viene ripetuta anche la revoca.
+strategia con nuovi tentativi, così viene ripetuta anche la revoca. La revoca
+può andare in deadlock anche con la pulizia degli intenti scaduti del soggetto, e può
+fallire l'una o l'altra: la pulizia in background viene eseguita di nuovo, e la
+strategia ripete la revoca.
 
 ## Pulizia
 
-Pianifica `IOneTimeIntentStore.PurgeAsync(cutoff)` da un job in background.
-Elimina gli intenti scaduti prima del limite indicato. Scegli un limite
-abbastanza lontano nel passato per le tue esigenze di audit.
+Nulla viene eliminato finché l'host non lo chiede. `AddTasselliIdentityCleanup` lo
+fa in background, su ogni istanza che lo chiama:
+
+```csharp
+builder.Services.AddTasselliIdentityCleanup(options =>
+{
+    options.Interval = TimeSpan.FromMinutes(15); // the default
+});
+```
+
+Pulisce gli store registrati dall'host e nessun altro: gli intenti monouso, le
+[continuazioni di login](doc:identity-http), gli
+[intenti di login dei provider](doc:runtime-external-login) e i
+[limiti delle azioni](doc:action-limits). Un host che non ne registra nessuno non
+si avvia.
+
+- `Interval` va da 1 minuto a 1 giorno. Ogni attesa aggiunge una parte casuale fino
+  a un quarto, e la prima esecuzione arriva dopo la prima attesa.
+- Un intento monouso viene eliminato un giorno dopo la scadenza, così un nuovo
+  tentativo con un link usato poco prima, o un clic in ritardo, riceve ancora la
+  risposta giusta. Le altre righe vengono eliminate una volta scadute.
+- Uno store che fallisce viene registrato nel log e contato in
+  [`tasselli.identity_cleanup.failures`](doc:observability#identity-cleanup-counter);
+  gli altri vengono puliti comunque e l'esecuzione successiva riprova.
+- Più istanze possono eseguirla insieme: ogni riga viene eliminata una volta.
+- Un tuo store delle continuazioni di login o degli intenti monouso viene pulito con
+  il suo `PurgeAsync`. Un tuo store degli intenti di login dei provider o dei limiti
+  delle azioni, o una classe che avvolge quello di Tasselli, non ha una pulizia da
+  chiamare: viene scritto un solo avviso nel log e quella tabella la pulisci tu.
+- Ogni store viene risolto in uno scope senza richiesta. Se il tuo contesto ha
+  bisogno di un tenant per aprire il database, chiama tu le pulizie per ogni tenant.
+
+Senza di essa, o per conservare gli intenti più a lungo per le tue esigenze di audit,
+chiama `IOneTimeIntentStore.PurgeAsync(cutoff)` da un tuo job in background. Elimina
+gli intenti scaduti prima del limite indicato. Tieni il limite almeno un giorno nel
+passato. Non combinare un limite più lontano con `AddTasselliIdentityCleanup`, che
+elimina dopo un giorno.
+
+Lo store EF elimina ogni riga con un'istruzione a sé, per chiave primaria, quindi la
+pulizia non va in deadlock con una sostituzione che rinnova una riga slot scaduta. Fa
+una chiamata al database per riga: eseguila abbastanza spesso da tenere piccolo
+l'arretrato.
 
 ## Link di reimpostazione della password
 

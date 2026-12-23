@@ -194,10 +194,12 @@ binding del browser e durata con confronti ordinali, e poi la marca come
 consumata con un solo `UPDATE` condizionale: una discrepanza non consuma nulla,
 una collation case-insensitive non allarga mai il confronto, e i chiamanti
 concorrenti su qualsiasi istanza hanno un solo vincitore. Un intento consumato o
-scaduto non torna mai. Chiama `PurgeAsync` a intervalli per eliminare le righe
-scadute: Tasselli non lo pianifica, e qualsiasi client di sessione del browser
-può avviare un login, quindi limita anche la route di inizio per client e rete
-con l'[action limiter](doc:action-limits).
+scaduto non torna mai. Registra
+[`AddTasselliIdentityCleanup`](doc:one-time-intents#clean-up) per eliminare le righe
+scadute, oppure chiama `PurgeAsync` a intervalli tuoi: senza nessuno dei due
+restano. Qualsiasi client di sessione del browser può avviare un login, quindi
+limita anche la route di inizio per client e rete con
+l'[action limiter](doc:action-limits).
 Un intento Reauthenticate registra la chiave del soggetto, e la
 [cancellazione del soggetto](doc:subject-erasure) elimina
 quelle righe.

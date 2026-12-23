@@ -711,6 +711,18 @@ All'accesso ogni polling è uno span `tasselli.authentication.login` con
 polling ancora in attesa ha l'esito `second_factor_required`. Conta i login dagli span
 con `signed_in`.
 
+### Contatore della pulizia delle identità
+
+`AddTasselliIdentityCleanup` (vedi [pulizia](doc:one-time-intents#clean-up)) aggiunge un
+contatore al meter `Tasselli.Authentication`.
+
+| Strumento | Tag e valori |
+| --- | --- |
+| `tasselli.identity_cleanup.failures` | `store`: `login_continuations`, `one_time_intents`, `oidc_login_intents`, `external_login_intents`, `action_limits` |
+
+Conta ogni pulizia di uno store che è fallita. La riga di log indica lo store e il tipo
+di errore, mai il messaggio.
+
 ### Contatore delle modifiche dell'account
 
 In modalità `FreshFactor` (vedi

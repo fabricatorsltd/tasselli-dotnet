@@ -655,6 +655,18 @@ At sign-in every poll is a `tasselli.authentication.login` span with
 `DeviceKeyApproval`; a poll that still waits has the outcome
 `second_factor_required`. Count logins from the spans with `signed_in`.
 
+### Identity cleanup counter
+
+`AddTasselliIdentityCleanup` (see [clean up](doc:one-time-intents#clean-up)) adds one
+counter to the meter `Tasselli.Authentication`.
+
+| Instrument | Tags and values |
+| --- | --- |
+| `tasselli.identity_cleanup.failures` | `store`: `login_continuations`, `one_time_intents`, `oidc_login_intents`, `external_login_intents`, `action_limits` |
+
+It counts each cleanup of one store that failed. The log line names the store and the
+error type, never the message.
+
 ### Account change counter
 
 In `FreshFactor` mode (see

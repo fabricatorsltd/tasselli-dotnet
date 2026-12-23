@@ -164,13 +164,53 @@ is left half done and never two confirmations stay outstanding. Without a
 retrying execution strategy the replacement retries itself up to three times
 on a provider error; with one, for example `EnableRetryOnFailure()`, the
 strategy retries it. Use a retrying strategy on SQL Server so the revocation
-side is retried too.
+side is retried too. The revocation can deadlock with the purge of the
+subject's expired intents as well, and either side can be the one that fails: the
+background cleanup runs again, and the strategy retries the revocation.
 
 ## Clean up
 
-Schedule `IOneTimeIntentStore.PurgeAsync(cutoff)` from a background job. It
-deletes intents that expired before the cutoff. Keep the cutoff far enough in
-the past for your audit needs.
+Nothing is deleted until the host asks for it. `AddTasselliIdentityCleanup` does
+it in the background, on every instance that calls it:
+
+```csharp
+builder.Services.AddTasselliIdentityCleanup(options =>
+{
+    options.Interval = TimeSpan.FromMinutes(15); // the default
+});
+```
+
+It cleans the stores the host registered and no other: one-time intents,
+[login continuations](doc:identity-http), the
+[provider login intents](doc:runtime-external-login) and the
+[action limits](doc:action-limits). A host that registers none of them does not
+start.
+
+- `Interval` goes from 1 minute to 1 day. Each wait adds a random part of up to a
+  quarter, and the first run comes after the first wait.
+- A one-time intent goes one day after its expiry, so that a retry of a link used
+  just before it, or a late click, still gets the right answer. The other rows go
+  once they expired.
+- A store that fails is logged and counted on
+  [`tasselli.identity_cleanup.failures`](doc:observability#identity-cleanup-counter);
+  the others still run, and the next run tries again.
+- Several instances can run it at once: each row is deleted once.
+- Your own store of login continuations or one-time intents is cleaned through its
+  `PurgeAsync`. Your own store of provider login intents or action limits, or a
+  class that wraps the Tasselli one, has no purge the cleanup can call: it logs one
+  warning, and you purge that table yourself.
+- Each store is resolved in a scope without a request. When your context needs a
+  tenant to open its database, call the purges yourself for each tenant instead.
+
+Without it, or to keep intents longer for your audit needs, call
+`IOneTimeIntentStore.PurgeAsync(cutoff)` from your own background job. It deletes
+intents that expired before the cutoff. Keep the cutoff at least one day in the
+past. Do not combine a longer cutoff with `AddTasselliIdentityCleanup`, which
+deletes after one day.
+
+The EF store deletes each row in its own statement, by primary key, so the purge
+does not deadlock with a replacement that renews an expired slot row. It takes one
+round trip per row: run it often enough that the backlog stays small.
 
 ## Password reset links
 

@@ -223,10 +223,11 @@ Consumption reads the row by id, compares the provider binding, the browser
 binding and the lifetime with ordinal comparisons, and then marks it consumed in
 one conditional `UPDATE`: a mismatch consumes nothing, a case-insensitive
 collation never widens the match, and concurrent callers on any instance have one
-winner. A consumed or expired intent never returns again. Call `PurgeAsync` on a
-schedule to delete expired rows: Tasselli does not schedule it, and any browser
-session client can start a login, so also limit the begin route per client and
-network with the [action limiter](doc:action-limits).
+winner. A consumed or expired intent never returns again. Register
+[`AddTasselliIdentityCleanup`](doc:one-time-intents#clean-up) to delete expired
+rows, or call `PurgeAsync` on your own schedule: without either they stay. Any
+browser session client can start a login, so also limit the begin route per client
+and network with the [action limiter](doc:action-limits).
 A Reauthenticate intent records the subject key,
 and [subject erasure](doc:subject-erasure) deletes those rows.
 
