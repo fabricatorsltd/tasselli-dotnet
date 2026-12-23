@@ -45,8 +45,9 @@ app.MapTasselliIdentity();
 ```
 
 `AddTasselliIdentity` richiede un `IAuthenticationFactsSource`,
-`AddStrongAuthentication`, `AddInteractiveSessions` e
-`AddTasselliSessionHttp`. Con `passwords: true`, il valore predefinito, chiama
+`AddStrongAuthentication` con `AddStrongAuthenticationStore<TContext>`,
+`AddInteractiveSessions` e `AddTasselliSessionHttp`, che registra anche i servizi
+CORS e lo schema `TasselliSession`. Con `passwords: true`, il valore predefinito, chiama
 anche [`AddTasselliPasswords`](/tasselli-dotnet/0.39.1/en/passwords), che richiede lo store e
 l'hasher delle password; l'avvio fallisce quando non è registrato un
 `IPasswordCredentialStore` o un `IAuthenticationAttemptLimiter`, invece di far
@@ -75,6 +76,183 @@ Tasselli incapsula l'`ICorsPolicyProvider` e
 l'`IAuthorizationMiddlewareResultHandler` registrati al momento della chiamata.
 Registra i tuoi prima di `AddTasselliIdentity`; uno registrato dopo fallisce
 all'avvio.
+
+### Un host completo con accesso tramite password
+
+L'host più piccolo che fa accedere le persone con una password e protegge una
+route. Richiede i pacchetti `Tasselli.Authentication`,
+`Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore`,
+`Tasselli.Infrastructure` e `Tasselli.Kernel.AspNetCore` e, qui, il provider
+SQLite di EF Core:
+
+```csharp
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Infrastructure.Security;
+using Tasselli.Kernel.AspNetCore;
+
+WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+IServiceCollection services = builder.Services;
+
+services
+    .AddDataProtection()
+    .SetApplicationName("example")
+    .PersistKeysToFileSystem(new DirectoryInfo(builder.Configuration["KeyRing"]!));
+services.AddDbContextFactory<AppDbContext>(options =>
+    options.UseSqlite(builder.Configuration.GetConnectionString("App"))
+);
+
+services.AddStrongAuthentication(options =>
+{
+    options.Authority = AppDirectory.Authority;
+    options.Issuer = "Example";
+    options.Methods = StrongAuthenticationMethods.Primary;
+});
+services.AddStrongAuthenticationStore<AppDbContext>();
+services.AddInteractiveSessions(options =>
+{
+    options.Authority = AppDirectory.Authority;
+    options.ApplicationId = "example-web";
+});
+services.AddTasselliSessionHttp(options =>
+    options.BrowserOrigins = ["https://app.example.com"]
+);
+
+services.AddTasselliActionLimiter<AppDbContext>(options =>
+    options.PartitionKey =
+    [
+        .. Convert.FromBase64String(builder.Configuration["Limits:PartitionKey"]!),
+    ]
+);
+services.AddTasselliPasswordStore<AppDbContext>();
+services.AddSingleton<IPasswordHasher, Argon2idPasswordHasher>();
+
+services.AddScoped<IAuthenticationFactsSource, DirectoryFacts>();
+services.AddScoped<IAuthenticationAccountResolver, DirectoryAccounts>();
+services.AddTasselliIdentity(options =>
+{
+    options.LoginMethods = LoginMethods.Password;
+    options.StepUpMethods = StrongAuthenticationMethods.Primary;
+});
+services.AddAuthorization();
+
+WebApplication app = builder.Build();
+app.UseTasselliExceptionHandler();
+app.UseRouting();
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapTasselliSessions();
+app.MapTasselliIdentity();
+app.MapTasselliLogin();
+app.MapGet("/api/hello", () => "Hello")
+    .RequireAuthorization(policy =>
+        policy
+            .AddAuthenticationSchemes(InteractiveSessionDefaults.Scheme)
+            .RequireAuthenticatedUser()
+    );
+app.Run();
+```
+
+`Authority` è il nome della tua directory utenti. Fa parte di ogni account
+salvato, quindi sceglilo una volta sola e usa lo stesso valore in entrambe le
+opzioni e in ogni `AuthenticationSubject`. `ApplicationId` è il nome
+dell'applicazione a cui appartiene una sessione e `Issuer` è il nome mostrato
+dall'app di autenticazione. Il contesto, la ricerca del login e i dati sono tuoi:
+
+```csharp
+public static class AppDirectory
+{
+    public const string Authority = "example";
+}
+
+public sealed class AppUser
+{
+    public Guid Id { get; set; }
+    public required string Login { get; set; }
+}
+
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
+    : DbContext(options)
+{
+    public DbSet<AppUser> Users => Set<AppUser>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AppUser>().HasIndex(user => user.Login).IsUnique();
+        modelBuilder.ApplyConfiguration(new AuthenticationAccountConfiguration());
+        modelBuilder.ApplyConfiguration(new AuthenticationCredentialConfiguration());
+        modelBuilder.ApplyConfiguration(new AuthenticationChallengeConfiguration());
+        modelBuilder.ApplyConfiguration(new AuthenticationAuditConfiguration());
+        modelBuilder.ApplyConfiguration(new InteractiveSessionConfiguration());
+        modelBuilder.ApplyConfiguration(new InteractiveSessionTokenConfiguration());
+        modelBuilder.ApplyConfiguration(new AuthenticationPasswordConfiguration());
+        modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration());
+        modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
+    }
+}
+
+public sealed class DirectoryAccounts(AppDbContext context)
+    : IAuthenticationAccountResolver
+{
+    public async Task<AuthenticationSubject?> FindByLoginAsync(
+        string login,
+        CancellationToken cancellationToken
+    )
+    {
+        string normalized = login.Trim().ToLowerInvariant();
+        AppUser? user = await context
+            .Users.AsNoTracking()
+            .SingleOrDefaultAsync(user => user.Login == normalized, cancellationToken);
+        return user is null
+            ? null
+            : new AuthenticationSubject(AppDirectory.Authority, user.Id);
+    }
+}
+
+public sealed class DirectoryFacts(AppDbContext context) : IAuthenticationFactsSource
+{
+    public async Task<AuthenticationPrincipalFacts?> GetPrincipalAsync(
+        AuthenticationSubject subject,
+        string applicationId,
+        CancellationToken cancellationToken
+    ) =>
+        await context.Users.AnyAsync(
+            user => user.Id == subject.UserId,
+            cancellationToken
+        )
+            ? new AuthenticationPrincipalFacts(subject, [])
+            : null;
+
+    public async Task<AuthenticationFacts?> GetAsync(
+        AuthenticationSubject subject,
+        string applicationId,
+        CancellationToken cancellationToken
+    ) =>
+        await GetPrincipalAsync(subject, applicationId, cancellationToken) is { } principal
+            ? new AuthenticationFacts(principal) { Tenants = [] }
+            : null;
+
+    public Task<AuthenticationTenantFacts?> GetTenantAsync(
+        AuthenticationSubject subject,
+        string applicationId,
+        string tenantId,
+        CancellationToken cancellationToken
+    ) => Task.FromResult<AuthenticationTenantFacts?>(null);
+}
+```
+
+Crea la prima password di ogni utente con `PasswordCredentialService.SetPasswordAsync`
+([imposta una password](/tasselli-dotnet/0.39.1/en/passwords#set-a-password)) e genera la migrazione con
+il tuo tooling EF. La route di accesso è allora
+`POST /auth/identity/login/browser/password`. Per TOTP o passkey aggiungi il
+metodo a `StrongAuthenticationOptions.Methods`: non servono altre tabelle.
 
 ## Fornisci i dati
 
@@ -108,7 +286,7 @@ esse nega con 403 `Authentication.AccessDenied`:
 | `Mfa.SetupSessionLifetime` | 1 ora | Da 1 minuto a 1 giorno |
 | `Mfa.AllowedFactors` | Totp, Passkey | Tipi di fattore che contano per la conformità e possono essere registrati di nuovo; sono accettati anche `DeviceKey` e, insieme, `DeviceKeyApproval`, vedi [chiavi del dispositivo](/tasselli-dotnet/0.39.1/en/strong-authentication#device-keys) e [approvazioni](/tasselli-dotnet/0.39.1/en/strong-authentication#approve-a-browser-request-with-a-device-key) |
 | `LoginMethods` | Password, Passkey | Riportati in `/state`; Passkey abilita il login con passkey |
-| `StepUpMethods` | Totp, Passkey, Primary | Ciascuno deve essere anche in `StrongAuthenticationOptions.Methods`; `DeviceKey` e `DeviceKeyApproval` li aggiunge l'host |
+| `StepUpMethods` | Totp, Passkey, Primary | Contano solo quelli presenti anche in `StrongAuthenticationOptions.Methods`, quindi il valore predefinito va bene per un host senza passkey; `DeviceKey` e `DeviceKeyApproval` li aggiunge l'host |
 | `ReauthenticationMethods` | Password, ExternalProvider | Fonti di una verifica rafforzata Primary |
 | `SessionMaximumAuthenticationAge` | 30 giorni | Da 1 minuto a 90 giorni |
 | `StepUpMaximumAge` | 10 minuti | Da 30 secondi a 1 giorno |
@@ -338,7 +516,8 @@ chiave del dispositivo, `{keyId, actionChallengeId?}` e `{challengeId, signature
 per la sua verifica rafforzata, `{challengeId, phrase}` per la
 conferma di un'azione, `{challengeId, credential, name}`
 e `{challengeId, credential}` per le passkey, dove `credential` è l'oggetto di
-risposta WebAuthn, `{password}` per la riautenticazione con password,
+risposta WebAuthn, `{challengeId, credential, requestId}` per il completamento
+del login con passkey, `{password}` per la riautenticazione con password,
 `{returnPath}` (browser) o `{clientId}` (nativa) per l'avvio della
 riautenticazione tramite provider, `{clientId, challengeId, nonce, idToken}` per
 il suo completamento nativo e `{}` per le altre route di avvio e per il
@@ -680,7 +859,7 @@ Richiede `AddTasselliIdentity`, un `ILoginContinuationStore` (per esempio da
 `AddTasselliLoginContinuationStore<TContext>`, che `AddTasselliPasswordStore`
 chiama), un `IAuthenticationAttemptLimiter` e, per il login con password, un
 `IAuthenticationAccountResolver`. Ogni route anonima esiste per profilo,
-`browser` e `native`:
+`browser` e `native`, sotto il prefisso predefinito `/auth/identity`:
 
 | Metodo e percorso | Corpo | Valore |
 | --- | --- | --- |
@@ -738,8 +917,8 @@ TOTP e passkey accettano `rememberFactor` (false per impostazione predefinita) p
 chiedere di ricordare il dispositivo; la route di recupero lo ignora. Senza
 l'opzione entrambi i membri sono accettati e ignorati.
 
-Una risposta di accesso effettuato è il grant di sessione con un `status`
-iniziale:
+Le risposte sono un `ResultEnvelope`; gli esempi qui ne mostrano il `value`. Una
+risposta di accesso effettuato è il grant di sessione con un `status` iniziale:
 
 ```json
 { "status": "signedIn", "session": { }, "csrfToken": "..." }

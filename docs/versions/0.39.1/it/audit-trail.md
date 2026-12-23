@@ -97,6 +97,8 @@ Contrassegna ogni entità che è un record elettronico due volte: con l'attribut
 un'eccezione se ne è presente uno solo.
 
 ```csharp
+using Tasselli.Application.Auditing;
+
 [AuditedRecord]
 public sealed class Batch
 {
@@ -304,7 +306,10 @@ paralleli mantengono ciascuno il proprio.
 
 Ogni voce indica la persona che ha agito, come `SubjectKey` e, in una sessione
 di impersonificazione, l'account a cui appartiene la sessione come
-`OnBehalfOfKey`.
+`OnBehalfOfKey`. Per un utente con accesso effettuato entrambe le chiavi sono hash,
+non id utente. Per mostrare un nome calcola
+`AuthenticationRules.SubjectKey(subject)` (in `Tasselli.Authentication`) per i
+tuoi utenti, oppure memorizzala accanto a ciascuno, e confronta.
 
 - Richieste: `AddTasselliAuditSessionActor()` (in
   `Tasselli.Authentication.AspNetCore`) legge l'attore dalla sessione
@@ -1014,6 +1019,8 @@ verifica eseguita dal tuo codice non scrive nessun evento `Audit.Verified`; lo
 registra solo la route di verifica:
 
 ```csharp
+// sources is an injected IEnumerable<IAuditChainSource>.
+IAuditChainSource source = sources.Single(item => item.Stream == AuditStream.Records);
 AuditVerificationReport report = await verifier.VerifySourceAsync(
     source,
     AuditChains.ChainId(AuditStream.Records, "default"),

@@ -180,8 +180,8 @@ factor, passkey step-up and enrollment); they answer 403
 `Authentication.MethodUnavailable`. `LoginMethods` and `StepUpMethods` can keep
 their defaults, because Tasselli intersects them with `Methods`, and `/state`
 then lists no passkey method. Do not leave
-`Passkey` in `Methods` without `AddNativePasskeys`: the passkey routes then have
-no verifier and fail with a server error.
+`Passkey` in `Methods` without `AddNativePasskeys`: `MapTasselliIdentity` then
+throws at start, because no passkey verifier is registered.
 
 To offer passkeys, register them:
 

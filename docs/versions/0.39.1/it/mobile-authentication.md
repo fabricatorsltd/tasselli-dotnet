@@ -37,16 +37,16 @@ autenticazione né eleva il livello di garanzia a MFA.
 
 ## Configurazione richiesta nell'host
 
-Registra AddStrongAuthentication, AddNativePasskeys,
-`AddStrongAuthenticationStore<TContext>`, AddInteractiveSessions e
-AddTasselliSessionHttp. Configura la stessa autorità e lo stesso ID
+Registra AddStrongAuthentication, `AddStrongAuthenticationStore<TContext>`,
+AddInteractiveSessions e AddTasselliSessionHttp, e AddNativePasskeys solo se offri
+le passkey ([un host completo](/tasselli-dotnet/0.39.1/en/identity-http#a-complete-host-with-password-sign-in)). Configura la stessa autorità e lo stesso ID
 applicazione nelle opzioni delle cerimonie e delle sessioni. Indica
 esplicitamente le origini HTTPS dei browser e configura i client nativi con gli
 ID, le impronte di firma e le origini WebView approvati. La configurazione
 predefinita non fornisce un identity provider o una directory utenti permissiva.
 
 L'host deve implementare IStrongAuthenticationAuthority e
-ISessionPrincipalSource. Risolvi l'attore da un'identità verificata sul server
+ISessionPrincipalSource, a meno che non li registri AddTasselliIdentity. Risolvi l'attore da un'identità verificata sul server
 o da un contesto protetto di accesso in corso. Un ID utente anonimo o un flag
 biometrico non sono fonti attendibili. Durante l'accesso, il rinnovo e ogni
 richiesta protetta, verifica lo stato di abilitazione, i ruoli, i metodi
@@ -80,8 +80,8 @@ La pipeline HTTP deve chiamare UseRouting, UseCors, UseAuthentication e
 UseAuthorization, in quest'ordine. Imposta lo schema di autenticazione
 TasselliSession come predefinito per gli endpoint del prodotto o indicalo
 esplicitamente nella relativa policy. Chiama MapTasselliSessions e,
-facoltativamente, MapTasselliAppAssociations. Gli endpoint delle cerimonie
-spettano al prodotto e devono usare la stessa associazione attendibile del client
+facoltativamente, MapTasselliAppAssociations. [Le route di identità](/tasselli-dotnet/0.39.1/en/identity-http)
+mappano le cerimonie per te. Gli endpoint tuoi per le cerimonie devono usare la stessa associazione attendibile del client
 e le stesse verifiche sulle scritture dal browser degli endpoint per le sessioni.
 I test HTTP esercitano questa configurazione con fixture di test. Per la
 produzione serve l'autorità del prodotto.
@@ -99,7 +99,7 @@ usano Cache-Control: no-store.
 | POST /browser/login o /native/login | Corpo con userId, proof e requestId. Consuma la prova di completamento verificata e monouso in modo atomico con la creazione della sessione |
 | POST /browser/refresh | Corpo con requestId. Usa il cookie di rinnovo |
 | POST /native/refresh | Corpo con refreshToken e requestId. Usa l'associazione nativa protetta |
-| POST /browser/logout o /native/logout | Revoca la famiglia associata. Il corpo nativo contiene refreshToken. Funziona dopo la scadenza del token di accesso |
+| POST /browser/logout o /native/logout | Revoca la famiglia associata. Il corpo del browser è `{}`, quello nativo contiene refreshToken. Funziona dopo la scadenza del token di accesso |
 | POST /browser/revoke-all o /native/revoke-all | Richiede un token di accesso attivo. Revoca le famiglie del soggetto e le prove di completamento in sospeso |
 | POST /browser/revoke-others o /native/revoke-others | Richiede un token di accesso attivo e una policy di gestione. Mantiene la famiglia e le credenziali del chiamante autenticato, revoca le altre famiglie della stessa autorità e dello stesso soggetto ed elimina le prove di completamento in sospeso |
 | POST /browser/elevate o /native/elevate | Corpo con proof. Richiede un token di accesso attivo e rifiuta le sessioni con restrizioni. Apre una finestra di elevazione quando SessionPolicy.ElevationLifetime è impostato, altrimenti risponde 403 Authentication.ElevationUnavailable. Una prova mancante o rifiutata risponde 400 |
@@ -118,8 +118,12 @@ Dopo un accesso riuscito, l'associazione e la prova CSRF vengono ruotate. Usa
 il nuovo valore. La prova CSRF è indipendente dai claim utente e resta utilizzabile
 per il rinnovo dopo la scadenza del token di accesso. Il protocollo usa un
 synchronizer token dedicato, distinto dal token IAntiforgery di ASP.NET e dalla
-convenzione legacy X-XSRF-TOKEN. Le richieste autenticate che usano questo
-schema applicano automaticamente il controllo sui metodi HTTP non sicuri.
+convenzione legacy X-XSRF-TOKEN. La pagina tiene il csrfToken in memoria, quindi
+richiama GET /browser/context dopo una ricarica, prima della prima scrittura. Le
+richieste autenticate che usano questo schema applicano automaticamente il
+controllo sui metodi HTTP non sicuri: senza un token valido una route del prodotto
+risponde 401 Authentication.InvalidSession, come per una sessione scaduta, e le
+route di sessione rispondono 403.
 Le route di scrittura anonime del prodotto devono applicare una propria policy
 di ammissione e protezione CSRF. Mantieni attivi gli altri controlli di sicurezza
 globali quando adotti l'adattatore di sessione.

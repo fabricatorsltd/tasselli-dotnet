@@ -38,9 +38,11 @@ There is no second factor, no passkey, no password reset and no sign-up page.
 Use the Tasselli .NET packages from nuget.org, all at version 0.39.1.
 
 Stack:
-- .NET 10, ASP.NET Core minimal API, one project.
-- EF Core 10 with SQLite (Microsoft.EntityFrameworkCore.Sqlite and
-  Microsoft.EntityFrameworkCore.Design).
+- .NET 10 (target net10.0, even if a newer SDK is installed), ASP.NET Core
+  minimal API, one project.
+- EF Core 10 with SQLite: Microsoft.EntityFrameworkCore.Sqlite and
+  Microsoft.EntityFrameworkCore.Design, both added with --version '10.0.*',
+  because EF Core 11 does not support net10.0. Use dotnet-ef 10 too.
 - A few plain HTML and JavaScript pages in wwwroot, served by the same app.
 - The app runs at https://localhost:5201 with the .NET development certificate.
   Tasselli session routes need an HTTPS origin, so do not fall back to HTTP.
@@ -53,8 +55,9 @@ Packages:
 - Tasselli.Kernel.AspNetCore
 
 Read these pages before you write code:
-- https://docs.fabricators.dev/tasselli/guides/identity-http.md (registration, facts, login routes)
+- https://docs.fabricators.dev/tasselli/guides/identity-http.md (registration, a complete host, facts, login routes)
 - https://docs.fabricators.dev/tasselli/guides/passwords.md (password services, tables, limits)
+- https://docs.fabricators.dev/tasselli/guides/mobile-authentication.md (Required host composition, HTTP flow)
 - https://docs.fabricators.dev/tasselli/guides/strong-authentication.md (Register and protect the lifecycle, and User ids)
 - https://docs.fabricators.dev/tasselli/guides/authentication-paths.md
 Every guide is listed in https://docs.fabricators.dev/tasselli/llms.txt
@@ -72,8 +75,14 @@ Facts to rely on, and to confirm in the guides:
   secrets. Persist the Data Protection keys to a folder that git ignores.
 - Tasselli ships no migrations. Generate them with dotnet ef.
 - SessionHttpOptions.BrowserOrigins is ["https://localhost:5201"].
-- The browser calls GET /auth/session/browser/context first. Every write sends
-  the X-Session-CSRF header. Each sign-in answer carries a new csrfToken.
+- The browser calls GET /auth/session/browser/context first, and again after
+  every page reload, signed in or not. Every write sends the X-Session-CSRF
+  header. Each sign-in or refresh answer carries a new csrfToken.
+- The access cookie lasts 5 minutes. On a 401, call the context route, then
+  POST /auth/session/browser/refresh with its requestId, and repeat the request
+  once.
+- Answers under /auth/identity are wrapped: the data is in value. Answers under
+  /auth/session are not.
 - StrongAuthenticationOptions.Methods is Primary only, LoginMethods is Password
   and StepUpMethods is Primary.
 
@@ -128,9 +137,11 @@ button, "Foghorn", that makes a slow request with a named span of your own.
 Use the Tasselli .NET packages from nuget.org, all at version 0.39.1.
 
 Stack:
-- .NET 10, ASP.NET Core minimal API, one project.
-- EF Core 10 with SQLite (Microsoft.EntityFrameworkCore.Sqlite and
-  Microsoft.EntityFrameworkCore.Design).
+- .NET 10 (target net10.0, even if a newer SDK is installed), ASP.NET Core
+  minimal API, one project.
+- EF Core 10 with SQLite: Microsoft.EntityFrameworkCore.Sqlite and
+  Microsoft.EntityFrameworkCore.Design, both added with --version '10.0.*',
+  because EF Core 11 does not support net10.0. Use dotnet-ef 10 too.
 - A few plain HTML and JavaScript pages in wwwroot, served by the same app.
 - The app runs at https://localhost:5201 with the .NET development certificate.
   Tasselli session routes need an HTTPS origin, so do not fall back to HTTP.
@@ -148,8 +159,9 @@ Packages:
 - Tasselli.Tenancy.EntityFrameworkCore (the database health check)
 
 Read these pages before you write code:
-- https://docs.fabricators.dev/tasselli/guides/identity-http.md (registration, facts, login routes)
+- https://docs.fabricators.dev/tasselli/guides/identity-http.md (registration, a complete host, facts, login routes)
 - https://docs.fabricators.dev/tasselli/guides/passwords.md (password services, tables, limits)
+- https://docs.fabricators.dev/tasselli/guides/mobile-authentication.md (Required host composition, HTTP flow)
 - https://docs.fabricators.dev/tasselli/guides/strong-authentication.md (Register and protect the lifecycle)
 - https://docs.fabricators.dev/tasselli/guides/observability.md
 - https://docs.fabricators.dev/tasselli/guides/production.md (Health checks)
@@ -168,8 +180,14 @@ Facts to rely on, and to confirm in the guides:
   secrets. Persist the Data Protection keys to a folder that git ignores.
 - Tasselli ships no migrations. Generate them with dotnet ef.
 - SessionHttpOptions.BrowserOrigins is ["https://localhost:5201"].
-- The browser calls GET /auth/session/browser/context first. Every write sends
-  the X-Session-CSRF header. Each sign-in answer carries a new csrfToken.
+- The browser calls GET /auth/session/browser/context first, and again after
+  every page reload, signed in or not. Every write sends the X-Session-CSRF
+  header. Each sign-in or refresh answer carries a new csrfToken.
+- The access cookie lasts 5 minutes. On a 401, call the context route, then
+  POST /auth/session/browser/refresh with its requestId, and repeat the request
+  once.
+- Answers under /auth/identity are wrapped: the data is in value. Answers under
+  /auth/session are not.
 - StrongAuthenticationOptions.Methods is Primary only, LoginMethods is Password
   and StepUpMethods is Primary.
 - SQLite has no driver telemetry. Database spans come from the Tasselli EF Core
@@ -189,7 +207,8 @@ Steps:
 2. Build the sign-in and the logbook first. Create and apply the EF migration.
 3. Add AddTasselliObservability with a service name and version, runtime
    metrics and database traces and metrics. Point it at the collector with the
-   OTEL_EXPORTER_OTLP_ENDPOINT environment variable.
+   OTEL_EXPORTER_OTLP_ENDPOINT environment variable. The exporter speaks gRPC
+   by default: use the gRPC port of the collector, usually 4317.
 4. Add /health/live and /health/ready, with the database and key ring checks in
    the ready one only.
 5. Show the trace id on the error page and next to each new entry.
@@ -239,9 +258,11 @@ cat's name and to confirm with a recent authenticator code.
 Use the Tasselli .NET packages from nuget.org, all at version 0.39.1.
 
 Stack:
-- .NET 10, ASP.NET Core minimal API, one project.
-- EF Core 10 with SQLite (Microsoft.EntityFrameworkCore.Sqlite and
-  Microsoft.EntityFrameworkCore.Design).
+- .NET 10 (target net10.0, even if a newer SDK is installed), ASP.NET Core
+  minimal API, one project.
+- EF Core 10 with SQLite: Microsoft.EntityFrameworkCore.Sqlite and
+  Microsoft.EntityFrameworkCore.Design, both added with --version '10.0.*',
+  because EF Core 11 does not support net10.0. Use dotnet-ef 10 too.
 - A few plain HTML and JavaScript pages in wwwroot, served by the same app.
 - The app runs at https://localhost:5201 with the .NET development certificate.
   Tasselli session routes need an HTTPS origin, so do not fall back to HTTP.
@@ -256,8 +277,9 @@ Packages:
 - Tasselli.Auditing.EntityFrameworkCore
 
 Read these pages before you write code:
-- https://docs.fabricators.dev/tasselli/guides/identity-http.md (registration, MFA policy, routes)
+- https://docs.fabricators.dev/tasselli/guides/identity-http.md (registration, a complete host, MFA policy, routes)
 - https://docs.fabricators.dev/tasselli/guides/passwords.md (password services, tables, limits)
+- https://docs.fabricators.dev/tasselli/guides/mobile-authentication.md (Required host composition, HTTP flow)
 - https://docs.fabricators.dev/tasselli/guides/strong-authentication.md (Register and protect the lifecycle, restricted sessions)
 - https://docs.fabricators.dev/tasselli/guides/authorization.md (Product adapters, Combine permission and assurance)
 - https://docs.fabricators.dev/tasselli/guides/conditional-writes.md
@@ -278,8 +300,14 @@ Facts to rely on, and to confirm in the guides:
   secrets. Persist the Data Protection keys to a folder that git ignores.
 - Tasselli ships no migrations. Generate them with dotnet ef.
 - SessionHttpOptions.BrowserOrigins is ["https://localhost:5201"].
-- The browser calls GET /auth/session/browser/context first. Every write sends
-  the X-Session-CSRF header. Each sign-in answer carries a new csrfToken.
+- The browser calls GET /auth/session/browser/context first, and again after
+  every page reload, signed in or not. Every write sends the X-Session-CSRF
+  header. Each sign-in or refresh answer carries a new csrfToken.
+- The access cookie lasts 5 minutes. On a 401, call the context route, then
+  POST /auth/session/browser/refresh with its requestId, and repeat the request
+  once.
+- Answers under /auth/identity are wrapped: the data is in value. Answers under
+  /auth/session are not.
 - StrongAuthenticationOptions.Methods is Primary and Totp. LoginMethods is
   Password. StepUpMethods is Primary and Totp. Mfa.RequiredRoles is
   ["manager"].
@@ -295,6 +323,8 @@ Facts to rely on, and to confirm in the guides:
   one and keep it in user secrets. Set CheckpointEvery to 1 for this demo.
   Sealing runs in the background and can take about 5 seconds.
 - AddTasselliAuditExport registers AuditChainVerifier.
+- An audit entry names the actor by AuthenticationRules.SubjectKey(subject), a
+  hash, not by the user id.
 - The cancellation requires MultiFactor with a maximum age of one minute. The
   verification route also accepts the session's own authentication while it is
   that recent, so no new code is asked right after signing in with one.
@@ -363,9 +393,11 @@ A password sign-in or an old session must never release an egg.
 Use the Tasselli .NET packages from nuget.org, all at version 0.39.1.
 
 Stack:
-- .NET 10, ASP.NET Core minimal API, one project.
-- EF Core 10 with SQLite (Microsoft.EntityFrameworkCore.Sqlite and
-  Microsoft.EntityFrameworkCore.Design).
+- .NET 10 (target net10.0, even if a newer SDK is installed), ASP.NET Core
+  minimal API, one project.
+- EF Core 10 with SQLite: Microsoft.EntityFrameworkCore.Sqlite and
+  Microsoft.EntityFrameworkCore.Design, both added with --version '10.0.*',
+  because EF Core 11 does not support net10.0. Use dotnet-ef 10 too.
 - A few plain HTML and JavaScript pages in wwwroot, served by the same app.
 - The app runs at https://localhost:5201 with the .NET development certificate.
   Tasselli session routes need an HTTPS origin, so do not fall back to HTTP.
@@ -378,8 +410,9 @@ Packages:
 - Tasselli.Kernel.AspNetCore
 
 Read these pages before you write code:
-- https://docs.fabricators.dev/tasselli/guides/identity-http.md (registration, routes, passkey login)
+- https://docs.fabricators.dev/tasselli/guides/identity-http.md (registration, a complete host, routes, passkey login)
 - https://docs.fabricators.dev/tasselli/guides/passwords.md (password services, tables, limits)
+- https://docs.fabricators.dev/tasselli/guides/mobile-authentication.md (Required host composition, HTTP flow)
 - https://docs.fabricators.dev/tasselli/guides/strong-authentication.md (Methods and assurance, Register and protect the lifecycle)
 - https://docs.fabricators.dev/tasselli/guides/action-confirmation.md
 - https://docs.fabricators.dev/tasselli/guides/native-app.md (Decide on passkeys, Step up and confirm an action)
@@ -398,8 +431,14 @@ Facts to rely on, and to confirm in the guides:
   secrets. Persist the Data Protection keys to a folder that git ignores.
 - Tasselli ships no migrations. Generate them with dotnet ef.
 - SessionHttpOptions.BrowserOrigins is ["https://localhost:5201"].
-- The browser calls GET /auth/session/browser/context first. Every write sends
-  the X-Session-CSRF header. Each sign-in answer carries a new csrfToken.
+- The browser calls GET /auth/session/browser/context first, and again after
+  every page reload, signed in or not. Every write sends the X-Session-CSRF
+  header. Each sign-in or refresh answer carries a new csrfToken.
+- The access cookie lasts 5 minutes. On a 401, call the context route, then
+  POST /auth/session/browser/refresh with its requestId, and repeat the request
+  once.
+- Answers under /auth/identity are wrapped: the data is in value. Answers under
+  /auth/session are not.
 - AddNativePasskeys serves browsers too. Here RelyingPartyId is "localhost" and
   Origins is ["https://localhost:5201"].
 - StrongAuthenticationOptions.Methods is Primary and Passkey. LoginMethods is
@@ -446,9 +485,10 @@ Done when I can see all of this:
   then for my fingerprint, face or PIN.
 - A wrong name is refused and releases nothing.
 - With the right name, cancelling the passkey prompt releases nothing.
-- A release request with no ticket gets a 403 challenge, and a used ticket
-  cannot release a second egg.
-- A keeper with no passkey cannot release anything.
+- For a keeper with a passkey, a release request with no ticket gets a 403
+  challenge, and a used ticket cannot release a second egg.
+- A keeper with no passkey cannot release anything: the answer is 403
+  Authentication.MfaSetupRequired.
 
 Optional second part, only if I say I have a phone and the developer accounts:
 a native app (SwiftUI or Kotlin) that signs in to the same server and confirms
