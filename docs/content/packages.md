@@ -36,6 +36,7 @@ only in the integration layer that actually needs it.
 | Security drill CLI | `Tasselli.Detection.Drill.Tool` | [Drill](doc:security-drill) |
 | Offline audit export verification CLI | `Tasselli.Auditing.Tool` | [Verify an export](doc:audit-trail#verify-an-export) |
 | Protected persisted secrets | `Tasselli.Security.DataProtection`, `Tasselli.Security.DataProtection.EntityFrameworkCore` | [Key ring and runtime secrets](doc:secret-protection) |
+| Opaque tokens with an expiry and protected cursors | `Tasselli.Security.DataProtection` | [Opaque tokens](doc:opaque-tokens) |
 | Cache without EF | `Tasselli.Caching.FusionCache` | [Scope and invalidation](doc:caching) |
 | Structured logs and OTLP | `Tasselli.Observability` | [Observability](doc:observability) |
 | HTTP/EF timing | `Tasselli.Observability.AspNetCore`, `Tasselli.Observability.EntityFrameworkCore` | [Disclosure authorization](doc:authorization) |

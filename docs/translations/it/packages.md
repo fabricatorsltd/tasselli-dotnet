@@ -37,6 +37,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | CLI dell'esercitazione di sicurezza | `Tasselli.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
 | CLI di verifica offline degli export di audit | `Tasselli.Auditing.Tool` | [Verificare un'esportazione](doc:audit-trail#verify-an-export) |
 | Protezione dei segreti persistiti | `Tasselli.Security.DataProtection`, `Tasselli.Security.DataProtection.EntityFrameworkCore` | [Portachiavi e segreti di runtime](doc:secret-protection) |
+| Token opachi con scadenza e cursori protetti | `Tasselli.Security.DataProtection` | [Token opachi](doc:opaque-tokens) |
 | Cache senza EF | `Tasselli.Caching.FusionCache` | [Ambiti e invalidazione](doc:caching) |
 | Log strutturati e OTLP | `Tasselli.Observability` | [Osservabilità](doc:observability) |
 | Misurazioni HTTP ed EF | `Tasselli.Observability.AspNetCore`, `Tasselli.Observability.EntityFrameworkCore` | [Autorizzazione a esporre la diagnostica](doc:authorization) |

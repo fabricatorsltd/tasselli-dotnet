@@ -223,6 +223,22 @@
       ]
     },
     {
+      "id": "opaque-tokens",
+      "title": "Issue opaque tokens and protected cursors",
+      "summary": "Bind an encrypted, expiring token to a typed record and its owner, and protect pagination cursors with it.",
+      "group": "Application contracts",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/opaque-tokens.md",
+      "keywords": [
+        "opaque token",
+        "protected cursor",
+        "Data Protection",
+        "expiry",
+        "tampering"
+      ]
+    },
+    {
       "id": "conditional-writes",
       "title": "Refuse stale writes with If-Match",
       "summary": "Check If-Match against the current ETag and answer 428 or 412 in the Tasselli error envelope.",

@@ -155,9 +155,11 @@ cross-request snapshot or freeze mutable sort fields.
 
 Treat cursors as opaque, untrusted input. Tasselli bounds their length and
 rejects whitespace/control characters; it does not interpret, sign or encrypt
-application positions. Products must validate their version, order/filter and
-tenant/company scope. Use a scoped protected token when those bindings must be
-tamper-resistant; include resource/version bounds when promising stable scans.
+application positions on its own. Products must validate their version,
+order/filter and tenant/company scope. Use the
+[protected cursor](doc:opaque-tokens#protect-a-pagination-cursor) when those
+bindings must be tamper-resistant; include resource/version bounds when
+promising stable scans.
 Recheck current authorization on every page regardless of cursor protection.
 Never use an in-memory authorization cache or cursor claim to preserve a
 revoked permission, and never expose an unauthorized total count.

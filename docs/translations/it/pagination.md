@@ -172,10 +172,10 @@ garanzie aggiuntive.
 
 Tratta i cursori come input opaco e non attendibile. Tasselli ne limita la
 lunghezza e rifiuta spazi e caratteri di controllo. L'interpretazione e
-l'eventuale firma o cifratura della posizione spettano al prodotto, che deve
-convalidare versione, ordinamento, filtri e ambito tenant e azienda. Usa un token
-protetto e vincolato all'ambito se quei legami devono resistere alle
-manomissioni. Includi limiti di risorsa e versione se prometti scansioni
+l'eventuale protezione della posizione restano una scelta del prodotto, che deve
+convalidare versione, ordinamento, filtri e ambito tenant e azienda. Usa il
+[cursore protetto](doc:opaque-tokens#protect-a-pagination-cursor) se quei legami
+devono resistere alle manomissioni. Includi limiti di risorsa e versione se prometti scansioni
 stabili. Controlla l'autorizzazione corrente a ogni pagina, anche per cursori
 protetti. Evita di mantenere permessi revocati tramite una cache delle
 autorizzazioni in memoria o una dichiarazione nel cursore e restituisci il
