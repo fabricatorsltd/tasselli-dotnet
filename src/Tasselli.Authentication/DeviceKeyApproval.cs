@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Authentication;
@@ -62,6 +63,10 @@ public sealed partial class StrongAuthenticationService
                 actionChallengeId,
                 cancellationToken
             );
+        DeviceKeyApprovalPurpose purpose =
+            action is not null ? DeviceKeyApprovalPurpose.Action
+            : accountChange ? DeviceKeyApprovalPurpose.AccountChange
+            : DeviceKeyApprovalPurpose.StepUp;
         (AuthenticationChallenge approval, DeviceKeyApprovalStarted started) =
             await StartApprovalAsync(
                 support,
@@ -70,9 +75,7 @@ public sealed partial class StrongAuthenticationService
                 policy,
                 account,
                 new(
-                    action is not null ? DeviceKeyApprovalPurpose.Action
-                        : accountChange ? DeviceKeyApprovalPurpose.AccountChange
-                        : DeviceKeyApprovalPurpose.StepUp,
+                    purpose,
                     DeviceKeyApprovalMessage.RequesterHash(
                         actor.SessionBinding
                     ),
@@ -91,6 +94,7 @@ public sealed partial class StrongAuthenticationService
             await PointAsync(approval, cancellationToken),
             cancellationToken
         );
+        DeviceKeyApprovalTelemetry.Requested(purpose);
         return started;
     }
 
@@ -443,7 +447,10 @@ public sealed partial class StrongAuthenticationService
                         Status = DeviceKeyApprovalStatus.Approved,
                     },
                     "Authentication.DeviceKeyApproved"
-                );
+                )
+                {
+                    Outcome = DeviceKeyApprovalTelemetry.Approved,
+                };
             },
             cancellationToken
         );
@@ -470,6 +477,11 @@ public sealed partial class StrongAuthenticationService
                             ? "Authentication.DeviceKeyApprovalReported"
                             : "Authentication.DeviceKeyApprovalRefused"
                     )
+                    {
+                        Outcome = notMe
+                            ? DeviceKeyApprovalTelemetry.Reported
+                            : DeviceKeyApprovalTelemetry.Refused,
+                    }
                 ),
             cancellationToken
         );
@@ -764,9 +776,18 @@ public sealed partial class StrongAuthenticationService
             {
                 throw Error("Authentication.InvalidProof");
             }
-            // A code of another subject: the same answer as an unknown id.
+            // A code of another subject: the same answer as an unknown id. The
+            // signal names the session's subject, as for a foreign key id: it
+            // is the one that acted.
             if (challenge.Subject != approver.Subject)
             {
+                approver.Support.Signal(
+                    SecurityRules.DeviceKeyApprovalForeign,
+                    SecuritySeverity.Low,
+                    approver.Subject,
+                    clock.GetUtcNow(),
+                    "A session named the approval of another subject."
+                );
                 throw Error("Authentication.InvalidProof");
             }
             if (
@@ -815,11 +836,46 @@ public sealed partial class StrongAuthenticationService
                 )
             )
             {
+                if (move.Outcome is { } outcome)
+                {
+                    Settled(approver, state.Purpose, outcome);
+                }
                 return move.Refusal is { } refusal
                     ? throw refusal
                     : (challenge, move.State ?? state);
             }
             await BackoffAsync(attempt, started, token);
+        }
+    }
+
+    // Counts and signals an answer once its write is stored, so a lost write
+    // that is judged again never reports twice.
+    private void Settled(
+        Approver approver,
+        DeviceKeyApprovalPurpose purpose,
+        string outcome
+    )
+    {
+        DeviceKeyApprovalTelemetry.Ended(purpose, outcome);
+        if (outcome == DeviceKeyApprovalTelemetry.Reported)
+        {
+            approver.Support.Signal(
+                SecurityRules.DeviceKeyApprovalReported,
+                SecuritySeverity.High,
+                approver.Subject,
+                clock.GetUtcNow(),
+                "The person refused an approval as not theirs."
+            );
+        }
+        else if (outcome == DeviceKeyApprovalTelemetry.Mismatch)
+        {
+            approver.Support.Signal(
+                SecurityRules.DeviceKeyApprovalMismatch,
+                SecuritySeverity.Medium,
+                approver.Subject,
+                clock.GetUtcNow(),
+                "Wrong numbers refused an approval."
+            );
         }
     }
 
@@ -857,7 +913,10 @@ public sealed partial class StrongAuthenticationService
                 },
                 "Authentication.DeviceKeyApprovalRefused",
                 Error("Authentication.ApprovalRefused")
-            );
+            )
+            {
+                Outcome = DeviceKeyApprovalTelemetry.Mismatch,
+            };
     }
 
     // The key's LastUsedAt, under the audit code of a verified signature.
@@ -932,6 +991,13 @@ public sealed partial class StrongAuthenticationService
             DateTimeOffset now = clock.GetUtcNow();
             if (challenge.ExpiresAt <= now)
             {
+                if (approvals.TryClaimExpiry(challenge.Id, challenge.ExpiresAt))
+                {
+                    DeviceKeyApprovalTelemetry.Ended(
+                        state.Purpose,
+                        DeviceKeyApprovalTelemetry.Expired
+                    );
+                }
                 throw Error("Authentication.ApprovalExpired");
             }
             AuthenticationAccount account = await AccountAsync(subject, token);
@@ -969,23 +1035,24 @@ public sealed partial class StrongAuthenticationService
                 { } reserved
             )
             {
-                return new(
-                    DeviceKeyApprovalStatus.Consumed,
-                    0,
-                    await RedeemApprovalAsync(
-                        reserved with
-                        {
-                            Purpose = purpose,
-                        },
-                        state,
-                        actor,
-                        policy,
-                        account,
-                        epoch,
-                        mint,
-                        token
-                    )
+                AuthenticationTicket? ticket = await RedeemApprovalAsync(
+                    reserved with
+                    {
+                        Purpose = purpose,
+                    },
+                    state,
+                    actor,
+                    policy,
+                    account,
+                    epoch,
+                    mint,
+                    token
                 );
+                DeviceKeyApprovalTelemetry.Ended(
+                    state.Purpose,
+                    DeviceKeyApprovalTelemetry.Redeemed
+                );
+                return new(DeviceKeyApprovalStatus.Consumed, 0, ticket);
             }
             await BackoffAsync(attempt, started, token);
         }
@@ -1065,5 +1132,9 @@ public sealed partial class StrongAuthenticationService
     {
         // A signature attempt of the row.
         public bool SpendsAttempt { get; init; }
+
+        // What the approval ends as (DeviceKeyApprovalTelemetry), reported
+        // once the state is stored.
+        public string? Outcome { get; init; }
     }
 }

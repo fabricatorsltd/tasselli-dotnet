@@ -23,6 +23,8 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
 
     private readonly StrongAuthenticationTests.AuthenticationFixture _f;
     private readonly IStrongAuthenticationStore _inner;
+    private readonly DeviceKeySignalState _signalled = new();
+    private readonly DeviceKeySignalState _expired = new();
 
     public StrongAuthenticationTests.TestClock Clock => _f.Clock;
     public AuthenticationSubject Subject => _f.Subject;
@@ -281,7 +283,10 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
             DeviceKeys = new(DeviceKeys, null, Actions, Limiter, evaluator)
             {
                 Signals = Signals,
-                Approvals = Registered ? new(Options, Continuations) : null,
+                SignalState = _signalled,
+                Approvals = Registered
+                    ? new(Options, Continuations) { Expired = _expired }
+                    : null,
             },
             AccountChanges = new(evaluator),
         };

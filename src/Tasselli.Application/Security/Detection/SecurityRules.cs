@@ -150,6 +150,18 @@ public static class SecurityRules
     public const string DeviceKeyAttestationUnavailable =
         "tasselli.device-key.attestation-unavailable";
 
+    /// <summary>The person refused a device key approval as not theirs, so their password is very likely known to someone else; at most one per subject and hour. High.</summary>
+    public const string DeviceKeyApprovalReported =
+        "tasselli.device-key-approval.reported";
+
+    /// <summary>The last wrong number refused a device key approval; at most one per subject and hour. Medium.</summary>
+    public const string DeviceKeyApprovalMismatch =
+        "tasselli.device-key-approval.mismatch";
+
+    /// <summary>A session named the device key approval of another subject; at most one per subject of the session and hour. Low.</summary>
+    public const string DeviceKeyApprovalForeign =
+        "tasselli.device-key-approval.foreign";
+
     /// <summary>A provider refused the client authentication of a provider token revocation (invalid_client). Medium; once per provider and hour.</summary>
     public const string ProviderTokenRevocationRejected =
         "tasselli.provider-token.revocation-rejected";

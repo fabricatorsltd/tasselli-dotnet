@@ -622,6 +622,7 @@ public sealed class LoginFlowService
             ct
         );
         await _proofs.RefuseReplacedApprovalAsync(current.ChallengeId, ct);
+        DeviceKeyApprovalTelemetry.Requested(DeviceKeyApprovalPurpose.SignIn);
         return started;
     }
 

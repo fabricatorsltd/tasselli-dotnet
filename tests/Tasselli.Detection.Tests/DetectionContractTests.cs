@@ -169,7 +169,7 @@ public sealed class DetectionContractTests
                 .Where(field => field.IsLiteral)
                 .Select(field => (string)field.GetRawConstantValue()!),
         ];
-        Assert.Equal(48, rules.Length);
+        Assert.Equal(51, rules.Length);
         Assert.Equal(rules.Length, rules.Distinct().Count());
         foreach (string rule in rules)
         {
@@ -239,6 +239,30 @@ public sealed class DetectionContractTests
                 SecurityRules.DeviceKeyAttestationUnavailable,
             ]
         );
+    }
+
+    [Fact]
+    public void DeviceKeyApprovalRuleNamesAreFrozen()
+    {
+        string[] rules =
+        [
+            SecurityRules.DeviceKeyApprovalReported,
+            SecurityRules.DeviceKeyApprovalMismatch,
+            SecurityRules.DeviceKeyApprovalForeign,
+        ];
+        Assert.Equal(
+            [
+                "tasselli.device-key-approval.reported",
+                "tasselli.device-key-approval.mismatch",
+                "tasselli.device-key-approval.foreign",
+            ],
+            rules
+        );
+        Assert.All(rules, rule =>
+        {
+            Assert.True(SecurityRules.IsValid(rule));
+            Assert.True(SecurityRules.IsReserved(rule));
+        });
     }
 
     [Fact]

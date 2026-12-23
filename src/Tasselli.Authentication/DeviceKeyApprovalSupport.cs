@@ -95,13 +95,29 @@ internal sealed record DeviceKeyApprovalSupport(
     ILoginContinuationStore? Continuations
 )
 {
+    // Apart from the signals, whose hours an entry here must never clear.
+    internal DeviceKeySignalState Expired { get; init; } = new();
+
+    // An expired row takes no write, so the process remembers which ones it
+    // counted: true once per approval, however often a browser polls it.
+    internal bool TryClaimExpiry(string approvalId, DateTimeOffset expiresAt) =>
+        Expired.TryClaim(
+            AuthenticationRules.Hash(approvalId),
+            "expired",
+            expiresAt
+        );
+
     internal static DeviceKeyApprovalSupport? From(IServiceProvider services) =>
-        services.GetService<DeviceKeyApprovalsRegistered>() is null
+        services.GetService<DeviceKeyApprovalsRegistered>()
+            is not { } registered
             ? null
             : new(
                 services
                     .GetRequiredService<IOptions<DeviceKeyApprovalOptions>>()
                     .Value,
                 services.GetService<ILoginContinuationStore>()
-            );
+            )
+            {
+                Expired = registered.Expired,
+            };
 }

@@ -53,4 +53,8 @@ public sealed class DeviceKeyApprovalOptions
 
 // Registered by AddTasselliDeviceKeyApprovals;
 // StrongAuthenticationMethods.DeviceKeyApproval without it fails start.
-internal sealed class DeviceKeyApprovalsRegistered;
+internal sealed class DeviceKeyApprovalsRegistered
+{
+    // The approvals this process has counted as expired.
+    internal DeviceKeySignalState Expired { get; } = new();
+}
