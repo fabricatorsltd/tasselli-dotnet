@@ -1121,6 +1121,7 @@ public static partial class IdentityEndpoints
                         methods = new[]
                         {
                             StrongAuthenticationMethods.DeviceKey,
+                            StrongAuthenticationMethods.DeviceKeyApproval,
                             StrongAuthenticationMethods.Totp,
                             StrongAuthenticationMethods.Passkey,
                             StrongAuthenticationMethods.Recovery,

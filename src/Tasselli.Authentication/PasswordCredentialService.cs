@@ -936,7 +936,14 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
                             ? request.Client.ClientId
                             : null,
                         DeviceKeyClients
-                    ),
+                    )
+                    || request.Client.Profile == SessionProfile.Browser
+                        && _identity is { } policies
+                        && await policies.HoldsApprovalAsync(
+                            subject,
+                            null,
+                            cancellationToken
+                        ),
             };
         }
         await RehashAsync(

@@ -194,14 +194,17 @@ public sealed partial class StrongAuthenticationService
     }
 
     // The login flow's poll. Without mint an approved request is spent but no
-    // proof is minted (a null ticket).
+    // proof is minted (a null ticket). redeeming runs once the request is
+    // approved and before anything is spent; what it throws leaves the
+    // approval as it was. A lost write runs it again.
     internal async Task<DeviceKeyApprovalPoll> PollDeviceKeyApprovalLoginAsync(
         string approvalId,
         Guid continuationId,
         LoginEpoch epoch,
         AuthenticationPolicy? policyOverride,
         bool mint,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Func<Task>? redeeming = null
     )
     {
         (_, DeviceKeyApprovalSupport approvals) = ApprovalSupport();
@@ -225,7 +228,8 @@ public sealed partial class StrongAuthenticationService
             continuationId,
             epoch,
             mint,
-            cancellationToken
+            cancellationToken,
+            redeeming
         );
     }
 
@@ -896,7 +900,8 @@ public sealed partial class StrongAuthenticationService
         Guid? continuationId,
         LoginEpoch? epoch,
         bool mint,
-        CancellationToken token
+        CancellationToken token,
+        Func<Task>? redeeming = null
     )
     {
         long started = clock.GetTimestamp();
@@ -947,6 +952,10 @@ public sealed partial class StrongAuthenticationService
                 policy,
                 challenge
             );
+            if (redeeming is not null)
+            {
+                await redeeming();
+            }
             if (
                 await store.TryReserveAttemptAsync(
                     challenge,

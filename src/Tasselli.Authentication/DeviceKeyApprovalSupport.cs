@@ -51,6 +51,17 @@ internal sealed record DeviceKeyApprovalPoll(
     public override string ToString() => "[device key approval poll]";
 }
 
+// The answer to a browser's poll at sign-in: Pending or Opened with the time to
+// wait, or Consumed with the login step it completed.
+internal sealed record DeviceKeyApprovalLogin(
+    DeviceKeyApprovalStatus Status,
+    int RetryAfterSeconds,
+    LoginStep? Step
+)
+{
+    public override string ToString() => "[device key approval login]";
+}
+
 // The protected state of an approval's challenge row. The challenge itself
 // holds the browser's binding and the security and credential versions.
 internal sealed record DeviceKeyApprovalState(

@@ -73,7 +73,7 @@ public sealed record LoginStep(
     /// <summary>SecondFactorRequired.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 
-    /// <summary>SecondFactorRequired: Totp, Passkey, DeviceKey (a native client only) and Recovery as offered.</summary>
+    /// <summary>SecondFactorRequired: Totp, Passkey, DeviceKey (a native client only), DeviceKeyApproval (a browser only) and Recovery as offered.</summary>
     public StrongAuthenticationMethods Methods { get; init; }
 
     /// <summary>SecondFactorRequired: the client may ask to remember this device on a TOTP or passkey (RememberFactor on the completion). Set only after a valid primary, whenever the address is inside a listed zone or RememberedFactor.AnyNetwork is on, whatever the access outcome and the subject's roles: the grant itself is issued only when they allow it.</summary>
@@ -125,7 +125,13 @@ public sealed class LoginFlowService
         StrongAuthenticationMethods.Totp
         | StrongAuthenticationMethods.Passkey
         | StrongAuthenticationMethods.DeviceKey
+        | StrongAuthenticationMethods.DeviceKeyApproval
         | StrongAuthenticationMethods.Recovery;
+
+    // The factors a device key signs: neither is ever remembered.
+    private const StrongAuthenticationMethods KeyFactors =
+        StrongAuthenticationMethods.DeviceKey
+        | StrongAuthenticationMethods.DeviceKeyApproval;
 
     private readonly ILoginContinuationStore? _continuations;
     private readonly IAuthenticationAttemptLimiter? _limiter;
@@ -560,6 +566,93 @@ public sealed class LoginFlowService
                     ct
                 )
             );
+        }
+        catch (Exception error)
+            when (AuthenticationActivities.Fail(activity, error))
+        {
+            throw;
+        }
+    }
+
+    // RFC 0011: a new approval of a browser's continuation (the factor must be
+    // among the methods offered). It spends one of the continuation's attempts,
+    // which stays spent when the code is refused or expires, and it replaces
+    // the continuation's previous approval.
+    internal async Task<DeviceKeyApprovalStarted> BeginDeviceKeyApprovalSecondFactorAsync(
+        string continuation,
+        SessionClient client,
+        string? networkPartition,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        (LoginContinuation current, _) = await OpenAsync(
+            continuation,
+            client,
+            null,
+            ct
+        );
+        RequireOffered(current, StrongAuthenticationMethods.DeviceKeyApproval);
+        DateTimeOffset now = _clock.GetUtcNow();
+        AuthenticationPolicy? blockedPolicy = await OverrideAsync(current, ct);
+        Acquired acquired = await AcquireAsync(
+            current.Subject,
+            networkPartition,
+            now,
+            ct
+        );
+        AuthenticationActor actor = Actor(current, client);
+        DeviceKeyApprovalStarted started = await _actorScope.RunAsAsync(
+            actor,
+            () =>
+                _proofs.BeginDeviceKeyApprovalLoginAsync(
+                    current.Id,
+                    current.ExpiresAt,
+                    current.Epoch,
+                    blockedPolicy,
+                    ct
+                )
+        );
+        await ReserveAsync(
+            current,
+            started.ApprovalId,
+            null,
+            now,
+            acquired,
+            ct
+        );
+        await _proofs.RefuseReplacedApprovalAsync(current.ChallengeId, ct);
+        return started;
+    }
+
+    // The browser's poll of an approval. While the app has not approved, it
+    // spends nothing and leaves the reservation as it is, so polls never
+    // conflict; the poll that redeems the approval completes the continuation.
+    // A retry with the requestId of that poll gets the same session without
+    // reading the approval.
+    internal async Task<DeviceKeyApprovalLogin> CompleteDeviceKeyApprovalSecondFactorAsync(
+        string continuation,
+        string approvalId,
+        LoginStart start,
+        CancellationToken ct = default
+    )
+    {
+        using Activity? activity = StartLogin(
+            "second_factor",
+            null,
+            StrongAuthenticationMethods.DeviceKeyApproval
+        );
+        try
+        {
+            DeviceKeyApprovalLogin answer =
+                await CompleteDeviceKeyApprovalSecondFactorCoreAsync(
+                    continuation,
+                    approvalId,
+                    start,
+                    ct
+                );
+            Outcome(activity, answer.Step?.Status);
+            return answer;
         }
         catch (Exception error)
             when (AuthenticationActivities.Fail(activity, error))
@@ -1478,6 +1571,133 @@ public sealed class LoginFlowService
         );
     }
 
+    private async Task<DeviceKeyApprovalLogin> CompleteDeviceKeyApprovalSecondFactorCoreAsync(
+        string continuation,
+        string approvalId,
+        LoginStart start,
+        CancellationToken ct
+    )
+    {
+        CheckStart(start);
+        AuthenticationRules.Text(approvalId, 128);
+        // As a device key: no grant is remembered after an approval.
+        if (start.RememberFactor)
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
+            continuation,
+            start.Client,
+            start,
+            ct
+        );
+        if (replayed is not null)
+        {
+            return Redeemed(replayed);
+        }
+        RequireOffered(current, StrongAuthenticationMethods.DeviceKeyApproval);
+        AuthenticationPolicy? policy = await OverrideAsync(current, ct);
+        bool decoy = Decoys.TryMatchSubject(current.Subject, out Guid entryId);
+        LoginAccessState? access = current.Access;
+        DeviceKeyApprovalPoll poll;
+        try
+        {
+            // An approval the continuation no longer names is refused there,
+            // not here: the browser is told that a newer code replaced it.
+            poll = await _actorScope.RunAsAsync(
+                Actor(current, start.Client),
+                () =>
+                    _proofs.PollDeviceKeyApprovalLoginAsync(
+                        approvalId,
+                        current.Id,
+                        current.Epoch,
+                        policy,
+                        policy is null && !decoy,
+                        ct,
+                        // Judged once, by the poll that redeems: a poll that
+                        // only waits is no step of the login.
+                        async () =>
+                            access = await StepAccessAsync(
+                                current.Access,
+                                true,
+                                current.Subject,
+                                current.PrimaryMethod,
+                                ct
+                            )
+                    )
+            );
+        }
+        catch (StrongAuthenticationException) when (decoy)
+        {
+            ReportDecoy(
+                AuthenticationAttemptMethod.SecondFactor,
+                AuthenticationAttemptOutcome.Rejected,
+                current.Subject,
+                entryId,
+                start.NetworkPartition
+            );
+            throw;
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code
+                    is "Authentication.ApprovalRefused"
+                        or "Authentication.InvalidProof"
+            )
+        {
+            // A poll that lost to the one that redeemed: the same requestId
+            // gets its session, any other is InvalidProof and never told of a
+            // refusal. An open continuation keeps the answer of the approval.
+            (_, LoginStep? won) = await OpenAsync(
+                continuation,
+                start.Client,
+                start,
+                ct
+            );
+            if (won is not null)
+            {
+                return Redeemed(won);
+            }
+            throw;
+        }
+        if (poll.Status != DeviceKeyApprovalStatus.Consumed)
+        {
+            return new(poll.Status, poll.RetryAfterSeconds, null);
+        }
+        if (decoy)
+        {
+            // Reached only when the approval was signed; nothing was minted.
+            ReportDecoy(
+                AuthenticationAttemptMethod.SecondFactor,
+                AuthenticationAttemptOutcome.ProofVerified,
+                current.Subject,
+                entryId,
+                start.NetworkPartition
+            );
+        }
+        else if (current.ReservedAt is { } reservedAt)
+        {
+            // As the passkey: the begin took the attempt, and only the
+            // subject keys go back.
+            await ReleaseAsync(Keys(current.Subject, null, false), reservedAt);
+        }
+        // From here a failure leaves a spent approval and an open
+        // continuation: the browser needs a new code, and never gets two
+        // sessions.
+        return Redeemed(
+            await CompleteAsync(
+                current,
+                approvalId,
+                poll.Ticket,
+                start,
+                access,
+                ct
+            )
+        );
+
+        static DeviceKeyApprovalLogin Redeemed(LoginStep step) =>
+            new(DeviceKeyApprovalStatus.Consumed, 0, step);
+    }
+
     private async Task<LoginStep> StartCoreAsync(
         AuthenticationSubject subject,
         LoginMethods method,
@@ -1661,7 +1881,7 @@ public sealed class LoginFlowService
                     : StrongAuthenticationMethods.Recovery
             );
         (StrongAuthenticationMethods key, bool keyRequired) =
-            await DeviceKeyOfferAsync(account, client, namedKey, ct);
+            await DeviceKeyOfferAsync(account, client, namedKey, access, ct);
         StrongAuthenticationMethods methods;
         if (blocked && LoginAccess.Denies(access))
         {
@@ -1688,7 +1908,7 @@ public sealed class LoginFlowService
                 ? await FactorsAsync(account, client, ct)
                 : StrongAuthenticationMethods.None;
             // The key the access policy asks of an active subject.
-            key |= forced & StrongAuthenticationMethods.DeviceKey;
+            key |= forced & KeyFactors;
             methods =
                 (enrolled | key) & blockedPolicy.Methods & _strong.Methods;
             if (keyRequired)
@@ -1749,12 +1969,10 @@ public sealed class LoginFlowService
                     : StrongAuthenticationMethods.None
                 : enrolled & policy.Methods & _strong.Methods & SecondFactors;
             // The key the device named, or the one the policy requires of
-            // this client; recovery is offered beside a required key.
+            // this client, or the approval of a browser; recovery is offered
+            // beside a required one.
             methods |= key & policy.Methods & _strong.Methods;
-            if (
-                keyRequired
-                && (methods & StrongAuthenticationMethods.DeviceKey) != 0
-            )
+            if (keyRequired && (methods & KeyFactors) != 0)
             {
                 methods |=
                     enrolled
@@ -2373,7 +2591,7 @@ public sealed class LoginFlowService
         return new(
             (
                 _identity.StepUpMethods
-                | (_strong.Methods & StrongAuthenticationMethods.DeviceKey)
+                | (_strong.Methods & KeyFactors)
                 | (recovery ? StrongAuthenticationMethods.Recovery : default)
             ) & SecondFactors,
             AuthenticationAssurance.Recovery,
@@ -2460,11 +2678,11 @@ public sealed class LoginFlowService
         {
             return null;
         }
-        // A login that asks for a device key counts a grant only for a kind
-        // the subject's AllowedFactors lists, so a TOTP grant never replaces
-        // a key that is the only allowed factor.
+        // A login that asks for a device key or an approval counts a grant only
+        // for a kind the subject's AllowedFactors lists, so a TOTP grant never
+        // replaces a key that is the only allowed factor.
         StrongAuthenticationMethods offered = created.Methods;
-        if ((offered & StrongAuthenticationMethods.DeviceKey) != 0)
+        if ((offered & KeyFactors) != 0)
         {
             offered &=
                 await AllowedFactorsAsync(created.Subject, ct)
@@ -2599,12 +2817,13 @@ public sealed class LoginFlowService
         client is { Profile: SessionProfile.Native } ? client.ClientId : null;
 
     // RFC 0006: the device key a login on this client asks for. Never on a
-    // browser or a client the option does not list, and only for a subject
-    // that has a key on this client. It is asked when the device names it and
-    // AllowLoginSecondFactor is on (an upgrade, never stricter), and always
-    // when MFA is required, the policy counts device keys and the key is the
-    // subject's only allowed factor: then the key counts for compliance on
-    // this client alone, so a Primary session would be a bypass.
+    // client the option does not list or on a browser, which is asked for an
+    // approval instead, and only for a subject that has a key on this client.
+    // It is asked when the device names it and AllowLoginSecondFactor is on
+    // (an upgrade, never stricter), and always when MFA is required, the
+    // policy counts device keys and the key is the subject's only allowed
+    // factor: then the key counts for compliance on this client alone, so a
+    // Primary session would be a bypass.
     private async Task<(
         StrongAuthenticationMethods Methods,
         bool Required
@@ -2612,9 +2831,14 @@ public sealed class LoginFlowService
         AuthenticationAccount account,
         SessionClient client,
         string? named,
+        LoginAccessState? access,
         CancellationToken ct
     )
     {
+        if (client.Profile == SessionProfile.Browser)
+        {
+            return await ApprovalOfferAsync(account, client, access, ct);
+        }
         if (
             DeviceKeys is not { } support
             || NativeClientId(client) is not { } clientId
@@ -2648,6 +2872,43 @@ public sealed class LoginFlowService
             : (StrongAuthenticationMethods.None, false);
     }
 
+    // RFC 0011: the approval a browser login asks for, of a subject whose
+    // policy allows it and whose key a listed client holds. It is asked only
+    // when required MFA or the access policy asks for a factor, beside any
+    // other the subject has, never because the subject has a key. Required as
+    // for the key: MFA is required and no other enrolled factor is allowed.
+    private async Task<(
+        StrongAuthenticationMethods Methods,
+        bool Required
+    )> ApprovalOfferAsync(
+        AuthenticationAccount account,
+        SessionClient client,
+        LoginAccessState? access,
+        CancellationToken ct
+    )
+    {
+        if (
+            DeviceKeys is not { Approvals: not null } support
+            || !DeviceKeySupport.HasListedKey(account, support.Options.Clients)
+            || _evaluator is not { } evaluator
+        )
+        {
+            return (StrongAuthenticationMethods.None, false);
+        }
+        (bool asked, bool only) = await evaluator.ApprovalLoginAsync(
+            account.Subject,
+            ct
+        );
+        return asked ? (StrongAuthenticationMethods.DeviceKeyApproval, only)
+            : Forced(access)
+                ? (
+                    await FactorsAsync(account, client, ct)
+                        & StrongAuthenticationMethods.DeviceKeyApproval,
+                    false
+                )
+            : (StrongAuthenticationMethods.None, false);
+    }
+
     // The factor kinds the subject's MFA policy counts.
     private async Task<StrongAuthenticationMethods> AllowedFactorsAsync(
         AuthenticationSubject subject,
@@ -2657,15 +2918,15 @@ public sealed class LoginFlowService
             ? (await evaluator.MfaPolicyAsync(subject, ct)).AllowedFactors
             : _identity.Mfa.AllowedFactors;
 
-    // What a login that requires the device key may offer: the key, the
-    // recovery codes beside it and the kinds the policy allows, which by
-    // then hold no TOTP or passkey of the subject.
+    // What a login that requires the device key, or the approval it signs, may
+    // offer: that factor, the recovery codes beside it and the kinds the
+    // policy allows, which by then hold no TOTP or passkey of the subject.
     private async Task<StrongAuthenticationMethods> KeyRequiredFactorsAsync(
         AuthenticationSubject subject,
         CancellationToken ct
     ) =>
         await AllowedFactorsAsync(subject, ct)
-        | StrongAuthenticationMethods.DeviceKey
+        | KeyFactors
         | StrongAuthenticationMethods.Recovery;
 
     // The restriction of a login the access policy asks a factor of when the
@@ -2758,14 +3019,18 @@ public sealed class LoginFlowService
 
     private static LoginStep Outcome(Activity? activity, LoginStep step)
     {
+        Outcome(activity, step.Status);
+        return step;
+    }
+
+    // Null is a step that still waits for the second factor.
+    private static void Outcome(Activity? activity, LoginStepStatus? status) =>
         activity?.SetTag(
             "tasselli.login.outcome",
-            step.Status == LoginStepStatus.SignedIn
+            status == LoginStepStatus.SignedIn
                 ? "signed_in"
                 : "second_factor_required"
         );
-        return step;
-    }
 
     // The password result overload throws before any step runs: the span of
     // that refusal is recorded here.
