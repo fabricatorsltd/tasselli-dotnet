@@ -7,6 +7,13 @@
   e lo scope era a `MaximumEntriesPerScope`, due riduzioni potevano bloccarsi a
   vicenda e una richiesta falliva. Ora la riduzione rifiutata viene lasciata al
   prossimo uso che aggiunge un elemento.
+- Corretti la coda della posta e gli avvisi di sicurezza dopo un deadlock di SQL
+  Server su un host senza una execution strategy che ritenta. Una presa in carico
+  in deadlock chiudeva l'intero giro, e una scrittura in deadlock dopo l'invio non
+  veniva ritentata: la mail poteva finire come `Unknown` pur essendo stata
+  accettata, e l'avviso poteva essere consegnato due volte. Ora si perde solo quella
+  riga e la scrittura viene ritentata, come il salvataggio in deadlock dei segnali di
+  sicurezza.
 
 ## 0.39.0 (2026-12-23)
 

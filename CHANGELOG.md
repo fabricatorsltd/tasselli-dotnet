@@ -6,6 +6,12 @@
   was stored. When one person used several items at the same moment with the scope
   at `MaximumEntriesPerScope`, two trims could deadlock and one request failed. The
   refused trim is now left to the next use that adds an item.
+- Fix the mail outbox and the security alerts after a SQL Server deadlock on a host
+  without a retrying execution strategy. A deadlocked claim ended the whole pass,
+  and a deadlocked write after a send was not tried again: the mail could end as
+  `Unknown` although it was accepted, and the alert could be delivered twice. The
+  claim now loses that row only and the write is tried again, as is a deadlocked
+  flush of security signals.
 
 ## 0.39.0 (2026-12-23)
 

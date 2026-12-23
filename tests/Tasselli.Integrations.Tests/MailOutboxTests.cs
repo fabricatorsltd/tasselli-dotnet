@@ -779,6 +779,55 @@ public sealed class MailOutboxTests
     }
 
     [Fact]
+    public async Task ADeadlockedClaimLosesThatItemOnly()
+    {
+        var deadlock = new DeadlockOnce(sql =>
+            sql.Contains("LeaseToken", StringComparison.Ordinal)
+        );
+        await using var fixture = new MailOutboxFixture(interceptors: deadlock);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        for (int mail = 0; mail < 2; mail++)
+        {
+            await provider
+                .GetRequiredService<IMailOutbox>()
+                .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        }
+
+        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.True(deadlock.Failed);
+        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
+    }
+
+    [Fact]
+    public async Task ADeadlockedMarkOfASentMailIsWrittenAgain()
+    {
+        var deadlock = new DeadlockOnce(sql =>
+            sql.Contains("\"CompletedUtcTicks\" = @", StringComparison.Ordinal)
+        );
+        await using var fixture = new MailOutboxFixture(interceptors: deadlock);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport()
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+
+        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
+
+        Assert.True(deadlock.Failed);
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        Assert.Equal(
+            MailOutboxState.Accepted,
+            (await context.Set<MailOutboxRecord>().SingleAsync()).State
+        );
+    }
+
+    [Fact]
     public async Task AClockSetBackDoesNotHoldTheSweep()
     {
         var sweeps = new SweepReads();
@@ -2715,6 +2764,36 @@ internal sealed class WithoutSavepoints(
         context.Database.AutoSavepointsEnabled = false;
         return context;
     }
+}
+
+// Fails the first matching update as the default execution strategy reports a
+// SQL Server deadlock: an InvalidOperationException around the driver error.
+internal sealed class DeadlockOnce(Func<string, bool> hits)
+    : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+{
+    private int _failed;
+
+    public bool Failed => Volatile.Read(ref _failed) == 1;
+
+    public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
+        DbCommand command,
+        Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+        Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (
+            command.CommandText.StartsWith("UPDATE", StringComparison.Ordinal)
+            && hits(command.CommandText)
+            && Interlocked.Exchange(ref _failed, 1) == 0
+        )
+        {
+            throw new InvalidOperationException("transient", new Deadlock());
+        }
+        return ValueTask.FromResult(result);
+    }
+
+    private sealed class Deadlock : DbException;
 }
 
 // Counts the reads of the sweep, which alone selects the bookkeeping columns

@@ -42,6 +42,44 @@ public sealed partial class AlertDispatcherTests
     }
 
     [Fact]
+    public async Task ADeadlockedClaimLosesThatRowOnly()
+    {
+        var deadlock = new DeadlockOnce(sql =>
+            sql.Contains("LeaseToken", StringComparison.Ordinal)
+        );
+        await using var fixture = new DispatcherFixture(interceptors: deadlock);
+        var sink = new ScriptedSink(fixture.SinkName);
+        Node dispatcher = fixture.Node(sink);
+        await fixture.AddAsync();
+        await fixture.AddAsync();
+
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+        Assert.True(deadlock.Failed);
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+        Assert.Equal(2, sink.Delivered.Count);
+    }
+
+    [Fact]
+    public async Task ADeadlockedMarkIsWrittenAgainAndTheAlertIsNotSentTwice()
+    {
+        var deadlock = new DeadlockOnce(sql =>
+            sql.Contains("\"CompletedBucket\" = @", StringComparison.Ordinal)
+        );
+        await using var fixture = new DispatcherFixture(interceptors: deadlock);
+        var sink = new ScriptedSink(fixture.SinkName);
+        Guid id = await fixture.AddAsync();
+
+        Assert.Equal(1, await fixture.Node(sink).DispatchOnceAsync());
+
+        Assert.True(deadlock.Failed);
+        Assert.Equal(
+            AlertDeliveryState.Delivered,
+            (await fixture.ReadAsync(id)).State
+        );
+        Assert.Single(sink.Delivered);
+    }
+
+    [Fact]
     public async Task ARowThatIsNotDueYetIsLeftAlone()
     {
         await using var fixture = new DispatcherFixture();
@@ -884,13 +922,17 @@ public sealed partial class AlertDispatcherTests
 
         public PlainDetectionCrypto Crypto { get; } = new();
 
-        public DispatcherFixture(TimeSpan? maxAge = null)
+        public DispatcherFixture(
+            TimeSpan? maxAge = null,
+            params IInterceptor[] interceptors
+        )
         {
             _maxAge = maxAge;
             _options = new DbContextOptionsBuilder<DispatcherContext>()
                 .UseSqlite(
                     "Data Source=" + Path + ";Pooling=False;Default Timeout=30"
                 )
+                .AddInterceptors(interceptors)
                 .Options;
             using DispatcherContext context = CreateDbContext();
             context.Database.EnsureCreated();
@@ -1099,4 +1141,34 @@ public sealed partial class AlertDispatcherTests
 
         public DispatcherContext CreateDbContext() => new(_options);
     }
+}
+
+// Fails the first matching update as the default execution strategy reports a
+// SQL Server deadlock: an InvalidOperationException around the driver error.
+internal sealed class DeadlockOnce(Func<string, bool> hits)
+    : DbCommandInterceptor
+{
+    private int _failed;
+
+    public bool Failed => Volatile.Read(ref _failed) == 1;
+
+    public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+        DbCommand command,
+        CommandEventData eventData,
+        InterceptionResult<int> result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (
+            command.CommandText.StartsWith("UPDATE", StringComparison.Ordinal)
+            && hits(command.CommandText)
+            && Interlocked.Exchange(ref _failed, 1) == 0
+        )
+        {
+            throw new InvalidOperationException("transient", new Deadlock());
+        }
+        return ValueTask.FromResult(result);
+    }
+
+    private sealed class Deadlock : DbException;
 }

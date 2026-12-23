@@ -1,4 +1,3 @@
-using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
@@ -70,8 +69,7 @@ internal sealed class EfSignalStore<TContext>(
                 );
                 return;
             }
-            catch (Exception error)
-                when (error is DbUpdateException or DbException)
+            catch (Exception error) when (StoreFailure.Is(error))
             {
                 logger.LogWarning(
                     "Signal flush attempt {Attempt} failed with {ErrorType}.",
@@ -146,10 +144,8 @@ internal sealed class EfSignalStore<TContext>(
                 }
             }
             catch (Exception error)
-                when (error
-                        is DbUpdateException
-                            or DbException
-                            or RetryLimitExceededException
+                when (StoreFailure.Is(error)
+                    || error is RetryLimitExceededException
                 )
             {
                 // The claim rolled back with the transaction; the next pass

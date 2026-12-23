@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Data.Common;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -10,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.Secrets;
+using Tasselli.Infrastructure.Persistence;
 
 namespace Tasselli.Infrastructure.Mailing;
 
@@ -432,7 +432,10 @@ internal sealed class MailOutboxWorker(
                     cancellationToken
                 );
             }
-            catch (DbException)
+            catch (Exception error)
+                when (StoreFailure.Is(error)
+                    || error is RetryLimitExceededException
+                )
             {
                 // A lock conflict or deadlock loses this claim only.
                 left |= index < recovered.Length;
@@ -1240,9 +1243,7 @@ internal sealed class MailOutboxWorker(
                 return;
             }
             catch (Exception error)
-                when (error is DbException or DbUpdateException
-                    && attempt < MarkAttempts
-                ) { }
+                when (StoreFailure.Is(error) && attempt < MarkAttempts) { }
         }
     }
 
@@ -1281,9 +1282,7 @@ internal sealed class MailOutboxWorker(
                 );
             }
             catch (Exception error)
-                when (error is DbException or DbUpdateException
-                    && attempt < MarkAttempts
-                ) { }
+                when (StoreFailure.Is(error) && attempt < MarkAttempts) { }
         }
     }
 

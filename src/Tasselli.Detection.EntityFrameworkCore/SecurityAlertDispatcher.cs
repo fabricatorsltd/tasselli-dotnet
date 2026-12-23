@@ -1,6 +1,6 @@
-using System.Data.Common;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -365,7 +365,10 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                     cancellationToken
                 );
             }
-            catch (DbException)
+            catch (Exception error)
+                when (StoreFailure.Is(error)
+                    || error is RetryLimitExceededException
+                )
             {
                 // A lock conflict or deadlock loses this claim only.
             }
@@ -677,10 +680,8 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                 );
             }
             catch (Exception error)
-                when (error
-                        is DbException
-                            or TimeoutException
-                            or OperationCanceledException
+                when (StoreFailure.Is(error)
+                    || error is TimeoutException or OperationCanceledException
                 )
             {
                 if (attempt >= attempts)

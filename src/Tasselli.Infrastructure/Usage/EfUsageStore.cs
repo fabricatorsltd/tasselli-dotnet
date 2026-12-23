@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -7,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Usage;
+using Tasselli.Infrastructure.Persistence;
 
 namespace Tasselli.Infrastructure.Usage;
 
@@ -341,35 +341,36 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
             .ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
-            IQueryable<UsageEntryRecord> mine = Scope(
-                context,
-                subjectKey,
-                scopeKey
-            );
-            int count = await mine.CountAsync(cancellationToken)
-                .ConfigureAwait(false);
-            int excess = Math.Min(count - maximumEntries, CapDeletes);
-            if (excess <= 0)
-            {
-                return 0;
-            }
-            // The lowest rows in the eviction order: rank, last use, kind and
-            // the hex item key, which every collation orders alike. They are
-            // only candidates: the delete keeps any of them with fewer than
-            // maximumEntries rows above it at the time of the statement, so
-            // concurrent trims delete from the same tail and never go below
-            // the cap.
-            List<string> candidates = await mine.OrderBy(row => row.Rank)
-                .ThenBy(row => row.LastUsedUtcTicks)
-                .ThenBy(row => row.Kind)
-                .ThenBy(row => row.ItemKey)
-                .Select(row => row.ItemKey)
-                .Take(excess)
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
-            IQueryable<UsageEntryRecord> all = context.Set<UsageEntryRecord>();
             try
             {
+                IQueryable<UsageEntryRecord> mine = Scope(
+                    context,
+                    subjectKey,
+                    scopeKey
+                );
+                int count = await mine.CountAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                int excess = Math.Min(count - maximumEntries, CapDeletes);
+                if (excess <= 0)
+                {
+                    return 0;
+                }
+                // The lowest rows in the eviction order: rank, last use, kind and
+                // the hex item key, which every collation orders alike. They are
+                // only candidates: the delete keeps any of them with fewer than
+                // maximumEntries rows above it at the time of the statement, so
+                // concurrent trims delete from the same tail and never go below
+                // the cap.
+                List<string> candidates = await mine.OrderBy(row => row.Rank)
+                    .ThenBy(row => row.LastUsedUtcTicks)
+                    .ThenBy(row => row.Kind)
+                    .ThenBy(row => row.ItemKey)
+                    .Select(row => row.ItemKey)
+                    .Take(excess)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                IQueryable<UsageEntryRecord> all =
+                    context.Set<UsageEntryRecord>();
                 return await mine.Where(row =>
                         candidates.Contains(row.ItemKey)
                         && all.Count(above =>
@@ -397,7 +398,13 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                     .ExecuteDeleteAsync(cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (Exception error) when (IsStoreFailure(error))
+            catch (Exception error)
+                when (!cancellationToken.IsCancellationRequested
+                    && (
+                        StoreFailure.Is(error)
+                        || error is RetryLimitExceededException
+                    )
+                )
             {
                 // Two trims of one scope can deadlock on SQL Server. The use
                 // is stored by now, and the next insert trims again.
@@ -844,14 +851,6 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
         }
         return removed;
     }
-
-    // A driver error, the transient failure the default execution strategy
-    // wraps, or the one a retrying strategy gave up on.
-    private static bool IsStoreFailure(Exception error) =>
-        error
-            is DbException
-                or RetryLimitExceededException
-                or InvalidOperationException { InnerException: DbException };
 
     private static UsageRow Row(UsageEntryRecord row) =>
         new(

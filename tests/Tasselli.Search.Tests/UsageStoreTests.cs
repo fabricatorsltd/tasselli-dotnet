@@ -168,6 +168,11 @@ public sealed class UsageStoreTests
         Assert.Equal(0, await store.TrimAsync(Subject, ScopeKey, 2));
 
         database.Faults.Deletes = null;
+        // The reads before the delete can be the victim too.
+        database.Faults.On = true;
+        Assert.Equal(0, await store.TrimAsync(Subject, ScopeKey, 2));
+
+        database.Faults.On = false;
         Assert.Equal(1, await store.TrimAsync(Subject, ScopeKey, 2));
     }
 

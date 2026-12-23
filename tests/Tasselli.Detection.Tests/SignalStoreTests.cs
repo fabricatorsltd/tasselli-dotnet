@@ -20,10 +20,14 @@ public sealed class SignalStoreTests
     // its own test's flow, not those of tests running beside it.
     private static readonly AsyncLocal<bool> CountsDrops = new();
 
-    [Fact]
-    public async Task AFlushAttemptThatFailsIsRolledBackAndRunAgain()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFlushAttemptThatFailsIsRolledBackAndRunAgain(
+        bool wrapped
+    )
     {
-        var interceptor = new FailOnceInterceptor();
+        var interceptor = new FailOnceInterceptor(wrapped);
         await using var fixture = new SignalFixture(customize: builder =>
             builder.AddInterceptors(interceptor)
         );
@@ -1570,7 +1574,8 @@ public sealed class SignalStoreTests
     private sealed class OtherContext(DbContextOptions<OtherContext> options)
         : DbContext(options);
 
-    private sealed class FailOnceInterceptor : SaveChangesInterceptor
+    private sealed class FailOnceInterceptor(bool wrapped)
+        : SaveChangesInterceptor
     {
         private int _failed;
 
@@ -1582,7 +1587,14 @@ public sealed class SignalStoreTests
             CancellationToken cancellationToken = default
         ) =>
             Interlocked.Exchange(ref _failed, 1) == 0
-                ? throw new DbUpdateException("Simulated marker conflict.")
+                ? throw (
+                    wrapped
+                        ? new InvalidOperationException(
+                            "transient",
+                            new DbUpdateException("Simulated deadlock.")
+                        )
+                        : new DbUpdateException("Simulated marker conflict.")
+                )
                 : base.SavingChangesAsync(eventData, result, cancellationToken);
     }
 
