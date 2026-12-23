@@ -762,6 +762,17 @@ public sealed class DeviceKeyApprovalLoginTests
         await f.ApproveAsync(started);
         int before = attempts.Attempts.Count;
 
+        // An id that is not the continuation's code is no attempt.
+        Assert.Equal(
+            InvalidProof,
+            await f.PollCodeAsync(
+                login,
+                JsonSerializer.SerializeToElement(
+                    new { approvalId = new string('A', 43) }
+                )
+            )
+        );
+        Assert.Equal(before, attempts.Attempts.Count);
         Assert.Equal(InvalidProof, await f.PollCodeAsync(login, started));
 
         Assert.Equal(before + 1, attempts.Attempts.Count);

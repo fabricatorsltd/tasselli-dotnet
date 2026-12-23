@@ -141,6 +141,41 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Fact]
+    public async Task StateOfAHostWithoutApprovalsNeverNamesOne()
+    {
+        await using var host = new HttpFixture();
+        var provider = new DeviceKeyPolicyTests.FixedProvider(
+            new MfaPolicy
+            {
+                AllowedFactors =
+                    StrongAuthenticationMethods.Totp
+                    | StrongAuthenticationMethods.DeviceKey
+                    | StrongAuthenticationMethods.DeviceKeyApproval,
+            }
+        );
+        await StartIdentityAsync(
+            host,
+            Admitted(host),
+            DeviceKeyIdentity(null),
+            more: services =>
+            {
+                DeviceKeyServices(services);
+                services.AddSingleton<IIdentityPolicyProvider>(provider);
+            }
+        );
+        Caller browser = await Caller.LoginAsync(host, SessionProfile.Browser);
+
+        JsonElement state = await ValueAsync(
+            await browser.SendAsync(Identity + "/state")
+        );
+
+        Assert.Equal(
+            ["totp", "deviceKey"],
+            Strings(state.GetProperty("mfa").GetProperty("allowedFactors"))
+        );
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]

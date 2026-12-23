@@ -323,7 +323,8 @@ registered, when `Link` is not an absolute https URL without user info,
 query or fragment, when `Origin` is not in `SessionHttpOptions.BrowserOrigins`,
 when no browser origin is configured, or when a value is out of bounds.
 `StepUpMethods` and `AllowedFactors` may include `DeviceKeyApproval` only
-when `Methods` does. `IdentityPolicyRules.Factors` admits it; the default
+when `Methods` does, and `AllowedFactors` only when `StepUpMethods` does.
+`IdentityPolicyRules.Factors` admits it; the default
 `AllowedFactors` stays `Totp | Passkey`.
 
 `Origin` is what line 9 of the message and the app show. It is configured,
@@ -728,7 +729,8 @@ guide tells products to prompt a password change. Counters:
   attempts at sign-in; one open approval per continuation or session.
 - App: `MaximumNumberAttempts` per approval, `MaximumAttempts` for
   signatures, the host's HTTP limiter.
-- Polls: one row read each, answered with `retryAfterSeconds`; the host's
+- Polls: a few key lookups each, the approval, the account and the pointer
+  among them, answered with `retryAfterSeconds`; the host's
   HTTP limiter bounds them. A Kit that polls faster than the hint is a bug,
   not an attack surface beyond any authenticated read.
 

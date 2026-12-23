@@ -338,12 +338,9 @@ public sealed class DeviceKeyApprovalContractTests
             services.AddTasselliIdentityPolicy(options =>
             {
                 options.AccountChange.Mode = AccountChangeMode.FreshFactor;
-                if (stepUp)
-                {
-                    options.StepUpMethods |=
-                        StrongAuthenticationMethods.DeviceKeyApproval;
-                }
-                else
+                options.StepUpMethods |=
+                    StrongAuthenticationMethods.DeviceKeyApproval;
+                if (!stepUp)
                 {
                     options.Mfa.AllowedFactors |=
                         StrongAuthenticationMethods.DeviceKeyApproval;
@@ -371,6 +368,27 @@ public sealed class DeviceKeyApprovalContractTests
                     .Value
             );
         Assert.Contains("DeviceKeyApproval", error.Message);
+    }
+
+    [Fact]
+    public void AnAllowedApprovalIsAStepUpMethodToo()
+    {
+        ServiceCollection services = Services();
+        services.AddTasselliIdentityPolicy(options =>
+        {
+            options.AccountChange.Mode = AccountChangeMode.FreshFactor;
+            options.Mfa.AllowedFactors |=
+                StrongAuthenticationMethods.DeviceKeyApproval;
+        });
+
+        using ServiceProvider provider = services.BuildServiceProvider();
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                provider
+                    .GetRequiredService<IOptions<TasselliIdentityOptions>>()
+                    .Value
+            );
+        Assert.Contains("StepUpMethods", error.Message);
     }
 
     [Fact]

@@ -328,9 +328,10 @@ public sealed class AuthenticationStateService(
                 requirements.MfaEnforceFrom
             )
             {
-                // A native client is never told of approvals.
+                // A native client is never told of approvals, nor is a browser
+                // of a host without them.
                 AllowedFactors = Names(
-                    clientId is null
+                    clientId is null && evaluator.ApprovalsEnabled
                         ? mfa.AllowedFactors
                         : mfa.AllowedFactors
                             & ~StrongAuthenticationMethods.DeviceKeyApproval,

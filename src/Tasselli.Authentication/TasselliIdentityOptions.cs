@@ -370,6 +370,18 @@ public static class TasselliIdentityRegistration
                     ) != 0,
                 "StepUpMethods and Mfa.AllowedFactors may include DeviceKeyApproval only with StrongAuthenticationMethods.DeviceKeyApproval in AddStrongAuthentication."
             )
+            // Under required MFA a browser would sign in with an approval and
+            // then have no method to step up with.
+            .Validate(
+                options =>
+                    options.Mfa is not { } mfa
+                    || (
+                        mfa.AllowedFactors
+                        & ~options.StepUpMethods
+                        & StrongAuthenticationMethods.DeviceKeyApproval
+                    ) == 0,
+                "Mfa.AllowedFactors may include DeviceKeyApproval only with DeviceKeyApproval in StepUpMethods."
+            )
             .Validate(
                 _ => AccountResolverCheck.Registered(services),
                 AccountResolverCheck.StartMessage

@@ -415,6 +415,11 @@ public sealed class DeviceKeyApprovalServiceTests
             await h.AuditAsync()
         );
 
+        Assert.Equal(
+            Refused,
+            await CodeAsync(() => h.PollAsync(started.ApprovalId))
+        );
+
         // The right signature and the right number come too late.
         Assert.Equal(InvalidProof, await CodeAsync(() => h.SignAsync(message)));
         Assert.Equal(
@@ -873,6 +878,24 @@ public sealed class DeviceKeyApprovalServiceTests
             DeviceKeyApprovalStatus.Pending,
             (await h.PollAsync(other.ApprovalId, "other-browser")).Status
         );
+    }
+
+    [Fact]
+    public async Task APointerWriteWhoseAnswerIsLostKeepsTheNewApproval()
+    {
+        await using DeviceKeyApprovalHarness h = await CreateAsync();
+        // As a retried commit reports: stored, and yet not this call's.
+        h.Store.LoseNextUpdateAnswer = true;
+
+        DeviceKeyApprovalStarted started = await h.BeginAsync();
+
+        Assert.False(h.Store.LoseNextUpdateAnswer);
+        Assert.Equal(
+            DeviceKeyApprovalStatus.Pending,
+            (await h.PollAsync(started.ApprovalId)).Status
+        );
+        await h.AdvanceAsync(started, ApprovalStep.Approved);
+        Assert.NotNull((await h.PollAsync(started.ApprovalId)).Ticket);
     }
 
     [Fact]

@@ -1630,13 +1630,17 @@ public sealed class LoginFlowService
         }
         catch (StrongAuthenticationException) when (decoy)
         {
-            ReportDecoy(
-                AuthenticationAttemptMethod.SecondFactor,
-                AuthenticationAttemptOutcome.Rejected,
-                current.Subject,
-                entryId,
-                start.NetworkPartition
-            );
+            // An id the continuation does not name spent no attempt.
+            if (current.ChallengeId == approvalId)
+            {
+                ReportDecoy(
+                    AuthenticationAttemptMethod.SecondFactor,
+                    AuthenticationAttemptOutcome.Rejected,
+                    current.Subject,
+                    entryId,
+                    start.NetworkPartition
+                );
+            }
             throw;
         }
         catch (StrongAuthenticationException error)

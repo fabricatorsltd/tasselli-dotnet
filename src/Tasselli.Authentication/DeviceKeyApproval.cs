@@ -425,8 +425,15 @@ public sealed partial class StrongAuthenticationService
                     )
                 )
                 {
+                    // The last attempt ends the approval, so the browser
+                    // stops waiting for it.
                     return new(
-                        state,
+                        challenge.Attempts + 1 < _options.MaximumAttempts
+                            ? state
+                            : state with
+                            {
+                                Status = DeviceKeyApprovalStatus.Refused,
+                            },
                         "Authentication.VerificationRejected",
                         Error("Authentication.InvalidProof")
                     )
@@ -611,7 +618,10 @@ public sealed partial class StrongAuthenticationService
                 )
             )
             {
-                return live?.VerifierState;
+                // A retried commit can find its own pointer already stored.
+                return live?.VerifierState == approval.Id
+                    ? null
+                    : live?.VerifierState;
             }
             await BackoffAsync(attempt, started, token);
         }

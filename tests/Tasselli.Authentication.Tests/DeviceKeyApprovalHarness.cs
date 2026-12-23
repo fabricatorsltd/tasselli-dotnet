@@ -427,6 +427,9 @@ internal sealed class ApprovalStoreProbe(IStrongAuthenticationStore inner)
     public Func<Task>? BeforeUpdate { get; set; }
     public Func<Task>? BeforeReserve { get; set; }
 
+    // The next update is stored and answered as if another write had won.
+    public bool LoseNextUpdateAnswer { get; set; }
+
     public Task<AuthenticationAccount?> ReadAsync(
         AuthenticationSubject subject,
         CancellationToken cancellationToken
@@ -461,13 +464,19 @@ internal sealed class ApprovalStoreProbe(IStrongAuthenticationStore inner)
             BeforeUpdate = null;
             await rival();
         }
-        return await inner.UpdateChallengeAsync(
+        bool stored = await inner.UpdateChallengeAsync(
             challenge,
             expectedVersion,
             now,
             eventCode,
             cancellationToken
         );
+        if (stored && LoseNextUpdateAnswer)
+        {
+            LoseNextUpdateAnswer = false;
+            return false;
+        }
+        return stored;
     }
 
     public async Task<AuthenticationChallenge?> TryReserveAttemptAsync(
