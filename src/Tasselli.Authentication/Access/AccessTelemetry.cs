@@ -4,7 +4,8 @@ namespace Tasselli.Authentication.Access;
 
 // Operators read access decisions through the Tasselli.Authentication meter;
 // no subject, address, network or rule text goes into a tag. A point records
-// a decision when it asks for one, not once per request.
+// a decision when it asks for one; only the check of each request records one
+// for every request.
 internal static class AccessTelemetry
 {
     // The point tag of the check of each request (EvaluateEveryRequest),

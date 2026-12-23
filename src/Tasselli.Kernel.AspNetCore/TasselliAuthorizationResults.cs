@@ -237,7 +237,8 @@ public static class TasselliAuthorizationResults
     /// Answers authorization challenges and forbids of these endpoints with a ResultEnvelope:
     /// Authentication.InvalidSession, SessionRestricted, AccessDenied or AccessPolicyUnavailable (503) from a
     /// rejecting scheme, Authentication.Unauthorized otherwise, the error of a
-    /// TasselliAuthorizationFailureReason, or Authorization.Forbidden. An API key whose admission check is unavailable answers 503 with Retry-After instead of any of them. Schemes are not
+    /// TasselliAuthorizationFailureReason, or Authorization.Forbidden. An API key whose admission check is
+    /// unavailable answers 503 with Retry-After instead of any of them. Schemes are not
     /// challenged or forbidden, so no WWW-Authenticate header is sent. Requires AddTasselliAuthorizationResults.
     /// </summary>
     public static TBuilder WithTasselliDenials<TBuilder>(

@@ -149,8 +149,9 @@ public sealed class OpaqueTokenProtector<T>
     }
 
     /// <summary>
-    /// Reads a token for the binding the caller expects. Never throws for the token it is given: a token of another
-    /// binding is invalid like a tampered one, also after its expiry.
+    /// Reads a token for the binding the caller expects. No token text makes it throw: a token of another binding
+    /// is invalid like a tampered one, also after its expiry. An exception of the record's own constructor or setter
+    /// reaches the caller.
     /// </summary>
     public OpaqueTokenResult<T> Read(string? token, OpaqueTokenBinding binding)
     {

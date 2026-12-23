@@ -84,8 +84,9 @@ revisione dei permessi.
 
 `Value` è null se il token non è valido. La scadenza si controlla dopo
 l'autenticazione del token, quindi solo chi ha il binding giusto scopre che un
-token è scaduto. Un token scade esattamente all'istante di scadenza. `Read` non
-genera eccezioni per nessun testo del token.
+token è scaduto. Un token scade esattamente all'istante di scadenza. Nessun
+testo del token fa generare eccezioni a `Read`; può farlo solo il tuo record, come
+detto sopra.
 
 ## Limiti
 

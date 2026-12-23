@@ -196,7 +196,8 @@ start.
 - A store that fails is logged and counted on
   [`tasselli.identity_cleanup.failures`](doc:observability#identity-cleanup-counter);
   the others still run, and the next run tries again.
-- Several instances can run it at once: each row is deleted once.
+- Several instances can run it at once: each row is deleted once, by the clock of the
+  instance that deletes it. Keep the clocks in sync.
 - Your own store of login continuations or one-time intents is cleaned through its
   `PurgeAsync`. Your own store of provider login intents or action limits, or a
   class that wraps the Tasselli one, has no purge the cleanup can call: it logs one

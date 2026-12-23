@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Net;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 namespace Tasselli.Kernel.Net;
@@ -15,7 +14,6 @@ public static class GuardedHttpClientFactory
     private const int MaximumUriLength = 2048;
     private const int MaximumHostLength = 253;
     private const int MaximumBodyLimit = 16 * 1024 * 1024;
-
 
     // The IANA IPv4 Special-Purpose Address Registry as of its update of
     // 2026-12-08 and the IPv6 one as of its update of 2025-10-09, with the

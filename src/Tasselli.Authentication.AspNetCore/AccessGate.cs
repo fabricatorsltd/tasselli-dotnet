@@ -30,6 +30,7 @@ public sealed class AccessGateFeature
         Lazy<Task<PreSessionResult>>
     > _points = [];
     private readonly Lazy<PreSessionResult> _blocks;
+    private volatile bool _requestRefused;
 
     /// <summary>The access address, or null: no address, an address inside InfrastructureNetworks, one with a scope id, or one that cannot be trusted. Null is outside every zone.</summary>
     public IPAddress? Address
@@ -84,7 +85,7 @@ public sealed class AccessGateFeature
         _blocks = new Lazy<PreSessionResult>(LookUpBlocks);
     }
 
-    /// <summary>Folds the blocks, the host country conditions and the host rules that name the point and have no SubjectRoles; the result is memoized per point for the request. It calls ICountryResolver only when a host country list exists and a route asks, so a product request never resolves a country. Deny is a refusal and Unavailable is 503 Authentication.AccessPolicyUnavailable; both leave the route to answer in its own shape. A null Address still matches the blocks against the socket peer when it is known and not a BFF peer; rules and countries see the null address. Any outcome other than Allow or Deny is Unavailable, so the answer never asks for a factor. The point is one of the AccessPoint members, not a combination.</summary>
+    /// <summary>Folds the blocks, the host country conditions and the host rules that name the point and have no SubjectRoles; the result is memoized per point for the request. It calls ICountryResolver only when a host country list exists and a route asks, so a product request resolves none unless EvaluateEveryRequest is on. Deny is a refusal and Unavailable is 503 Authentication.AccessPolicyUnavailable; both leave the route to answer in its own shape. A null Address still matches the blocks against the socket peer when it is known and not a BFF peer; rules and countries see the null address. Any outcome other than Allow or Deny is Unavailable, so the answer never asks for a factor. The point is one of the AccessPoint members, not a combination.</summary>
     public ValueTask<PreSessionResult> PreSessionAsync(
         AccessPoint point,
         CancellationToken cancellationToken
@@ -146,13 +147,26 @@ public sealed class AccessGateFeature
         };
     }
 
+    // A refusal of the check of each request counts for the whole request: a
+    // route that asks a point after it, such as /refresh, adds nothing.
+    internal void RefuseRequest(AccessDecision decision)
+    {
+        Refuse(decision);
+        _requestRefused |=
+            decision is { Outcome: AccessOutcome.Deny, Unavailable: false };
+    }
+
     // A refusal without a subject, or one of the check of each request, which
     // writes no row of its own: counted for the hourly audit row of its block
     // or country and signalled once per hour. Nothing else is kept, and a
     // failing counter never changes the answer.
     internal void Refuse(AccessDecision decision)
     {
-        if (decision.Outcome != AccessOutcome.Deny || decision.Unavailable)
+        if (
+            decision.Outcome != AccessOutcome.Deny
+            || decision.Unavailable
+            || _requestRefused
+        )
         {
             return;
         }

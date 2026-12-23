@@ -79,8 +79,8 @@ To end tokens when permissions change, add a permission revision to the parts.
 
 `Value` is null unless the token is valid. The expiry is checked after the
 token is authenticated, so only a holder with the right binding learns that a
-token expired. A token expires exactly at its expiry time. `Read` does not throw
-for any token text.
+token expired. A token expires exactly at its expiry time. No token text
+makes `Read` throw; only your own record can, as said above.
 
 ## Limits
 

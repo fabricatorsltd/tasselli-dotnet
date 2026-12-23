@@ -59,7 +59,7 @@ internal static class RequestAccess
         // Counted, not audited one by one: a client that polls would write a
         // row per request. A block or a country counts for its hourly row.
         AccessTelemetry.Decision(AccessTelemetry.RequestPoint, decision);
-        gate?.Refuse(decision);
+        gate?.RefuseRequest(decision);
         return decision.Unavailable
                 ? (
                     AccessPolicyUnavailableError.DefaultCode,

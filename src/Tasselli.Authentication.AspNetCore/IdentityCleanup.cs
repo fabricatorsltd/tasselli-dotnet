@@ -13,8 +13,9 @@ public static class IdentityCleanupRegistration
     /// Deletes expired login continuations, one-time intents, provider login
     /// intents and action limits in the background, from the stores the host
     /// registered. A one-time intent goes after its retention, one day by
-    /// default, the others once they expired. Several instances can run it at once. A host that
-    /// does not call it schedules the PurgeAsync methods itself.
+    /// default, the others once they expired. Several instances can run it at
+    /// once. A host that does not call it schedules the PurgeAsync methods
+    /// itself.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">Sets the pace and the retention.</param>

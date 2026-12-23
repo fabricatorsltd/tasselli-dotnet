@@ -205,7 +205,8 @@ si avvia.
 - Uno store che fallisce viene registrato nel log e contato in
   [`tasselli.identity_cleanup.failures`](doc:observability#identity-cleanup-counter);
   gli altri vengono puliti comunque e l'esecuzione successiva riprova.
-- Più istanze possono eseguirla insieme: ogni riga viene eliminata una volta.
+- Più istanze possono eseguirla insieme: ogni riga viene eliminata una volta, secondo
+  l'orologio dell'istanza che la elimina. Tieni gli orologi sincronizzati.
 - Un tuo store delle continuazioni di login o degli intenti monouso viene pulito con
   il suo `PurgeAsync`. Un tuo store degli intenti di login dei provider o dei limiti
   delle azioni, o una classe che avvolge quello di Tasselli, non ha una pulizia da

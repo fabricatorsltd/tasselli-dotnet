@@ -149,13 +149,16 @@ public sealed partial class SessionHttpTests
         );
         await DeniedAsync(caller);
         await DeniedAsync(caller);
+        // The scheme and the route both refuse this one, which counts once.
+        using HttpResponseMessage refresh = await caller.SendRefreshAsync();
+        Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
 
-        // Both count for the hourly row of the block; no row of their own.
+        // Each counts for the hourly row of the block; no row of their own.
         RefusedHour hour = Assert.Single(
             host.App.Services.GetRequiredService<AccessRefusals>().TakeAll(now)
         );
         Assert.Equal("bad", hour.BlockId);
-        Assert.Equal(2, hour.Hits);
+        Assert.Equal(3, hour.Hits);
         Assert.Empty(await ZoneRowsAsync(host));
         Assert.Single(signals.Signals, signal =>
             signal.Rule == SecurityRules.AccessBlockHit
