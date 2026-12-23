@@ -101,6 +101,12 @@
   the gauges report nothing when its last sample is too old. Every node reports the
   same queue, so aggregate with `max`. No table or index changes, and a host that
   does not register it sees no change.
+- Add the package `Tasselli.Testing`, for test projects only (#36): `ManualClock`,
+  the `PostgresFact` and `SqlServerFact` attributes, which skip a test when
+  `TASSELLI_TEST_POSTGRES` or `TASSELLI_TEST_SQLSERVER` is not set, and
+  `TestDatabase`, which makes a unique database name and its connection string. It
+  depends on `xunit.extensibility.core` 2.9.3 and on no database provider, and does
+  not work with xunit v3. No other package depends on it.
 
 ## 0.38.0 (2026-12-22)
 

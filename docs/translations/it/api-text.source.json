@@ -3354,5 +3354,21 @@
   "How AddTasselliWebhookQueueMetrics samples the webhook queue.",
   "How often each database is read; 10 seconds to 1 hour, default 1 minute. A read that takes longer than a third of it fails, and a sample older than three times it is no longer reported.",
   "The most rows a sample counts per database and state, and the most subscriptions it reads per database; 100 to 1,000,000, default 10,000. A sample that stops at it means \"at least\" and counts as limited.",
-  "Reports the webhook queue as gauges on the Tasselli.Webhooks meter: the deliveries that wait, how long the oldest due one has waited, the messages not fanned out yet, and the subscriptions by state and reason. A hosted sampler reads every database of the ITenantDatabaseRouter at an interval. It needs the router and the mapped tables, not the dispatcher, so any one process of the application can register it."
+  "Reports the webhook queue as gauges on the Tasselli.Webhooks meter: the deliveries that wait, how long the oldest due one has waited, the messages not fanned out yet, and the subscriptions by state and reason. A hosted sampler reads every database of the ITenantDatabaseRouter at an interval. It needs the router and the mapped tables, not the dispatcher, so any one process of the application can register it.",
+  "A clock that moves only when a test moves it. It controls GetUtcNow alone: timers, delays and timestamps still follow the real time.",
+  "Starts at 2026-11-18 12:00 UTC, the same instant in every run.",
+  "Starts at the given instant.",
+  "The current instant, always in UTC. A test can set it to any instant, also an earlier one.",
+  "Moves the clock by the given time. A negative time moves it back.",
+  "A test that needs a PostgreSQL server. It is skipped when TASSELLI_TEST_POSTGRES is not set.",
+  "A test that needs a SQL Server. It is skipped when TASSELLI_TEST_SQLSERVER is not set.",
+  "Reads the environment variable and sets the skip reason when it is missing.",
+  "A new, unique database name on a disposable test server and the connection string for it. It does not connect: the test creates and drops the database.",
+  "The environment variable with the connection string of the PostgreSQL test server.",
+  "The environment variable with the connection string of the SQL Server test server.",
+  "The database name: the prefix, an underscore and 32 random hexadecimal digits.",
+  "The connection string of the server with this database name. It can contain a password.",
+  "A new name on the server of TASSELLI_TEST_POSTGRES. Throws InvalidOperationException when the variable is not set.",
+  "A new name on the server of TASSELLI_TEST_SQLSERVER. Throws InvalidOperationException when the variable is not set.",
+  "1 to 30 lowercase ASCII letters, digits or underscores, starting with a letter."
 ]

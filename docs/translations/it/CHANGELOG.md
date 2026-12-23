@@ -116,6 +116,13 @@
   l'ultimo campione è troppo vecchio. Ogni nodo riporta la stessa coda, quindi
   aggrega con `max`. Nessuna tabella o indice cambia, e un host che non lo registra
   non vede nessun cambiamento.
+- Aggiunge il pacchetto `Tasselli.Testing`, solo per i progetti di test (#36):
+  `ManualClock`, gli attributi `PostgresFact` e `SqlServerFact`, che saltano un
+  test quando `TASSELLI_TEST_POSTGRES` o `TASSELLI_TEST_SQLSERVER` non è
+  impostata, e `TestDatabase`, che crea un nome di database unico e la sua stringa
+  di connessione. Dipende da `xunit.extensibility.core` 2.9.3 e da nessun provider
+  di database, e non funziona con xunit v3. Nessun altro pacchetto dipende da
+  questo.
 
 ## 0.38.0 (2026-12-22)
 
