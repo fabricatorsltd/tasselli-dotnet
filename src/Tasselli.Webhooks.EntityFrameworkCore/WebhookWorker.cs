@@ -411,6 +411,32 @@ internal sealed partial class WebhookWorker(
                 .ToArrayAsync(cancellationToken);
     }
 
+    // The due rows whose subscription lets a dispatcher claim them. The queue
+    // metrics count with it too.
+    internal static IQueryable<WebhookDeliveryRecord> Claimable(
+        IQueryable<WebhookDeliveryRecord> due,
+        DbContext context,
+        long now
+    ) =>
+        due.Where(row =>
+            // A ping also reaches a disabled subscription, but waits out
+            // its pause like every other delivery.
+            context
+                .Set<WebhookSubscriptionRecord>()
+                .Any(subscription =>
+                    subscription.Id == row.SubscriptionId
+                    && (
+                        row.Ping
+                        || subscription.State
+                            == WebhookSubscriptionState.Enabled
+                    )
+                    && (
+                        subscription.PausedUntilUtcTicks == null
+                        || subscription.PausedUntilUtcTicks <= now
+                    )
+                )
+        );
+
     // Sends one claimed row and marks it. Internal for the stale-lease test.
     internal Task ProcessAsync(WebhookDeliveryRecord row) =>
         ProcessAsync(row, []);
@@ -830,36 +856,22 @@ internal sealed partial class WebhookWorker(
 
     // ---- Claim and send --------------------------------------------------
 
-    private IQueryable<WebhookDeliveryRecord> Claimable(
+    private static IQueryable<WebhookDeliveryRecord> Claimable(
         DbContext context,
         long now
     ) =>
-        context
-            .Set<WebhookDeliveryRecord>()
-            .Where(row =>
-                (
+        Claimable(
+            context
+                .Set<WebhookDeliveryRecord>()
+                .Where(row =>
                     row.State == WebhookDeliveryState.Pending
                         && row.DueUtcTicks <= now
                     || row.State == WebhookDeliveryState.Leased
                         && row.LeaseExpiresUtcTicks <= now
-                )
-                // A ping also reaches a disabled subscription, but waits out
-                // its pause like every other delivery.
-                && context
-                    .Set<WebhookSubscriptionRecord>()
-                    .Any(subscription =>
-                        subscription.Id == row.SubscriptionId
-                        && (
-                            row.Ping
-                            || subscription.State
-                                == WebhookSubscriptionState.Enabled
-                        )
-                        && (
-                            subscription.PausedUntilUtcTicks == null
-                            || subscription.PausedUntilUtcTicks <= now
-                        )
-                    )
-            );
+                ),
+            context,
+            now
+        );
 
     // The scopes with claimable rows come first, earliest due first, then the
     // rows of each, so a scope with a thousand due rows never hides another

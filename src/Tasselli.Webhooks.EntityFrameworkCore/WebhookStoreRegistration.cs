@@ -123,6 +123,42 @@ public static class WebhookStoreRegistration
         );
         return services;
     }
+
+    /// <summary>
+    /// Reports the webhook queue as gauges on the Tasselli.Webhooks meter: the
+    /// deliveries that wait, how long the oldest due one has waited, the
+    /// messages not fanned out yet, and the subscriptions by state and reason.
+    /// A hosted sampler reads every database of the ITenantDatabaseRouter at
+    /// an interval. It needs the router and the mapped tables, not the
+    /// dispatcher, so any one process of the application can register it.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configure">Sets the interval and the count limit.</param>
+    /// <returns>The service collection.</returns>
+    public static IServiceCollection AddTasselliWebhookQueueMetrics(
+        this IServiceCollection services,
+        Action<WebhookQueueMetricsOptions>? configure = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services
+            .AddOptions<WebhookQueueMetricsOptions>()
+            .Configure(options => configure?.Invoke(options))
+            .Validate(
+                options => options.IsValid(),
+                "Invalid webhook queue metrics configuration."
+            )
+            .ValidateOnStart();
+        services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<WebhookQueueSampler>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IHostedService, WebhookQueueSampler>(
+                provider => provider.GetRequiredService<WebhookQueueSampler>()
+            )
+        );
+        return services;
+    }
 }
 
 /// <summary>

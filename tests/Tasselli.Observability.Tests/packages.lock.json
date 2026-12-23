@@ -671,6 +671,15 @@
           "Tasselli.Application": "[0.38.0, )"
         }
       },
+      "tasselli.webhooks.entityframeworkcore": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
+          "Tasselli.Auditing.EntityFrameworkCore": "[0.38.0, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.38.0, )",
+          "Tasselli.Webhooks": "[0.38.0, )"
+        }
+      },
       "libsodium": {
         "type": "CentralTransitive",
         "requested": "[1.0.22, )",

@@ -24,6 +24,7 @@
     <ProjectReference Include="../../src/Tasselli.Realtime.SignalR/Tasselli.Realtime.SignalR.csproj" />
     <ProjectReference Include="../../src/Tasselli.Search.AspNetCore/Tasselli.Search.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Webhooks/Tasselli.Webhooks.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Webhooks.EntityFrameworkCore/Tasselli.Webhooks.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
