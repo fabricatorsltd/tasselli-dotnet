@@ -7,7 +7,7 @@ if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
         .workflow_run.name == "CI" and
         .workflow_run.path == ".github/workflows/ci.yaml" and
         .workflow_run.event == "push" and
-        .workflow_run.head_branch == "main" and
+        (.workflow_run.head_branch | test("^(main|release/[0-9]+\\.[0-9]+)$")) and
         .workflow_run.head_repository.full_name == $repo and
         .workflow_run.conclusion == "success"' "$GITHUB_EVENT_PATH" > /dev/null; then
         exit 0
@@ -32,6 +32,9 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
     exit 1
 fi
 release_tag="v${version}"
+# A patch is released from the branch of its own line, never of another one.
+core="${version%%-*}"
+release_line="release/${core%.*}"
 if [ "$GITHUB_EVENT_NAME" != workflow_run ] && [ "$GITHUB_REF_NAME" != "$release_tag" ]; then
     echo 'Release tag does not match the package version.' >&2
     exit 1
@@ -56,12 +59,13 @@ if [ "$type" != commit ] || [ "$target" != "$release_sha" ]; then
     exit 0
 fi
 ci=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs" \
-    -f head_sha="$release_sha" -f branch=main -f event=push -f per_page=100)
-if ! printf '%s' "$ci" | jq -e --arg sha "$release_sha" --arg repo "$GITHUB_REPOSITORY" '
-    [.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and
+    -f head_sha="$release_sha" -f event=push -f per_page=100)
+if ! release_branch=$(printf '%s' "$ci" | jq -er --arg sha "$release_sha" --arg repo "$GITHUB_REPOSITORY" --arg line "$release_line" '
+    [.workflow_runs[] | select(.head_sha == $sha and (.head_branch == "main" or .head_branch == $line) and
         .event == "push" and .head_repository.full_name == $repo)] |
-    sort_by(.run_number) | last | .status == "completed" and .conclusion == "success"' > /dev/null; then
-    echo 'Exact main CI is not green yet; publication deferred without waiting.'
+    sort_by(.run_number) | last |
+    select(.status == "completed" and .conclusion == "success") | .head_branch'); then
+    echo "Exact CI on main or ${release_line} is not green yet; publication deferred without waiting."
     exit 0
 fi
-printf 'ready=true\nsha=%s\ntag=%s\n' "$release_sha" "$release_tag" >> "$GITHUB_OUTPUT"
+printf 'ready=true\nsha=%s\ntag=%s\nbranch=%s\n' "$release_sha" "$release_tag" "$release_branch" >> "$GITHUB_OUTPUT"

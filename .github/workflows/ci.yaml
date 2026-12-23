@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - main
+      - 'release/*'
     paths-ignore:
       - 'docs/rfcs/**'
       - 'docs/engineering/**'
@@ -37,9 +38,9 @@ permissions:
   contents: read
 
 jobs:
-  # A direct push to main is linted before it leaves, by .githooks/pre-push.
+  # A direct push to main is linted before it leaves, by .githooks/pre-push. A release branch is linted here.
   lint:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1

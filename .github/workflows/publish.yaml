@@ -8,7 +8,7 @@ on:
   workflow_run:
     workflows: [CI]
     types: [completed]
-    branches: [main]
+    branches: [main, 'release/*']
 
 permissions:
   contents: read
@@ -22,6 +22,7 @@ jobs:
       ready: ${{ steps.gate.outputs.ready }}
       sha: ${{ steps.gate.outputs.sha }}
       tag: ${{ steps.gate.outputs.tag }}
+      branch: ${{ steps.gate.outputs.branch }}
     steps:
       # Read the gate from trusted main, never from a workflow_run head.
       - uses: actions/checkout@v7.0.1
@@ -164,21 +165,23 @@ jobs:
       id-token: write
     runs-on: ubuntu-latest
     steps:
-      - name: Fetch main with full history
+      - name: Fetch every branch with full history
         uses: actions/checkout@v7.0.1
         with:
           ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify the release commit is on main and the artifact is identified
+      - name: Verify the release commit is on its branch and the artifact is identified
         env:
           RELEASE_SHA: ${{ needs.release.outputs.sha }}
+          RELEASE_BRANCH: ${{ needs.release.outputs.branch }}
           RELEASE_ARTIFACT_ID: ${{ needs.publish.outputs.artifact_id }}
         run: |
           if [[ ! "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]] ||
-             ! git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main; then
-            echo "::error::The release commit must be an ancestor of origin/main."
+             [[ ! "$RELEASE_BRANCH" =~ ^(main|release/[0-9]+\.[0-9]+)$ ]] ||
+             ! git merge-base --is-ancestor "$RELEASE_SHA" "refs/remotes/origin/$RELEASE_BRANCH"; then
+            echo "::error::The release commit must be on main or on the release branch of its line."
             exit 1
           fi
           if [[ ! "$RELEASE_ARTIFACT_ID" =~ ^[0-9]+$ ]]; then

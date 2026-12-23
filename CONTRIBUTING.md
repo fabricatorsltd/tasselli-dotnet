@@ -120,7 +120,7 @@ outside those lines are not tested, nor are those of an expression or block that
 `--mutate` run only the test project named after the project, or the quicker ones that reach it when there is none;
 `--all-tests` runs every one, for a mutant that survives and that another project's tests should kill.
 
-CI runs lint on pull requests, not on pushes to `main`. Maintainers who push to `main` enable the hook that
+CI runs lint on pull requests and on pushes to `release/*`, not on pushes to `main`. Maintainers who push to `main` enable the hook that
 runs it first: `git config core.hooksPath "$(git rev-parse --show-toplevel)/.githooks"`.
 
 Code under `src/` follows the [persistence rules](docs/engineering/persistence-rules.md): no hand-written
@@ -133,6 +133,15 @@ Types in use: `feat`, `fix`, `docs`, `test`, `style`, `ci` and `chore`, without 
 ```text
 fix: reject an invalid escrow point on windows like on other platforms
 ```
+
+### Patch releases
+
+A version `X.Y.Z` is released from `main`, or from the branch `release/X.Y` when `main` already holds work for the
+next version. Fix the problem on `main` first, then cherry-pick the fix to `release/X.Y`, created from the last tag of
+that line. A line whose last tag is older than this rule also needs the commit that added it. The tag `vX.Y.Z` goes on
+the commit of the release branch once its own push CI is green; a commit on another line's branch is refused. Only
+maintainers create and push `release/*` branches, and history there stays linear. Push a new release branch with the
+patch already on it: at the released tag itself it would run the publish workflow for that version again.
 
 ### Documentation
 

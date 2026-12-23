@@ -2,7 +2,8 @@
 
 ## Supported versions
 
-Tasselli is in 0.x development. Security fixes land in the next release only.
+Tasselli is in 0.x development. Security fixes land in the next release only,
+which can be a patch of the latest version.
 Upgrade to the latest published version to receive them; earlier versions are not patched.
 
 ## Reporting a vulnerability
