@@ -164,6 +164,15 @@ public static class AuditModelBuilderExtensions
 {
     internal const string Annotation = "Tasselli:AuditedRecord";
 
+    // EF writes annotations into migration snapshots and compiled models as C#
+    // literals, and an enum label is a delegate. The annotation is a string,
+    // and the settings hang on that string instance, which EF carries by
+    // reference from the builder to the model.
+    private static readonly ConditionalWeakTable<
+        string,
+        AuditedRecordSettings
+    > Configured = [];
+
     /// <summary>
     /// Marks an entity as an electronic record. Keys must be known before
     /// SaveChanges, or the save must run in an explicit transaction.
@@ -177,8 +186,32 @@ public static class AuditModelBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         var options = new AuditedRecordOptions<T>();
         configure?.Invoke(options);
-        builder.HasAnnotation(Annotation, options.Build());
+        // A new instance per call: a literal would be shared by every type.
+        string marker = new("configured".AsSpan());
+        Configured.Add(marker, options.Build());
+        // EF keeps the old value when the new one is equal; the last call wins.
+        builder.Metadata.RemoveAnnotation(Annotation);
+        builder.HasAnnotation(Annotation, marker);
         return builder;
+    }
+
+    /// <summary>Null when the type is not configured; throws when a generated model lost the settings.</summary>
+    internal static AuditedRecordSettings? Settings(IEntityType type)
+    {
+        if (type.FindAnnotation(Annotation) is not { } annotation)
+        {
+            return null;
+        }
+        return
+            annotation.Value is string marker
+            && Configured.TryGetValue(
+                marker,
+                out AuditedRecordSettings? settings
+            )
+            ? settings
+            : throw new InvalidOperationException(
+                $"{type.DisplayName()} has no audit settings in this model: a compiled model cannot hold them. Remove UseModel and the compiled model so that OnModelCreating runs."
+            );
     }
 }
 
@@ -256,12 +289,7 @@ internal sealed class AuditModel
                 !type.HasSharedClrType
                 && type.ClrType.GetCustomAttribute<AuditedRecordAttribute>()
                     is not null;
-            if (
-                type.FindAnnotation(
-                    AuditModelBuilderExtensions.Annotation
-                )?.Value
-                is not AuditedRecordSettings settings
-            )
+            if (AuditModelBuilderExtensions.Settings(type) is not { } settings)
             {
                 if (marked && !type.IsOwned())
                 {
