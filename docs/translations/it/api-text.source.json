@@ -566,7 +566,7 @@
   "Anchored checkpoints (receipts, earlier exports); they bound tail truncation. One beyond the range is checked against the head, or against the last entry when no head is given (bundles).",
   "Annotated entries: the earlier entry the note refers to.",
   "Anonymous passkey login attempts per client network (begin and complete each count).",
-  "Answers authorization challenges and forbids of these endpoints with a ResultEnvelope: Authentication.InvalidSession or SessionRestricted from a rejecting scheme, Authentication.Unauthorized otherwise, the error of a TasselliAuthorizationFailureReason, or Authorization.Forbidden. An API key whose admission check is unavailable answers 503 with Retry-After instead of any of them. Schemes are not challenged or forbidden, so no WWW-Authenticate header is sent. Requires AddTasselliAuthorizationResults.",
+  "Answers authorization challenges and forbids of these endpoints with a ResultEnvelope: Authentication.InvalidSession, SessionRestricted, AccessDenied or AccessPolicyUnavailable (503) from a rejecting scheme, Authentication.Unauthorized otherwise, the error of a TasselliAuthorizationFailureReason, or Authorization.Forbidden. An API key whose admission check is unavailable answers 503 with Retry-After instead of any of them. Schemes are not challenged or forbidden, so no WWW-Authenticate header is sent. Requires AddTasselliAuthorizationResults.",
   "Answers unhandled exceptions with a failure envelope that carries the request trace id and no exception detail.",
   "Any other refusal: a revoked grant, another account's grant, a zone that is no longer listed or whose networks changed, a role that is now excluded, a factor kind the subject no longer has, or an access outcome other than Allow.",
   "Applied on set and reset only, in Unicode scalar values.",
@@ -3318,5 +3318,6 @@
   "A client for the options, checked as GuardedHttpClientFactory.Create checks them. The addresses given for a name pass the address rule and the denials as DNS answers do; when they pass, the connection goes to the receiver on 127.0.0.1 in their place, whatever port the URL names. A name that is not listed does not resolve. The caller owns and disposes the client.",
   "The options of the client under test.",
   "The port of the test's receiver on 127.0.0.1, 1 to 65535.",
-  "The host names the client resolves, each with its addresses, such as a public one."
+  "The host names the client resolves, each with its addresses, such as a public one.",
+  "Applies the blocks, the host countries and the host rules of the Refresh point to every request a Tasselli session authenticates, so a session used outside the zone is refused at once: 403 Authentication.AccessDenied, or 503 when the policy cannot be read, and nothing is revoked. Off by default: people who change network are refused until they return. Tenant rules and API credentials are not part of it."
 ]

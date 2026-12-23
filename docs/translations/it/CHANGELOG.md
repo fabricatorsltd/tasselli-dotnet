@@ -53,6 +53,16 @@
   chiede l'MFA a una persona con la sola chiave del dispositivo, il login del
   browser non chiede l'approvazione: vedi la guida all'autenticazione forte
   (RFC 0011).
+- Aggiunge `TasselliAccessOptions.EvaluateEveryRequest`, disattivato per
+  impostazione predefinita (RFC 0002). I blocchi di sorgente, gli elenchi di paesi
+  dell'host e le regole dell'host del punto `Refresh` si applicano allora a ogni
+  richiesta che una sessione Tasselli autentica, quindi una sessione o un access
+  token rubati vengono rifiutati subito fuori dalla zona. Una richiesta rifiutata
+  risponde 403 `Authentication.AccessDenied` e nulla viene revocato; una policy che
+  non si può leggere risponde 503. L'uscita resta raggiungibile. Le regole dei tenant
+  e le credenziali API non ne fanno parte. Chi cambia rete viene rifiutato finché non
+  rientra: leggi prima i costi nella guida all'accesso condizionale. Nessuna tabella
+  cambia, e un host che non imposta l'opzione non vede nessun cambiamento.
 - Corretto: un deadlock su SQL Server tra `EfActionLimiter.PurgeAsync` e le
   acquisizioni delle stesse chiavi scadute, che poteva far fallire un tentativo,
   per esempio un login, con un errore del database. La pulizia ora elimina una

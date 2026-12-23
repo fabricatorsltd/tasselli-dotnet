@@ -46,6 +46,15 @@
   method it is with nothing to do. When only a tenant rule asks MFA of a person
   with only a device key, the browser login does not ask for the approval: see
   the strong authentication guide (RFC 0011).
+- Add `TasselliAccessOptions.EvaluateEveryRequest`, off by default (RFC 0002). The
+  source blocks, the host country lists and the host rules of the `Refresh` point
+  then apply to every request a Tasselli session authenticates, so a stolen session
+  or access token is refused at once outside the zone. A refused request answers 403
+  `Authentication.AccessDenied` and nothing is revoked; a policy that cannot be read
+  answers 503. Sign-out stays reachable. Tenant rules and API credentials are not
+  part of it. People who change network are refused until they return: read the
+  costs in the conditional access guide first. No table changes, and a host that
+  does not set the option sees no change.
 - Fix a deadlock on SQL Server between `EfActionLimiter.PurgeAsync` and
   acquisitions of the same expired keys, which could make an attempt, such as a
   sign-in, fail with a database error. The purge now deletes one row per
