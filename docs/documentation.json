@@ -71,6 +71,20 @@
       "keywords": []
     },
     {
+      "id": "llm-prompts",
+      "title": "Try Tasselli with a coding assistant",
+      "summary": "Paste one of four prompts and get a small app that exercises the published packages.",
+      "group": "Start here",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/llm-prompts.md",
+      "keywords": [
+        "prompt",
+        "LLM",
+        "examples"
+      ]
+    },
+    {
       "id": "request-security",
       "title": "Protect browser and machine requests",
       "summary": "Enforce antiforgery, trusted forwarding, key scopes and session revocation.",
