@@ -205,22 +205,34 @@ public sealed class DecoyCatalogTests
             Lookups(snapshot, catalog, hit, hitKey, account.Login!, "fpat_x");
         }
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 10_000; i++)
-        {
-            Lookups(
-                snapshot,
-                catalog,
-                miss,
-                missKey,
-                "nobody@example.test",
-                "fpat_missing"
-            );
-            Lookups(snapshot, catalog, hit, hitKey, account.Login!, "fpat_x");
-        }
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        // The runtime can allocate once on this thread while it recompiles hot
+        // code. A lookup that allocates does so in every round.
+        Assert.Equal(0, Enumerable.Range(0, 5).Min(_ => Allocated()));
 
-        Assert.Equal(0, allocated);
+        long Allocated()
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 10_000; i++)
+            {
+                Lookups(
+                    snapshot,
+                    catalog,
+                    miss,
+                    missKey,
+                    "nobody@example.test",
+                    "fpat_missing"
+                );
+                Lookups(
+                    snapshot,
+                    catalog,
+                    hit,
+                    hitKey,
+                    account.Login!,
+                    "fpat_x"
+                );
+            }
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
     }
 
     [Fact]

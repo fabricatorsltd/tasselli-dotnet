@@ -692,13 +692,13 @@ public sealed partial class SessionHttpTests
         );
 
         // A source that never answers is unavailable after its budget, and
-        // its token is cancelled.
+        // its token is cancelled, which it may see after the answer.
         source.Mode = SlowSource.Hang;
         Assert.Equal(
             "Authentication.AccessPolicyUnavailable",
             await RefusedAsync(TestAsync(), HttpStatusCode.ServiceUnavailable)
         );
-        Assert.True(source.Stopped.Task.IsCompleted);
+        await source.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         // A source that fails as the client leaves is still counted.
         source.Mode = SlowSource.Abort;
