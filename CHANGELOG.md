@@ -50,6 +50,12 @@
   acquisitions of the same expired keys, which could make an attempt, such as a
   sign-in, fail with a database error. The purge now deletes one row per
   statement, so a large backlog takes longer.
+- Security: the guarded HTTP client, outbound webhooks and the client of runtime
+  external providers no longer download a missing issuer certificate. On Linux, and
+  where the platform does it, the server's certificate chose that URL and the request
+  did not pass the address rule, so a server could make the host send a GET request
+  over plain HTTP to an internal address. Upgrade note: a server that does not send
+  its intermediate certificates is now refused.
 - Add `GuardedHttpOptions.ExclusiveTrustedRoots` (#38): the root certificates of a
   private certificate authority that one guarded client trusts. They replace the
   system roots for that client. The host name, dates and usage are still checked, the

@@ -77,6 +77,11 @@ Il client non usa mai un proxy, qualunque cosa dicano `HTTPS_PROXY` o
 connessione, che un proxy aggirerebbe. Gli host dietro un proxy di uscita
 obbligatorio non possono usarlo.
 
+Il client non scarica nemmeno certificati. Un server deve inviare i suoi certificati
+intermedi: l'URL di uno mancante lo sceglie il certificato del server, e quel
+download non passerebbe dalla regola degli indirizzi. Un server che non li invia
+viene rifiutato, anche dove un browser lo accetta.
+
 ## Opzioni
 
 | Opzione | Predefinito | Intervallo |
@@ -226,10 +231,8 @@ delle radici di sistema come prima.
   degli indirizzi e i tuoi divieti valgono come prima: un certificato attendibile
   non apre nessun indirizzo, quindi un ricevente su un indirizzo privato richiede
   anche `AllowPrivate`.
-- **Intermedi.** Deve inviarli il server. Il client non ne scarica uno mancante,
-  perché quell'URL lo sceglie il certificato del server e il download non
-  passerebbe dalla regola degli indirizzi. Non indicare un intermedio come
-  radice: `Create` lo rifiuta.
+- **Intermedi.** Deve inviarli il server, come con le radici di sistema. Non
+  indicare un intermedio come radice: `Create` lo rifiuta.
 - **Revoca.** Non viene controllata, come con le radici di sistema. Per non
   fidarti più di una CA privata, togli la sua radice e crea un nuovo client.
 - **Che cosa rifiuta `Create`.** Un certificato con la sua chiave privata, uno

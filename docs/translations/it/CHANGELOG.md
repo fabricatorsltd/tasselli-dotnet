@@ -57,6 +57,13 @@
   acquisizioni delle stesse chiavi scadute, che poteva far fallire un tentativo,
   per esempio un login, con un errore del database. La pulizia ora elimina una
   riga per istruzione, quindi un arretrato grande richiede più tempo.
+- Sicurezza: il client HTTP protetto, i webhook in uscita e il client dei provider
+  esterni configurati a runtime non scaricano più un certificato intermedio mancante.
+  Su Linux, e dove la piattaforma lo fa, l'URL lo sceglieva il certificato del server
+  e la richiesta non passava dalla regola degli indirizzi, quindi un server poteva far
+  inviare all'host una richiesta GET in HTTP semplice a un indirizzo interno. Nota di
+  aggiornamento: un server che non invia i suoi certificati intermedi ora viene
+  rifiutato.
 - Aggiunge `GuardedHttpOptions.ExclusiveTrustedRoots` (#38): i certificati radice di
   un'autorità di certificazione privata di cui si fida un singolo client protetto.
   Per quel client sostituiscono le radici di sistema. Nome dell'host, date e uso

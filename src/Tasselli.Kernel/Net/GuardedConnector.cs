@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 
 namespace Tasselli.Kernel.Net;
 
@@ -40,12 +42,15 @@ internal sealed record GuardedConnectSettings
 
 internal static class GuardedConnector
 {
+    private const string ServerAuthentication = "1.3.6.1.5.5.7.3.1";
+
     // No proxy (the address check runs in the connect callback, which a proxy
     // would bypass), no redirects and no cookies.
     public static SocketsHttpHandler CreateHandler(
         GuardedConnectSettings settings
-    ) =>
-        new()
+    )
+    {
+        var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             UseCookies = false,
@@ -53,6 +58,23 @@ internal static class GuardedConnector
             ConnectCallback = (context, cancellationToken) =>
                 ConnectAsync(settings, context.DnsEndPoint, cancellationToken),
         };
+        handler.SslOptions.CertificateChainPolicy = ChainPolicy();
+        return handler;
+    }
+
+    // Nothing is downloaded: the server's certificate names the issuer URL, and
+    // that fetch would not pass the address rule. Revocation is not checked, as
+    // the handler does without a policy. Each handshake works on a copy.
+    public static X509ChainPolicy ChainPolicy()
+    {
+        var policy = new X509ChainPolicy
+        {
+            RevocationMode = X509RevocationMode.NoCheck,
+            DisableCertificateDownloads = true,
+        };
+        policy.ApplicationPolicy.Add(new Oid(ServerAuthentication));
+        return policy;
+    }
 
     // The name is resolved once; the socket connects to an address that was
     // checked, so a second resolution cannot swap it.

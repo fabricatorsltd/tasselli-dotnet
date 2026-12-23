@@ -74,6 +74,11 @@ The client never uses a proxy, whatever `HTTPS_PROXY` or
 `HttpClient.DefaultProxy` say: the address check runs in the connect callback,
 which a proxy would bypass. Hosts behind a mandatory egress proxy cannot use it.
 
+The client downloads no certificates either. A server must send its intermediate
+certificates: the URL of a missing one is chosen by the server's certificate, and
+that download would not pass the address rule. A server that leaves them out is
+refused, even where a browser accepts it.
+
 ## Options
 
 | Option | Default | Range |
@@ -217,10 +222,8 @@ roots as before.
   authentication usage and the chain up to one of your roots. The address rule
   and your denials apply as before: a trusted certificate opens no address, so a
   receiver on a private address also needs `AllowPrivate`.
-- **Intermediates.** The server must send them. The client does not download a
-  missing one, because the certificate of the server chooses that URL and the
-  download would not pass the address rule. Do not list an intermediate as a
-  root: `Create` refuses it.
+- **Intermediates.** The server must send them, as with the system roots. Do not
+  list an intermediate as a root: `Create` refuses it.
 - **Revocation.** It is not checked, the same as with the system roots. To stop
   trusting a private CA, remove its root and create a new client.
 - **What `Create` refuses.** A certificate with its private key, one that is not

@@ -53,7 +53,8 @@ internal sealed class TestAuthority : IDisposable
         string host,
         int notBefore = -10,
         int notAfter = 10,
-        string usage = ServerUsage
+        string usage = ServerUsage,
+        string? issuerUrl = null
     )
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -64,6 +65,12 @@ internal sealed class TestAuthority : IDisposable
         request.CertificateExtensions.Add(
             new X509EnhancedKeyUsageExtension([new Oid(usage)], false)
         );
+        if (issuerUrl is not null)
+        {
+            request.CertificateExtensions.Add(
+                new X509AuthorityInformationAccessExtension(null, [issuerUrl])
+            );
+        }
         return Sign(request, key, this, notBefore, notAfter);
     }
 

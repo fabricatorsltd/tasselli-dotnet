@@ -16,7 +16,6 @@ public static class GuardedHttpClientFactory
     private const int MaximumHostLength = 253;
     private const int MaximumBodyLimit = 16 * 1024 * 1024;
 
-    private const string ServerAuthentication = "1.3.6.1.5.5.7.3.1";
 
     // The IANA IPv4 Special-Purpose Address Registry as of its update of
     // 2026-12-08 and the IPv6 one as of its update of 2025-10-09, with the
@@ -287,21 +286,13 @@ public static class GuardedHttpClientFactory
             && network.BaseAddress is { IsIPv4MappedToIPv6: false }
         );
 
-    // The chain policy of a client with its own roots. Revocation is not
-    // checked, as the handler does without a policy. Nothing is downloaded:
-    // the server's certificate names the issuer URL, and that fetch would not
-    // pass the address rule. Each handshake works on a copy of the policy.
+    // The chain policy of a client with its own roots.
     private static X509ChainPolicy TrustOnly(
         ImmutableArray<X509Certificate2> roots
     )
     {
-        var policy = new X509ChainPolicy
-        {
-            TrustMode = X509ChainTrustMode.CustomRootTrust,
-            RevocationMode = X509RevocationMode.NoCheck,
-            DisableCertificateDownloads = true,
-        };
-        policy.ApplicationPolicy.Add(new Oid(ServerAuthentication));
+        X509ChainPolicy policy = GuardedConnector.ChainPolicy();
+        policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         // Copies, so the caller may dispose its certificates. They are not
         // disposed with the client, since a handshake may still use them.
         foreach (X509Certificate2 root in roots)

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using Tasselli.Kernel.Net;
@@ -103,6 +104,33 @@ public sealed class GuardedHttpClientTrustTests
             using HttpClient client = Client(complete, [root.Public]);
             Assert.Equal("ok", await client.GetStringAsync(Url()));
         }
+    }
+
+    // Linux and Windows fetch a missing issuer from the URL in the server's
+    // certificate unless the chain policy says no.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_issuer_url_of_the_server_is_never_fetched(bool roots)
+    {
+        using var issuer = new TcpListener(IPAddress.Loopback, 0);
+        issuer.Start();
+        using var root = new TestAuthority();
+        using var intermediate = new TestAuthority(
+            root,
+            notBefore: -50,
+            notAfter: 50
+        );
+        using X509Certificate2 certificate = intermediate.Server(
+            Host,
+            issuerUrl: $"http://{issuer.LocalEndpoint}/issuer.cer"
+        );
+        using var server = new TlsServer(certificate);
+        using HttpClient client = Client(server, roots ? [root.Public] : []);
+
+        await AssertUntrustedAsync(client);
+        Assert.Equal(1, server.Connections);
+        Assert.False(issuer.Pending());
     }
 
     [Fact]

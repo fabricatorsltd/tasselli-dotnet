@@ -574,7 +574,7 @@ Settled after acceptance, during implementation:
   validation callback would decide trust in Tasselli code. Host name, dates and
   usage are checked as before, revocation is not checked, as with the system
   roots, and issuer certificates are not downloaded, since the server's
-  certificate chooses that URL. `Create` refuses a certificate with a private
+  certificate chooses that URL. The same holds without the option. `Create` refuses a certificate with a private
   key, one that is not a self-issued CA certificate, and a list with none valid
   now.
 - **Tests of a product**
