@@ -38,11 +38,13 @@ client e claim OIDC amr o acr arbitrari non sono prove attendibili.
 
 ## Registra e proteggi il ciclo di vita
 
-Combina AddStrongAuthentication, AddNativePasskeys,
-AddStrongAuthenticationStore<TContext>, AddInteractiveSessions e
-AddTasselliSessionHttp. Fornisci IStrongAuthenticationAuthority e
+Combina AddStrongAuthentication, AddStrongAuthenticationStore<TContext>,
+AddInteractiveSessions e AddTasselliSessionHttp, e AddNativePasskeys solo se
+offri le passkey. Fornisci IStrongAuthenticationAuthority e
 ISessionPrincipalSource con lo stato di abilitazione, i ruoli e la policy
-correnti. Applica i quattro mapping di autenticazione
+correnti, oppure lascia che li registri entrambi
+[`AddTasselliIdentity`](doc:identity-http#a-complete-host-with-password-sign-in).
+Applica i quattro mapping di autenticazione
 (`AuthenticationAccountConfiguration`, `AuthenticationCredentialConfiguration`,
 `AuthenticationChallengeConfiguration`, `AuthenticationAuditConfiguration`) ed
 entrambi quelli per sessioni interattive (`InteractiveSessionConfiguration`,

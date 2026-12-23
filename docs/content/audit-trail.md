@@ -90,6 +90,8 @@ attribute and `IsAuditedRecord` in the model. Startup throws when only one is
 present.
 
 ```csharp
+using Tasselli.Application.Auditing;
+
 [AuditedRecord]
 public sealed class Batch
 {
@@ -282,6 +284,9 @@ nest and follow the async flow, so parallel use cases keep their own.
 
 Every entry names the human who acted, as `SubjectKey`, and, in an
 impersonation session, the account the session belongs to as `OnBehalfOfKey`.
+For a signed-in user both keys are hashes, not user ids. To show a name, compute
+`AuthenticationRules.SubjectKey(subject)` (in `Tasselli.Authentication`) for your
+users, or store it beside each one, and compare.
 
 - Requests: `AddTasselliAuditSessionActor()` (in
   `Tasselli.Authentication.AspNetCore`) reads the actor from the
@@ -946,6 +951,8 @@ verification you run from your own code writes no `Audit.Verified` event; only
 the verify route records one:
 
 ```csharp
+// sources is an injected IEnumerable<IAuditChainSource>.
+IAuditChainSource source = sources.Single(item => item.Stream == AuditStream.Records);
 AuditVerificationReport report = await verifier.VerifySourceAsync(
     source,
     AuditChains.ChainId(AuditStream.Records, "default"),

@@ -18,8 +18,13 @@ login, accounts that are known but blocked, and a staff-issued reset by mail.
 
 ## Register the password services
 
-Reference `Tasselli.Authentication` and
-`Tasselli.Authentication.EntityFrameworkCore`. Apply the configurations to
+For a whole host in one place, see
+[a complete host with password sign-in](doc:identity-http#a-complete-host-with-password-sign-in).
+
+Reference `Tasselli.Authentication`,
+`Tasselli.Authentication.EntityFrameworkCore` and, for the Argon2id hasher,
+`Tasselli.Infrastructure`. These tables come on top of the
+[strong authentication and session tables](doc:strong-authentication#register-and-protect-the-lifecycle). Apply the configurations to
 your context and generate the migration with your own EF tooling; Tasselli
 ships no migrations:
 
@@ -33,6 +38,12 @@ modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration("security"));
 ```
 
 ```csharp
+using Tasselli.Application.Security;              // IPasswordHasher
+using Tasselli.Application.Security.Passwords;    // IAuthenticationAccountResolver
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Infrastructure.Security;           // Argon2idPasswordHasher
+
 services.AddDbContextFactory<AppDbContext>(...);
 services.AddTasselliActionLimiter<AppDbContext>(options =>
     options.PartitionKey = [.. Convert.FromBase64String(limitKeyFromVault)]
