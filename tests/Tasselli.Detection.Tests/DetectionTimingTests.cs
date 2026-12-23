@@ -85,6 +85,13 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
     // path's own time here, and the run is void.
     private static readonly TimeSpan Padding = TimeSpan.FromMilliseconds(50);
 
+    // A smoke run shares the machine with other suites, where the path's own
+    // time passed 50 ms in most requests of the decoy and the real arm alike. Half
+    // of the 400 ms default.
+    private static readonly TimeSpan SmokePadding = TimeSpan.FromMilliseconds(
+        200
+    );
+
     private static readonly AuthenticationSubject Real = new(
         "cloud",
         TestUserIds.Of("user-1")
@@ -148,7 +155,9 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
     // both states, as alice does.
     private async Task PasswordAsync(bool smoke)
     {
-        await using TimingHost host = await TimingHost.StartAsync();
+        await using TimingHost host = await TimingHost.StartAsync(
+            smoke ? SmokePadding : Padding
+        );
         const string path = "/auth/identity/login/browser/password";
         Arm wrong = host.Post("decoy wrong", path, () =>
             Password(DecoyLogin, WrongPassword)
@@ -193,7 +202,9 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
 
     private async Task EmailLinkAsync(bool smoke)
     {
-        await using TimingHost host = await TimingHost.StartAsync();
+        await using TimingHost host = await TimingHost.StartAsync(
+            smoke ? SmokePadding : Padding
+        );
         const string path = "/auth/identity/login/browser/email-link";
         Arm decoy = host.Post("decoy", path, () => new { login = DecoyLogin });
         Arm real = host.Post("real", path, () => new { login = DecoyLogin });
@@ -231,7 +242,9 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
 
     private async Task ResetAsync(bool smoke)
     {
-        await using TimingHost host = await TimingHost.StartAsync();
+        await using TimingHost host = await TimingHost.StartAsync(
+            smoke ? SmokePadding : Padding
+        );
         const string path = "/auth/identity/password-reset/browser/request";
         Arm decoy = host.Post("decoy", path, () => new { login = DecoyLogin });
         Arm real = host.Post("real", path, () => new { login = DecoyLogin });
@@ -272,7 +285,9 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
     // selector with a wrong secret.
     private async Task CredentialAsync(bool smoke)
     {
-        await using TimingHost host = await TimingHost.StartAsync();
+        await using TimingHost host = await TimingHost.StartAsync(
+            smoke ? SmokePadding : Padding
+        );
         Arm planted = host.Bearer("decoy planted secret", () =>
             host.PlantedSecret
         );
@@ -309,7 +324,9 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
 
     private async Task ProofAsync(bool smoke)
     {
-        await using TimingHost host = await TimingHost.StartAsync();
+        await using TimingHost host = await TimingHost.StartAsync(
+            smoke ? SmokePadding : Padding
+        );
         const string path = "/auth/session/browser/login";
         Arm decoy = host.Post("decoy user id", path, () => Proof(Decoy));
         Arm real = host.Post("real user id", path, () => Proof(Decoy));
@@ -736,7 +753,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             Catalog = catalog;
         }
 
-        public static async Task<TimingHost> StartAsync()
+        public static async Task<TimingHost> StartAsync(TimeSpan padding)
         {
             var writer = new SecuritySignalWriter(
                 Microsoft.Extensions.Options.Options.Create(
@@ -816,13 +833,13 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
                     identity: options =>
                     {
                         options.LoginMethods |= LoginMethods.EmailLink;
-                        options.EmailLink.MinimumDuration = Padding;
+                        options.EmailLink.MinimumDuration = padding;
                         options.EmailLink.PairLimit = limit;
                         options.EmailLink.LoginLimits = [limit];
                         options.EmailLink.AccountLimits = [limit];
                         options.EmailLink.NetworkLimit = limit;
                         options.Password.ResetEnabled = true;
-                        options.Password.ResetMinimumDuration = Padding;
+                        options.Password.ResetMinimumDuration = padding;
                         options.Password.ResetPairLimit = limit;
                         options.Password.ResetLoginLimits = [limit];
                         options.Password.ResetAccountLimits = [limit];
