@@ -29,6 +29,11 @@ public sealed partial class SessionHttpTests
 
     private const string RecoveryCode = "0123456789ABCDEF0123456789ABCDEF";
 
+    private static readonly AsyncLocal<ConcurrentQueue<(
+        string,
+        string
+    )>?> CountedHere = new();
+
     [Theory]
     [InlineData(AccountChangeMode.Session)]
     [InlineData(AccountChangeMode.FreshFactor)]
@@ -1004,7 +1009,7 @@ public sealed partial class SessionHttpTests
     [Fact]
     public async Task TheRefusalSignalWaitsForSignalAfterAndEveryCheckIsCountedAndAudited()
     {
-        await using var host = new HttpFixture();
+        await using var host = new HttpFixture { PreserveContext = true };
         var signals = new RecordingSignals();
         DateTimeOffset after = host.State.Base.Clock.GetUtcNow().AddHours(1);
         await StartAccountChangeAsync(
@@ -1751,7 +1756,7 @@ public sealed partial class SessionHttpTests
     [Fact]
     public async Task AnEnrollmentIsCountedOnce()
     {
-        await using var host = new HttpFixture();
+        await using var host = new HttpFixture { PreserveContext = true };
         var policies = new AccountChangePolicies();
         await StartAccountChangeAsync(host, policies);
         using var device = new PasskeyTests.SoftwareAuthenticator(
@@ -2409,10 +2414,13 @@ public sealed partial class SessionHttpTests
 
     // The account change checks; only the tests of this class make them,
     // and a class runs its tests one at a time.
+    // The meter is shared by the process, so only the checks of this test's own
+    // flow count. The host needs PreserveContext.
     private static MeterListener ListenChecks(
         ConcurrentQueue<(string, string)> counted
     )
     {
+        CountedHere.Value = counted;
         var listener = new MeterListener
         {
             InstrumentPublished = (instrument, source) =>
@@ -2429,6 +2437,10 @@ public sealed partial class SessionHttpTests
         listener.SetMeasurementEventCallback<long>(
             (_, _, tags, _) =>
             {
+                if (CountedHere.Value != counted)
+                {
+                    return;
+                }
                 string operation = "";
                 string outcome = "";
                 foreach (KeyValuePair<string, object?> tag in tags)

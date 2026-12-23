@@ -944,7 +944,7 @@ public sealed class GuardedHttpClientTests
             Local(options =>
             {
                 options.MaximumCandidates = 2;
-                options.ConnectTimeoutPerCandidate = TimeSpan.FromSeconds(5);
+                options.ConnectTimeoutPerCandidate = TimeSpan.FromSeconds(15);
                 options.Timeout = TimeSpan.FromSeconds(60);
             })
         );

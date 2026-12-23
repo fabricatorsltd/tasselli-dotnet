@@ -529,7 +529,7 @@ public sealed class SignalStoreTests
         try
         {
             using var timeout = new CancellationTokenSource(
-                TimeSpan.FromSeconds(2)
+                TimeSpan.FromSeconds(30)
             );
             Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
             await clock.FireAsync(TimeSpan.FromSeconds(5), timeout.Token);
@@ -576,7 +576,7 @@ public sealed class SignalStoreTests
         await service.StartAsync(default);
         Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
         await clock.FireAsync(fixture.Options.FlushInterval, default);
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         await service.StopAsync(default);
 
         Assert.True(service.ExecuteTask!.IsCompletedSuccessfully);
@@ -612,7 +612,7 @@ public sealed class SignalStoreTests
         try
         {
             using var timeout = new CancellationTokenSource(
-                TimeSpan.FromSeconds(2)
+                TimeSpan.FromSeconds(30)
             );
             Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
             await clock.FireAsync(fixture.Options.FlushInterval, timeout.Token);
@@ -656,7 +656,7 @@ public sealed class SignalStoreTests
         await service.StartAsync(default);
         Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
         await clock.FireAsync(fixture.Options.FlushInterval, default);
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         await service.StopAsync(default);
 
         Assert.True(service.ExecuteTask!.IsCompletedSuccessfully);

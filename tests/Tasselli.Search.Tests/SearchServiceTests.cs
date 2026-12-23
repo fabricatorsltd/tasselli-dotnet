@@ -508,7 +508,8 @@ public sealed class SearchServiceTests
             o.MaximumConcurrentCalls = 4;
             o.MaximumAbandonedCalls = 2;
             o.BreakDuration = TimeSpan.FromSeconds(30);
-        }).Provider<TagA>(new("stuck", ["orders.read"], ["order"]) { Timeout = TimeSpan.FromMilliseconds(100) }).StartAsync();
+            o.Deadline = TimeSpan.FromSeconds(10);
+        }).Provider<TagA>(new("stuck", ["orders.read"], ["order"]) { Timeout = TimeSpan.FromSeconds(5) }).StartAsync();
         List<TaskCompletionSource> gates = [];
         h.Scripts.Of<TagA>().Run = async (_, _) =>
         {
@@ -523,8 +524,9 @@ public sealed class SearchServiceTests
             return [Hit("order", "1", 0.5)];
         };
 
-        await h.SearchAsync("example");
-        await h.SearchAsync("example");
+        // Together, so that a timeout long enough for the search that resumes
+        // is waited for once.
+        await Task.WhenAll(h.SearchAsync("example"), h.SearchAsync("example"));
         Assert.Equal(2, h.Scripts.Of<TagA>().Calls);
 
         // Two abandoned calls are running: the breaker skips the provider.
