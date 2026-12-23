@@ -13,13 +13,11 @@ using Tasselli.Authentication;
 using Tasselli.Authentication.Access;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
-using Tasselli.Kernel.AspNetCore;
 
 namespace Tasselli.Integrations.Tests;
 
-// RFC 0011, sign-in with an approval, over the real stores and the password
-// routes. The begin and the poll have no routes yet: two fixture routes call
-// the flow as a login route does.
+// RFC 0011, sign-in with an approval, over the real stores and the login
+// routes. The app answers through the service, on a session of its own.
 public sealed class DeviceKeyApprovalLoginTests
 {
     private const StrongAuthenticationMethods BothFlags =
@@ -31,6 +29,8 @@ public sealed class DeviceKeyApprovalLoginTests
     private const string Recovery = "0123456789ABCDEF0123456789ABCDEF";
     private const string Outside = "203.0.113.50";
     private const string Inside = "198.51.100.7";
+    private const string Blocked = "203.0.113.99";
+    private const string Route = "/second-factor/device-key-approval";
 
     public static TheoryData<Source, StrongAuthenticationMethods> Offers
     {
@@ -97,13 +97,27 @@ public sealed class DeviceKeyApprovalLoginTests
         await f.ApproveAsync(started);
         JsonElement value = await f.PolledAsync(login, started);
 
-        Assert.Equal("Consumed", value.GetProperty("status").GetString());
+        Assert.Equal("signedIn", value.GetProperty("status").GetString());
+        JsonElement session = value.GetProperty("session");
         Assert.Equal(
-            "DeviceKeyApproval",
-            value.GetProperty("method").GetString()
+            (int)AuthenticationAssurance.MultiFactor,
+            session.GetProperty("assurance").GetInt32()
         );
-        Assert.Equal("MultiFactor", value.GetProperty("assurance").GetString());
-        Assert.False(value.GetProperty("restricted").GetBoolean());
+        Assert.Equal(
+            JsonValueKind.Null,
+            session.GetProperty("restriction").ValueKind
+        );
+        using (
+            HttpResponseMessage method = await login.Client.SendAsync(
+                "/fixture/method"
+            )
+        )
+        {
+            Assert.Equal(
+                "DeviceKeyApproval",
+                (await LoginHost.ValueAsync(method)).GetString()
+            );
+        }
         using HttpResponseMessage state = await login.Client.SendAsync(
             "/auth/identity/state"
         );
@@ -282,7 +296,7 @@ public sealed class DeviceKeyApprovalLoginTests
                 await f.OpenAsync(started);
             }
             Assert.NotEqual(
-                "Consumed",
+                "signedIn",
                 (await f.PolledAsync(login, started, request))
                     .GetProperty("status")
                     .GetString()
@@ -304,14 +318,14 @@ public sealed class DeviceKeyApprovalLoginTests
                         .GetString()!
                 )
         );
-        Assert.All(waiting, status => Assert.Equal("Opened", status));
+        Assert.All(waiting, status => Assert.Equal("opened", status));
 
         LoginContinuationRecord after = await f.ContinuationAsync();
         Assert.Equal(before.Attempts, after.Attempts);
         Assert.Equal(before.Version, after.Version);
         await f.ApproveAsync(started);
         Assert.Equal(
-            "Consumed",
+            "signedIn",
             (await f.PolledAsync(login, started, same))
                 .GetProperty("status")
                 .GetString()
@@ -335,10 +349,10 @@ public sealed class DeviceKeyApprovalLoginTests
 
         JsonElement again = await f.PolledAsync(login, started, request);
 
-        Assert.Equal("Consumed", again.GetProperty("status").GetString());
+        Assert.Equal("signedIn", again.GetProperty("status").GetString());
         Assert.Equal(
-            first.GetProperty("session").GetGuid(),
-            again.GetProperty("session").GetGuid()
+            first.GetProperty("session").GetProperty("id").GetGuid(),
+            again.GetProperty("session").GetProperty("id").GetGuid()
         );
         login.Client.Restore(saved);
         Assert.Equal(InvalidProof, await f.PollCodeAsync(login, started));
@@ -399,8 +413,8 @@ public sealed class DeviceKeyApprovalLoginTests
         {
             JsonElement loser = await f.PolledAsync(login, started, request);
             Assert.Equal(
-                winner.GetProperty("session").GetGuid(),
-                loser.GetProperty("session").GetGuid()
+                winner.GetProperty("session").GetProperty("id").GetGuid(),
+                loser.GetProperty("session").GetProperty("id").GetGuid()
             );
         }
         else
@@ -426,7 +440,7 @@ public sealed class DeviceKeyApprovalLoginTests
         Assert.Equal(0, await f.SessionsAsync());
         await f.ApproveAsync(current);
         Assert.Equal(
-            "Consumed",
+            "signedIn",
             (await f.PolledAsync(login, current))
                 .GetProperty("status")
                 .GetString()
@@ -503,7 +517,7 @@ public sealed class DeviceKeyApprovalLoginTests
         Login login = await f.LoginAsync();
         JsonElement started = await f.BeginAsync(login);
         Assert.Equal(
-            "Pending",
+            "pending",
             (await f.PolledAsync(login, started))
                 .GetProperty("status")
                 .GetString()
@@ -529,7 +543,7 @@ public sealed class DeviceKeyApprovalLoginTests
         JsonElement started = await f.BeginAsync(login);
         f.Peer.Address = Inside;
         Assert.Equal(
-            "Pending",
+            "pending",
             (await f.PolledAsync(login, started))
                 .GetProperty("status")
                 .GetString()
@@ -559,7 +573,7 @@ public sealed class DeviceKeyApprovalLoginTests
             await f.PollCodeAsync(login, started, remember: true)
         );
         Assert.Equal(
-            "Consumed",
+            "signedIn",
             (await f.PolledAsync(login, started))
                 .GetProperty("status")
                 .GetString()
@@ -780,6 +794,162 @@ public sealed class DeviceKeyApprovalLoginTests
         Assert.Equal(0, await f.SessionsAsync());
     }
 
+    [Fact]
+    public async Task TheLoginRoutesAnswerTheirShapes()
+    {
+        await using Fixture f = await Fixture.StartAsync();
+        Login login = await f.LoginAsync();
+
+        JsonElement started = await f.BeginAsync(login);
+        Assert.Equal(
+            ["approvalId", "link", "number", "expiresAt", "retryAfterSeconds"],
+            Names(started)
+        );
+        Assert.Equal(
+            "https://app.example.com/approve#" + Id(started),
+            started.GetProperty("link").GetString()
+        );
+        using (HttpResponseMessage waiting = await f.PollAsync(login, started))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, waiting.StatusCode);
+            JsonElement value = await LoginHost.ValueAsync(waiting);
+            Assert.Equal(["status", "retryAfterSeconds"], Names(value));
+            Assert.Equal("pending", value.GetProperty("status").GetString());
+            Assert.Equal(2, value.GetProperty("retryAfterSeconds").GetInt32());
+        }
+        await f.ApproveAsync(started);
+
+        using HttpResponseMessage signed = await f.PollAsync(login, started);
+        Assert.Equal(HttpStatusCode.OK, signed.StatusCode);
+        Assert.Equal(
+            ["status", "session", "csrfToken"],
+            Names(await LoginHost.ValueAsync(signed))
+        );
+    }
+
+    [Fact]
+    public async Task TheLoginRoutesAreStrictAndNeedTheBrowsersCsrfToken()
+    {
+        await using Fixture f = await Fixture.StartAsync();
+        Login login = await f.LoginAsync();
+        LoginClient client = login.Client;
+        string begin = client.Path(Route);
+        string complete = begin + "/complete";
+
+        foreach (string path in new[] { begin, complete })
+        {
+            foreach (
+                object body in new object[]
+                {
+                    new { },
+                    new { continuation = login.Continuation, extra = 1 },
+                    new { continuation = new string('a', 5000) },
+                }
+            )
+            {
+                using HttpResponseMessage malformed = await client.PostAsync(
+                    path,
+                    body
+                );
+                Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+                Assert.Equal(
+                    "Authentication.InvalidInput",
+                    await CodeAsync(malformed)
+                );
+            }
+            using HttpResponseMessage rejected = await client.PostAsync(
+                path,
+                new { continuation = login.Continuation },
+                LoginHttpTests.ClientFault.Rejected
+            );
+            Assert.Equal(HttpStatusCode.Forbidden, rejected.StatusCode);
+        }
+        Assert.Equal(0, (await f.ContinuationAsync()).Attempts);
+    }
+
+    // A block answers as a wrong proof before the body, and a policy that
+    // cannot be read answers 503.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABlockedSourceOrAnUnreadablePolicyIsAnsweredBeforeTheBody(
+        bool unavailable
+    )
+    {
+        await using Fixture f = await Fixture.StartAsync(
+            Source.Access,
+            more: services =>
+                services.Configure<TasselliAccessOptions>(options =>
+                    options.StandingBlocks = [
+                        new StandingBlock(
+                            "approval-routes",
+                            "test",
+                            [Blocked + "/32"]
+                        ),
+                    ]
+                )
+        );
+        LoginClient client = await f.Host.ClientAsync(SessionProfile.Browser);
+        f.Peer.Address = unavailable ? Outside : Blocked;
+        f.Peer.OriginalFor = unavailable;
+
+        foreach (string path in new[] { Route, Route + "/complete" })
+        {
+            using HttpResponseMessage response = await client.PostAsync(
+                client.Path(path),
+                new { }
+            );
+            Assert.Equal(
+                unavailable
+                    ? HttpStatusCode.ServiceUnavailable
+                    : HttpStatusCode.BadRequest,
+                response.StatusCode
+            );
+            Assert.Equal(
+                unavailable
+                    ? "Authentication.AccessPolicyUnavailable"
+                    : InvalidProof,
+                await CodeAsync(response)
+            );
+        }
+    }
+
+    [Fact]
+    public async Task ANativeClientAndAHostWithoutApprovalsHaveNoLoginRoutes()
+    {
+        await using (Fixture f = await Fixture.StartAsync())
+        {
+            LoginClient native = await f.Host.ClientAsync(
+                SessionProfile.Native
+            );
+            using HttpResponseMessage prompt = await native.LoginAsync();
+            Assert.DoesNotContain(
+                "deviceKeyApproval",
+                await prompt.Content.ReadAsStringAsync(),
+                StringComparison.Ordinal
+            );
+            await NoneAsync(native);
+        }
+
+        await using LoginHost host = await DeviceKeyLoginHttpTests.StartAsync();
+        await NoneAsync(await host.ClientAsync(SessionProfile.Browser));
+
+        static async Task NoneAsync(LoginClient client)
+        {
+            foreach (string path in new[] { Route, Route + "/complete" })
+            {
+                using HttpResponseMessage response = await client.PostAsync(
+                    client.Path(path),
+                    new { }
+                );
+                Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            }
+        }
+    }
+
+    private static string[] Names(JsonElement value) =>
+        [.. value.EnumerateObject().Select(member => member.Name)];
+
     private static string Id(JsonElement started) =>
         started.GetProperty("approvalId").GetString()!;
 
@@ -818,15 +988,6 @@ public sealed class DeviceKeyApprovalLoginTests
 
         public string[] Methods => DeviceKeyApprovalLoginTests.Methods(Prompt);
     }
-
-    private sealed record BeginInput(string Continuation);
-
-    private sealed record PollInput(
-        string Continuation,
-        string ApprovalId,
-        string RequestId,
-        bool RememberFactor
-    );
 
     // A host with approvals and one subject: a password, a key of ios and a
     // recovery code.
@@ -1015,13 +1176,23 @@ public sealed class DeviceKeyApprovalLoginTests
             bool remember = false
         ) =>
             login.Client.PostAsync(
-                "/fixture/approval/poll",
-                new PollInput(
-                    login.Continuation,
-                    Id(started),
-                    request ?? InteractiveSessionService.NewRequestId(),
-                    remember
-                )
+                login.Client.Path(Route + "/complete"),
+                remember
+                    ? new
+                    {
+                        continuation = login.Continuation,
+                        approvalId = Id(started),
+                        requestId = request
+                            ?? InteractiveSessionService.NewRequestId(),
+                        rememberFactor = true,
+                    }
+                    : new
+                    {
+                        continuation = login.Continuation,
+                        approvalId = Id(started),
+                        requestId = request
+                            ?? InteractiveSessionService.NewRequestId(),
+                    }
             );
 
         public async Task<JsonElement> PolledAsync(
@@ -1138,12 +1309,26 @@ public sealed class DeviceKeyApprovalLoginTests
 
         private static Task<HttpResponseMessage> PostBeginAsync(Login login) =>
             login.Client.PostAsync(
-                "/fixture/approval",
-                new BeginInput(login.Continuation)
+                login.Client.Path(Route),
+                new { continuation = login.Continuation }
             );
 
         private static void Map(WebApplication app)
         {
+            app.MapGet("/fixture/method", (HttpContext http) =>
+                {
+                    http.Response.Headers.CacheControl = "no-store";
+                    return Results.Json(
+                        new
+                        {
+                            isSuccess = true,
+                            value = http
+                                .Features.Get<SessionHttpIdentityFeature>()!
+                                .Identity.Session.Authentication.Method.ToString(),
+                        }
+                    );
+                })
+                .RequireAuthorization();
             // A password proof of a host route that names no access point.
             app.MapPost(
                 "/fixture/proof",
@@ -1170,94 +1355,6 @@ public sealed class DeviceKeyApprovalLoginTests
                     );
                 }
             );
-            app.MapPost(
-                "/fixture/approval",
-                (
-                    BeginInput input,
-                    HttpContext http,
-                    SessionHttpTransport transport,
-                    LoginFlowService flow
-                ) =>
-                    AnswerAsync(http, async () =>
-                        await flow.BeginDeviceKeyApprovalSecondFactorAsync(
-                            input.Continuation,
-                            transport.ReadClient(http, SessionProfile.Browser),
-                            http.GetClientIpPartition(),
-                            http.RequestAborted
-                        )
-                    )
-            );
-            app.MapPost(
-                "/fixture/approval/poll",
-                (
-                    PollInput input,
-                    HttpContext http,
-                    SessionHttpTransport transport,
-                    LoginFlowService flow
-                ) => AnswerAsync(http, async () =>
-                    {
-                        DeviceKeyApprovalLogin answer =
-                            await flow.CompleteDeviceKeyApprovalSecondFactorAsync(
-                                input.Continuation,
-                                input.ApprovalId,
-                                new(
-                                    transport.ReadClient(
-                                        http,
-                                        SessionProfile.Browser
-                                    ),
-                                    input.RequestId
-                                )
-                                {
-                                    NetworkPartition =
-                                        http.GetClientIpPartition(),
-                                    RememberFactor = input.RememberFactor,
-                                },
-                                http.RequestAborted
-                            );
-                        SessionGrant? grant = answer.Step?.Grant;
-                        if (grant is not null)
-                        {
-                            transport.WriteGrant(http, grant);
-                        }
-                        return new
-                        {
-                            status = answer.Status.ToString(),
-                            method = grant?.Session.Authentication.Method.ToString(),
-                            assurance = grant?.Session.Authentication.Assurance.ToString(),
-                            session = grant?.Session.Id,
-                            restricted = grant?.Session.Restriction is not null,
-                        };
-                    })
-            );
-        }
-
-        private static async Task<IResult> AnswerAsync(
-            HttpContext http,
-            Func<Task<object>> operation
-        )
-        {
-            http.Response.Headers.CacheControl = "no-store";
-            try
-            {
-                http.RequestServices.GetService<AccessRequestContext>()
-                    ?.UsePoint(AccessPoint.Login);
-                return Results.Json(
-                    new { isSuccess = true, value = await operation() }
-                );
-            }
-            catch (StrongAuthenticationException error)
-            {
-                return Results.Json(
-                    new
-                    {
-                        isSuccess = false,
-                        error = new { code = error.Code },
-                    },
-                    statusCode: error.ClientError is { } client
-                        ? ErrorHttpStatus.Resolve(client)
-                        : StatusCodes.Status400BadRequest
-                );
-            }
         }
     }
 

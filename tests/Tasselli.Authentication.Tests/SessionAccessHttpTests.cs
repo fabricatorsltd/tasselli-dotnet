@@ -1862,6 +1862,21 @@ public sealed partial class SessionHttpTests
             CancellationToken cancellationToken
         ) => inner.ReadChallengeAsync(challengeId, cancellationToken);
 
+        public Task<bool> UpdateChallengeAsync(
+            AuthenticationChallenge challenge,
+            long expectedVersion,
+            DateTimeOffset now,
+            string? eventCode,
+            CancellationToken cancellationToken
+        ) =>
+            inner.UpdateChallengeAsync(
+                challenge,
+                expectedVersion,
+                now,
+                eventCode,
+                cancellationToken
+            );
+
         public Task<AuthenticationChallenge?> TryReserveAttemptAsync(
             AuthenticationChallenge challenge,
             DateTimeOffset now,

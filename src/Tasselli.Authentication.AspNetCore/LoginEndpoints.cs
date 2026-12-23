@@ -535,6 +535,16 @@ public static partial class IdentityEndpoints
         {
             MapDeviceKeySecondFactor(factor, profile);
         }
+        if (
+            profile == SessionProfile.Browser
+            && (
+                (IEndpointRouteBuilder)group
+            ).ServiceProvider.GetService<DeviceKeyApprovalsRegistered>()
+                is not null
+        )
+        {
+            MapDeviceKeyApprovalSecondFactor(factor, profile);
+        }
     }
 
     private static void MapDeviceKeySecondFactor(

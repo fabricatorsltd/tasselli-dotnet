@@ -96,10 +96,12 @@ public sealed partial class StrongAuthenticationService
 
     // The browser's step-up poll: what it waits for, or the proof of an
     // approved request, which this spends. The proof is MultiFactor, bound to
-    // the action or the account change the approval was begun for.
+    // the action or the account change the approval was begun for. redeeming is
+    // as in PollDeviceKeyApprovalLoginAsync.
     internal async Task<DeviceKeyApprovalPoll> PollDeviceKeyApprovalStepUpAsync(
         string approvalId,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Func<Task>? redeeming = null
     )
     {
         (_, DeviceKeyApprovalSupport approvals) = ApprovalSupport();
@@ -123,7 +125,8 @@ public sealed partial class StrongAuthenticationService
             null,
             null,
             true,
-            cancellationToken
+            cancellationToken,
+            redeeming
         );
     }
 

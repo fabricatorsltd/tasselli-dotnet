@@ -348,6 +348,13 @@ public static partial class IdentityEndpoints
         {
             MapDeviceKeys(group, routes);
         }
+        if (
+            endpoints.ServiceProvider.GetService<DeviceKeyApprovalsRegistered>()
+            is not null
+        )
+        {
+            MapDeviceKeyApprovals(group, routes);
+        }
         MapPasskeyLogin(group, "browser", SessionProfile.Browser);
         MapPasskeyLogin(group, "native", SessionProfile.Native);
         return group;
@@ -1670,6 +1677,18 @@ public static partial class IdentityEndpoints
             "Authentication.ActionChallengeExpired" => Error.Conflict(
                 error.Code,
                 "The confirmation is no longer open; ask again."
+            ),
+            "Authentication.ApprovalMismatch" => Error.Failure(
+                error.Code,
+                "The number does not match."
+            ),
+            "Authentication.ApprovalRefused" => Error.Conflict(
+                error.Code,
+                "The approval was refused; ask for a new code."
+            ),
+            "Authentication.ApprovalExpired" => Error.Conflict(
+                error.Code,
+                "The approval expired; ask for a new code."
             ),
             "Authentication.RecoveryUnavailable" => Error.Conflict(
                 error.Code,

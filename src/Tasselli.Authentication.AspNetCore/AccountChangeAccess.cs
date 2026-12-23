@@ -123,11 +123,13 @@ internal static class AccountChangeAccess
     // change proof when the identity routes let them repair and the route
     // admits restricted sessions at all (decision 5). The kinds metadata is
     // left as configured; the session scheme reads AccountChangeStepUpMetadata.
+    // challengeMember is the member of a completion that names its challenge.
     internal static RouteHandlerBuilder AdmitAccountChangeStepUp(
         this RouteHandlerBuilder builder,
         TasselliIdentityRouteOptions routes,
         bool complete,
-        int maximumBytes = 8192
+        int maximumBytes = 8192,
+        string challengeMember = "challengeId"
     )
     {
         if (
@@ -149,7 +151,8 @@ internal static class AccountChangeAccess
                     await AdmitsAsync(
                         context.HttpContext,
                         complete,
-                        maximumBytes
+                        maximumBytes,
+                        challengeMember
                     )
                         ? await next(context)
                         : await RejectAsync(context.HttpContext)
@@ -164,7 +167,8 @@ internal static class AccountChangeAccess
     private static async Task<bool> AdmitsAsync(
         HttpContext http,
         bool complete,
-        int maximumBytes
+        int maximumBytes,
+        string challengeMember
     )
     {
         if (
@@ -207,7 +211,7 @@ internal static class AccountChangeAccess
                 && purpose.ValueKind == JsonValueKind.String
                 && purpose.GetString() == Purpose;
         }
-        return body.TryGetProperty("challengeId", out JsonElement challenge)
+        return body.TryGetProperty(challengeMember, out JsonElement challenge)
             && challenge.ValueKind == JsonValueKind.String
             && await TasselliAssurance
                 .Service(http.RequestServices, null)
