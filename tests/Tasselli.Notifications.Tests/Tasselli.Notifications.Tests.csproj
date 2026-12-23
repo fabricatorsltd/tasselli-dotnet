@@ -15,19 +15,20 @@
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Using Include="Xunit" />
+    <Using Include="Tasselli.Testing.ManualClock" Alias="ManualClock" />
+    <Using Include="Tasselli.Testing.ManualClock" Alias="TestClock" />
     <ProjectReference Include="../../src/Tasselli.Notifications.AspNetCore/Tasselli.Notifications.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
     <ProjectReference Include="../../src/Tasselli.Security.DataProtection/Tasselli.Security.DataProtection.csproj" />
     <ProjectReference Include="../../src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Testing/Tasselli.Testing.csproj" />
   </ItemGroup>
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>
     <Compile Include="../Tasselli.Testing/LoadFactAttribute.cs" Link="Shared/LoadFactAttribute.cs" />
-    <Compile Include="../Tasselli.Testing/ManualClock.cs" Link="Shared/ManualClock.cs" />
     <Compile Include="../Tasselli.Testing/FlowSpans.cs" Link="Shared/FlowSpans.cs" />
     <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
-    <Compile Include="../Tasselli.Testing/TestClock.cs" Link="Shared/TestClock.cs" />
     <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
     <Compile Include="../Tasselli.Testing/TestUserIds.cs" Link="Shared/TestUserIds.cs" />
   </ItemGroup>

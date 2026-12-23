@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Not a DevelopmentDependency: NuGet would then leave out the compile
+       assets, and test code could not use the types. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Test projects only, never needed at run time: a manual clock, and xunit facts and database names for disposable PostgreSQL and SQL Server test servers.</Description>
+    <PackageTags>testing;xunit</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.extensibility.core" />
+  </ItemGroup>
+</Project>

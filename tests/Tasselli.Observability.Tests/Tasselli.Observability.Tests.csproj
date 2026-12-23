@@ -33,6 +33,7 @@
     <ProjectReference Include="../../src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
     <ProjectReference Include="../../src/Tasselli.Notifications.AspNetCore/Tasselli.Notifications.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Mailing.MicrosoftGraph/Tasselli.Mailing.MicrosoftGraph.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Testing/Tasselli.Testing.csproj" />
   </ItemGroup>
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>

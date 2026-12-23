@@ -1,5 +1,6 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Testing;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -10,12 +11,9 @@ namespace Tasselli.Integrations.Tests;
 // switches provider by accident; the SQL Server run clears the PostgreSQL one.
 internal static class TestServer
 {
-    public const string PostgresVariable = "TASSELLI_TEST_POSTGRES";
-    public const string SqlServerVariable = "TASSELLI_TEST_SQLSERVER";
+    public static string? Postgres => Read(TestDatabase.PostgresVariable);
 
-    public static string? Postgres => Read(PostgresVariable);
-
-    public static string? SqlServer => Read(SqlServerVariable);
+    public static string? SqlServer => Read(TestDatabase.SqlServerVariable);
 
     public static bool Configured =>
         Postgres is not null || SqlServer is not null;

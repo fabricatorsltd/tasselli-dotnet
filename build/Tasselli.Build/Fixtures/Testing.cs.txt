@@ -1,0 +1,47 @@
+using Tasselli.Testing;
+using Xunit;
+
+var clock = new ManualClock();
+var trial = new Trial(clock);
+clock.Advance(TimeSpan.FromDays(14));
+if (!trial.Ended)
+{
+    throw new InvalidOperationException("The clock did not move.");
+}
+Environment.SetEnvironmentVariable(TestDatabase.PostgresVariable, null);
+if (new PostgresFactAttribute().Skip is null)
+{
+    throw new InvalidOperationException("A missing server must skip.");
+}
+Environment.SetEnvironmentVariable(
+    TestDatabase.PostgresVariable,
+    "Host=db;Database=postgres"
+);
+var database = TestDatabase.Postgres("trials");
+if (
+    new PostgresFactAttribute().Skip is not null
+    || !database.ConnectionString.Contains(
+        database.Name,
+        StringComparison.Ordinal
+    )
+)
+{
+    throw new InvalidOperationException("The test server was not used.");
+}
+Console.WriteLine("Test helpers work");
+
+public sealed class Trial(TimeProvider time)
+{
+    private readonly DateTimeOffset _end = time.GetUtcNow().AddDays(14);
+
+    public bool Ended => time.GetUtcNow() >= _end;
+}
+
+public sealed class TrialTests
+{
+    [SqlServerFact]
+    public void Compiles_with_the_xunit_assembly_alone() { }
+
+    [Fact]
+    public void Compiles_next_to_a_plain_fact() { }
+}

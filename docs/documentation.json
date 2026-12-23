@@ -796,6 +796,22 @@
       ]
     },
     {
+      "id": "testing",
+      "title": "Test your product with the Tasselli helpers",
+      "summary": "Move a manual clock in tests and run them against a disposable PostgreSQL or SQL Server.",
+      "group": "Extensibility",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/testing.md",
+      "keywords": [
+        "tests",
+        "xunit",
+        "clock",
+        "PostgreSQL",
+        "SQL Server"
+      ]
+    },
+    {
       "id": "documentation",
       "title": "Consume and contribute documentation",
       "summary": "Export verified Markdown/JSON and publish the versioned docsp portal.",
@@ -1057,6 +1073,10 @@
     {
       "id": "Tasselli.Webhooks.AspNetCore",
       "project": "src/Tasselli.Webhooks.AspNetCore/Tasselli.Webhooks.AspNetCore.csproj"
+    },
+    {
+      "id": "Tasselli.Testing",
+      "project": "src/Tasselli.Testing/Tasselli.Testing.csproj"
     },
     {
       "id": "Tasselli.Documentation",

@@ -230,6 +230,51 @@ internal static class PackageChecks
                 );
             }
         }
+        string testing = CreateProject(
+            temporary,
+            "testing",
+            ["Tasselli.Testing"],
+            "Testing.cs.txt",
+            executable: true
+        );
+        await Program.RunAsync(
+            Program.Dotnet,
+            ["run", "-c", "Release"],
+            testing,
+            environment,
+            requiredText: "Test helpers work"
+        );
+        using (
+            var assets = JsonDocument.Parse(
+                await File.ReadAllTextAsync(
+                    Path.Combine(testing, "obj", "project.assets.json")
+                )
+            )
+        )
+        {
+            string[] unexpected =
+            [
+                .. assets
+                    .RootElement.GetProperty("libraries")
+                    .EnumerateObject()
+                    .Select(item => item.Name.Split('/')[0])
+                    .Except(
+                        [
+                            "Tasselli.Testing",
+                            "xunit.abstractions",
+                            "xunit.extensibility.core",
+                        ],
+                        StringComparer.Ordinal
+                    ),
+            ];
+            if (unexpected.Length > 0)
+            {
+                throw new InvalidOperationException(
+                    "Tasselli.Testing brings unexpected packages: "
+                        + string.Join(", ", unexpected)
+                );
+            }
+        }
         string toolPath = Path.Combine(temporary, "tools");
         string secrets = CreateProject(
             temporary,
