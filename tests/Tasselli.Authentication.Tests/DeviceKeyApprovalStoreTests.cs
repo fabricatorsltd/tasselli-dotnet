@@ -8,12 +8,12 @@ using AuthenticationContext = Tasselli.Integrations.Tests.StrongAuthenticationTe
 namespace Tasselli.Integrations.Tests;
 
 // UpdateChallengeAsync of the EF store (RFC 0011): one conditional rewrite of
-// a challenge row, over SQLite.
+// a challenge row, over SQLite and over a server.
 public sealed class DeviceKeyApprovalStoreTests
     : IAsyncLifetime,
         IAsyncDisposable
 {
-    private readonly StrongAuthenticationTests.AuthenticationFixture _f = new();
+    private StrongAuthenticationTests.AuthenticationFixture _f = new();
 
     private DateTimeOffset Now => _f.Clock.GetUtcNow();
 
@@ -245,9 +245,78 @@ public sealed class DeviceKeyApprovalStoreTests
     }
 
     [Fact]
-    public async Task AnErasureDeletesTheApprovalAndThePointerOfItsSubject()
+    public Task AnErasureDeletesTheApprovalAndThePointerOfItsSubject() =>
+        EraseAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAnErasureDeletesTheApprovalAndThePointerOfItsSubject() =>
+        EraseAsync(true);
+
+    [Fact]
+    public Task ASessionElevatedByAnApprovalReadsBackItsWindow() =>
+        ElevateAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresASessionElevatedByAnApprovalReadsBackItsWindow() =>
+        ElevateAsync(true);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAnUpdateStoresTheWholeChallengeAndRaisesTheVersion() =>
+        OnServerAsync(AnUpdateStoresTheWholeChallengeAndRaisesTheVersion);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAnUpdateWithoutAnEventWritesNoAudit() =>
+        OnServerAsync(AnUpdateWithoutAnEventWritesNoAudit);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAStaleMissingMovedOrExpiredChallengeIsLeftAsItIs() =>
+        OnServerAsync(AStaleMissingMovedOrExpiredChallengeIsLeftAsItIs);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAClaimedOrConsumedChallengeIsNotUpdated() =>
+        OnServerAsync(AClaimedOrConsumedChallengeIsNotUpdated);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresConcurrentUpdatesOfOneVersionHaveOneWinnerAndOneAudit() =>
+        OnServerAsync(ConcurrentUpdatesOfOneVersionHaveOneWinnerAndOneAudit);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresADerivedIdIsInsertedAndALiveRowIsLeftAsItIs() =>
+        OnServerAsync(ADerivedIdIsInsertedAndALiveRowIsLeftAsItIs);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresAnExpiredRowOfADerivedIdIsTakenOver()
     {
-        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await OnServerAsync(() => AnExpiredRowOfADerivedIdIsTakenOver(false));
+        await OnServerAsync(() => AnExpiredRowOfADerivedIdIsTakenOver(true));
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresConcurrentStoresOfADerivedIdHaveOneWinner()
+    {
+        await OnServerAsync(() =>
+            ConcurrentStoresOfADerivedIdHaveOneWinner(false)
+        );
+        await OnServerAsync(() =>
+            ConcurrentStoresOfADerivedIdHaveOneWinner(true)
+        );
+    }
+
+    [Fact]
+    public async Task AStoreWithoutTheMemberRefusesTheUpdate()
+    {
+        IStrongAuthenticationStore store = new BareStore();
+
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            store.UpdateChallengeAsync(Challenge("x"), 0, Now, null, default)
+        );
+    }
+
+    private async Task EraseAsync(bool postgres)
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(
+            postgres
+        );
         DateTimeOffset now = h.F.Clock.GetUtcNow();
         foreach (AuthenticationSubject subject in new[] { h.A, h.B })
         {
@@ -280,10 +349,9 @@ public sealed class DeviceKeyApprovalStoreTests
         Assert.Equal(2, await h.ChallengesOfAsync(h.B));
     }
 
-    [Fact]
-    public async Task ASessionElevatedByAnApprovalReadsBackItsWindow()
+    private static async Task ElevateAsync(bool postgres)
     {
-        await using var f = new SessionFixture();
+        await using var f = new SessionFixture(postgres);
         await f.InitializeAsync();
         f.Principals.Policy = f.Principals.Policy with
         {
@@ -348,14 +416,13 @@ public sealed class DeviceKeyApprovalStoreTests
         );
     }
 
-    [Fact]
-    public async Task AStoreWithoutTheMemberRefusesTheUpdate()
+    // The same body over a new database of the test server.
+    private async Task OnServerAsync(Func<Task> body)
     {
-        IStrongAuthenticationStore store = new BareStore();
-
-        await Assert.ThrowsAsync<NotSupportedException>(() =>
-            store.UpdateChallengeAsync(Challenge("x"), 0, Now, null, default)
-        );
+        await _f.DisposeAsync();
+        _f = new(postgres: true);
+        await _f.InitializeAsync();
+        await body();
     }
 
     private AuthenticationChallenge Challenge(string state) =>

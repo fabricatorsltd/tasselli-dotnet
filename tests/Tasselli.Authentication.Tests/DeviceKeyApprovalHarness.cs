@@ -10,7 +10,7 @@ using Tasselli.Authentication.EntityFrameworkCore;
 namespace Tasselli.Integrations.Tests;
 
 // The approval service (RFC 0011) over an in-memory store or the EF store on
-// SQLite. Every session is a service of its own, so two of them can race.
+// SQLite or a server. Every session is a service of its own, so two of them can race.
 internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
 {
     public const string BrowserBinding = "browser-binding";
@@ -21,7 +21,7 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
         | StrongAuthenticationMethods.DeviceKey
         | StrongAuthenticationMethods.DeviceKeyApproval;
 
-    private readonly StrongAuthenticationTests.AuthenticationFixture _f = new();
+    private readonly StrongAuthenticationTests.AuthenticationFixture _f;
     private readonly IStrongAuthenticationStore _inner;
 
     public StrongAuthenticationTests.TestClock Clock => _f.Clock;
@@ -58,9 +58,13 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
     public StrongAuthenticationService Browser => BrowserOf();
     public StrongAuthenticationService Phone => PhoneOf();
 
-    private DeviceKeyApprovalHarness(bool sqlite)
+    private DeviceKeyApprovalHarness(ApprovalBackend backend)
     {
-        _inner = sqlite ? _f.Store : new ApprovalMemoryStore();
+        _f = new(postgres: backend == ApprovalBackend.Server);
+        _inner =
+            backend == ApprovalBackend.Memory
+                ? new ApprovalMemoryStore()
+                : _f.Store;
         Store = new(_inner);
         Identity.AccountChange.Mode = AccountChangeMode.FreshFactor;
         Identity.Mfa.AllowedFactors |=
@@ -69,10 +73,10 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
     }
 
     public static async Task<DeviceKeyApprovalHarness> CreateAsync(
-        bool sqlite = false
+        ApprovalBackend backend = ApprovalBackend.Memory
     )
     {
-        var h = new DeviceKeyApprovalHarness(sqlite);
+        var h = new DeviceKeyApprovalHarness(backend);
         await h._f.InitializeAsync();
         await h.SeedAsync(
             h.Subject,
@@ -392,6 +396,14 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
         AndroidKey.Dispose();
         await _f.DisposeAsync();
     }
+}
+
+// Where the challenges live; Server is the engine TestServer names.
+public enum ApprovalBackend
+{
+    Memory,
+    Sqlite,
+    Server,
 }
 
 internal enum ApprovalStep

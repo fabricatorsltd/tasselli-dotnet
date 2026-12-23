@@ -3,7 +3,7 @@ using Tasselli.Authentication;
 namespace Tasselli.Integrations.Tests;
 
 // The races of an approval (RFC 0011), over the in-memory store and the EF
-// store on SQLite. A rival set on the store runs right before the write the
+// store on SQLite and on a server. A rival set on the store runs right before the write the
 // first operation has already judged; the others run in parallel.
 public sealed class DeviceKeyApprovalRaceTests
 {
@@ -12,12 +12,14 @@ public sealed class DeviceKeyApprovalRaceTests
     private const string Mismatch = "Authentication.ApprovalMismatch";
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TwoPhonesOpeningOneCodeHaveOneOwner(bool sqlite)
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task TwoPhonesOpeningOneCodeHaveOneOwner(
+        ApprovalBackend backend
+    )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         string id = started.ApprovalId;
 
@@ -40,12 +42,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ARefusalThatLandsFirstStopsTheApproval(bool sqlite)
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task ARefusalThatLandsFirstStopsTheApproval(
+        ApprovalBackend backend
+    )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         DeviceKeyChallenge message = (
             await h.AdvanceAsync(started, ApprovalStep.Numbered)
@@ -64,12 +68,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnApprovalThatLandsFirstStopsTheRefusal(bool sqlite)
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task AnApprovalThatLandsFirstStopsTheRefusal(
+        ApprovalBackend backend
+    )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         DeviceKeyChallenge message = (
             await h.AdvanceAsync(started, ApprovalStep.Numbered)
@@ -89,12 +95,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task APollAndARefusalInParallelNeverYieldAProof(bool sqlite)
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task APollAndARefusalInParallelNeverYieldAProof(
+        ApprovalBackend backend
+    )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         await h.AdvanceAsync(started, ApprovalStep.Numbered);
 
@@ -116,12 +124,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ARefusalAgainstARedemptionChangesNothing(bool sqlite)
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task ARefusalAgainstARedemptionChangesNothing(
+        ApprovalBackend backend
+    )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         await h.AdvanceAsync(started, ApprovalStep.Approved);
         string? refusal = null;
@@ -134,12 +144,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ANewCodeThatLandsFirstStopsTheApproval(bool sqlite)
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task ANewCodeThatLandsFirstStopsTheApproval(
+        ApprovalBackend backend
+    )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted old = await h.BeginAsync();
         DeviceKeyChallenge message = (
             await h.AdvanceAsync(old, ApprovalStep.Numbered)
@@ -161,14 +173,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
     public async Task AnApprovalThatLandsBeforeANewCodeIsNotRedeemed(
-        bool sqlite
+        ApprovalBackend backend
     )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted old = await h.BeginAsync();
         DeviceKeyChallenge message = (
             await h.AdvanceAsync(old, ApprovalStep.Numbered)
@@ -189,12 +201,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ANewCodeBeforeTheRedemptionRefusesIt(bool sqlite)
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task ANewCodeBeforeTheRedemptionRefusesIt(
+        ApprovalBackend backend
+    )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted old = await h.BeginAsync();
         await h.AdvanceAsync(old, ApprovalStep.Approved);
         h.Store.BeforeReserve = () => h.BeginAsync();
@@ -208,12 +222,12 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ParallelPollsRedeemOneProof(bool sqlite)
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task ParallelPollsRedeemOneProof(ApprovalBackend backend)
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         await h.AdvanceAsync(started, ApprovalStep.Approved);
 
@@ -230,12 +244,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ParallelWrongNumbersSpendNoMoreThanTheMaximum(bool sqlite)
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task ParallelWrongNumbersSpendNoMoreThanTheMaximum(
+        ApprovalBackend backend
+    )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         await h.OpenAsync(started.ApprovalId);
         string wrong = started.Number == "10" ? "11" : "10";
@@ -254,14 +270,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
     public async Task ARightNumberThatLosesToTheLastWrongOneIsRefused(
-        bool sqlite
+        ApprovalBackend backend
     )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         h.Options.MaximumNumberAttempts = 1;
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         await h.OpenAsync(started.ApprovalId);
@@ -281,19 +297,19 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false, "none")]
-    [InlineData(true, "none")]
-    [InlineData(false, "live")]
-    [InlineData(true, "live")]
-    [InlineData(false, "expired")]
-    [InlineData(true, "expired")]
+    [InlineData(ApprovalBackend.Memory, "none")]
+    [InlineData(ApprovalBackend.Sqlite, "none")]
+    [InlineData(ApprovalBackend.Memory, "live")]
+    [InlineData(ApprovalBackend.Sqlite, "live")]
+    [InlineData(ApprovalBackend.Memory, "expired")]
+    [InlineData(ApprovalBackend.Sqlite, "expired")]
     public async Task ParallelBeginsLeaveOneCurrentApproval(
-        bool sqlite,
+        ApprovalBackend backend,
         string previous
     )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         if (previous != "none")
         {
             await h.BeginAsync();
@@ -328,17 +344,17 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
+    [InlineData(ApprovalBackend.Memory, false)]
+    [InlineData(ApprovalBackend.Sqlite, false)]
+    [InlineData(ApprovalBackend.Memory, true)]
+    [InlineData(ApprovalBackend.Sqlite, true)]
     public async Task ABeginAfterAnExpiredPointerIsCurrent(
-        bool sqlite,
+        ApprovalBackend backend,
         bool pruned
     )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted old = await h.BeginAsync();
         h.Clock.Advance(TimeSpan.FromMinutes(3));
         if (pruned)
@@ -357,12 +373,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnApprovalWithoutItsPointerIsRefused(bool sqlite)
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task AnApprovalWithoutItsPointerIsRefused(
+        ApprovalBackend backend
+    )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         await h.PruneAsync(DeviceKeyApprovalHarness.PointerId());
 
@@ -377,14 +395,14 @@ public sealed class DeviceKeyApprovalRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
     public async Task ARevokeAllDuringTheSignatureLeavesNothingToRedeem(
-        bool sqlite
+        ApprovalBackend backend
     )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(sqlite);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         DeviceKeyChallenge message = (
             await h.AdvanceAsync(started, ApprovalStep.Numbered)
@@ -405,11 +423,15 @@ public sealed class DeviceKeyApprovalRaceTests
         );
     }
 
-    [Fact]
-    public async Task PollsDuringTheSignatureNeverLoseTheApproval()
+    [Theory]
+    [InlineData(ApprovalBackend.Memory)]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task PollsDuringTheSignatureNeverLoseTheApproval(
+        ApprovalBackend backend
+    )
     {
         await using DeviceKeyApprovalHarness h =
-            await DeviceKeyApprovalHarness.CreateAsync(true);
+            await DeviceKeyApprovalHarness.CreateAsync(backend);
         DeviceKeyApprovalStarted started = await h.BeginAsync();
         DeviceKeyChallenge message = (
             await h.AdvanceAsync(started, ApprovalStep.Numbered)
@@ -423,6 +445,88 @@ public sealed class DeviceKeyApprovalRaceTests
         Assert.Equal(DeviceKeyApprovalStatus.Opened, during!.Status);
         Assert.NotNull((await h.PollAsync(started.ApprovalId)).Ticket);
     }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresTwoPhonesOpeningOneCodeHaveOneOwner() =>
+        TwoPhonesOpeningOneCodeHaveOneOwner(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresARefusalThatLandsFirstStopsTheApproval() =>
+        ARefusalThatLandsFirstStopsTheApproval(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAnApprovalThatLandsFirstStopsTheRefusal() =>
+        AnApprovalThatLandsFirstStopsTheRefusal(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAPollAndARefusalInParallelNeverYieldAProof() =>
+        APollAndARefusalInParallelNeverYieldAProof(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresARefusalAgainstARedemptionChangesNothing() =>
+        ARefusalAgainstARedemptionChangesNothing(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresANewCodeThatLandsFirstStopsTheApproval() =>
+        ANewCodeThatLandsFirstStopsTheApproval(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAnApprovalThatLandsBeforeANewCodeIsNotRedeemed() =>
+        AnApprovalThatLandsBeforeANewCodeIsNotRedeemed(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresANewCodeBeforeTheRedemptionRefusesIt() =>
+        ANewCodeBeforeTheRedemptionRefusesIt(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresParallelPollsRedeemOneProof() =>
+        ParallelPollsRedeemOneProof(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresParallelWrongNumbersSpendNoMoreThanTheMaximum() =>
+        ParallelWrongNumbersSpendNoMoreThanTheMaximum(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresARightNumberThatLosesToTheLastWrongOneIsRefused() =>
+        ARightNumberThatLosesToTheLastWrongOneIsRefused(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresParallelBeginsLeaveOneCurrentApproval()
+    {
+        foreach (string previous in new[] { "none", "live", "expired" })
+        {
+            await ParallelBeginsLeaveOneCurrentApproval(
+                ApprovalBackend.Server,
+                previous
+            );
+        }
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresABeginAfterAnExpiredPointerIsCurrent()
+    {
+        foreach (bool pruned in new[] { false, true })
+        {
+            await ABeginAfterAnExpiredPointerIsCurrent(
+                ApprovalBackend.Server,
+                pruned
+            );
+        }
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAnApprovalWithoutItsPointerIsRefused() =>
+        AnApprovalWithoutItsPointerIsRefused(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresARevokeAllDuringTheSignatureLeavesNothingToRedeem() =>
+        ARevokeAllDuringTheSignatureLeavesNothingToRedeem(
+            ApprovalBackend.Server
+        );
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresPollsDuringTheSignatureNeverLoseTheApproval() =>
+        PollsDuringTheSignatureNeverLoseTheApproval(ApprovalBackend.Server);
 
     private static Task RefuseAsync(
         DeviceKeyApprovalHarness h,
