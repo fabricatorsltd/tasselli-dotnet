@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using System.Xml.Linq;
 
@@ -65,6 +66,12 @@ internal static class AnalyzerChecks
                     $"{id}: TAS0101 must ship in Tasselli.Authoring and nowhere else."
                 );
             }
+            if (hasAnalyzer)
+            {
+                await VerifyEmbeddedSymbolsAsync(
+                    package.GetEntry(AnalyzerEntry)!
+                );
+            }
         }
     }
 
@@ -128,6 +135,30 @@ internal static class AnalyzerChecks
                     "A consumer closure contains Microsoft.CodeAnalysis."
                 );
             }
+        }
+    }
+
+    // Tasselli.Authoring has no symbol package, so the assembly carries them.
+    private static async Task VerifyEmbeddedSymbolsAsync(ZipArchiveEntry entry)
+    {
+        using var assembly = new MemoryStream();
+        await using (Stream stream = await entry.OpenAsync())
+        {
+            await stream.CopyToAsync(assembly);
+        }
+        assembly.Position = 0;
+        using var reader = new PEReader(assembly);
+        if (
+            !reader
+                .ReadDebugDirectory()
+                .Any(item =>
+                    item.Type == DebugDirectoryEntryType.EmbeddedPortablePdb
+                )
+        )
+        {
+            throw new InvalidOperationException(
+                $"{entry.FullName} has no embedded symbols."
+            );
         }
     }
 

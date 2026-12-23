@@ -70,6 +70,7 @@ internal static class PackageChecks
             }
         }
         await AnalyzerChecks.VerifyPackagesAsync(feed, version);
+        await VerifyDeveloperFilesAsync(feed, version);
         string temporary = Path.Combine(
             Path.GetTempPath(),
             "tasselli-packages-" + Guid.NewGuid().ToString("N")
@@ -87,6 +88,80 @@ internal static class PackageChecks
             $"{expected} packages: external consumers, installed tools and "
                 + "negative authoring checks passed."
         );
+    }
+
+    // Every library carries its XML documentation, and every assembly under lib
+    // or tools has its symbols in the package that goes to the symbol server.
+    // Tasselli.Authoring has neither folder: its analyzer embeds the symbols.
+    private static async Task VerifyDeveloperFilesAsync(
+        string feed,
+        string version
+    )
+    {
+        var missing = new List<string>();
+        foreach (
+            string file in Directory.EnumerateFiles(feed, $"*.{version}.nupkg")
+        )
+        {
+            HashSet<string> entries = await EntriesAsync(file);
+            string[] assemblies =
+            [
+                .. entries.Where(entry =>
+                    (
+                        entry.StartsWith("lib/", StringComparison.Ordinal)
+                        || entry.StartsWith("tools/", StringComparison.Ordinal)
+                    )
+                    && Path.GetFileName(entry)
+                        .StartsWith("Tasselli.", StringComparison.Ordinal)
+                    && entry.EndsWith(".dll", StringComparison.Ordinal)
+                ),
+            ];
+            if (assemblies.Length == 0)
+            {
+                string name = Path.GetFileName(file);
+                if (name != $"Tasselli.Authoring.{version}.nupkg")
+                {
+                    missing.Add($"{name}: no Tasselli assembly");
+                }
+                continue;
+            }
+            string symbolPackage = Path.ChangeExtension(file, ".snupkg");
+            HashSet<string> symbols = File.Exists(symbolPackage)
+                ? await EntriesAsync(symbolPackage)
+                : [];
+            foreach (string assembly in assemblies)
+            {
+                string documentation = Path.ChangeExtension(assembly, ".xml");
+                if (
+                    assembly.StartsWith("lib/", StringComparison.Ordinal)
+                    && !entries.Contains(documentation)
+                )
+                {
+                    missing.Add($"{Path.GetFileName(file)}: {documentation}");
+                }
+                string pdb = Path.ChangeExtension(assembly, ".pdb");
+                if (!symbols.Contains(pdb))
+                {
+                    missing.Add($"{Path.GetFileName(symbolPackage)}: {pdb}");
+                }
+            }
+        }
+        if (missing.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "Missing documentation or symbols:"
+                    + Environment.NewLine
+                    + string.Join(Environment.NewLine, missing)
+            );
+        }
+    }
+
+    private static async Task<HashSet<string>> EntriesAsync(string path)
+    {
+        await using ZipArchive archive = await ZipFile.OpenReadAsync(path);
+        return archive
+            .Entries.Select(entry => entry.FullName)
+            .ToHashSet(StringComparer.Ordinal);
     }
 
     private static async Task VerifyConsumersAsync(

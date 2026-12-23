@@ -39,9 +39,11 @@ files or dependency leaks that project-reference tests can hide.
 
 Verification also checks unused imports across the whole solution and build
 runner with IDE0005 at info severity. Run the format mode to remove them and the
-normal verification mode to reject regressions. The runner enables documentation
-parsing only for this Roslyn check, because IDE0005 requires it; it does not force
-XML comments or suppress missing-documentation warnings in production builds.
+normal verification mode to reject regressions. IDE0005 needs documentation
+parsing, so the runner enables it for the projects that do not have it. The
+library projects under `src/` always write their XML documentation file, which
+ships in the package: a public member without a comment is allowed (CS1591 is
+off), while a malformed comment fails the build.
 An independent installed-authoring consumer must reject an unused-using fixture.
 
 Documentation is part of the contract: add an objective-driven guide, prerequisites,

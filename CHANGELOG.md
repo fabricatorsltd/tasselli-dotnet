@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.40.0 (unreleased)
+
+- The packages carry their XML documentation, so an editor or a coding assistant
+  shows the summaries of the types and members that have one. The API reference
+  gains the summaries of constructors, fields and parameters that it left out.
+  This change does not touch the public API.
+- The analyzer in `Tasselli.Authoring` carries its debug symbols. The symbols of
+  the other packages were already on the nuget.org symbol server.
+
 ## 0.39.1 (2026-12-23)
 
 An upgrade from 0.39.0 needs no change in the host and no migration.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.40.0 (non rilasciata)
+
+- I pacchetti contengono la documentazione XML, quindi un editor o un assistente di
+  programmazione mostra le descrizioni dei tipi e dei membri che ne hanno una. Il
+  riferimento delle API guadagna le descrizioni di costruttori, campi e parametri che
+  prima mancavano. Questa modifica non tocca l'API pubblica.
+- L'analizzatore in `Tasselli.Authoring` contiene i simboli di debug. I simboli
+  degli altri pacchetti erano già sul server dei simboli di nuget.org.
+
 ## 0.39.1 (2026-12-23)
 
 L'aggiornamento dalla 0.39.0 non richiede modifiche nell'host né migrazioni.

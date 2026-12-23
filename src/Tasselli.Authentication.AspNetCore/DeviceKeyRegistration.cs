@@ -21,9 +21,14 @@ public interface IDeviceKeyAttestationVerifier
 }
 
 /// <summary>What the verifier is asked to check: the key, the enroll message it signed and the evidence the client sent for them.</summary>
+/// <param name="Subject">The signed-in subject that enrolls the key.</param>
+/// <param name="ClientId">The native client of the session.</param>
+/// <param name="Platform">The platform of that client.</param>
+/// <param name="ApplicationId">The app id of that client: the App ID on iOS, the package name on Android.</param>
 /// <param name="PublicKey">The SubjectPublicKeyInfo DER of the key.</param>
 /// <param name="Message">The enroll message.</param>
 /// <param name="Format">The format name the client sent: android-key, apple-app-attest, apple-app-assert, play-integrity or a host name.</param>
+/// <param name="Evidence">The evidence the client sent, decoded and not yet checked.</param>
 public sealed record DeviceKeyAttestationRequest(
     AuthenticationSubject Subject,
     string ClientId,
