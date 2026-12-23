@@ -131,7 +131,7 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.39.0, )"
+          "Tasselli.Kernel": "[0.39.1, )"
         }
       },
       "tasselli.kernel": {
@@ -143,7 +143,7 @@
           "Microsoft.AspNetCore.DataProtection": "[10.0.16, )",
           "Microsoft.Extensions.Diagnostics.HealthChecks": "[10.0.16, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
-          "Tasselli.Application": "[0.39.0, )"
+          "Tasselli.Application": "[0.39.1, )"
         }
       },
       "Microsoft.AspNetCore.DataProtection": {

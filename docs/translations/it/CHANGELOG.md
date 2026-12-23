@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.39.1 (2026-12-23)
+
+L'aggiornamento dalla 0.39.0 non richiede modifiche nell'host né migrazioni.
 
 - Corretto un uso registrato che su SQL Server rispondeva `Usage.Unavailable` pur
   essendo stato salvato. Quando una persona usava più elementi nello stesso momento

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.39.1 (2026-12-23)
+
+An upgrade from 0.39.0 needs no change in the host and no migration.
 
 - Fix a recorded use that answered `Usage.Unavailable` on SQL Server although it
   was stored. When one person used several items at the same moment with the scope
