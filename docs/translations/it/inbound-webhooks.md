@@ -295,6 +295,9 @@ protected override void OnModelCreating(ModelBuilder modelBuilder) =>
   Development.
 - Qualsiasi altro store implementa `IWebhookReceiptStore`; registralo prima di
   questi o al loro posto.
+- Con la row-level security su PostgreSQL, dai allo store un tipo di contesto e un
+  ruolo del database suoi: la pulizia elimina in tutte le partizioni (vedi
+  [lo script](doc:outbound-webhooks#row-level-security-on-postgresql)).
 
 ## Segnali, metriche e log
 

@@ -276,6 +276,9 @@ protected override void OnModelCreating(ModelBuilder modelBuilder) =>
   environment.
 - Any other store implements `IWebhookReceiptStore`; register it before or
   instead of these.
+- With row-level security on PostgreSQL, give the store a context type and a
+  database role of its own: the purge deletes across every partition (see
+  [the script](doc:outbound-webhooks#row-level-security-on-postgresql)).
 
 ## Signals, metrics and logs
 

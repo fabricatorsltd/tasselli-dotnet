@@ -527,6 +527,323 @@ tentativi, consegnati o no, e sostituisce i campi autore delle sottoscrizioni
 che nominano il soggetto. Un messaggio pubblicato senza `SubjectKeys` non può
 essere trovato per soggetto; il suo limite è `Retention`.
 
+### Row-level security su PostgreSQL
+
+`IWebhookSubscriptions` limita già ogni istruzione a uno scope. Quando gli scope
+condividono un database, la row-level security aggiunge un secondo controllo
+dentro PostgreSQL: una tua query che dimentica lo scope raggiunge comunque un
+solo scope. È facoltativa e Tasselli non distribuisce SQL: gli script qui sotto
+sono esempi da adattare. I test PostgreSQL di Tasselli li eseguono così come
+sono.
+
+Servono due ruoli del database, perché il dispatcher lavora su tutti gli scope:
+
+| Ruolo | Chi lo usa per connettersi | Con la row-level security |
+| --- | --- | --- |
+| `webhook_app` | L'applicazione: pubblicazione, `IWebhookSubscriptions`, `IWebhookVerification` e `IWebhookSecretResealer` | Le righe dello scope corrente |
+| `webhook_dispatcher` | Il processo che consegna: distribuzione, invio, manutenzione e conservazione; anche la cancellazione del soggetto | Tutti gli scope |
+| Il proprietario delle tabelle | Solo le tue migrazioni, mai un processo in esecuzione | `FORCE` sottopone anche lui alle policy |
+
+I servizi di gestione, il dispatcher e la cancellazione aprono tutti i loro
+contesti come `TenantDatabaseAccess.Application`, quindi **un solo processo non
+può usare entrambi i ruoli**. Usane due, come in "Gestire in un processo,
+consegnare in un altro": l'applicazione con `Dispatch` spento, e un processo di
+consegna la cui stringa di connessione indica l'altro ruolo.
+
+```csharp
+// The application process, connected as webhook_app.
+builder.Services.AddDbContextFactory<AppDbContext>(options =>
+    options.UseNpgsql(appConnectionString).AddInterceptors(new WebhookScopeInterceptor()));
+builder.Services.AddTasselliSingleTenantDatabase<AppDbContext>();
+builder.Services.AddTasselliWebhookStore<AppDbContext>(options => options.Dispatch = false);
+
+// after UseAuthentication: the scope your own tenant check answers, never one
+// read from the route or the body
+app.Use(async (http, next) =>
+{
+    WebhookScopeInterceptor.Scope = tenants.ScopeOf(http.User);
+    await next(http);
+});
+```
+
+```csharp
+// The delivery process, connected as webhook_dispatcher, without the interceptor.
+builder.Services.AddDbContextFactory<AppDbContext>(options => options.UseNpgsql(dispatcherConnectionString));
+builder.Services.AddTasselliSingleTenantDatabase<AppDbContext>();
+builder.Services.AddTasselliWebhookStore<AppDbContext>();
+```
+
+`AddTasselliWebhookStore` con `Dispatch` acceso e il ruolo `webhook_app` non
+trova righe, non consegna nulla e non registra errori.
+
+**Imposta lo scope.** Le policy leggono l'impostazione `app.webhook_scope`.
+Tasselli legge fuori da una transazione in molti punti: gli elenchi, il controllo
+prima di ogni modifica, il registro delle consegne e il controllo dei duplicati
+di una pubblicazione. Un'impostazione locale a una transazione sparisce prima di
+quelle query. Impostala quindi a ogni apertura di una connessione, con un
+interceptor sul contesto dell'applicazione:
+
+```csharp
+public sealed class WebhookScopeInterceptor : DbConnectionInterceptor
+{
+    private static readonly AsyncLocal<string?> Ambient = new();
+
+    // The webhook scope of the current flow; null when it has none.
+    public static string? Scope
+    {
+        get => Ambient.Value;
+        set => Ambient.Value = value;
+    }
+
+    public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
+    {
+        using DbCommand command = SetScope(connection);
+        command.ExecuteNonQuery();
+    }
+
+    public override async Task ConnectionOpenedAsync(
+        DbConnection connection, ConnectionEndEventData eventData, CancellationToken cancellationToken = default)
+    {
+        await using DbCommand command = SetScope(connection);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    // Runs at every open, also without a scope: the empty value replaces
+    // whatever an earlier use of the pooled connection left.
+    private static DbCommand SetScope(DbConnection connection)
+    {
+        DbCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT set_config('app.webhook_scope', @scope, false)";
+        DbParameter scope = command.CreateParameter();
+        scope.ParameterName = "scope";
+        scope.Value = Scope ?? "";
+        command.Parameters.Add(scope);
+        return command;
+    }
+}
+```
+
+- Le connessioni sono in un pool. L'interceptor scrive l'impostazione a ogni
+  apertura, anche con un valore vuoto, quindi una richiesta non lavora mai con lo
+  scope della precedente. Tieni attivo anche il ripristino delle connessioni
+  restituite di Npgsql: non impostare `No Reset On Close`.
+- EF Core apre la connessione per ogni operazione, quindi il costo è un breve
+  giro di rete per operazione, o uno per transazione.
+- Non usarlo dietro un pooler in modalità transazione, come PgBouncer con
+  `pool_mode = transaction`: un'impostazione di sessione resterebbe su una
+  connessione al server condivisa con altri client. Connettiti direttamente o in
+  modalità sessione. Per lo stesso motivo non impostare `Multiplexing=true` nella
+  stringa di connessione di Npgsql.
+- Senza scope non si vede nulla: un elenco è vuoto, una modifica risponde
+  `Webhooks.NotFound` e un inserimento è rifiutato dalla policy. `CreateAsync`
+  scambia quel rifiuto per una corsa persa e risponde `Webhooks.Conflict`: se
+  succede a ogni creazione, controlla prima lo scope. `PurgeScopeAsync` e
+  `ResealAsync` non cambiano nulla e non segnalano errori. Lo stesso accade
+  quando lo scope impostato è diverso da quello passato al servizio.
+
+In una transazione tua, come un lavoro in background che pubblica per un tenant,
+imposta lo scope solo per quella transazione. Il valore finisce con essa, e fino
+ad allora prevale su quello dell'interceptor. Impostalo prima di `PublishAsync`,
+che legge:
+
+```csharp
+await using var tx = await db.Database.BeginTransactionAsync(ct);
+await db.Database.ExecuteSqlAsync(
+    $"SELECT set_config('app.webhook_scope', {tenant.Scope}, true)", ct);
+invoice.MarkPaid();
+await webhookWriter.PublishAsync(prepared, db, ct);
+await db.SaveChangesAsync(ct);
+await tx.CommitAsync(ct);
+```
+
+Con una strategia di esecuzione che ritenta, esegui questo blocco dentro
+`CreateExecutionStrategy().ExecuteAsync`, come ogni transazione che apri.
+
+**Applica lo script** come proprietario delle tabelle. Presuppone lo schema di
+`ApplyTasselliWebhooks("webhooks")` e i nomi delle proprietà come nomi di
+colonna; adattali se i tuoi sono diversi. Row-level security di PostgreSQL per le
+tabelle dei webhook:
+
+```sql
+-- Give the LOGIN roles a password, or grant webhook_app and webhook_dispatcher
+-- to your existing login users instead. Neither role owns a table, is a
+-- superuser, has BYPASSRLS or is a member of the other.
+CREATE ROLE webhook_app LOGIN;
+CREATE ROLE webhook_dispatcher LOGIN;
+
+GRANT USAGE ON SCHEMA webhooks TO webhook_app, webhook_dispatcher;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON webhooks.webhook_subscriptions,
+    webhooks.webhook_secrets, webhooks.webhook_deliveries TO webhook_app;
+GRANT SELECT, INSERT, DELETE ON webhooks.webhook_messages,
+    webhooks.webhook_message_subjects TO webhook_app;
+GRANT SELECT, DELETE ON webhooks.webhook_attempts TO webhook_app;
+
+GRANT SELECT, UPDATE ON webhooks.webhook_subscriptions TO webhook_dispatcher;
+GRANT SELECT, DELETE ON webhooks.webhook_secrets,
+    webhooks.webhook_message_subjects TO webhook_dispatcher;
+GRANT SELECT, UPDATE, DELETE ON webhooks.webhook_messages TO webhook_dispatcher;
+GRANT SELECT, INSERT, UPDATE, DELETE ON webhooks.webhook_deliveries TO webhook_dispatcher;
+GRANT SELECT, INSERT, DELETE ON webhooks.webhook_attempts TO webhook_dispatcher;
+
+-- The scope of the connection or transaction; null, which matches no row,
+-- while none is set.
+CREATE FUNCTION webhooks.current_scope() RETURNS text
+    LANGUAGE sql STABLE
+    AS $$ SELECT NULLIF(current_setting('app.webhook_scope', true), '') $$;
+REVOKE ALL ON FUNCTION webhooks.current_scope() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION webhooks.current_scope() TO webhook_app;
+
+ALTER TABLE webhooks.webhook_subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_subscriptions FORCE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_secrets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_secrets FORCE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_messages FORCE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_message_subjects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_message_subjects FORCE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_deliveries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_deliveries FORCE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_attempts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_attempts FORCE ROW LEVEL SECURITY;
+
+-- The application: the rows of the current scope only. WITH CHECK also stops
+-- an update that would move a row to another scope.
+CREATE POLICY scope_rows ON webhooks.webhook_subscriptions TO webhook_app
+    USING ("Scope" = webhooks.current_scope())
+    WITH CHECK ("Scope" = webhooks.current_scope());
+CREATE POLICY scope_rows ON webhooks.webhook_secrets TO webhook_app
+    USING ("Scope" = webhooks.current_scope())
+    WITH CHECK ("Scope" = webhooks.current_scope());
+CREATE POLICY scope_rows ON webhooks.webhook_messages TO webhook_app
+    USING ("Scope" = webhooks.current_scope())
+    WITH CHECK ("Scope" = webhooks.current_scope());
+CREATE POLICY scope_rows ON webhooks.webhook_deliveries TO webhook_app
+    USING ("Scope" = webhooks.current_scope())
+    WITH CHECK ("Scope" = webhooks.current_scope());
+CREATE POLICY scope_rows ON webhooks.webhook_attempts TO webhook_app
+    USING ("Scope" = webhooks.current_scope())
+    WITH CHECK ("Scope" = webhooks.current_scope());
+
+-- Subject rows have no scope: the application reaches the ones whose message
+-- it can see.
+CREATE POLICY scope_rows ON webhooks.webhook_message_subjects
+    FOR SELECT TO webhook_app
+    USING (EXISTS (SELECT 1 FROM webhooks.webhook_messages AS message
+        WHERE message."Id" = "MessageId"
+            AND message."Scope" = webhooks.current_scope()));
+CREATE POLICY scope_deletes ON webhooks.webhook_message_subjects
+    FOR DELETE TO webhook_app
+    USING (EXISTS (SELECT 1 FROM webhooks.webhook_messages AS message
+        WHERE message."Id" = "MessageId"
+            AND message."Scope" = webhooks.current_scope()));
+
+-- EF Core inserts the subject rows before their message, so the insert policy
+-- asks only for a scope and the trigger looks for the message at the commit,
+-- as the role that commits and under its policies.
+CREATE POLICY scope_inserts ON webhooks.webhook_message_subjects
+    FOR INSERT TO webhook_app
+    WITH CHECK (webhooks.current_scope() IS NOT NULL);
+CREATE FUNCTION webhooks.require_visible_message() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM webhooks.webhook_messages AS message
+        WHERE message."Id" = NEW."MessageId") THEN
+        RAISE EXCEPTION 'a webhook subject row names no message of the current scope'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION webhooks.require_visible_message() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER require_visible_message
+    AFTER INSERT ON webhooks.webhook_message_subjects
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION webhooks.require_visible_message();
+
+-- Every scope for the dispatcher; its grants still limit what it may do.
+CREATE POLICY every_scope ON webhooks.webhook_subscriptions
+    TO webhook_dispatcher USING (true) WITH CHECK (true);
+CREATE POLICY every_scope ON webhooks.webhook_secrets
+    TO webhook_dispatcher USING (true) WITH CHECK (true);
+CREATE POLICY every_scope ON webhooks.webhook_messages
+    TO webhook_dispatcher USING (true) WITH CHECK (true);
+CREATE POLICY every_scope ON webhooks.webhook_message_subjects
+    TO webhook_dispatcher USING (true) WITH CHECK (true);
+CREATE POLICY every_scope ON webhooks.webhook_deliveries
+    TO webhook_dispatcher USING (true) WITH CHECK (true);
+CREATE POLICY every_scope ON webhooks.webhook_attempts
+    TO webhook_dispatcher USING (true) WITH CHECK (true);
+```
+
+Su cosa si basa ogni tabella:
+
+- Sottoscrizioni, segreti, messaggi, consegne e tentativi hanno `Scope`, e la
+  policy lo confronta. L'applicazione non modifica mai un messaggio e non scrive
+  mai un tentativo, quindi non ne ha il diritto.
+- `webhook_message_subjects` non ha uno scope. Le sue righe sono visibili tramite
+  il loro messaggio, e un commit fallisce quando una riga nuova indica un
+  messaggio che il ruolo non può vedere. Senza quel controllo uno scope potrebbe
+  associare un soggetto al messaggio di un altro e farlo eliminare da una
+  cancellazione. Non sostituire il trigger con un controllo nella policy di
+  inserimento: il messaggio non esiste ancora quando arrivano le righe dei suoi
+  soggetti, e ogni pubblicazione con `SubjectKeys` fallirebbe.
+
+Le policy decidono quali righe raggiunge un ruolo, non se lo scope è quello
+giusto: un processo che può eseguire SQL qualsiasi può anche impostare
+`app.webhook_scope`. Prendi il valore dal tuo controllo del tenant.
+
+**Cancellazione del soggetto.** Cerca una chiave account in tutti gli scope,
+quindi ha bisogno del ruolo `webhook_dispatcher`. Con `webhook_app` vede uno
+scope o nessuno, e riporta comunque `Done` con troppe poche righe, o zero. Esegui
+le cancellazioni nel processo di consegna, o in un processo dedicato il cui login
+è membro di `webhook_dispatcher` e ha i diritti che servono agli altri
+partecipanti alla cancellazione.
+
+**Audit trail.** Con `IAuditTrail` registrato, entrambi i ruoli aggiungono voci
+di audit: l'applicazione per ogni modifica, il dispatcher per una
+disabilitazione automatica e per una challenge confermata. Dai a entrambi i
+diritti dell'applicazione sulle tabelle di audit. Quando anche quelle tabelle
+hanno delle policy (vedi
+[row-level security dell'audit trail](doc:audit-trail#row-level-security)),
+imposta `app.tenant` nello stesso interceptor, e dai al dispatcher una policy che
+gli permetta di scrivere le voci di ogni tenant. Le callback del processo di
+consegna, come `IWebhookDeliveryGate` e `IWebhookSubscriptionObserver`, hanno
+bisogno dei diritti sulle tabelle che leggono.
+
+**Migrazioni e backup.** Le policy non toccano il DDL. Una migrazione che sposta
+righe dei webhook, e `pg_dump`, hanno bisogno di un ruolo con `BYPASSRLS`. Quando
+un aggiornamento aggiunge una tabella dei webhook, aggiungi i suoi diritti e le
+sue policy nello stesso passo.
+
+**Receipt.** Nemmeno `webhook_receipts`, dei
+[receiver in ingresso](doc:inbound-webhooks#receipt-store), ha uno scope. Ha
+una partizione, e la pulizia oraria elimina in tutte, quindi una policy per
+tenant fermerebbe la pulizia senza un errore. Dai allo store un tipo di contesto
+e un ruolo suoi, e al ruolo dell'applicazione nessun diritto:
+
+```csharp
+builder.Services.AddDbContextFactory<ReceiptsDbContext>(options => options.UseNpgsql(receiverConnectionString));
+builder.Services.AddTasselliWebhookReceipts<ReceiptsDbContext>();
+```
+
+Mappa la tabella con `ApplyTasselliWebhookReceipts("webhooks")` in
+`ReceiptsDbContext`, e anche nel contesto che possiede le tue migrazioni.
+Row-level security di PostgreSQL per le receipt dei webhook:
+
+```sql
+CREATE ROLE webhook_receiver LOGIN;
+GRANT USAGE ON SCHEMA webhooks TO webhook_receiver;
+GRANT SELECT, INSERT, UPDATE, DELETE ON webhooks.webhook_receipts TO webhook_receiver;
+
+ALTER TABLE webhooks.webhook_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_receipts FORCE ROW LEVEL SECURITY;
+CREATE POLICY every_receipt ON webhooks.webhook_receipts
+    TO webhook_receiver USING (true) WITH CHECK (true);
+```
+
+SQL Server: non coperto; non ci sono né uno script né un test.
+
 ## Gestire le sottoscrizioni
 
 `IWebhookSubscriptions` contiene le operazioni di cui un tenant ha bisogno. Ogni
