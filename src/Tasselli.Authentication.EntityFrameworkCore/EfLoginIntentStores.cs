@@ -104,7 +104,7 @@ public sealed class ExternalLoginIntentConfiguration(string? schema = null)
 /// </summary>
 public sealed class EfOidcLoginIntentStore<TContext>(
     IDbContextFactory<TContext> factory
-) : IOidcLoginIntentStore
+) : IOidcLoginIntentStore, IExpiredRowPurge
     where TContext : DbContext
 {
     /// <summary>Rows each purge statement deletes at most, 1 to 1000; 500 by default.</summary>
@@ -245,6 +245,11 @@ public sealed class EfOidcLoginIntentStore<TContext>(
         }
     }
 
+    Task<int> IExpiredRowPurge.PurgeExpiredAsync(
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) => PurgeAsync(now, cancellationToken);
+
     public override string ToString() => "[OIDC login intent store]";
 }
 
@@ -256,7 +261,7 @@ public sealed class EfOidcLoginIntentStore<TContext>(
 /// </summary>
 public sealed class EfExternalLoginIntentStore<TContext>(
     IDbContextFactory<TContext> factory
-) : IExternalLoginIntentStore
+) : IExternalLoginIntentStore, IExpiredRowPurge
     where TContext : DbContext
 {
     /// <summary>Rows each purge statement deletes at most, 1 to 1000; 500 by default.</summary>
@@ -434,6 +439,11 @@ public sealed class EfExternalLoginIntentStore<TContext>(
         }
     }
 
+    Task<int> IExpiredRowPurge.PurgeExpiredAsync(
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) => PurgeAsync(now, cancellationToken);
+
     public override string ToString() => "[external login intent store]";
 }
 
@@ -441,8 +451,8 @@ public static class LoginIntentStoreRegistration
 {
     /// <summary>
     /// EfOidcLoginIntentStore as IOidcLoginIntentStore on TContext, which must
-    /// apply OidcLoginIntentConfiguration. Purge expired rows on a schedule
-    /// with PurgeAsync.
+    /// apply OidcLoginIntentConfiguration. AddTasselliIdentityCleanup deletes
+    /// expired rows; without it, call PurgeAsync on a schedule.
     /// </summary>
     public static IServiceCollection AddTasselliOidcLoginIntentStore<TContext>(
         this IServiceCollection services
@@ -460,8 +470,9 @@ public static class LoginIntentStoreRegistration
 
     /// <summary>
     /// EfExternalLoginIntentStore as IExternalLoginIntentStore on TContext,
-    /// which must apply ExternalLoginIntentConfiguration. Purge expired rows
-    /// on a schedule with PurgeAsync.
+    /// which must apply ExternalLoginIntentConfiguration.
+    /// AddTasselliIdentityCleanup deletes expired rows; without it, call
+    /// PurgeAsync on a schedule.
     /// </summary>
     public static IServiceCollection AddTasselliExternalLoginIntentStore<TContext>(
         this IServiceCollection services

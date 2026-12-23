@@ -63,7 +63,7 @@ public sealed class ActionLimitConfiguration(string? schema = null)
 public sealed class EfActionLimiter<TContext>(
     TContext context,
     ActionLimiterOptions options
-) : IActionLimiter
+) : IActionLimiter, IExpiredRowPurge
     where TContext : DbContext
 {
     private const string Savepoint = "tasselli_action_limit";
@@ -204,6 +204,11 @@ public sealed class EfActionLimiter<TContext>(
             }
         }
     }
+
+    Task<int> IExpiredRowPurge.PurgeExpiredAsync(
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) => PurgeAsync(now, cancellationToken);
 
     // Removes one acquisition recorded at acquiredAt from each key, in the
     // caller's transaction. A key without that acquisition is left as is.
