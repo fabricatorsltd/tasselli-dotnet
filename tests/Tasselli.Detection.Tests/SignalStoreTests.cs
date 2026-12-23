@@ -948,7 +948,7 @@ public sealed class SignalStoreTests
         try
         {
             using var timeout = new CancellationTokenSource(
-                TimeSpan.FromSeconds(5)
+                TimeSpan.FromSeconds(30)
             );
             loop.Value = true;
             await service.StartAsync(default);
@@ -956,6 +956,9 @@ public sealed class SignalStoreTests
             {
                 await clock.FireAsync(TimeSpan.FromSeconds(5), timeout.Token);
             }
+            // The pass of the last interval has ended once the next one waits:
+            // a signal written before that would go out with it.
+            await clock.ArmedAsync(TimeSpan.FromSeconds(5), timeout.Token);
             Assert.True(fixture.Writer.TryWrite(fixture.Signal()));
             Assert.Empty(written);
             await clock.FireAsync(TimeSpan.FromSeconds(5), timeout.Token);
@@ -1453,6 +1456,18 @@ public sealed class SignalStoreTests
             );
             timer.Change(dueTime, period);
             return timer;
+        }
+
+        // Waits until a timer due after the given time is held.
+        public async Task ArmedAsync(
+            TimeSpan due,
+            CancellationToken cancellationToken
+        )
+        {
+            while (!_timers.Any(timer => timer.Due == due))
+            {
+                await Task.Delay(10, cancellationToken);
+            }
         }
 
         // Fires the next timer due after the given time, passing over the

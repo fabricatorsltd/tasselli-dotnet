@@ -996,21 +996,16 @@ public sealed class WebhookDeliveryTests
         {
             // Every slot the slow scope may hold is busy.
             Assert.True(
-                await WaitAsync(
-                    () => fixture.Receiver.Requests.Count == 4,
-                    TimeSpan.FromSeconds(4)
-                )
+                await WaitAsync(() => fixture.Receiver.Requests.Count == 4)
             );
             await fixture.PublishAsync("fast");
             // The hint the store's save interceptor gives a host.
             dispatcher.Passes.Hint(0);
             Assert.True(
-                await WaitAsync(
-                    () =>
-                        fixture.Receiver.Requests.Any(request =>
-                            request.Path == "/fast"
-                        ),
-                    TimeSpan.FromSeconds(3)
+                await WaitAsync(() =>
+                    fixture.Receiver.Requests.Any(request =>
+                        request.Path == "/fast"
+                    )
                 )
             );
             // The slow sends still hang: the other scope did not wait.
@@ -1074,10 +1069,7 @@ public sealed class WebhookDeliveryTests
         try
         {
             Assert.True(
-                await WaitAsync(
-                    () => fixture.Receiver.Requests.Count == 2,
-                    TimeSpan.FromSeconds(5)
-                )
+                await WaitAsync(() => fixture.Receiver.Requests.Count == 2)
             );
             // The refused database waits for a node slot: no third send.
             await Task.Delay(TimeSpan.FromMilliseconds(500));
@@ -1086,10 +1078,7 @@ public sealed class WebhookDeliveryTests
             // node slot that frees passes the refused database again.
             held.SetResult();
             Assert.True(
-                await WaitAsync(
-                    () => fixture.Receiver.Requests.Count == 4,
-                    TimeSpan.FromSeconds(5)
-                )
+                await WaitAsync(() => fixture.Receiver.Requests.Count == 4)
             );
         }
         finally
@@ -1139,10 +1128,7 @@ public sealed class WebhookDeliveryTests
             )
         );
         Assert.True(
-            await WaitAsync(
-                () => fixture.Receiver.Requests.Count == 8,
-                TimeSpan.FromSeconds(5)
-            )
+            await WaitAsync(() => fixture.Receiver.Requests.Count == 8)
         );
         held.SetResult();
         await worker.DrainAsync();
@@ -1153,9 +1139,11 @@ public sealed class WebhookDeliveryTests
         );
     }
 
-    private static async Task<bool> WaitAsync(Func<bool> done, TimeSpan limit)
+    // The limit only ends a wait for something that never comes: on a busy
+    // machine a pass can take seconds.
+    private static async Task<bool> WaitAsync(Func<bool> done)
     {
-        DateTime end = DateTime.UtcNow + limit;
+        DateTime end = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         while (!done())
         {
             if (DateTime.UtcNow > end)

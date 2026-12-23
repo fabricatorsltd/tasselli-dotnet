@@ -143,7 +143,7 @@ public sealed class WebhookFinalAnswerTests
                 asked.Enqueue(status);
                 return true;
             },
-            configure: options => options.Timeout = TimeSpan.FromSeconds(1)
+            configure: options => options.Timeout = TimeSpan.FromSeconds(5)
         );
         Guid subscription = await fixture.SubscribeAsync();
         // A test message that fails.
@@ -159,7 +159,7 @@ public sealed class WebhookFinalAnswerTests
         // A timeout.
         fixture.Receiver.Answer = _ => new ReceiverAnswer(
             404,
-            Delay: TimeSpan.FromSeconds(5)
+            Delay: TimeSpan.FromMinutes(1)
         );
         await fixture.PublishAsync();
         await fixture.PassAsync();

@@ -493,7 +493,9 @@ public sealed class WebhookVerificationTests
             configure: options =>
             {
                 options.StoreResponseExcerpt = true;
-                options.Timeout = TimeSpan.FromSeconds(1);
+                // Real time: a busy machine needs more than a second to
+                // answer the cases that are not about the timeout.
+                options.Timeout = TimeSpan.FromSeconds(status == 0 ? 5 : 30);
                 options.DisableOnStatus = value =>
                 {
                     asked.Enqueue(value);
@@ -507,7 +509,7 @@ public sealed class WebhookVerificationTests
             {
                 Status = Math.Max(status, 200),
                 Location = status == 302 ? NewUrl : null,
-                Delay = status == 0 ? TimeSpan.FromSeconds(5) : null,
+                Delay = status == 0 ? TimeSpan.FromMinutes(1) : null,
             };
         if (status == -1)
         {
