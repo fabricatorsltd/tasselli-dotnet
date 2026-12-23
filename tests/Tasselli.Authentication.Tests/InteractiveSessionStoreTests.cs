@@ -999,6 +999,56 @@ public sealed class InteractiveSessionStoreTests
         ChallengePruneAsync(true);
 
     [Fact]
+    public Task APruneRacingRenewalsOfExpiredChallengesLosesNone() =>
+        ChallengeRenewalRaceAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAPruneRacingRenewalsOfExpiredChallengesLosesNone() =>
+        ChallengeRenewalRaceAsync(true);
+
+    // As an approval renews the expired pointer of its browser, between the
+    // read of its key and the delete.
+    [Fact]
+    public async Task APruneKeepsAChallengeRenewedSinceItsRead()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationChallenge[] expired = await ExpiredChallengesAsync(f, 3);
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        string? renewed = null;
+        f.Commands.Before = _ =>
+        {
+            f.Commands.Before = null;
+            using StrongAuthenticationTests.AuthenticationContext other =
+                f.Factory.CreateDbContext();
+            renewed = other
+                .Set<AuthenticationChallengeRecord>()
+                .OrderBy(row => row.Key)
+                .Select(row => row.Key)
+                .First();
+            other
+                .Set<AuthenticationChallengeRecord>()
+                .Where(row => row.Key == renewed)
+                .ExecuteUpdate(update =>
+                    update.SetProperty(
+                        row => row.ExpiresUtcTicks,
+                        now.AddMinutes(1).UtcTicks
+                    )
+                );
+        };
+
+        Assert.Equal(2, await f.Store.PruneSessionsAsync(now, 100, default));
+
+        AuthenticationChallenge kept = Assert.Single(expired, challenge =>
+            AuthenticationRules.Hash(challenge.Id) == renewed
+        );
+        Assert.True(await ChallengeExistsAsync(f, kept.Id));
+        // One statement per row.
+        Assert.Equal(3, f.Commands.Of("DELETE", "authentication_challenges"));
+    }
+
+    [Fact]
     public async Task APruneTakesExpiredChallengesInBatches()
     {
         await using var f =
@@ -1742,6 +1792,80 @@ public sealed class InteractiveSessionStoreTests
             await f.Store.PruneSessionsAsync(f.Clock.GetUtcNow(), 100, default)
         );
         Assert.False(await ChallengeExistsAsync(f, begun.Id));
+    }
+
+    // Each challenge is expired. A renewal rewrites it before the prune
+    // deletes it, or inserts it again after: either way it is there, and no
+    // command fails, a retried one included.
+    private static async Task ChallengeRenewalRaceAsync(bool postgres)
+    {
+        await using var f = new StrongAuthenticationTests.AuthenticationFixture(
+            postgres
+        );
+        await f.InitializeAsync();
+        AuthenticationChallenge[] expired = await ExpiredChallengesAsync(f, 40);
+        DateTimeOffset now = f.Clock.GetUtcNow();
+
+        var prune = Task.Run(async () =>
+        {
+            for (int pass = 0; pass < 5; pass++)
+            {
+                await f.Store.PruneSessionsAsync(now, 1000, default);
+            }
+        });
+        // Bounded: the other tests of the run share the server's connections.
+        await Parallel.ForEachAsync(
+            expired,
+            new ParallelOptions { MaxDegreeOfParallelism = 16 },
+            async (challenge, token) =>
+                Assert.True(
+                    await f.Store.UpdateChallengeAsync(
+                        challenge with
+                        {
+                            CreatedAt = now,
+                            ExpiresAt = now.AddMinutes(2),
+                        },
+                        -1,
+                        now,
+                        null,
+                        token
+                    )
+                )
+        );
+        await prune;
+
+        Assert.Equal(0, f.Commands.Failures);
+        foreach (AuthenticationChallenge challenge in expired)
+        {
+            Assert.True(await ChallengeExistsAsync(f, challenge.Id));
+        }
+    }
+
+    // The only challenges of the store, all expired at the fixture's now.
+    private static async Task<AuthenticationChallenge[]> ExpiredChallengesAsync(
+        StrongAuthenticationTests.AuthenticationFixture f,
+        int count
+    )
+    {
+        TotpEnrollment enrollment = await f.Service.BeginTotpEnrollmentAsync(
+            "Device"
+        );
+        AuthenticationChallenge begun = (
+            await f.Store.ReadChallengeAsync(enrollment.ChallengeId, default)
+        )!;
+        AuthenticationChallenge[] challenges =
+        [
+            begun,
+            .. Enumerable
+                .Range(1, count - 1)
+                .Select(_ => begun with { Id = AuthenticationRules.Token() }),
+        ];
+        foreach (AuthenticationChallenge challenge in challenges.Skip(1))
+        {
+            await f.Store.CreateChallengeAsync(challenge, default);
+        }
+        f.Clock.Advance(begun.ExpiresAt - f.Clock.GetUtcNow());
+        return challenges;
     }
 
     private static async Task<bool> ChallengeExistsAsync(

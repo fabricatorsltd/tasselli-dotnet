@@ -1054,13 +1054,24 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             .Select(value => value.Key)
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
-        return challenges.Length == 0
-            ? deleted
-            : deleted
-                + await context
-                    .Set<AuthenticationChallengeRecord>()
-                    .Where(value => challenges.Contains(value.Key))
-                    .ExecuteDeleteAsync(cancellationToken);
+        // One row per statement, by primary key, as EfActionLimiter.PurgeAsync:
+        // an approval renews the expired challenge of its browser by key and
+        // then writes the expiry index, where a delete of the whole batch may
+        // start. The expiry again: a challenge renewed since the read stays.
+        // Attempts, never negative, is not in the expiry index, so that index
+        // never serves the delete as cheaply as the key.
+        foreach (string challenge in challenges)
+        {
+            deleted += await context
+                .Set<AuthenticationChallengeRecord>()
+                .Where(value =>
+                    value.Key == challenge
+                    && value.ExpiresUtcTicks <= now.UtcTicks
+                    && value.Attempts >= 0
+                )
+                .ExecuteDeleteAsync(cancellationToken);
+        }
+        return deleted;
     }
 
     public Task<bool> LiftSessionRestrictionAsync(
