@@ -32,6 +32,7 @@
   <!-- Fixtures of other areas, from files that hold no tests. -->
   <ItemGroup>
     <Compile Include="../Tasselli.Auditing.Tests/AccessChainFixture.cs" Link="Shared/AccessChainFixture.cs" />
+    <Compile Include="../Tasselli.Authentication.Tests/AccessPeerHost.cs" Link="Shared/AccessPeerHost.cs" />
     <Compile Include="../Tasselli.Authentication.Tests/AuthenticationFixture.cs" Link="Shared/AuthenticationFixture.cs" />
     <Compile Include="../Tasselli.Authentication.Tests/ErasureHarness.cs" Link="Shared/ErasureHarness.cs" />
     <Compile Include="../Tasselli.Authentication.Tests/IdentityFactsSource.cs" Link="Shared/IdentityFactsSource.cs" />

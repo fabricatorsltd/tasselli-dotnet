@@ -25,10 +25,6 @@ public sealed class AccessGateFeature
     private readonly AccessGateState _state;
     private readonly AccessGateFault _fault;
     private readonly IPAddress? _address;
-
-    // The normalized socket peer that blocks also match when the access
-    // address is null; null when the peer is a BFF peer or unknown.
-    private readonly IPAddress? _blockPeer;
     private readonly Dictionary<
         AccessPoint,
         Lazy<Task<PreSessionResult>>
@@ -69,6 +65,10 @@ public sealed class AccessGateFeature
 
     internal bool HasAddress => _address is not null;
 
+    // The normalized socket peer that blocks also match when the access
+    // address is null; null when the peer is a BFF peer or unknown.
+    internal IPAddress? BlockPeer { get; }
+
     internal AccessGateFeature(
         HttpContext http,
         AccessGateState state,
@@ -77,7 +77,7 @@ public sealed class AccessGateFeature
     {
         _http = http;
         _state = state;
-        (_address, _blockPeer, bool bffPeer, AccessGateFault found) =
+        (_address, BlockPeer, bool bffPeer, AccessGateFault found) =
             state.Resolve(http);
         _fault = fault != AccessGateFault.None ? fault : found;
         PeerIsBff = bffPeer;
@@ -120,40 +120,7 @@ public sealed class AccessGateFeature
         return new ValueTask<PreSessionResult>(memo.Value);
     }
 
-    private PreSessionResult LookUpBlocks()
-    {
-        PreSessionResult result;
-        try
-        {
-            result =
-                _fault != AccessGateFault.None
-                    ? new PreSessionResult(
-                        PreSessionStatus.Unavailable,
-                        UnavailableDecision(AccessReason.None)
-                    )
-                    : MatchBlocks(Address ?? _blockPeer);
-        }
-#pragma warning disable CA1031 // A lookup that fails refuses the request; it never lets it through.
-        catch (Exception)
-#pragma warning restore CA1031
-        {
-            result = new PreSessionResult(
-                PreSessionStatus.Unavailable,
-                UnavailableDecision(AccessReason.Block)
-            );
-        }
-        if (
-            result is
-            { Status: not PreSessionStatus.Allow, Decision: { } decision }
-        )
-        {
-            AccessTelemetry.Decision(AccessPoint.Refresh, decision);
-            Refuse(decision);
-        }
-        return result;
-    }
-
-    private PreSessionResult MatchBlocks(IPAddress? address)
+    internal PreSessionResult MatchBlocks(IPAddress? address)
     {
         AccessBlockMatch match = _state.Snapshot.Blocks.Match(
             address,
@@ -179,10 +146,11 @@ public sealed class AccessGateFeature
         };
     }
 
-    // A refusal without a subject: counted for the hourly audit row of its
-    // block or country and signalled once per hour. Nothing else is kept,
-    // and a failing counter never changes the answer.
-    private void Refuse(AccessDecision decision)
+    // A refusal without a subject, or one of the check of each request, which
+    // writes no row of its own: counted for the hourly audit row of its block
+    // or country and signalled once per hour. Nothing else is kept, and a
+    // failing counter never changes the answer.
+    internal void Refuse(AccessDecision decision)
     {
         if (decision.Outcome != AccessOutcome.Deny || decision.Unavailable)
         {
@@ -210,6 +178,39 @@ public sealed class AccessGateFeature
         { }
     }
 
+    private PreSessionResult LookUpBlocks()
+    {
+        PreSessionResult result;
+        try
+        {
+            result =
+                _fault != AccessGateFault.None
+                    ? new PreSessionResult(
+                        PreSessionStatus.Unavailable,
+                        UnavailableDecision(AccessReason.None)
+                    )
+                    : MatchBlocks(Address ?? BlockPeer);
+        }
+#pragma warning disable CA1031 // A lookup that fails refuses the request; it never lets it through.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            result = new PreSessionResult(
+                PreSessionStatus.Unavailable,
+                UnavailableDecision(AccessReason.Block)
+            );
+        }
+        if (
+            result is
+            { Status: not PreSessionStatus.Allow, Decision: { } decision }
+        )
+        {
+            AccessTelemetry.Decision(AccessPoint.Refresh, decision);
+            Refuse(decision);
+        }
+        return result;
+    }
+
     private static AccessDecision UnavailableDecision(AccessReason reason) =>
         new(AccessOutcome.Deny, null, null, reason, null)
         {
@@ -228,8 +229,8 @@ public sealed class AccessGateFeature
             // else would match, so the evaluator is not asked.
             if (
                 address is null
-                && _blockPeer is not null
-                && MatchBlocks(_blockPeer)
+                && BlockPeer is not null
+                && MatchBlocks(BlockPeer)
                     is { Status: PreSessionStatus.Deny } blocked
             )
             {
@@ -427,6 +428,9 @@ internal sealed class AccessGateState
 
     internal AccessPolicySnapshot Snapshot { get; }
 
+    // EvaluateEveryRequest.
+    internal bool EveryRequest { get; }
+
     internal TimeProvider Time { get; }
 
     internal AccessNetworkSet Infrastructure { get; }
@@ -446,6 +450,7 @@ internal sealed class AccessGateState
     {
         Source = options.AddressSource;
         Snapshot = snapshot;
+        EveryRequest = options.EvaluateEveryRequest;
         Time = time;
         OriginalForHeaders = originalForHeaders;
         Infrastructure = AccessNetworkSet.Create(

@@ -150,6 +150,10 @@ public sealed class TasselliAuthorizationResultHandler(
     ) =>
         failure switch
         {
+            { Code: AccessPolicyUnavailableError.DefaultCode } => (
+                new AccessPolicyUnavailableError(),
+                StatusCodes.Status503ServiceUnavailable
+            ),
             { Status: StatusCodes.Status403Forbidden } => (
                 Error.Forbidden(failure.Code, Describe(failure.Code)),
                 StatusCodes.Status403Forbidden
@@ -188,6 +192,7 @@ public sealed class TasselliAuthorizationResultHandler(
                 "The session is missing, expired or revoked.",
             "Authentication.SessionRestricted" =>
                 "The session is restricted.",
+            "Authentication.AccessDenied" => "The request is not allowed.",
             _ => "Authentication failed.",
         };
 }
@@ -230,9 +235,9 @@ public static class TasselliAuthorizationResults
 
     /// <summary>
     /// Answers authorization challenges and forbids of these endpoints with a ResultEnvelope:
-    /// Authentication.InvalidSession or SessionRestricted from a rejecting scheme, Authentication.Unauthorized
-    /// otherwise, the error of a TasselliAuthorizationFailureReason, or Authorization.Forbidden. An API key whose
-    /// admission check is unavailable answers 503 with Retry-After instead of any of them. Schemes are not
+    /// Authentication.InvalidSession, SessionRestricted, AccessDenied or AccessPolicyUnavailable (503) from a
+    /// rejecting scheme, Authentication.Unauthorized otherwise, the error of a
+    /// TasselliAuthorizationFailureReason, or Authorization.Forbidden. An API key whose admission check is unavailable answers 503 with Retry-After instead of any of them. Schemes are not
     /// challenged or forbidden, so no WWW-Authenticate header is sent. Requires AddTasselliAuthorizationResults.
     /// </summary>
     public static TBuilder WithTasselliDenials<TBuilder>(

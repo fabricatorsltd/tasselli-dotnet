@@ -599,15 +599,24 @@ internal sealed partial class ActionConfirmationFilter(
         {
             return Deny(
                 options,
-                failure.Status == StatusCodes.Status403Forbidden
-                    ? Error.Forbidden(
+                failure.Code switch
+                {
+                    AccessPolicyUnavailableError.DefaultCode =>
+                        new AccessPolicyUnavailableError(),
+                    "Authentication.AccessDenied" => Error.Forbidden(
                         failure.Code,
-                        "The session is restricted."
-                    )
-                    : Error.Unauthorized(
+                        "The request is not allowed."
+                    ),
+                    _ when failure.Status == StatusCodes.Status403Forbidden =>
+                        Error.Forbidden(
+                            failure.Code,
+                            "The session is restricted."
+                        ),
+                    _ => Error.Unauthorized(
                         failure.Code,
                         "The session is missing, expired or revoked."
                     ),
+                },
                 failure.Status
             );
         }

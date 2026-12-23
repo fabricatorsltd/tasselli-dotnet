@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Credentials;
 using Tasselli.Authentication;
+using Tasselli.Authentication.Access;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Kernel.AspNetCore;
 
@@ -697,6 +698,47 @@ public sealed class CredentialTests
         Assert.Equal(expected, response.StatusCode);
     }
 
+    // A credential keeps its own network policy: the access check of each
+    // request belongs to the session scheme.
+    [Fact]
+    public async Task TheAccessCheckOfEachRequestLeavesACredentialAlone()
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync(
+            CredentialKind.PersonalAccessToken
+        );
+        await using WebApplication app = await HostAsync(
+            f,
+            CredentialClientIpSource.DirectSocket,
+            forwarding: false,
+            services =>
+            {
+                services.AddSingleton<IAccessPolicyStore, NoAccessStore>();
+                services.AddTasselliAccess(options =>
+                {
+                    options.AddressSource = ClientAddressSource.SocketPeer;
+                    options.EvaluateEveryRequest = true;
+                    options.HostRules =
+                    [
+                        new AccessRule(
+                            "nobody",
+                            AccessPoint.Refresh,
+                            AccessOutcome.Deny
+                        ),
+                    ];
+                });
+            }
+        );
+        using HttpClient client = app.GetTestClient();
+        client.BaseAddress = new Uri("https://localhost");
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", issued.Secret);
+
+        using HttpResponseMessage response = await client.GetAsync("/private");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     private static bool AudienceAccepted(string audience)
     {
         var services = new ServiceCollection();
@@ -745,7 +787,8 @@ public sealed class CredentialTests
     private static async Task<WebApplication> HostAsync(
         Fixture f,
         CredentialClientIpSource source,
-        bool forwarding = true
+        bool forwarding = true,
+        Action<IServiceCollection>? services = null
     )
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
@@ -773,6 +816,7 @@ public sealed class CredentialTests
                 RateLimitPartition.GetNoLimiter("test")
             )
         );
+        services?.Invoke(builder.Services);
         WebApplication app = builder.Build();
         app.Use(
             (context, next) =>

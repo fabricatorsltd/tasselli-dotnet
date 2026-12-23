@@ -74,6 +74,9 @@ public sealed class TasselliAccessOptions
     /// <summary>Evaluates the access policy again at each refresh, the host's and the selected tenant's. On by default. Source blocks still refuse a refresh when it is off.</summary>
     public bool ReevaluateOnRefresh { get; set; } = true;
 
+    /// <summary>Applies the blocks, the host countries and the host rules of the Refresh point to every request a Tasselli session authenticates, so a session used outside the zone is refused at once: 403 Authentication.AccessDenied, or 503 when the policy cannot be read, and nothing is revoked. Off by default: people who change network are refused until they return. Tenant rules and API credentials are not part of it.</summary>
+    public bool EvaluateEveryRequest { get; set; }
+
     /// <summary>Skips the second factor on a remembered device inside the listed host zones, or on any network with AnyNetwork; null is off. Needs an IRememberedFactorStore (AddTasselliAccessStore registers one).</summary>
     public RememberedFactorOptions? RememberedFactor { get; set; }
 

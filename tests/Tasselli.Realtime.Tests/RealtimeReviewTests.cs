@@ -1,10 +1,14 @@
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.Access;
+using Tasselli.Authentication.AspNetCore;
 using Tasselli.Infrastructure.Security;
 using Tasselli.Realtime.SignalR;
 using static Tasselli.Integrations.Tests.RealtimeHost;
@@ -63,6 +67,72 @@ public sealed class RealtimeReviewTests
                     )
                 )
         );
+
+    // The access check of each request belongs to requests: the registry's
+    // check of a live connection has no gate, and must not end it for that.
+    [Fact]
+    public async Task TheAccessCheckOfEachRequestLeavesALiveConnectionOpen()
+    {
+        AccessPeer peer = new() { Address = "198.51.100.7" };
+        await using var data =
+            new StrongAuthenticationTests.AuthenticationFixture(access: true);
+        await data.InitializeAsync();
+        await using RealtimeHost host = await RealtimeHost.StartAsync(
+            data.Store,
+            data.Clock,
+            services: services =>
+            {
+                services.AddSingleton<IStartupFilter>(
+                    new AccessPeerFilter(peer)
+                );
+                services.AddSingleton<IAccessPolicyStore, NoAccessStore>();
+                services.AddTasselliAccess(options =>
+                {
+                    options.AddressSource = ClientAddressSource.SocketPeer;
+                    options.EvaluateEveryRequest = true;
+                    options.HostZones =
+                    [
+                        new NetworkZone(
+                            "office",
+                            "Office",
+                            ["198.51.100.0/24"]
+                        ),
+                    ];
+                    options.HostRules =
+                    [
+                        new AccessRule(
+                            "office-only",
+                            AccessPoint.Refresh,
+                            AccessOutcome.Deny
+                        )
+                        {
+                            Zone = ZoneCondition.OutsideAll,
+                        },
+                    ];
+                });
+            }
+        );
+        Session session = await host.LoginAsync(Alice);
+        await using Watch watch = await host.ConnectAsync(
+            session,
+            HttpTransportType.WebSockets
+        );
+        RealtimeConnection connection = Assert.Single(host.Registry.Snapshot());
+
+        Assert.Equal(
+            SessionCheck.Live,
+            await host
+                .Services.GetRequiredService<RealtimeSessionChecks>()
+                .CheckAsync(connection, CancellationToken.None)
+        );
+
+        // A new connection is a request, and is checked.
+        peer.Address = "203.0.113.50";
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            host.ConnectAsync(session, HttpTransportType.WebSockets)
+        );
+        await StayOpenAsync(watch);
+    }
 
     [Fact]
     public async Task AStaffFactorWriteClosesTheImpersonationsItStarted()

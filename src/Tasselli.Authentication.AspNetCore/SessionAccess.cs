@@ -373,29 +373,21 @@ internal sealed partial class SessionAccess
             // it) or erased: already audited where it happened.
             return RefreshAccessOutcome.RequireMultiFactor;
         }
-        // A network-free grant has no zone to hold the session to, and lives
-        // only while the option that issued it is on. The session lives no
-        // longer than its grant, and no longer than the versions of the
-        // account the grant was issued at.
-        string? zone = login.RememberedFactorZoneId;
+        // The session lives no longer than its grant, and no longer than the
+        // versions of the account the grant was issued at.
         RememberedFactorRejection reason =
             grant.ExpiresAt <= clock.GetUtcNow()
                 ? RememberedFactorRejection.Expired
             : account.SecurityVersion != grant.SecurityVersion
             || account.CredentialVersion != grant.CredentialVersion
                 ? RememberedFactorRejection.Version
-            : zone is null && !options.AnyNetwork
-            || zone is not null
-                && snapshot.RelaxationZoneFingerprint(zone)
-                    != login.RememberedFactorZoneFingerprint
-            || options.ExcludedRoles.Any(role =>
-                roles.Contains(role, StringComparer.Ordinal)
-            )
-                ? RememberedFactorRejection.Policy
-            : zone is not null
-            && !snapshot.RelaxationZoneContains(zone, _gate.Address)
-                ? RememberedFactorRejection.OutsideZone
-            : RememberedFactorRejection.None;
+            : RequestAccess.RememberedPolicy(
+                options,
+                snapshot,
+                login,
+                roles,
+                _gate.Address
+            );
         if (reason == RememberedFactorRejection.None)
         {
             return null;

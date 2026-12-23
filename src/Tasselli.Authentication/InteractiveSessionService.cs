@@ -434,11 +434,14 @@ public sealed partial class InteractiveSessionService(
             cancellationToken,
             factors
         );
+        ImmutableArray<string> actorRoles = [];
         if (state.Actor is { } actor)
         {
             try
             {
-                await ActorPrincipalAsync(actor.Subject, cancellationToken);
+                actorRoles = (
+                    await ActorPrincipalAsync(actor.Subject, cancellationToken)
+                ).Roles;
             }
             catch (StrongAuthenticationException error)
                 when (error.Code == "Authentication.InvalidSession")
@@ -455,7 +458,10 @@ public sealed partial class InteractiveSessionService(
         return new(
             Elevated(Restrict(state, principal), principal.Policy),
             principal.Roles
-        );
+        )
+        {
+            ActorRoles = actorRoles,
+        };
     }
 
     /// <summary>Consumes a fresh step-up proof bound to this session and opens an elevation window. Requires SessionPolicy.ElevationLifetime and a store that implements ElevateSessionAsync, otherwise Authentication.ElevationUnavailable; recovery proofs never elevate. This overload does not evaluate conditional access; the /elevate route does.</summary>

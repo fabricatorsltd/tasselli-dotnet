@@ -7,6 +7,10 @@ namespace Tasselli.Authentication.Access;
 // a decision when it asks for one, not once per request.
 internal static class AccessTelemetry
 {
+    // The point tag of the check of each request (EvaluateEveryRequest),
+    // which applies the Refresh rules and is no point of its own.
+    internal const string RequestPoint = "request";
+
     private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> Decisions =
@@ -91,12 +95,15 @@ internal static class AccessTelemetry
             )
         );
 
-    internal static void Decision(AccessPoint point, AccessDecision decision)
+    internal static void Decision(AccessPoint point, AccessDecision decision) =>
+        Decision(PointName(point), decision);
+
+    internal static void Decision(string point, AccessDecision decision)
     {
         ArgumentNullException.ThrowIfNull(decision);
         Decisions.Add(
             1,
-            new KeyValuePair<string, object?>("point", PointName(point)),
+            new KeyValuePair<string, object?>("point", point),
             new KeyValuePair<string, object?>(
                 "outcome",
                 decision.Unavailable ? "unavailable" : OutcomeName(decision)

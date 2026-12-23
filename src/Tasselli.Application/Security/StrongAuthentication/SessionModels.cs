@@ -363,6 +363,10 @@ public sealed record SessionIdentity(
     ImmutableArray<string> Roles
 )
 {
+    // The staff actor's roles of an impersonation session, for the access
+    // check of each request; empty otherwise.
+    internal ImmutableArray<string> ActorRoles { get; init; } = [];
+
     /// <summary>For hosts that call InteractiveSessionService directly instead of the TasselliSession handler.</summary>
     public void RequireUnrestricted()
     {

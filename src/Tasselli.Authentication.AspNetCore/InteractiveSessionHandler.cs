@@ -49,7 +49,8 @@ public sealed class InteractiveSessionHandler(
     SessionHttpTransport transport
 ) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
-    private static readonly object RestrictedKey = new();
+    // The failure HandleChallengeAsync answers when it is not the 401.
+    private static readonly object RefusedKey = new();
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -78,6 +79,19 @@ public sealed class InteractiveSessionHandler(
                         client,
                         Context.RequestAborted
                     );
+            // Refused, not signed out: a 401 would make the client refresh,
+            // and a refresh from outside the zone may end the session.
+            if (
+                await RequestAccess.RefusalAsync(Context, identity) is
+                { } refusal
+            )
+            {
+                return Refuse(
+                    refusal.Code,
+                    refusal.Status,
+                    "Refused by the access policy."
+                );
+            }
             if (
                 client.Profile == SessionProfile.Browser
                 && Request.Method is not ("GET" or "HEAD" or "OPTIONS")
@@ -91,15 +105,11 @@ public sealed class InteractiveSessionHandler(
                 && !await AdmitsAccountChangeAsync(restriction.Kind, identity)
             )
             {
-                Context.Items[RestrictedKey] = true;
-                Context.Features.Set<ITasselliAuthenticationFailureFeature>(
-                    new SessionFailure(
-                        Scheme.Name,
-                        "Authentication.SessionRestricted",
-                        StatusCodes.Status403Forbidden
-                    )
+                return Refuse(
+                    "Authentication.SessionRestricted",
+                    StatusCodes.Status403Forbidden,
+                    "Restricted session."
                 );
-                return AuthenticateResult.Fail("Restricted session.");
             }
             Context.Features.Set(
                 new SessionHttpIdentityFeature(identity, client)
@@ -210,8 +220,9 @@ public sealed class InteractiveSessionHandler(
     protected override Task HandleChallengeAsync(
         AuthenticationProperties properties
     ) =>
-        Context.Items.ContainsKey(RestrictedKey)
-            ? RejectAsync(403, "Authentication.SessionRestricted")
+        Context.Items.TryGetValue(RefusedKey, out object? refused)
+        && refused is SessionFailure failure
+            ? RejectAsync(failure.Status, failure.Code)
             : RejectAsync(401);
 
     protected override Task HandleForbiddenAsync(
@@ -221,6 +232,16 @@ public sealed class InteractiveSessionHandler(
             is { Identity.Session.Restriction: not null }
             ? RejectAsync(403, "Authentication.SessionRestricted")
             : RejectAsync(403);
+
+    // A valid session this request may not use: no identity reaches the
+    // endpoint, and the challenge answers this code instead of the 401.
+    private AuthenticateResult Refuse(string code, int status, string message)
+    {
+        var failure = new SessionFailure(Scheme.Name, code, status);
+        Context.Items[RefusedKey] = failure;
+        Context.Features.Set<ITasselliAuthenticationFailureFeature>(failure);
+        return AuthenticateResult.Fail(message);
+    }
 
     // Restricted sessions are rejected unless the routed endpoint opts in;
     // no endpoint (authentication before routing) also rejects, and so does
