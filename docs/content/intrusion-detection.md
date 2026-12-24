@@ -705,7 +705,7 @@ status, body and limits.
 | Provider login, decoy subject resolved | `Authentication.ExternalRejected` | `decoy.oidc.resolved` | High |
 | Provider login, email claim equals a decoy login | Unchanged: the registration handle and `NotLinked` | `decoy.oidc.email` | Medium |
 | Passkey login | The ordinary answer | `decoy.passkey.resolved` | Critical |
-| API credential presented | `Denied`, as for any unknown selector | `decoy.credential.presented` | Critical if the secret matches, else High |
+| API credential presented (once per decoy, severity and client network partition per hour) | `Denied`, as for any unknown selector | `decoy.credential.presented` | Critical if the secret matches, else High |
 | Session start with a valid proof | `Authentication.InvalidSession`; the session is revoked at once | `decoy.session.refused` | Critical |
 | Session start with an invalid proof | The store's own refusal | `decoy.session.probe` | High |
 | Product collision hook | Your ordinary answer | `decoy.collision` | High |
@@ -716,7 +716,7 @@ status, body and limits.
 | Action ticket with a known selector and the wrong secret | A fresh challenge | `tasselli.action.ticket.secret` | Medium |
 | Action challenge locked by phrase mismatches | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.locked` | Medium |
 | Action handler returned without consuming its ticket | The handler's own answer | `tasselli.action.unconsumed` | High |
-| `X-Tasselli-Action-Expected` on an endpoint without an action | 400 `Authentication.ActionConfirmationNotConfigured` | `tasselli.action.not-configured` (detail: the route pattern) | Medium |
+| `X-Tasselli-Action-Expected` on an endpoint without an action (once per client network partition per hour) | 400 `Authentication.ActionConfirmationNotConfigured` | `tasselli.action.not-configured` (detail: the route pattern) | Medium |
 | Challenge window reached for a subject and action | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.challenge.limit` | Low |
 | Well-formed signature that fails for an enrolled device key, at step-up or login | 400 `Authentication.InvalidProof` | `tasselli.device-key.signature` | Medium |
 | Device key id of another subject or client at step-up or login | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
@@ -931,6 +931,14 @@ per source for one hour. The first alert is immediate; later hits raise the coun
 of that alert. At the end of the window, Tasselli sends an **update alert**
 with the total count when it grew. An update alert reports the window end as
 `lastSeenAt`: the marker keeps no exact time.
+
+The rules marked "once per client network partition per hour" store one signal
+per clock hour on each node, so the count of their alert does not grow with
+repeats. For a decoy credential and the expected action header, a node follows
+4,096 of these signals an hour. Past that, networks it has not seen yet share one
+signal per rule, and per decoy and severity, until the hour ends: the first use of
+a planted credential is reported even then. Inside a drill run every use of a
+decoy credential is signalled.
 
 Caps keep a flood from filling your outbox or your inbox. Each class has its own
 hourly counter, so one class never consumes another's quota:

@@ -655,7 +655,7 @@ nome dell'azione, tranne per `not-configured`, che riporta il pattern della rout
 | `tasselli.action.ticket.secret` | Medium | Un selettore noto arriva con il segreto sbagliato |
 | `tasselli.action.locked` | Medium | Una challenge si blocca dopo frasi errate |
 | `tasselli.action.unconsumed` | High | Un handler è terminato senza consumare |
-| `tasselli.action.not-configured` | Medium | L'header atteso ha raggiunto un endpoint senza azione |
+| `tasselli.action.not-configured` | Medium | L'header atteso ha raggiunto un endpoint senza azione; una volta all'ora per rete del client su ogni nodo |
 | `tasselli.action.challenge.limit` | Low | Un soggetto ha raggiunto la finestra delle challenge; una volta all'ora per soggetto e azione su ogni nodo |
 
 Le prove con chiave del dispositivo emettono segnali e contatori propri, elencati nel

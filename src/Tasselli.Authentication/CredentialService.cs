@@ -352,6 +352,9 @@ public sealed class CredentialService(
                 {
                     Decoy = true,
                     DecoyEntryId = decoy.Id,
+                    NetworkPartition = address is null
+                        ? null
+                        : AccessAddressWatch.Partition(address),
                     SecretMatched = plantedMatches,
                 }
             );

@@ -697,6 +697,37 @@ public sealed partial class DecoySeamPathTests
         Assert.True(Single(bare).SecretMatched);
     }
 
+    [Theory]
+    [InlineData("192.0.2.17", "ip:192.0.2.17")]
+    [InlineData("::ffff:192.0.2.17", "ip:192.0.2.17")]
+    [InlineData("2001:db8:0:1:2:3:4:5", "ip:2001:db8:0:1::/64")]
+    [InlineData(null, null)]
+    public async Task ADecoyCredentialIsReportedWithTheNetworkOfItsCaller(
+        string? address,
+        string? partition
+    )
+    {
+        var detection = new Detection();
+        var store = new Credentials();
+        IssuedCredential issued = await store.IssueAsync(
+            store.Service(),
+            CredentialKind.PersonalAccessToken
+        );
+        detection.Catalog.AddCredential(issued.Id, issued.Secret);
+
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            store
+                .Service(detection)
+                .AuthenticateAsync(
+                    issued.Secret,
+                    "api",
+                    address is null ? null : IPAddress.Parse(address)
+                )
+        );
+
+        Assert.Equal(partition, Single(detection).NetworkPartition);
+    }
+
     // OIDC: CompleteLoginAsync is the entry of the callback and the native
     // bridge; the registration path shares ContinueAsync with it.
 
