@@ -3875,7 +3875,7 @@
   "The access role.",
   "The new connection string.",
   "A task that ends when the connection is stored.",
-  "Protects every stored connection again with the current key. Run it before an old Data Protection key or its certificate is removed. It goes on after a tenant that fails and throws at the end: keep the old key until a call ends without an exception.",
+  "Protects every stored connection again with the current key. That key can still be under the old certificate: before a certificate is replaced, add a key under the new one and wait until every process has read it. It goes on after a tenant that fails and throws at the end. A call that ends without an exception does not prove that the old certificate can go: run it once more in a process that has only the new one. Keep the old keys, because other stored values can need them.",
   "A task that ends when every connection is stored again.",
   "Runs work in an active or suspended tenant, for example an import. Inside it the IDbContextFactory of the tenant context opens the database of the tenant. It does not hold the tenant: another operation can migrate or suspend it meanwhile. An exception of the work reaches the caller. Throws TenantUnavailableException when the catalog or the database cannot be used.",
   "The work. The tenant ends with it.",
