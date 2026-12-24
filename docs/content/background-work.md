@@ -76,7 +76,9 @@ builder.Services.Configure<HostOptions>(options =>
   `HostOptions.ShutdownTimeout` to at least `SubmitTimeout` plus 30 seconds, the
   time the dispatcher allows for recording the result. The .NET default is 30
   seconds and `SubmitTimeout` defaults to 60. A stop during rendering releases
-  the item unchanged.
+  the item unchanged, and no other rendering starts. Allow at least 65 seconds when
+  a renderer or a locale resolver of your own can ignore its token: the stop waits
+  for it until its limit.
 
 ### Enqueue inside your transaction
 
@@ -225,6 +227,57 @@ row, so several dispatchers on several nodes can share the table. For each item
 it renders once, stores the encrypted result, moves the item to `Submitting`
 and submits. Every later attempt sends the same content.
 
+The locale resolver and the renderer have 30 seconds together for each item. Then
+their token is cancelled and the dispatcher goes on without them: the item ends
+`Failed` with `RenderFailed`, without a retry, and the others are sent. The Scriban
+renderer stops a template that is still running at its next step, and gives each match
+of a regular expression one second.
+
+What ends within a second after the limit still counts. A mail returned then is sent,
+and an error goes to the [classifier](doc:background-work#classify-failures). The
+default one retries a database, timeout or I/O error, such as the one of a query that
+the token stopped: the item is rendered again after its back-off, up to `MaxAttempts`
+times and for up to 30 seconds each.
+
+A slow text of one customer then holds the other items that use it: they stay
+`Pending`, for every node, and spend no attempt. The items that wait have the same
+database, app, sender and template, and:
+
+- the same locale and [variant](doc:mail-templates#variants-in-the-outbox), when the
+  rendering named a variant. It counts even when the time ends in a common text or
+  layout that is used with it;
+- the same `Context`, when no variant was named and the item has one. Give each customer
+  a value of its own, because customers with the same value wait together.
+
+Any other text may belong to everybody and is never held: each slow item takes its own
+30 seconds, and the mail behind it is sent after them.
+
+The first wait is one minute and each further one in a row lasts twice as long, up to
+one hour; each node counts for itself. After a wait up to `Parallelism` items are tried
+together. A rendering that ends in time but takes more than five seconds is sent, and
+its text waits for one minute, which does not make the next wait longer. A faster one
+makes the next wait a minute again, and so does an hour after the end of the last wait.
+
+So each slow text delays the mail of the others by about 30 seconds each time, and
+several slow texts of one customer add up. The mail that shares a held text waits for
+the whole time, once for each slow item. A text that you correct is used when its wait
+ends. The node logs one warning for each wait, with the template key and the item id. A
+slow preview holds only the previews of its text.
+
+Your own `IMailOutboxRenderer` or `IMailOutboxLocaleResolver` must observe its token.
+One that ignores it runs on in the background, in a service scope that only the two of
+them share, and what it returns is dropped. Until it ends:
+
+- its variant is not rendered again, not even after its wait; when it named none, no
+  item with the same sender and template is;
+- once four texts of one sender are in this state, nothing more is rendered for that
+  sender in that database and app, and once sixteen of the node are, nothing more is
+  rendered at all. Previews count only for the sixteen. Each case logs one warning with
+  the item ids and the template keys. Items already rendered are still sent.
+
+The same holds while the services of that scope take longer than the 30 seconds to
+close, but a mail that was rendered in time is sent.
+
 A row that already has a `RenderedPayload` is not rendered, even when it was
 inserted that way, so a check inside a custom `IMailOutboxRenderer`, such as a
 limit per recipient, does not run for it. Both payloads of a row are encrypted
@@ -330,7 +383,8 @@ lane, with an error in the log, and a later poll tries again.
 or `Submit`), except a [refusal by the renderer](doc:background-work#refuse-a-mail-while-rendering),
 and decides `Retry`, `Fail` or `Unknown`. The default classifier
 retries database, timeout and I/O errors while rendering and a missing
-template, fails other render errors and unreadable payloads, keeps a transport
+template, fails other render errors, a regular expression that ran out of time
+included, and unreadable payloads, keeps a transport
 `UnknownOutcome` unknown, fails `Rejected` and `MessageTooLarge`, and retries
 every other transport failure. It also fails an attachment that is not
 allowed, does not match its digest or is too large, retries one that the source
@@ -405,9 +459,9 @@ builder.Services.AddScoped<IMailOutboxRenderer, LimitedRenderer>();
   `OnUnknownOutcomeAsync`.
 - **Count by `entry.Id`, not by call.** A stored rendering is sent as it is, so a
   retry after a failed submission does not ask the renderer again. It is asked again
-  when a render error is retried, when the node stopped before the rendering was
-  stored and, with previews on, once after the send. A rejection for the preview
-  only skips the preview.
+  when a render error is retried, when the text of the item had to wait, when the node
+  stopped before the rendering was stored and, with previews on, once after the send. A
+  rejection for the preview only skips the preview.
 
 ### Handle unknown outcomes
 
@@ -785,7 +839,11 @@ types, never an address, a file name or a reference.
 ITemplateRenderer accepts reviewed Scriban text and JSON data. Unknown variables
 fail, HTML-mode strings are escaped and output/execution bounds apply. It does not
 expose arbitrary CLR services or filesystem includes. Reviewed HTML remains trusted
-content; this adapter is not a hostile-template sandbox.
+content; this adapter is not a hostile-template sandbox. When its token is cancelled,
+rendering stops at the next step of the template, and each match of a regular
+expression has one second: pass a token that ends in time when you call it outside the
+mail outbox. The call blocks its thread meanwhile, and one step that searches a very
+long text can take some seconds more.
 
 ## Understand SMTP success
 

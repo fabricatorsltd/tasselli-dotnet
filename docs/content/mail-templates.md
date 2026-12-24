@@ -359,6 +359,10 @@ those values. Give each template key to the people you trust with its model:
   print it through `html.escape`, or their text becomes markup.
 - **The limits of the renderer do not judge a text.** They bound the output, the loops
   and what a template can reach, not how long it runs or what it does with its model.
+- **Give each customer a variant of its own to edit.** In the outbox the mail of a slow
+  variant [waits](doc:background-work#what-the-dispatcher-does), and the mail of the
+  others goes on. A slow text that customers share is not held: each of its items makes
+  the mail behind it wait, for up to 30 seconds.
 
 Show a preview before saving. Render the text with fixed sample data, never with the
 data of a real person or a working link, and show the HTML in a frame without scripts

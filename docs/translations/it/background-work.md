@@ -82,7 +82,9 @@ builder.Services.Configure<HostOptions>(options =>
   tempo che il dispatcher concede per registrare il risultato. Il valore
   predefinito di .NET è 30 secondi e `SubmitTimeout` vale 60 per impostazione
   predefinita. Un arresto durante la generazione rilascia l'elemento
-  invariato.
+  invariato, e non ne inizia un'altra. Concedi almeno 65 secondi quando un tuo
+  renderer o resolver della lingua può ignorare il suo token: l'arresto lo aspetta
+  fino al suo limite.
 
 ### Accodare nella tua transazione
 
@@ -240,6 +242,62 @@ condividere la tabella. Per ogni elemento genera il contenuto una sola volta,
 salva il risultato cifrato, porta l'elemento in `Submitting` e lo invia. Ogni
 tentativo successivo invia lo stesso contenuto.
 
+Il resolver della lingua e il renderer hanno insieme 30 secondi per ogni elemento.
+Poi il loro token viene annullato e il dispatcher prosegue senza di loro: l'elemento
+termina `Failed` con `RenderFailed`, senza nuovi tentativi, e gli altri vengono inviati.
+Il renderer Scriban ferma un template ancora in esecuzione al suo passo successivo e dà
+un secondo a ogni ricerca di un'espressione regolare.
+
+Ciò che termina entro un secondo dal limite conta ancora. Una mail restituita in quel
+momento viene inviata, e un errore passa al
+[classificatore](doc:background-work#classify-failures). Quello predefinito ritenta un
+errore di database, di timeout o di I/O, come quello di una query fermata dal token:
+l'elemento viene generato di nuovo dopo la sua attesa, fino a `MaxAttempts` volte e per
+al massimo 30 secondi ognuna.
+
+Un testo lento di un cliente blocca allora gli altri elementi che lo usano: restano
+`Pending`, per tutti i nodi, e non consumano tentativi. Gli elementi che attendono hanno
+lo stesso database, app, mittente e template, e:
+
+- la stessa lingua e la stessa [variante](doc:mail-templates#variants-in-the-outbox),
+  quando il rendering ha indicato una variante. Vale anche quando il tempo finisce in un
+  testo o in un layout comune usato con essa;
+- lo stesso `Context`, quando non è stata indicata una variante e l'elemento ne ha uno.
+  Dai a ogni cliente un valore suo, perché i clienti con lo stesso valore attendono
+  insieme.
+
+Ogni altro testo può essere di tutti e non viene mai bloccato: ogni elemento lento
+prende i suoi 30 secondi, e la posta che lo segue viene inviata dopo.
+
+La prima attesa è di un minuto e ognuna delle successive consecutive dura il doppio,
+fino a un'ora; ogni nodo conta per sé. Dopo un'attesa vengono provati insieme fino a
+`Parallelism` elementi. Un rendering che termina in tempo ma dura più di cinque secondi
+viene inviato, e il suo testo attende un minuto, che non allunga l'attesa seguente. Uno
+più veloce riporta l'attesa seguente a un minuto, e così un'ora trascorsa dalla fine
+dell'ultima attesa.
+
+Ogni testo lento ritarda quindi ogni volta la posta degli altri di circa 30 secondi, e
+più testi lenti di un cliente si sommano. La posta che condivide un testo bloccato
+attende per tutto il tempo, una volta per ogni elemento lento. Un testo che correggi
+viene usato alla fine della sua attesa. Il nodo scrive nel log un avviso per ogni
+attesa, con la chiave del template e l'id dell'elemento. Un'anteprima lenta blocca solo
+le anteprime del suo testo.
+
+Un tuo `IMailOutboxRenderer` o `IMailOutboxLocaleResolver` deve rispettare il token.
+Uno che lo ignora continua in background, in uno scope di servizi condiviso solo da
+loro due, e ciò che restituisce viene scartato. Finché non termina:
+
+- la sua variante non viene più generata, nemmeno dopo la sua attesa; se non ne ha
+  indicata una, non lo è nessun elemento con lo stesso mittente e lo stesso template;
+- quando quattro testi di un mittente sono in questo stato, non viene generato altro
+  per quel mittente in quel database e in quell'app, e quando lo sono sedici del nodo
+  non viene generato più nulla. Le anteprime contano solo per i sedici. Ogni caso scrive
+  nel log un solo avviso con gli id degli elementi e le chiavi dei template. Gli
+  elementi già generati vengono comunque inviati.
+
+Lo stesso vale finché i servizi di quello scope impiegano più dei 30 secondi a chiudersi,
+ma una mail generata in tempo viene inviata.
+
 Una riga che ha già un `RenderedPayload` non passa dal rendering, anche se è stata
 inserita così, quindi un controllo dentro un `IMailOutboxRenderer` personalizzato,
 come un limite per destinatario, non viene eseguito per quella riga. Entrambi i
@@ -352,7 +410,8 @@ successivo riprova.
 `Render` o `Submit`), tranne un [rifiuto del renderer](doc:background-work#refuse-a-mail-while-rendering),
 e decide `Retry`, `Fail` o `Unknown`. Il classificatore
 predefinito riprova gli errori di database, timeout e I/O durante la
-generazione e un template mancante, fa fallire gli altri errori di generazione
+generazione e un template mancante, fa fallire gli altri errori di generazione,
+compresa un'espressione regolare che ha esaurito il suo tempo,
 e i payload illeggibili, mantiene sconosciuto un `UnknownOutcome` del
 trasporto, fa fallire `Rejected` e `MessageTooLarge` e riprova ogni altro
 errore del trasporto. Fa fallire anche un allegato non ammesso, che
@@ -433,9 +492,9 @@ builder.Services.AddScoped<IMailOutboxRenderer, LimitedRenderer>();
 - **Conta per `entry.Id`, non per chiamata.** Un contenuto già salvato viene inviato
   così com'è, quindi un nuovo tentativo dopo un invio fallito non interpella di nuovo
   il renderer. Il renderer viene chiamato ancora quando si ritenta un errore di
-  generazione, quando il nodo si è fermato prima di salvare il contenuto e, con le
-  anteprime attive, una volta dopo l'invio. Un rifiuto per l'anteprima salta solo
-  l'anteprima.
+  generazione, quando il testo dell'elemento ha dovuto attendere, quando il nodo si è
+  fermato prima di salvare il contenuto e, con le anteprime attive, una volta dopo
+  l'invio. Un rifiuto per l'anteprima salta solo l'anteprima.
 
 ### Gestire gli esiti sconosciuti
 
@@ -835,7 +894,11 @@ variabili sconosciute generano un errore, le stringhe in modalità HTML sono
 sottoposte a escape e si applicano limiti di output ed esecuzione. I template
 non possono accedere a servizi CLR arbitrari o includere file locali. L'HTML
 revisionato rimane contenuto attendibile. Per template non attendibili serve
-un ambiente isolato adatto.
+un ambiente isolato adatto. Quando il suo token viene annullato, il rendering si ferma
+al passo successivo del template, e ogni ricerca di un'espressione regolare ha un
+secondo: passa un token che scade in tempo quando lo chiami fuori dall'outbox della
+posta. Intanto la chiamata blocca il suo thread, e un passo che cerca in un testo molto
+lungo può richiedere qualche secondo in più.
 
 ## Interpretare il successo SMTP
 

@@ -283,3 +283,70 @@ internal sealed class RecordingTransport : IMailTransport
             : await Behavior(message, cancellationToken);
     }
 }
+
+// The fixture's time, with timers that fire only when the test fires them, once
+// each. A timer whose owner is done is passed over.
+internal sealed class HeldTimers(TimeProvider time) : TimeProvider
+{
+    private readonly ConcurrentQueue<HeldTimer> _timers = new();
+
+    public override DateTimeOffset GetUtcNow() => time.GetUtcNow();
+
+    public override ITimer CreateTimer(
+        TimerCallback callback,
+        object? state,
+        TimeSpan dueTime,
+        TimeSpan period
+    )
+    {
+        var timer = new HeldTimer(dueTime, () => callback(state));
+        _timers.Enqueue(timer);
+        return timer;
+    }
+
+    public async Task FireAsync(TimeSpan due)
+    {
+        for (int index = 0; index < 500; index++)
+        {
+            if (
+                _timers.FirstOrDefault(timer =>
+                    timer.Due == due && !timer.Disposed && !timer.Fired
+                ) is
+                { } held
+            )
+            {
+                held.Fire();
+                return;
+            }
+            await Task.Delay(10);
+        }
+        Assert.Fail("No timer of " + due + " was created.");
+    }
+
+    private sealed class HeldTimer(TimeSpan due, Action fire) : ITimer
+    {
+        private volatile bool _disposed;
+
+        public TimeSpan Due => due;
+
+        public bool Disposed => _disposed;
+
+        public bool Fired { get; private set; }
+
+        public void Fire()
+        {
+            Fired = true;
+            fire();
+        }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+        public void Dispose() => _disposed = true;
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+}

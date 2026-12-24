@@ -523,6 +523,7 @@ public sealed partial class LocalizedMailTemplates(
     )
     {
         ArgumentNullException.ThrowIfNull(template);
+        MailDispatchContext.Use(template.Locale, variant);
         MailTemplateContent content = template.Content;
         content.Validate();
         string subject = await SubjectAsync(
@@ -575,6 +576,7 @@ public sealed partial class LocalizedMailTemplates(
     )
     {
         ArgumentNullException.ThrowIfNull(content);
+        MailDispatchContext.Use(content.Locale, variant);
         MailTemplate layout = await ResolveCoreAsync(
             appId,
             layoutKey,

@@ -44,6 +44,7 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
     private readonly Dictionary<short, long> _maintenanceDue = [];
     private readonly Dictionary<short, MailOutboxRecovery> _recoveries = [];
     private readonly MailSenderPauses _pauses = new();
+    private readonly MailRenderings _renderings;
     private readonly ITenantDatabaseRouter _router;
     private readonly IServiceScopeFactory _scopes;
     private readonly IOptions<MailOutboxOptions> _options;
@@ -76,6 +77,7 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
         _clock = clock;
         _logger = logger;
         _attachments = attachmentPolicy ?? MailAttachmentPolicy.Default;
+        _renderings = new(scopes, clock, logger);
         Passes = new TenantDatabasePasses(
             router,
             new TenantDatabasePassesOptions
@@ -155,7 +157,8 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
             _clock,
             _logger,
             _attachments,
-            _pauses
+            _pauses,
+            _renderings
         );
 
     // Checked once per index. A database whose context does not map the

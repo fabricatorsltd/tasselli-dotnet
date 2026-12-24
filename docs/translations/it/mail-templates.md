@@ -377,6 +377,10 @@ suo modello:
   markup.
 - **I limiti del renderer non giudicano un testo.** Limitano l'output, i cicli e ciò
   che un template può raggiungere, non quanto dura né che cosa fa con il suo modello.
+- **Dai a ogni cliente una variante sua da modificare.** Nell'outbox la posta di una
+  variante lenta [attende](doc:background-work#what-the-dispatcher-does), e quella degli
+  altri prosegue. Un testo lento condiviso tra i clienti non viene bloccato: ogni suo
+  elemento fa attendere la posta che lo segue, fino a 30 secondi.
 
 Mostra un'anteprima prima di salvare. Genera il testo con dati di esempio fissi, mai
 con i dati di una persona reale o con un link funzionante, e mostra l'HTML in un frame

@@ -14,7 +14,8 @@ namespace Tasselli.Infrastructure.Mailing;
 /// statement keyed by the item id and its lease token, so several dispatchers
 /// on several nodes can share one table. Host shutdown never cancels a
 /// submission that started; set HostOptions.ShutdownTimeout to at least
-/// SubmitTimeout plus 30 seconds for the marks.
+/// SubmitTimeout plus 30 seconds for the marks, and to at least 65 seconds when
+/// a renderer or a locale resolver of the host can ignore its token.
 /// </summary>
 public sealed class MailOutboxDispatcher<TContext>(
     IDbContextFactory<TContext> factory,
@@ -44,7 +45,8 @@ public sealed class MailOutboxDispatcher<TContext>(
         clock,
         logger,
         attachmentPolicy ?? MailAttachmentPolicy.Default,
-        new MailSenderPauses()
+        new MailSenderPauses(),
+        new MailRenderings(scopes, clock, logger)
     );
 
     private readonly MailOutboxRecovery _recovery = new(clock);

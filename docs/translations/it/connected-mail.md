@@ -96,8 +96,10 @@ Funzionalità disponibile. Il rendering
 è facoltativo e indipendente dall'invio. `TemplateRenderOptions` controlla
 i **caratteri** di sorgente, modello JSON e output, oltre alle iterazioni
 dei cicli. I valori predefiniti rimangono 65.536 / 1.048.576 / 1.048.576
-caratteri e 10.000 iterazioni. Gli host attendibili possono aumentare o
-ridurre questi limiti positivi di tipo `int`, senza i precedenti tetti
+caratteri e 10.000 iterazioni. Non limitano il tempo: quando il suo token
+viene annullato, il rendering si ferma al passo successivo del template, e ogni
+ricerca di un'espressione regolare ha un secondo. Gli host attendibili possono
+aumentare o ridurre questi limiti positivi di tipo `int`, senza i precedenti tetti
 fissi. Il renderer ne acquisisce un'istantanea alla creazione. Le richieste
 non possono scegliere i propri limiti. Questi limiti proteggono le risorse
 di esecuzione e sono indipendenti da quelli dei provider di posta.
