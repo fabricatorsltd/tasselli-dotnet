@@ -39,6 +39,18 @@ entro MaximumStaleAge, poi la risoluzione fallisce in modo chiuso. La
 convergenza della revoca tra repliche segue RefreshInterval; un'invalidazione
 globale immediata richiede infrastruttura del prodotto.
 
+Una volta registrato, quel provider risponde per ogni schema API key dell'host.
+Uno schema aggiunto con `AddApiKey` che imposta anche `Keys` o `Validator` ferma
+l'avvio: il messaggio indica lo schema e che cosa togliere, così le chiavi
+rimaste nelle impostazioni dopo il passaggio al provider non vengono né accettate
+né dimenticate. Se quelle chiavi arrivano con un ricaricamento successivo delle
+opzioni, o se lo schema è stato aggiunto con `AddScheme`, falliscono invece le sue
+richieste. `Keys` e `Validator` sono per un host senza il provider.
+
+Uno schema senza `Keys` accetta ogni chiave attiva del provider. Per riservarlo a
+pochi client, richiedi uno scope sui suoi endpoint o rifiuta gli altri in
+`AdmitAsync`.
+
 `ApiKeyAuthenticationOptions.AdmitAsync` è il punto in cui il prodotto aggancia
 quel controllo. Viene eseguito dopo che una chiave corrisponde, tramite lo
 snapshot, `Validator` o `Keys`, con la richiesta, il principal (con i claim di

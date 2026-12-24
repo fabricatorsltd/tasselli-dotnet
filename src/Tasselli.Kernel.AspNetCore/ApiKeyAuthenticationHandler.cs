@@ -22,7 +22,9 @@ namespace Tasselli.Kernel.AspNetCore;
 /// unrecognised key fails. The built-in match compares the presented key against
 /// <see cref="ApiKeyAuthenticationOptions.Keys"/> in constant time
 /// (<see cref="ApiKeyMatcher"/>); a caller wanting a dynamic lookup sets
-/// <see cref="ApiKeyAuthenticationOptions.Validator"/> instead.
+/// <see cref="ApiKeyAuthenticationOptions.Validator"/> instead. A registered
+/// <see cref="IApiKeyResolver"/> replaces both for every scheme, and a scheme
+/// that still sets one of them is refused.
 /// </summary>
 public sealed partial class ApiKeyAuthenticationHandler
     : AuthenticationHandler<ApiKeyAuthenticationOptions>
@@ -31,6 +33,8 @@ public sealed partial class ApiKeyAuthenticationHandler
         new(JsonSerializerDefaults.Web);
     private readonly IApiKeyResolver? _resolver;
     private ApiKeyUnavailableResult? _unavailable;
+
+    internal bool HasResolver => _resolver is not null;
 
     // An API key scheme of this request is unavailable and a scheme challenged
     // earlier, that one or another, already wrote the answer.
@@ -50,6 +54,8 @@ public sealed partial class ApiKeyAuthenticationHandler
     /// Constructs the handler with the preferred identity-aware resolver. The
     /// original constructor remains available for direct construction and for
     /// consumers that still use <see cref="ApiKeyAuthenticationOptions.Keys"/>.
+    /// The resolver answers for every scheme, so authentication throws for a
+    /// scheme that also sets Keys or a Validator.
     /// </summary>
     public ApiKeyAuthenticationHandler(
         IOptionsMonitor<ApiKeyAuthenticationOptions> options,
@@ -65,6 +71,17 @@ public sealed partial class ApiKeyAuthenticationHandler
     /// <inheritdoc />
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        // ApiKeyResolverValidation refuses this at start for AddApiKey; it does
+        // not see options that change later or a scheme added with AddScheme.
+        if (
+            HasResolver
+            && ApiKeyResolverValidation.Conflict(Scheme.Name, Options)
+                is { } conflict
+        )
+        {
+            throw new InvalidOperationException(conflict);
+        }
+
         if (
             !Request.Headers.TryGetValue(
                 Options.HeaderName,

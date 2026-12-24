@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Tasselli.Kernel.AspNetCore;
 
@@ -21,13 +23,19 @@ public static class ApiKeyAuthenticationExtensions
         Action<ApiKeyAuthenticationOptions> configureOptions)
         => builder.AddApiKey(ApiKeyDefaults.AuthenticationScheme, configureOptions);
 
-    /// <summary>Adds the API key scheme under <paramref name="authenticationScheme"/>.</summary>
+    /// <summary>
+    /// Adds the API key scheme under <paramref name="authenticationScheme"/>. The host does not start when an
+    /// IApiKeyResolver is registered and the scheme also sets Keys or a Validator.
+    /// </summary>
     public static AuthenticationBuilder AddApiKey(
         this AuthenticationBuilder builder,
         string authenticationScheme,
         Action<ApiKeyAuthenticationOptions> configureOptions)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        builder.Services.AddOptions<ApiKeyResolverCheck>(authenticationScheme).ValidateOnStart();
+        builder.Services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IValidateOptions<ApiKeyResolverCheck>, ApiKeyResolverValidation>());
         return builder.AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(
             authenticationScheme, configureOptions);
     }
