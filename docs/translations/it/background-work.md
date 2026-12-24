@@ -333,6 +333,27 @@ altri mittenti proseguono (con il dispatcher per tenant, la pausa vale per quel
 mittente in quel database). Ogni tentativo di invio scrive una riga nel registro
 degli invii.
 
+Un mittente non occupa i posti degli altri. Il mittente è il `Sender` dell'elemento,
+cioè una casella collegata, oppure il trasporto di sistema quando è null:
+
+- **Turni.** Un batch prende un elemento di ogni mittente, poi un secondo di ognuno, e
+  così via, e li invia in quell'ordine. Un mittente da solo riempie comunque il batch.
+  Quando lunghi arretrati di caselle collegate riempiono la lettura degli elementi
+  pronti, fino a 9 altre letture cercano altri mittenti oltre quegli arretrati.
+  L'arretrato del trasporto di sistema non viene superato: usa una
+  [corsia](doc:background-work#keep-places-for-urgent-mail) per la posta che non può
+  aspettare dietro una tua newsletter.
+- **Timeout.** Dopo tre invii di fila che hanno esaurito il tempo, il mittente è in
+  pausa sul nodo per `BackOffBase`, e ogni timeout successivo raddoppia la pausa, fino
+  a 5 minuti o a `MaxRetryAfter` quando è più breve. Con un `Parallelism` più alto
+  contano anche gli invii già in corso, quindi la prima pausa può essere più lunga.
+  Qualsiasi altra risposta del server azzera il conteggio. Gli elementi in attesa non
+  consumano tentativi.
+- **Che cosa aspetta ancora.** Un batch finisce con il suo invio più lento, quindi un
+  server che risponde appena prima di `SubmitTimeout` rallenta gli altri senza una
+  pausa. Abbassa `SubmitTimeout` o alza `Parallelism` quando i clienti collegano server
+  propri.
+
 ### Riservare posti alla posta urgente
 
 Il dispatcher prende per primi gli elementi pronti da più tempo, quindi un avviso di
@@ -356,8 +377,8 @@ builder.Services.AddTasselliMailOutbox<AppDbContext>(options =>
   `AppIds` o la sua chiave di template è in `TemplateKeys`. Un elemento di due
   corsie attende in entrambe, occupa un solo posto e viene inviato una volta sola.
 - **Posti.** Con `BatchSize` 10 e la corsia qui sopra, un batch prende fino a 3
-  avvisi e fino a 7 altri elementi, in ogni gruppo prima i lease scaduti, e invia
-  per primi gli avvisi. I posti che non servono a un gruppo vanno all'altro, quindi
+  avvisi e fino a 7 altri elementi, in ogni gruppo prima i lease scaduti e i mittenti
+  a turno, e invia per primi gli avvisi. I posti che non servono a un gruppo vanno all'altro, quindi
   un arretrato da una parte non trattiene mai l'altra. Un elemento senza corsia
   viene sempre inviato: i posti `Reserved` di tutte le corsie sommano a meno di
   `BatchSize`, altrimenti l'avvio fallisce.
@@ -366,12 +387,12 @@ builder.Services.AddTasselliMailOutbox<AppDbContext>(options =>
   `ceil(BatchSize / Parallelism)` volte `SubmitTimeout` più la generazione e la lettura
   degli allegati, e poi gli avvisi pronti prima di lui. Un `BatchSize` più basso o un
   `Parallelism` più alto accorciano l'attesa.
-- **Pause.** Un mittente limitato dal provider è in pausa in ogni corsia, quindi una
+- **Pause.** Un mittente limitato dal provider, o i cui invii vanno in timeout, è in
+  pausa in ogni corsia, quindi una
   pausa del trasporto di sistema trattiene anche i suoi avvisi. Dai alla posta
   urgente un `Sender` proprio quando la posta massiva può esaurire il limite del
-  provider. Ogni gruppo guarda solo i suoi `3 * BatchSize` elementi pronti da più
-  tempo, quindi molti elementi di un mittente in pausa possono lasciare posti vuoti
-  e trattenere il resto del loro gruppo finché la pausa non finisce.
+  provider. Gli elementi di un mittente in pausa non vengono letti finché la pausa non
+  finisce, quindi un loro lungo arretrato non lascia posti vuoti.
 - **Modifiche e deploy.** La riga non salva nulla sulle corsie: non richiedono
   migrazioni e valgono per la posta già in coda. Ogni acquisizione resta un solo
   aggiornamento condizionale per riga, quindi nodi con corsie diverse non inviano mai
@@ -383,7 +404,9 @@ Ogni corsia aggiunge una lettura a ogni batch, e una seconda a un batch che cerc
 anche i lease scaduti. La lettura degli elementi pronti segue l'indice
 `(State, DueUtcTicks)` e controlla l'app id e la chiave di template di ogni riga
 finché ne ha abbastanza, quindi una corsia con poca posta scorre tutto l'arretrato
-pronto.
+pronto. Allo stesso modo, cercare oltre l'arretrato di un mittente in pausa o di una
+casella collegata molto attiva scorre quell'arretrato: invia una spedizione molto
+grande in più parti con `NotBefore`.
 
 Indica in una corsia la posta urgente, non quella massiva. Con la posta massiva in
 una corsia è la lettura di tutta l'altra posta a scorrere quell'arretrato, e un

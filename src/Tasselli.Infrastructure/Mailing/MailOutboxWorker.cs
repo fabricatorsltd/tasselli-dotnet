@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -35,6 +36,17 @@ internal sealed class MailOutboxWorker(
 {
     private const int MarkAttempts = 3;
     private static readonly TimeSpan MarkTimeout = TimeSpan.FromSeconds(30);
+
+    // A pause after so many sends in a row that ran out of time. It starts at
+    // BackOffBase and doubles with each further one, up to the longest.
+    private const int TimeoutsBeforePause = 3;
+    private static readonly TimeSpan LongestTimeoutPause = TimeSpan.FromMinutes(
+        5
+    );
+
+    // Reads of the due rows of one share, to find senders behind the backlogs
+    // of others.
+    private const int MaximumReads = 10;
 
     private int _checked;
 
@@ -230,6 +242,41 @@ internal sealed class MailOutboxWorker(
             .Take(take)
             .Select(row => new MailOutboxCandidate(row.Id, row.Sender));
 
+    // The rows of the other senders. A row without a sender uses the system
+    // transport.
+    internal static IQueryable<MailOutboxRecord> Without(
+        IQueryable<MailOutboxRecord> rows,
+        bool system,
+        IReadOnlyCollection<string> connections
+    )
+    {
+        if (system)
+        {
+            rows = rows.Where(row => row.Sender != null);
+        }
+        if (connections.Count == 0)
+        {
+            return rows;
+        }
+        Expression<Func<MailOutboxRecord, string?>> sender = row => row.Sender;
+        Expression<Func<MailOutboxRecord, bool>> named = MailStoreParts.In(
+            sender,
+            connections
+        );
+        return rows.Where(
+            Expression.Lambda<Func<MailOutboxRecord, bool>>(
+                Expression.OrElse(
+                    Expression.Equal(
+                        sender.Body,
+                        Expression.Constant(null, typeof(string))
+                    ),
+                    Expression.Not(named.Body)
+                ),
+                sender.Parameters
+            )
+        );
+    }
+
     // One autocommit statement per row, keyed by the primary key; the
     // predicate re-checks the state, so a concurrent claimer gets 0 rows.
     internal static Task<int> ClaimRowAsync(
@@ -407,9 +454,8 @@ internal sealed class MailOutboxWorker(
     // Every share fills its own places first, expired leases before pending
     // rows, so neither a backlog nor another lane holds them back; the places
     // an idle share leaves go to the others. A share reads only its oldest rows,
-    // so paused senders among them can leave places empty. Left is true when
-    // expired leases that could be claimed remain, or when a read came back full
-    // and may hide some.
+    // without those of paused senders. Left is true when expired leases that
+    // could be claimed remain, or when a read came back full and may hide some.
     private async Task<(MailOutboxRecord[] Rows, bool Left)> ClaimAsync(
         MailOutboxOptions settings,
         bool includeExpired,
@@ -418,6 +464,7 @@ internal sealed class MailOutboxWorker(
     {
         long now = Now();
         int take = 3 * settings.BatchSize;
+        (bool system, string[] held) = pauses.Held(databaseIndex, now);
         await using DbContext context = await open(cancellationToken);
         DbSet<MailOutboxRecord> set = context.Set<MailOutboxRecord>();
         MailOutboxShare[] shares = MailOutboxShare.Of(settings);
@@ -426,13 +473,32 @@ internal sealed class MailOutboxWorker(
         for (int index = 0; index < shares.Length; index++)
         {
             MailOutboxShare share = shares[index];
-            MailOutboxCandidate[] pending = await Due(
-                    set.AsNoTracking(),
-                    share,
-                    now,
-                    take
-                )
-                .ToArrayAsync(cancellationToken);
+            Task<MailOutboxCandidate[]> ReadAsync(string[] connections) =>
+                Due(
+                        Without(set.AsNoTracking(), system, connections),
+                        share,
+                        now,
+                        take
+                    )
+                    .ToArrayAsync(cancellationToken);
+            string[] without = held;
+            MailOutboxCandidate[] page = await ReadAsync(without);
+            MailOutboxCandidate[] pending = page;
+            for (int read = 1; read < MaximumReads; read++)
+            {
+                string[] crowding =
+                    page.Length == take
+                        ? Crowding(pending, without, 2 * settings.BatchSize)
+                        : [];
+                if (crowding.Length == 0)
+                {
+                    break;
+                }
+                // Their oldest rows fill the read and may hide other senders.
+                without = [.. without, .. crowding];
+                page = await ReadAsync(without);
+                pending = [.. pending, .. page];
+            }
             MailOutboxCandidate[] expired = includeExpired
                 ? await Expired(set.AsNoTracking(), share, now, take)
                     .ToArrayAsync(cancellationToken)
@@ -500,38 +566,70 @@ internal sealed class MailOutboxWorker(
                         && row.State == MailOutboxState.Leased
                     )
                     .ToArrayAsync(cancellationToken);
-        if (shares.Length > 1)
-        {
-            // Sent in the order claimed: the reserved places go first.
-            rows = [.. rows.OrderBy(row => won.IndexOf(row.Id))];
-        }
-        return (rows, left);
+        // Sent in the order claimed: the reserved places go first and the
+        // senders take turns.
+        return ([.. rows.OrderBy(row => won.IndexOf(row.Id))], left);
     }
 
-    // The rows whose sender is not paused, each group in random order so that
-    // several nodes seldom try the same row.
+    // The connections with several of the rows read that are not left out yet.
+    // None once the rows show enough senders to choose from, more than a batch
+    // has places. The mail of the host itself never counts: a long newsletter
+    // would make every batch read through all of it.
+    private static string[] Crowding(
+        MailOutboxCandidate[] read,
+        string[] without,
+        int enough
+    )
+    {
+        IGrouping<string?, MailOutboxCandidate>[] senders =
+        [
+            .. read.GroupBy(candidate => candidate.Sender),
+        ];
+        return senders.Length > enough
+            ? []
+            :
+            [
+                .. senders
+                    .Where(sender => sender.Skip(1).Any())
+                    .Select(sender => sender.Key)
+                    .OfType<string>()
+                    .Except(without),
+            ];
+    }
+
+    // The rows whose sender is not paused, the expired leases first.
     private ClaimQueue Queue(
         MailOutboxCandidate[] pending,
         MailOutboxCandidate[] expired,
         long now
     )
     {
-        Guid[] recovered =
-        [
-            .. expired
-                .Where(candidate => Paused(candidate.Sender, now) is null)
-                .Select(candidate => candidate.Id),
-        ];
-        Guid[] due =
-        [
-            .. pending
-                .Where(candidate => Paused(candidate.Sender, now) is null)
-                .Select(candidate => candidate.Id)
-                .Except(recovered),
-        ];
-        RandomNumberGenerator.Shuffle(recovered.AsSpan());
-        RandomNumberGenerator.Shuffle(due.AsSpan());
+        Guid[] recovered = TakeTurns(expired, now);
+        Guid[] due = [.. TakeTurns(pending, now).Except(recovered)];
         return new([.. recovered, .. due], recovered.Length);
+    }
+
+    // One row of each sender, then the second of each, and so on: a sender has
+    // more places than another only when the other has no more rows. The order
+    // is otherwise random, so that several nodes seldom try the same row.
+    private Guid[] TakeTurns(MailOutboxCandidate[] candidates, long now)
+    {
+        MailOutboxCandidate[] free =
+        [
+            .. candidates
+                .Where(candidate => Paused(candidate.Sender, now) is null)
+                .DistinctBy(candidate => candidate.Id),
+        ];
+        RandomNumberGenerator.Shuffle(free.AsSpan());
+        (Guid Id, int Turn)[] turns =
+        [
+            .. free.GroupBy(candidate => candidate.Sender)
+                .SelectMany(sender =>
+                    sender.Select((candidate, turn) => (candidate.Id, turn))
+                ),
+        ];
+        RandomNumberGenerator.Shuffle(turns.AsSpan());
+        return [.. turns.OrderBy(row => row.Turn).Select(row => row.Id)];
     }
 
     // Expired Submitting rows: the node may have sent the mail, so the
@@ -866,6 +964,14 @@ internal sealed class MailOutboxWorker(
             catch (Exception error)
             {
                 held?.Dispose();
+                if (timeout.IsCancellationRequested || TimedOut(error))
+                {
+                    PauseAfterTimeouts(row.Sender, settings);
+                }
+                else
+                {
+                    pauses.Answered(databaseIndex, row.Sender);
+                }
                 await FailAsync(
                     row,
                     services,
@@ -877,6 +983,7 @@ internal sealed class MailOutboxWorker(
             }
         }
         held?.Dispose();
+        pauses.Answered(databaseIndex, row.Sender);
         await AcceptAsync(row, submission, rendering);
         if (previewOptions.Value.Enabled)
         {
@@ -901,6 +1008,37 @@ internal sealed class MailOutboxWorker(
                 stoppingToken
             );
         }
+    }
+
+    // Also when a transport gave up before SubmitTimeout.
+    private static bool TimedOut(Exception error) =>
+        error switch
+        {
+            TimeoutException => true,
+            OperationCanceledException canceled => canceled.InnerException
+                is TimeoutException,
+            MailSubmissionException { Diagnostics: { } diagnostics } =>
+                diagnostics.Cause == MailTransportCause.Timeout
+                    || diagnostics.SocketErrorCode == (int)SocketError.TimedOut,
+            _ => false,
+        };
+
+    // A server that does not answer costs a whole SubmitTimeout for each item,
+    // and the rest of the batch waits.
+    private void PauseAfterTimeouts(string? sender, MailOutboxOptions settings)
+    {
+        int more =
+            pauses.CountTimeout(databaseIndex, sender) - TimeoutsBeforePause;
+        if (more < 0)
+        {
+            return;
+        }
+        double ticks = Math.Min(
+            settings.BackOffBase.Ticks * Math.Pow(2, more),
+            Math.Min(LongestTimeoutPause.Ticks, settings.MaxRetryAfter.Ticks)
+        );
+        pauses.Hold(databaseIndex, sender, Now() + (long)ticks);
+        MailTelemetry.SenderPaused.Add(1);
     }
 
     // An item waits for the attachment memory at most half of what is left of
@@ -1900,6 +2038,12 @@ internal sealed class MailOutboxRecovery(TimeProvider clock)
 /// </summary>
 internal sealed class MailSenderPauses
 {
+    private const int MaximumNamed = 256;
+
+    private readonly ConcurrentDictionary<
+        (short? Index, string Sender),
+        int
+    > _timeouts = new();
     private readonly ConcurrentDictionary<
         (short? Index, string Sender),
         long
@@ -1910,8 +2054,49 @@ internal sealed class MailSenderPauses
             ? until
             : null;
 
+    // The longer pause wins.
     public void Hold(short? index, string? sender, long until) =>
-        _until[Key(index, sender)] = until;
+        _until.AddOrUpdate(Key(index, sender), until, (_, held) =>
+            Math.Max(held, until)
+        );
+
+    // The senders of one database that are paused now, for the reads to leave
+    // out. A read names at most MaximumNamed connections; the rows of any
+    // others are dropped after the read.
+    public (bool System, string[] Connections) Held(short? index, long now)
+    {
+        bool system = false;
+        var connections = new List<string>();
+        foreach (
+            KeyValuePair<(short? Index, string Sender), long> pause in _until
+        )
+        {
+            if (pause.Value <= now)
+            {
+                _until.TryRemove(pause);
+            }
+            else if (pause.Key == Key(null, null))
+            {
+                system = true;
+            }
+            else if (
+                pause.Key.Index == index
+                && connections.Count < MaximumNamed
+            )
+            {
+                connections.Add(pause.Key.Sender);
+            }
+        }
+        return (system, [.. connections]);
+    }
+
+    // Returns how many sends in a row ran out of time.
+    public int CountTimeout(short? index, string? sender) =>
+        _timeouts.AddOrUpdate(Key(index, sender), 1, (_, count) => count + 1);
+
+    // An answer of any kind starts the count again.
+    public void Answered(short? index, string? sender) =>
+        _timeouts.TryRemove(Key(index, sender), out _);
 
     private static (short? Index, string Sender) Key(
         short? index,

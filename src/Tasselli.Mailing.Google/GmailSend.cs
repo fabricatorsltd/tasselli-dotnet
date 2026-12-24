@@ -120,7 +120,13 @@ internal static class GmailSend
         catch (Exception error)
             when (error is HttpRequestException or OperationCanceledException)
         {
-            throw new MailSubmissionException(MailFailure.UnknownOutcome);
+            throw new MailSubmissionException(MailFailure.UnknownOutcome)
+            {
+                Diagnostics =
+                    error is OperationCanceledException
+                        ? new(MailTransportCause.Timeout)
+                        : null,
+            };
         }
         using (response)
         {

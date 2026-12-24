@@ -310,6 +310,24 @@ explicit Retry-After pauses that sender on the node; other senders continue (wit
 the tenant dispatcher, the pause holds for that sender in that database).
 Every submission attempt writes one delivery log row.
 
+One sender does not hold the places of the others. A sender is the `Sender` of the
+item, a connected mailbox, or the system transport when it is null:
+
+- **Turns.** A batch takes one item of each sender, then a second one of each, and so
+  on, and sends them in that order. A sender alone still fills the batch. When long
+  backlogs of connected mailboxes fill the read of the due items, up to 9 more reads
+  look past them for other senders. The backlog of the system transport is not looked
+  past: use a [lane](doc:background-work#keep-places-for-urgent-mail) for the mail that
+  cannot wait behind your own newsletter.
+- **Timeouts.** After three sends in a row that ran out of time, the sender is paused
+  on the node for `BackOffBase`, and each further timeout doubles the pause, up to 5
+  minutes or `MaxRetryAfter` when that is shorter. With a higher `Parallelism` the sends
+  already under way count too, so the first pause can be longer. Any other answer of
+  the server starts the count again. The items that wait spend no attempt.
+- **What still waits.** A batch ends with its slowest send, so a server that answers
+  just before `SubmitTimeout` slows the others without a pause. Lower `SubmitTimeout`
+  or raise `Parallelism` when customers connect servers of their own.
+
 ### Keep places for urgent mail
 
 The dispatcher takes the items due first, so a security notice queued after a large
@@ -333,8 +351,8 @@ builder.Services.AddTasselliMailOutbox<AppDbContext>(options =>
   template key is in `TemplateKeys`. An item of two lanes waits in both, takes one
   place and is sent once.
 - **Places.** With `BatchSize` 10 and the lane above, a batch takes up to 3 notices
-  and up to 7 other items, in each group the expired leases first, and sends the
-  notices first. The places one group does not need go to the other, so a backlog on
+  and up to 7 other items, in each group the expired leases first and the senders in
+  turns, and sends the notices first. The places one group does not need go to the other, so a backlog on
   either side never holds back the other. An item of no lane is always sent: the
   `Reserved` places of all the lanes add up to less than `BatchSize`, or the start
   fails.
@@ -343,11 +361,10 @@ builder.Services.AddTasselliMailOutbox<AppDbContext>(options =>
   `ceil(BatchSize / Parallelism)` times `SubmitTimeout` plus rendering and attachment
   reads, and then for the notices due before it. A lower `BatchSize` or a higher
   `Parallelism` shortens that wait.
-- **Pauses.** A throttled sender is paused in every lane, so a pause of the system
+- **Pauses.** A sender that is throttled or times out is paused in every lane, so a pause of the system
   transport holds its notices too. Give urgent mail its own `Sender` when the bulk
-  mail can exhaust the provider's limit. Each group looks only at its
-  `3 * BatchSize` items due first, so many items of a paused sender can leave places
-  empty and hold back the rest of their group until the pause ends.
+  mail can exhaust the provider's limit. The items of a paused sender are not read
+  until the pause ends, so a long backlog of theirs leaves no place empty.
 - **Changes and deploys.** The row stores nothing about lanes: they need no
   migration and apply to mail already in the queue. Each claim is still one
   conditional update per row, so nodes with different lanes never send an item twice.
@@ -357,7 +374,9 @@ builder.Services.AddTasselliMailOutbox<AppDbContext>(options =>
 Each lane adds one read to every batch, and a second one to a batch that also looks
 for expired leases. The read of the due items follows the `(State, DueUtcTicks)`
 index and checks the app id and the template key of each row until it has enough, so
-a lane with little mail reads through the whole due backlog.
+a lane with little mail reads through the whole due backlog. In the same way, looking
+past the backlog of a paused sender or of a busy connected mailbox reads through that
+backlog, so send a very large mailing in parts with `NotBefore`.
 
 Name the urgent mail in a lane, not the bulk mail. With the bulk in a lane, the read
 of all the other mail goes through that backlog instead, and an index does not help

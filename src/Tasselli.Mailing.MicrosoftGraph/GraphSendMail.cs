@@ -157,9 +157,18 @@ internal static class GraphSendMail
         catch (Exception error)
             when (error is HttpRequestException or OperationCanceledException)
         {
-            throw new MailSubmissionException(MailFailure.UnknownOutcome);
+            throw new MailSubmissionException(MailFailure.UnknownOutcome)
+            {
+                Diagnostics = TimedOut(error),
+            };
         }
     }
+
+    // The time ran out; a lost connection says nothing more.
+    public static MailFailureDiagnostics? TimedOut(Exception error) =>
+        error is OperationCanceledException
+            ? new(MailTransportCause.Timeout)
+            : null;
 
     public static MailSubmission Accepted(
         HttpResponseMessage response,

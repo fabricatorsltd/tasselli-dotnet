@@ -381,6 +381,46 @@ public sealed class MailTenantOutboxTests
         Assert.Single(system.Sent);
     }
 
+    // Three timeouts of a connection pause it in its own database only.
+    [Fact]
+    public async Task TimeoutsPauseAConnectionInItsOwnDatabase()
+    {
+        await using var fixture = new MailTenantFixture(3);
+        await fixture.InitializeAsync();
+        var connected = new RecordingConnectedTransport
+        {
+            Behavior = index =>
+                index == 1 ? throw new TimeoutException() : null,
+        };
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport(),
+            extra: services =>
+                services.AddSingleton<IConnectedMailTransport>(connected)
+        );
+        ITenantMailOutbox outbox =
+            provider.GetRequiredService<ITenantMailOutbox>();
+        foreach (int database in new[] { 1, 2 })
+        {
+            for (int index = 0; index < 5; index++)
+            {
+                await outbox
+                    .For(fixture.Database(database))
+                    .EnqueueAndSaveAsync(
+                        MailTenantFixture.Item("a@example.test", "c1")
+                    );
+            }
+        }
+        MailOutboxTenantDispatcher dispatcher =
+            provider.GetRequiredService<MailOutboxTenantDispatcher>();
+
+        await dispatcher.PassAsync(fixture.Database(1), default);
+        await dispatcher.PassAsync(fixture.Database(2), default);
+
+        Assert.Equal(3, connected.Databases.Count(index => index == 1));
+        Assert.Equal(5, connected.Databases.Count(index => index == 2));
+        Assert.Equal(5, connected.Sent.Count);
+    }
+
     [Fact]
     public async Task APayloadWrittenAsAnotherDatabaseFailsInTheTenantDispatcher()
     {

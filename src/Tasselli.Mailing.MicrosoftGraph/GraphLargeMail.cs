@@ -135,9 +135,12 @@ internal sealed class GraphLargeMail(
                 throw;
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error)
         {
-            throw new MailSubmissionException(MailFailure.Unavailable);
+            throw new MailSubmissionException(MailFailure.Unavailable)
+            {
+                Diagnostics = GraphSendMail.TimedOut(error),
+            };
         }
         using (send)
         {
@@ -629,7 +632,10 @@ internal sealed class GraphLargeMail(
         catch (Exception error)
             when (error is HttpRequestException or OperationCanceledException)
         {
-            throw new MailSubmissionException(MailFailure.Unavailable);
+            throw new MailSubmissionException(MailFailure.Unavailable)
+            {
+                Diagnostics = GraphSendMail.TimedOut(error),
+            };
         }
         if (
             accepted.Length == 0
@@ -819,7 +825,10 @@ internal sealed class GraphLargeMail(
             )
         {
             // The body did not arrive whole: no verdict on it.
-            throw new MailSubmissionException(MailFailure.Unavailable);
+            throw new MailSubmissionException(MailFailure.Unavailable)
+            {
+                Diagnostics = GraphSendMail.TimedOut(error),
+            };
         }
     }
 

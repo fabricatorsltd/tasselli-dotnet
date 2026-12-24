@@ -378,6 +378,7 @@ public sealed class GoogleSystemMailTests
                 transport.SubmitAsync(Message())
             );
         Assert.Equal(MailFailure.UnknownOutcome, error.Failure);
+        Assert.Equal(MailTransportCause.Timeout, error.Diagnostics?.Cause);
         // A loaded machine can time out before the upload arrives; either
         // way the outcome is unknown and the mail is not sent again.
         Assert.True(server.Uploads.Count <= 1);
