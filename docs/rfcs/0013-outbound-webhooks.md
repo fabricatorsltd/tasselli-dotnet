@@ -513,21 +513,36 @@ ceiling = min(MaximumBackoff, FirstBackoff * 2^(n-1))
 delay   = uniform(ceiling / 2, ceiling)
 ```
 
-`FirstBackoff` 10 seconds, `MaximumBackoff` 2 hours. A `Retry-After`
-answer replaces the delay, at least `FirstBackoff` and at most one hour,
-as detection caps it (`WebhookAlertSink.cs:91`). A delivery whose next
+`FirstBackoff` 10 seconds, `MaximumBackoff` 2 hours. The wait is the longer
+of this delay and the `Retry-After` of the answer, which counts for at most
+one hour, as detection caps it (`WebhookAlertSink.cs:91`). A delivery whose next
 attempt would come after `AgeFrom + MaximumAge` (default 72 hours, 1 hour
 to 7 days) ends `Failed` with `Expired`. `AgeFrom` is the message's exact
 creation time, reset by redelivery and recovery.
 
-**Pause per subscription.** A retried failure sets the subscription's
-`PausedUntil` to the failed delivery's next due time, unless it is
-already later (a conditional `ExecuteUpdate`). The same step moves the
-subscription's other `Pending` deliveries whose `Due` is earlier to
-`PausedUntil`. Deliveries already claimed when the failure lands still
-run, so a dead endpoint with a thousand queued messages costs at most
-`PerSubscriptionInFlight` attempts per pause window, not a thousand
-timeouts. The pause is stored, so every node honors it.
+**Pause per subscription.** A retried failure pauses the subscription until
+`PausedUntil`, unless that is already later (a conditional `ExecuteUpdate`).
+Its length is the same wait, `Retry-After` included, but `n` is the number of
+failures in a row of the subscription, which any 2xx ends, not the attempts of
+the delivery that failed. Attempts in flight together count as one failure, so a
+higher `PerSubscriptionInFlight` does not make the pause grow faster. The
+subscription's other deliveries are not written: the claim reads the pause.
+Deliveries already claimed when the failure lands still run, so a dead endpoint
+with a thousand queued messages costs at most `PerSubscriptionInFlight`
+attempts per pause window, not a thousand timeouts. The pause is stored, so
+every node honors it.
+
+Where a time is needed for a delivery that a pause held (the order of a claim,
+the next due time in the log, the age in the queue gauges) it is the later of
+its `Due` and `PausedUntil`. The deliveries a pause held are therefore equal:
+a ping goes first, then those with the fewest attempts, then by id. An endpoint
+that refuses some events and accepts the others gets the others: a refused
+delivery goes behind those not tried yet, and the first 2xx ends the pause.
+Neither rule works alone. By attempts, with a pause that followed the delivery,
+a dead endpoint would get a first attempt of each row at the shortest delay; by
+id, a few refused deliveries would keep the rest waiting until they expire. The
+limit is a long run of refused events with nothing accepted among them: about a
+hundred first attempts fit in 72 hours at the defaults, as for a dead endpoint.
 
 #### Maintenance
 
@@ -535,8 +550,8 @@ Every `MaintenanceInterval`, per database:
 
 1. **Auto-disable.** A subscription whose `FailingSince` is at least
    `DisableAfter` ago (default 5 days, 1 hour to 30 days) and which had at
-   least 10 failed attempts since then is disabled with `Failing`; one
-   with a complete 410 streak, with `Gone`.
+   least 10 failures since then, counted as for the pause, is disabled with
+   `Failing`; one with a complete 410 streak, with `Gone`.
 2. **Disabled subscriptions.** Their `Pending` and expired `Leased`
    deliveries, pings excepted, end `Failed` with `Disabled`.
 3. **Expired rows.** `Pending` and expired `Leased` deliveries past
@@ -937,14 +952,18 @@ migration. No existing package changes.
     hidden type get nothing;
   - a ping never reaches an `AllTypes` subscription.
 - **Delivery:**
-  - each attempt class with its next due and state; `Retry-After` within
-    and over the caps;
+  - each attempt class with its next due and state; `Retry-After` under
+    the delay, over it and over its cap;
   - jitter inside `[ceiling / 2, ceiling]`, and the ceiling caps;
   - `Expired` from `AgeFrom`;
   - three `Gone` over an hour disable; two, or three within an hour, do
     not; a 2xx between resets;
-  - a paused subscription is not claimed, its `Pending` rows move to
-    `PausedUntil`, another subscription is claimed;
+  - a paused subscription is not claimed, its `Pending` rows are not
+    written, another subscription is claimed;
+  - the pause grows with the failures of the subscription, one for the
+    attempts in flight together, and a 2xx ends it; an endpoint that
+    refuses some events gets the others, and a dead one with many rows
+    a bounded number of requests in a day;
   - per-scope and per-subscription caps, and round-robin: with one scope
     holding 1,000 due rows and another 5, the first batch claims 4 rows
     of each, and the busy scope never holds more than 4 rows `Leased`;

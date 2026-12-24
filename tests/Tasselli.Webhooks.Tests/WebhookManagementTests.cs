@@ -17,6 +17,14 @@ public sealed class WebhookManagementTests
     private const string Url = "http://hooks.example.com:8080/in?token=abc";
 
     [Fact]
+    public Task TheLogGivesTheEndOfThePauseAsTheNextDueTime() =>
+        NextDueAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerTheLogGivesTheEndOfThePauseAsTheNextDueTime() =>
+        NextDueAsync(true);
+
+    [Fact]
     public Task ACreatedSubscriptionShowsItsSecretOnceAndStoresItSealed() =>
         CreateAsync(false);
 
@@ -2332,6 +2340,45 @@ public sealed class WebhookManagementTests
         Assert.Equal(500, attempt.StatusCode);
         Assert.Equal("boom", attempt.Excerpt);
         Assert.NotNull(detail.Delivery.NextDue);
+    }
+
+    private static async Task NextDueAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(500);
+        Guid id = await fixture.SubscribeAsync();
+        for (int index = 0; index < 4; index++)
+        {
+            await fixture.PublishAsync();
+        }
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await fixture.PassAsync();
+        IWebhookSubscriptions service = Service(fixture);
+        long until = (await fixture.SubscriptionAsync(id))
+            .PausedUntilUtcTicks!
+            .Value;
+
+        WebhookDeliveryPage page = await service.ListDeliveriesAsync(
+            "tenant",
+            id,
+            new WebhookDeliveryFilter(),
+            null,
+            default
+        );
+
+        Assert.Equal(4, page.Items.Count);
+        Assert.All(page.Items, item =>
+            Assert.Equal(until, item.NextDue?.UtcTicks)
+        );
+        Guid waiting = page.Items.First(item => item.Attempts == 0).Id;
+        Assert.Equal(
+            until,
+            (await service.GetDeliveryAsync("tenant", waiting, default))!
+                .Delivery
+                .NextDue
+                ?.UtcTicks
+        );
     }
 
     private static async Task RedeliverAsync(bool server)

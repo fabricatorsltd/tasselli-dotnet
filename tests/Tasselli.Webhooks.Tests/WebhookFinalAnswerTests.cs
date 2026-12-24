@@ -383,7 +383,7 @@ public sealed class WebhookFinalAnswerTests
             subscription
         );
         Assert.Equal(WebhookDisableReason.Rejected, record.DisabledReason);
-        Assert.Equal(2, record.FailureCount);
+        Assert.Equal(1, record.FailureCount);
         Assert.Single(watch.Drafts);
         Assert.Single(watch.Notices);
         // The other one failed as usual and ends with its subscription.

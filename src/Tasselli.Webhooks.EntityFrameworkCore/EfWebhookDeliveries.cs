@@ -61,7 +61,9 @@ internal sealed partial class EfWebhookSubscriptions
         (DbContext context, _) = await OpenAsync(scope, cancellationToken);
         await using (context)
         {
-            await FindAsync(context, scope, id, cancellationToken);
+            long? paused = (
+                await FindAsync(context, scope, id, cancellationToken)
+            ).PausedUntilUtcTicks;
             IQueryable<WebhookDeliveryRecord> rows = context
                 .Set<WebhookDeliveryRecord>()
                 .AsNoTracking()
@@ -111,7 +113,11 @@ internal sealed partial class EfWebhookSubscriptions
             bool more = page.Length > filter.Limit;
             var items = page.Take(filter.Limit).ToArray();
             return new WebhookDeliveryPage(
-                [.. items.Select(item => Summary(item.Row, item.Type ?? ""))],
+                [
+                    .. items.Select(item =>
+                        Summary(item.Row, item.Type ?? "", paused)
+                    ),
+                ],
                 more && items.Length > 0 ? FormatCursor(items[^1].Row) : null
             );
         }
@@ -149,6 +155,14 @@ internal sealed partial class EfWebhookSubscriptions
                 .Select(message => message.Type)
                 .FirstOrDefaultAsync(cancellationToken)
                 ?? "";
+            long? paused = await context
+                .Set<WebhookSubscriptionRecord>()
+                .AsNoTracking()
+                .Where(item =>
+                    item.Id == row.SubscriptionId && item.Scope == scope
+                )
+                .Select(item => item.PausedUntilUtcTicks)
+                .FirstOrDefaultAsync(cancellationToken);
             WebhookAttemptRecord[] attempts = await context
                 .Set<WebhookAttemptRecord>()
                 .AsNoTracking()
@@ -158,7 +172,7 @@ internal sealed partial class EfWebhookSubscriptions
                 .OrderBy(item => item.Number)
                 .ToArrayAsync(cancellationToken);
             return new WebhookDeliveryDetail(
-                Summary(row, type),
+                Summary(row, type, paused),
                 [
                     .. attempts.Select(item => new WebhookAttemptInfo(
                         item.Number,
@@ -759,9 +773,12 @@ internal sealed partial class EfWebhookSubscriptions
                 cancellationToken
             );
 
+    // The next attempt waits for the pause of the subscription, which its own
+    // row does not carry.
     private static WebhookDeliverySummary Summary(
         WebhookDeliveryRecord row,
-        string type
+        string type,
+        long? paused
     ) =>
         new(
             row.Id,
@@ -772,7 +789,10 @@ internal sealed partial class EfWebhookSubscriptions
             row.Attempts,
             new DateTimeOffset(row.CreatedUtcTicks, TimeSpan.Zero),
             row.State == WebhookDeliveryState.Pending
-                ? new DateTimeOffset(row.DueUtcTicks, TimeSpan.Zero)
+                ? new DateTimeOffset(
+                    Math.Max(row.DueUtcTicks, paused ?? 0),
+                    TimeSpan.Zero
+                )
                 : null,
             row.LastClass,
             row.LastStatus,

@@ -552,10 +552,10 @@ public sealed class WebhookCollapseTests(ITestOutputHelper output)
     // read, and per page the lock and the update, subscription first.
     [Theory]
     [InlineData(WebhookStoreFixture.OtherType, 200, 2, 3, 3)]
-    [InlineData(WebhookStoreFixture.OtherType, 500, 2, 4, 4)]
+    [InlineData(WebhookStoreFixture.OtherType, 500, 2, 3, 3)]
     [InlineData(Signal, 200, 0, 4, 3)]
     [InlineData(Signal, 200, 2, 4, 5)]
-    [InlineData(Signal, 500, 2, 5, 4)]
+    [InlineData(Signal, 500, 2, 4, 3)]
     public async Task OnlyATypeWithTheFlagAddsStatements(
         string type,
         int status,
@@ -612,8 +612,8 @@ public sealed class WebhookCollapseTests(ITestOutputHelper output)
         Assert.All(await fixture.DeliveriesAsync(), row =>
             Assert.Equal(WebhookDeliveryState.Delivered, row.State)
         );
-        // The rows attempted before, and the few first attempts that left
-        // beside them.
+        // The few first attempts that left together, and at most the rows
+        // attempted before.
         Assert.InRange(fixture.Receiver.Requests.Count - failed, 1, 8);
     }
 

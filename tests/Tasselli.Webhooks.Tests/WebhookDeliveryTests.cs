@@ -66,18 +66,18 @@ public sealed class WebhookDeliveryTests
     }
 
     [Fact]
-    public async Task ARetryAfterAnswerReplacesTheDelayWithinTheCaps()
+    public async Task ARetryAfterAnswerLengthensTheDelayUpToItsCap()
     {
         await using WebhookStoreFixture fixture =
             await WebhookStoreFixture.CreateAsync();
         await fixture.SubscribeAsync();
         long start = fixture.Clock.GetUtcNow().UtcTicks;
         foreach (
-            (string header, TimeSpan expected) in new[]
+            (string header, int least, int most) in new[]
             {
-                ("120", TimeSpan.FromSeconds(120)),
-                ("1", TimeSpan.FromSeconds(10)),
-                ("999999", TimeSpan.FromHours(1)),
+                ("120", 120, 120),
+                ("0", 5, 10),
+                ("999999", 3600, 3600),
             }
         )
         {
@@ -90,7 +90,11 @@ public sealed class WebhookDeliveryTests
             WebhookDeliveryRecord delivery = (
                 await fixture.DeliveriesAsync()
             ).Last();
-            Assert.Equal(start + expected.Ticks, delivery.DueUtcTicks);
+            Assert.InRange(
+                delivery.DueUtcTicks - start,
+                TimeSpan.FromSeconds(least).Ticks,
+                TimeSpan.FromSeconds(most).Ticks
+            );
             // Reset the clock-bound state for the next publication.
             await using WebhookStoreFixture.WebhookContext context =
                 fixture.Open();
@@ -105,6 +109,100 @@ public sealed class WebhookDeliveryTests
                 );
         }
     }
+
+    // The attempts of two hours at the growing pace, whatever the receiver
+    // asks for: a due time ten seconds away each time would make them 720.
+    [Fact]
+    public async Task ARetryAfterOfZeroKeepsTheGrowingPace()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(503, RetryAfter: "0");
+        Guid subscription = await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+
+        await FollowPausesAsync(fixture, subscription, TimeSpan.FromHours(2));
+
+        Assert.InRange(fixture.Receiver.Requests.Count, 9, 12);
+    }
+
+    // Each pause lets two of the rows that wait go, often on their first
+    // attempt, and is still longer than the one before.
+    [Theory]
+    [InlineData(6, 20, 32)]
+    [InlineData(24, 40, 68)]
+    public async Task ADeadEndpointWithManyWaitingDeliveriesIsTriedAtTheGrowingPace(
+        int hours,
+        int least,
+        int most
+    )
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(500);
+        Guid subscription = await fixture.SubscribeAsync();
+        for (int index = 0; index < 60; index++)
+        {
+            await fixture.PublishAsync();
+        }
+        await fixture.Worker().FanOutAsync(default);
+
+        await FollowPausesAsync(
+            fixture,
+            subscription,
+            TimeSpan.FromHours(hours)
+        );
+
+        Assert.InRange(fixture.Receiver.Requests.Count, least, most);
+    }
+
+    [Fact]
+    public async Task AfterAnOutageTheFirstSuccessLetsTheBacklogFlow()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync();
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(500);
+        Guid subscription = await fixture.SubscribeAsync();
+        for (int index = 0; index < 20; index++)
+        {
+            await fixture.PublishAsync();
+        }
+        await fixture.Worker().FanOutAsync(default);
+        await FollowPausesAsync(fixture, subscription, TimeSpan.FromHours(1));
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(200);
+        // No pause is longer than MaximumBackoff.
+        fixture.Clock.Advance(TimeSpan.FromHours(2));
+
+        // The clock stands still: nothing else has to be waited for.
+        while (await fixture.Worker().DispatchOnceAsync(default) > 0) { }
+
+        Assert.All(await fixture.DeliveriesAsync(), row =>
+            Assert.Equal(WebhookDeliveryState.Delivered, row.State)
+        );
+        WebhookSubscriptionRecord record = await fixture.SubscriptionAsync(
+            subscription
+        );
+        Assert.Equal(0, record.FailureCount);
+        Assert.Null(record.FailingSinceUtcTicks);
+        Assert.Null(record.PausedUntilUtcTicks);
+    }
+
+    // A failure costs the same however many deliveries wait behind it.
+    [Fact]
+    public Task AFailureLeavesTheRowsOfTheWaitingDeliveriesAlone() =>
+        UntouchedAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerAFailureLeavesTheRowsOfTheWaitingDeliveriesAlone() =>
+        UntouchedAsync(true);
+
+    [Fact]
+    public Task AfterAPauseATestGoesFirstAndTheOtherSubscriptionsKeepTheirTurn() =>
+        AfterPauseAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerAfterAPauseATestGoesFirstAndTheOtherSubscriptionsKeepTheirTurn() =>
+        AfterPauseAsync(true);
 
     [Fact]
     public async Task ASlowReceiverIsATimeoutWithADuration()
@@ -467,9 +565,8 @@ public sealed class WebhookDeliveryTests
             ),
         ];
         Assert.Equal(3, pending.Length);
-        Assert.All(pending, row =>
-            Assert.True(row.DueUtcTicks >= record.PausedUntilUtcTicks)
-        );
+        // The pause alone holds them back.
+        Assert.Empty(await fixture.Worker().ClaimAsync(default));
         // Another subscription of the scope is not held back by the pause.
         Guid healthy = await fixture.SubscribeAsync(
             "tenant",
@@ -900,6 +997,103 @@ public sealed class WebhookDeliveryTests
                 );
         }
         await context.SaveChangesAsync();
+    }
+
+    // Passes at the end of each pause until the time given has gone by.
+    private static async Task FollowPausesAsync(
+        WebhookStoreFixture fixture,
+        Guid subscription,
+        TimeSpan span
+    )
+    {
+        long end = (fixture.Clock.GetUtcNow() + span).UtcTicks;
+        while (true)
+        {
+            await fixture.PassAsync();
+            long now = fixture.Clock.GetUtcNow().UtcTicks;
+            long until = (await fixture.SubscriptionAsync(subscription))
+                .PausedUntilUtcTicks!
+                .Value;
+            Assert.True(until > now);
+            if (until > end)
+            {
+                return;
+            }
+            fixture.Clock.Advance(TimeSpan.FromTicks(until - now));
+        }
+    }
+
+    private static async Task UntouchedAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(500);
+        Guid subscription = await fixture.SubscribeAsync();
+        await fixture.PublishAsync();
+        await fixture.Worker().FanOutAsync(default);
+        WebhookDeliveryRecord claimed = Assert.Single(
+            await fixture.Worker().ClaimAsync(default)
+        );
+        long due = fixture.Clock.GetUtcNow().AddMinutes(-1).UtcTicks;
+        await InsertAsync(fixture, "tenant", subscription, 5, due);
+
+        await fixture.Worker().ProcessAsync(claimed);
+
+        long[] waiting =
+        [
+            .. (await fixture.DeliveriesAsync())
+                .Where(row => row.Id != claimed.Id)
+                .Select(row => row.DueUtcTicks)
+                .Order(),
+        ];
+        Assert.Equal([due, due + 1, due + 2, due + 3, due + 4], waiting);
+        Assert.Empty(await fixture.Worker().ClaimAsync(default));
+        fixture.Clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal(2, (await fixture.Worker().ClaimAsync(default)).Length);
+    }
+
+    // The deliveries that a pause held back count as due from its end, so
+    // they do not go before a delivery of another subscription of the scope
+    // that was due during the pause. Those not tried yet go before the others.
+    private static async Task AfterPauseAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        fixture.Receiver.Answer = _ => new ReceiverAnswer(500);
+        Guid dead = await fixture.SubscribeAsync();
+        for (int index = 0; index < 6; index++)
+        {
+            await fixture.PublishAsync();
+        }
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal((6, 2), await fixture.PassAsync());
+        Guid healthy = await fixture.SubscribeAsync();
+        await InsertAsync(
+            fixture,
+            "tenant",
+            healthy,
+            1,
+            fixture.Clock.GetUtcNow().UtcTicks - 1
+        );
+        await fixture
+            .Services.GetRequiredService<IWebhookSubscriptions>()
+            .SendTestAsync("tenant", dead, default);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(
+            healthy,
+            Assert
+                .Single(await fixture.Worker().ClaimAsync(default, 1))
+                .SubscriptionId
+        );
+        WebhookDeliveryRecord next = Assert.Single(
+            await fixture.Worker().ClaimAsync(default, 1)
+        );
+        Assert.Equal(dead, next.SubscriptionId);
+        Assert.True(next.Ping);
+        next = Assert.Single(await fixture.Worker().ClaimAsync(default, 1));
+        Assert.Equal(dead, next.SubscriptionId);
+        Assert.Equal(0, next.Attempts);
     }
 
     private static async Task CapsAsync(bool server)

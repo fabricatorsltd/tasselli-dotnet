@@ -242,8 +242,8 @@ internal sealed partial class WebhookWorker
         }
     }
 
-    // A subscription that failed for DisableAfter with at least ten failed
-    // attempts is disabled with Failing; one with a complete 410 streak (three
+    // A subscription that failed for DisableAfter with at least ten failures
+    // in a row is disabled with Failing; one with a complete 410 streak (three
     // in a row over at least an hour), with Gone.
     private async Task DisableAsync(CancellationToken cancellationToken)
     {

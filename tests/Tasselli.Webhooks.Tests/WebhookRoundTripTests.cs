@@ -32,7 +32,7 @@ public sealed class WebhookRoundTripTests
 
     [Theory]
     [InlineData(200, 3, 3)]
-    [InlineData(500, 4, 4)]
+    [InlineData(500, 3, 3)]
     public async Task ASendReadsTheSubscriptionAndMessageOnceAndPausesInTheFailureMark(
         int status,
         int reads,
@@ -53,8 +53,8 @@ public sealed class WebhookRoundTripTests
         commands.Reset();
         await fixture.Worker().ProcessAsync(claimed);
 
-        // Reads: the subscription with its message, the secrets, the attempt
-        // row's insert and, after a failure, the pause. Writes: the renewal,
+        // Reads: the subscription with its message, the secrets and the
+        // attempt row's insert. Writes: the renewal,
         // the subscription's marks and the delivery's.
         Assert.Equal((reads, writes), (commands.Reads, commands.Writes));
         WebhookSubscriptionRecord record = await fixture.SubscriptionAsync(
@@ -67,7 +67,7 @@ public sealed class WebhookRoundTripTests
     // answers Send and a callback that does not match add no statement.
     [Theory]
     [InlineData(200, 3, 3)]
-    [InlineData(500, 4, 4)]
+    [InlineData(500, 3, 3)]
     public async Task AGateThatSendsAndACallbackThatDoesNotMatchAddNoStatement(
         int status,
         int reads,
@@ -209,7 +209,7 @@ public sealed class WebhookRoundTripTests
     }
 
     // A longer pause stays, a shorter one and none become the retry's time;
-    // the subscription's other delivery waits for the pause that holds.
+    // the subscription's other delivery keeps its row and waits for the pause.
     private static async Task PauseAsync(bool server)
     {
         await using WebhookStoreFixture fixture =
@@ -261,9 +261,10 @@ public sealed class WebhookRoundTripTests
                 ).PausedUntilUtcTicks
             );
             Assert.Equal(
-                expected,
+                due,
                 rows.Single(row => row.Id != claimed.Id).DueUtcTicks
             );
+            Assert.Empty(await fixture.Worker().ClaimAsync(default));
         }
     }
 

@@ -276,9 +276,10 @@ Any other answer leaves the rows alone.
   `UrlChangedAt` is no longer the one the POST used.
 - **The bound is on requests, not rows.** During an outage the pause already
   limits a subscription to `PerSubscriptionInFlight` attempts per window. When
-  the endpoint returns, the rows attempted before are sent again, and the
-  first 2xx to a new one clears up to 1,000. The rows themselves cost what
-  they cost today, and retention bounds them.
+  the endpoint returns, the rows not attempted yet go first, and the first 2xx
+  to one of them clears up to 1,000. If the outage left none, the rows
+  attempted during it are sent again. The rows themselves cost what they cost
+  today, and retention bounds them.
 - **Recovery needs no rule of its own.** `Collapsed` rows are `Delivered`, so
   it skips them; what it inserts or resets collapses like any waiting row.
 - Collapsing adds no attempt. A row that failed before keeps its attempts and

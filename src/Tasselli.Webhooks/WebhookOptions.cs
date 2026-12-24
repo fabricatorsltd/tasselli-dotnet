@@ -72,7 +72,7 @@ public sealed class WebhookOptions
     /// <summary>The ceiling of the delay after the first attempt; 1 second to 5 minutes, default 10 seconds.</summary>
     public TimeSpan FirstBackoff { get; set; } = TimeSpan.FromSeconds(10);
 
-    /// <summary>The longest delay between attempts; FirstBackoff to 24 hours, default 2 hours.</summary>
+    /// <summary>The longest delay between attempts, unless a Retry-After answer asks for more, up to 1 hour; FirstBackoff to 24 hours, default 2 hours.</summary>
     public TimeSpan MaximumBackoff { get; set; } = TimeSpan.FromHours(2);
 
     /// <summary>How long a subscription fails before the observer is told; 1 minute to DisableAfter, default 24 hours.</summary>
