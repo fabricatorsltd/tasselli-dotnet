@@ -45,7 +45,7 @@ internal sealed partial class TenantCatalog : IDisposable
         Volatile.Read(ref _failed) > (_current?.Number ?? 0);
 
     /// <summary>How long one read may take.</summary>
-    internal TimeSpan ReadLimit { get; init; } = TimeSpan.FromSeconds(10);
+    internal TimeSpan ReadLimit { get; set; } = TimeSpan.FromSeconds(10);
 
     public TenantCatalog(
         ITenantCatalogSource source,

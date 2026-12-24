@@ -211,9 +211,10 @@ public sealed class TenantCatalogReadTests : IDisposable
     [Fact]
     public async Task A_catalog_that_hangs_holds_nobody_longer_than_the_limit()
     {
-        TenantCatalog catalog = Catalog(TimeSpan.FromMilliseconds(50));
+        TenantCatalog catalog = Catalog();
         _source.List("a");
         await catalog.ReadAsync(CancellationToken.None);
+        catalog.ReadLimit = TimeSpan.FromMilliseconds(50);
         _source.Hangs = true;
 
         // Known tenants do not notice.
@@ -225,6 +226,7 @@ public sealed class TenantCatalogReadTests : IDisposable
                 catalog.ReadAsync(CancellationToken.None).WaitAsync(Guard)
             );
         }
+        await _source.StartedAsync(5);
         Assert.Equal(5, _source.Reads);
 
         _source.EndHanging();
@@ -283,7 +285,7 @@ public sealed class TenantCatalogReadTests : IDisposable
         _source.Dispose();
     }
 
-    private TenantCatalog Catalog(TimeSpan? limit = null) =>
+    private TenantCatalog Catalog() =>
         _catalog = new(
             _source,
             new(
@@ -296,7 +298,7 @@ public sealed class TenantCatalogReadTests : IDisposable
             NullLogger<TenantCatalog>.Instance
         )
         {
-            ReadLimit = limit ?? TimeSpan.FromMinutes(1),
+            ReadLimit = TimeSpan.FromMinutes(1),
         };
 
     private Task<TenantCatalogEntry?> FindAsync(
