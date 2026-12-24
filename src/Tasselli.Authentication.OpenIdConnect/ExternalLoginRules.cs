@@ -61,6 +61,21 @@ internal static class ExternalLoginRules
         Https(uri)
         && endpoints.Any(endpoint => endpoint.AbsoluteUri == uri!.AbsoluteUri);
 
+    // Whether iss, the issuer an authorization response names (RFC 9207), is the
+    // provider's. An OIDC Issuer equals the discovered one, so it is compared
+    // exactly. Nothing checks the Issuer of an OAuth definition against the
+    // provider, and account links are keyed by it: an https iss on the origin
+    // of the pinned authorization endpoint counts too.
+    internal static bool Issued(
+        string iss,
+        ExternalProviderDefinition definition,
+        ExternalProviderDriver driver
+    ) =>
+        iss == definition.Issuer.OriginalString
+        || driver.Protocol == ExternalLoginProtocol.OAuth2
+            && Uri.TryCreate(iss, UriKind.Absolute, out Uri? issuer)
+            && Allowed(issuer, [definition.AuthorizationEndpoint!]);
+
     internal static string Hash(string value) =>
         Convert.ToHexStringLower(
             SHA256.HashData(Encoding.UTF8.GetBytes(value))

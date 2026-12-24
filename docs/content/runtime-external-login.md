@@ -121,6 +121,28 @@ credential retrieval and completion; altered or disabled configurations fail
 closed. Configuration rotation requires a new login attempt, without an implicit
 old-secret fallback. Unrelated tenant flows remain independent.
 
+Every runtime provider answers on the same callback. An authorization response can
+name its issuer in the `iss` parameter
+([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), and the bridge compares it
+with the definition of the provider before it uses the code:
+
+- For OIDC, `iss` must equal the definition's `Issuer`, character for character.
+  A response without it is refused when the discovery document says
+  `authorization_response_iss_parameter_supported`, and goes on otherwise.
+- For OAuth, no metadata proves the definition's `Issuer`. An `iss` must equal it,
+  or be an HTTPS address on the origin of the definition's
+  `AuthorizationEndpoint`. A response without `iss` goes on, because nothing says
+  whether the provider sends one. For a new definition, set `Issuer` to the
+  issuer the provider publishes, for GitHub `https://github.com/login/oauth`.
+  Keep the value of an existing one: account links are keyed by it.
+
+An empty, repeated or different `iss` answers `Authentication.ExternalRejected`
+like every other refusal, without a call to the token endpoint.
+
+A response that goes on without `iss` is not checked, and nothing proves the
+definition itself. Before you save a definition that somebody else supplies, make
+sure that its `Issuer` belongs to that provider.
+
 `IExternalLoginIntentStore` must match this complete binding, browser hash and UTC
 lifetime **atomically** before one-use consumption. Use shared durable storage,
 prune expired intents and enforce product pending-flow quotas. The real PostgreSQL

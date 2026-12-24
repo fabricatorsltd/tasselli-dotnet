@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Tasselli.Application.Security.OpenIdConnect;
@@ -54,6 +55,8 @@ public sealed partial class ExternalLoginBridge
         }
         if (driver.Protocol == ExternalLoginProtocol.OpenIdConnect)
         {
+            ConfigurationManager<OpenIdConnectConfiguration> configuration =
+                _host.Configuration(definition, driver, _transport, binding);
             var options = new OpenIdConnectOptions
             {
                 ClientId = definition.ClientId,
@@ -81,12 +84,7 @@ public sealed partial class ExternalLoginBridge
                     driver,
                     ExternalDestination.Token
                 ),
-                ConfigurationManager = _host.Configuration(
-                    definition,
-                    driver,
-                    _transport,
-                    binding
-                ),
+                ConfigurationManager = configuration,
                 TokenValidationParameters = new TokenValidationParameters
                 {
                     RequireSignedTokens = true,
@@ -139,6 +137,20 @@ public sealed partial class ExternalLoginBridge
                 },
                 OnAuthorizationCodeReceived = async context =>
                 {
+                    // CallbackAsync compared the iss it found. A provider whose
+                    // metadata promises one sends no response without it.
+                    OpenIdConnectConfiguration metadata =
+                        await configuration.GetConfigurationAsync(
+                            http.RequestAborted
+                        );
+                    if (
+                        metadata.AuthorizationResponseIssParameterSupported
+                        && context.ProtocolMessage.Iss is null
+                    )
+                    {
+                        throw ExternalLoginRules.Rejected();
+                    }
+
                     context.TokenEndpointRequest!.ClientSecret =
                         await SecretAsync();
                     context.TokenEndpointRequest.RedirectUri = callback;

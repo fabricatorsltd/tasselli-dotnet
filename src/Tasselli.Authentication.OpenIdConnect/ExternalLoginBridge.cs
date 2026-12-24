@@ -145,6 +145,8 @@ public sealed partial class ExternalLoginBridge
             }
 
             string? state;
+            // Null when the response names none; empty is a name, and refused.
+            string? issuer;
             if (HttpMethods.IsPost(http.Request.Method))
             {
                 if (query.Count != 0 || !http.Request.HasFormContentType)
@@ -185,6 +187,7 @@ public sealed partial class ExternalLoginBridge
                 }
 
                 state = form["state"];
+                issuer = form["iss"];
             }
             else
             {
@@ -202,6 +205,7 @@ public sealed partial class ExternalLoginBridge
                 }
 
                 state = query["state"];
+                issuer = query["iss"];
             }
             if (!ExternalLoginRules.Text(state, 16_384))
             {
@@ -251,6 +255,8 @@ public sealed partial class ExternalLoginBridge
                 binding != expected
                 || definition.UseFormPost
                     != HttpMethods.IsPost(http.Request.Method)
+                || issuer is not null
+                    && !ExternalLoginRules.Issued(issuer, definition, driver)
             )
             {
                 throw ExternalLoginRules.Rejected();
