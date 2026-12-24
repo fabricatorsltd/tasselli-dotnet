@@ -1031,6 +1031,10 @@ if (report.Issues.Any(issue => issue.Kind != AuditVerificationIssueKind.Unauthen
 {
     logger.LogError("Audit chain broken at {Sequence}.", report.FirstBreak);
 }
+else if (report.EntriesChecked == 0 && report.RetiredThrough is null)
+{
+    logger.LogError("Audit chain {ChainId} has no entries.", report.ChainId);
+}
 ```
 
 `source` is the `IAuditChainSource` of the stream and `keys` is the registered
@@ -1053,6 +1057,13 @@ there on. So the entries after the last verified checkpoint are reported as
 report is valid only when a signed checkpoint covers its last sequence. Between
 two checkpoints that issue is expected; alert when `UnsignedTail` grows beyond
 your checkpoint interval.
+
+A chain without entries answers `Unauthenticated` with `EntriesChecked` 0: an
+audited partition where nothing was sealed yet, a partition name with a typo, and
+a chain whose rows were all deleted, head included, look the same. Alert on it, as
+the sample does, for every partition you know has entries. Two empty ranges are
+valid, because a signed checkpoint covers the sequence before them: one that starts
+right after a checkpoint, and that of a chain retired to its end.
 
 Without an external anchor, deleting checkpoints cannot be detected. Keep the
 checkpoints outside the database (an `IAuditCheckpointAnchor`, or the

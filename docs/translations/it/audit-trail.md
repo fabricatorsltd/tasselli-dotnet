@@ -1107,6 +1107,10 @@ if (report.Issues.Any(issue => issue.Kind != AuditVerificationIssueKind.Unauthen
 {
     logger.LogError("Audit chain broken at {Sequence}.", report.FirstBreak);
 }
+else if (report.EntriesChecked == 0 && report.RetiredThrough is null)
+{
+    logger.LogError("Audit chain {ChainId} has no entries.", report.ChainId);
+}
 ```
 
 `source` è l'`IAuditChainSource` dello stream e `keys` è
@@ -1130,6 +1134,14 @@ le voci dopo l'ultimo checkpoint verificato sono riportate come
 report è valido solo quando un checkpoint firmato copre la sua ultima sequenza.
 Tra due checkpoint quel problema è atteso; imposta un avviso quando
 `UnsignedTail` supera il tuo intervallo di checkpoint.
+
+Una chain senza voci risponde `Unauthenticated` con `EntriesChecked` a 0: una
+partizione sottoposta ad audit in cui nulla è ancora stato sigillato, un nome di
+partizione con un errore di battitura e una chain le cui righe sono state tutte
+cancellate, testa compresa, appaiono uguali. Crea un allarme, come fa l'esempio, per
+ogni partizione che sai avere voci. Due intervalli vuoti sono validi, perché un
+checkpoint firmato copre la sequenza che li precede: quello che inizia subito dopo un
+checkpoint e quello di una chain ritirata fino alla fine.
 
 Senza un anchor esterno, la cancellazione dei checkpoint non è rilevabile.
 Conserva i checkpoint fuori dal database (un `IAuditCheckpointAnchor`, o i

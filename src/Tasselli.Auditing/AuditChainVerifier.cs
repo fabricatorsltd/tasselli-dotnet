@@ -40,8 +40,8 @@ public enum AuditVerificationIssueKind
 
     /// <summary>
     /// No checkpoint signed by a trusted key covers the last sequence: an
-    /// unsigned tail, no verified checkpoint, or (bundles) no trusted keys
-    /// given. The range is consistent, but someone with database write
+    /// unsigned tail, no verified checkpoint, no entry at all, or (bundles)
+    /// no trusted keys given. The range is consistent, but someone with database write
     /// access could have rewritten it and deleted the checkpoints that would
     /// show it; only checkpoints kept outside the database (anchors) bound
     /// that.
@@ -151,7 +151,9 @@ public sealed record AuditVerificationOptions
 
 /// <summary>
 /// Recomputes content hashes, chain hashes and sequence density, checks every
-/// checkpoint signature and its chain hash, and reports every problem.
+/// checkpoint signature and its chain hash, and reports every problem. A
+/// chain without entries is Unauthenticated, never valid, unless a signed
+/// checkpoint covers the sequence before the range.
 /// </summary>
 public sealed class AuditChainVerifier
 {
@@ -326,16 +328,17 @@ public sealed class AuditChainVerifier
         using Activity? activity = AuditActivities.StartVerify("items");
         try
         {
+            AuditVerificationReport report = await VerifyChainAsync(
+                chainId,
+                items,
+                checkpoints,
+                keys,
+                options,
+                cancellationToken
+            );
             return AuditActivities.Tag(
                 activity,
-                await VerifyChainAsync(
-                    chainId,
-                    items,
-                    checkpoints,
-                    keys,
-                    options,
-                    cancellationToken
-                )
+                report.EntriesChecked == 0 ? Authenticated(report) : report
             );
         }
         catch (Exception error) when (AuditActivities.Fail(activity, error))
@@ -490,7 +493,7 @@ public sealed class AuditChainVerifier
                 report = Failed(report, attestation);
             }
         }
-        return Authenticated(report, trusted: true);
+        return Authenticated(report);
     }
 
     private async Task<AuditVerificationReport> VerifyBundleCoreAsync(
@@ -1084,17 +1087,13 @@ public sealed class AuditChainVerifier
     }
 
     // A range is authentic only when a trusted signature covers its last
-    // sequence.
+    // sequence. Without entries that is the one before its start, which a
+    // chain with nothing sealed does not have; any other issue says more.
     private static AuditVerificationReport Authenticated(
-        AuditVerificationReport report,
-        bool trusted
+        AuditVerificationReport report
     ) =>
-        report.LastSequence >= report.FromSequence
-        && (
-            !trusted
-            || report.UnsignedTail > 0
-            || report.CheckpointsVerified == 0
-        )
+        (report.UnsignedTail > 0 || report.CheckpointsVerified == 0)
+        && (report.LastSequence >= report.FromSequence || report.IsValid)
             ? report with
             {
                 Issues = report.Issues.Add(
