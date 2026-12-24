@@ -454,9 +454,10 @@ Nemmeno `RetireAsync` è una via d'uscita, perché consuma l'id. Sposta invece l
 di identità:
 
 1. Chiama `SuspendAsync`, attendi più di `MaximumStaleness` più la tua unità di
-   lavoro più lunga, e ferma il sigillatore, la conservazione e le cancellazioni.
-   Quando l'adozione non era terminata, `SuspendAsync` risponde `NotReady`: nulla
-   raggiunge ancora quel tenant, quindi prosegui.
+   lavoro più lunga, sigilla ed esporta le chain di audit di questo tenant, le cui
+   partizioni iniziano con `s3.`, e ferma il sigillatore, la conservazione e le
+   cancellazioni. Quando l'adozione non era terminata, `SuspendAsync` risponde
+   `NotReady`: nulla raggiunge ancora quel tenant, quindi prosegui.
 2. Nel database sbagliato,
    [togli la riga di identità](doc:tenant-databases#repair-an-identity-row). Da qui
    in poi ogni processo lo rifiuta al suo prossimo controllo.
@@ -472,15 +473,27 @@ di identità:
    interno.
 5. Chiama `MigrateAllAsync`, che concede anche i diritti, poi
    `ReplaceConnectionAsync` per ogni ruolo. Quando l'adozione non era terminata,
-   chiama soltanto `AdoptAsync` con le connessioni giuste e vai al passo 7: questo
-   tenant non ha ancora scritto nulla.
-6. Il database sbagliato contiene le righe che questo tenant ha scritto dopo l'adozione,
-   accanto ai dati di un altro tenant: non eliminare mai il database. Fanne un backup, e
-   trova quelle righe confrontandolo con il backup precedente all'adozione. Copiale nel
-   database giusto, e solo dopo eliminale in quello sbagliato. Le chain di audit, le cui
-   partizioni lì iniziano con `s3.`, non si possono unire a un'altra chain: elimina
-   anche quelle, e tieni quel backup quanto l'audit trail.
-7. Avvia i processi fermati e chiama `ResumeAsync`.
+   chiama soltanto `AdoptAsync` con le connessioni giuste e termina con il passo 7:
+   questo tenant non ha ancora scritto nulla.
+6. Il database sbagliato mescola ora le righe di due tenant: tienilo fino al passo 8.
+   Fanne un backup e confrontalo con il backup precedente all'adozione. Una riga
+   presente in entrambi appartiene all'altro tenant, anche quando i suoi valori sono
+   diversi: non copiarla mai. Copia nel database giusto le righe nuove di questo tenant,
+   ma nessuna che riguardi una riga dell'altro, come una riga del log di consegna della
+   posta. Le chain di audit non si possono unire a un'altra chain: lasciale fuori, e
+   conserva l'esportazione del passo 1 quanto l'audit trail, separata dalle esportazioni
+   successive, le cui chain possono avere gli stessi nomi.
+7. Avvia i processi fermati, chiama `ResumeAsync` e riesegui le cancellazioni avvenute
+   dopo l'adozione: hanno agito sul database sbagliato.
+8. Restituisci all'altro tenant i suoi dati. Quando, dopo il backup precedente
+   all'adozione, solo questo tenant ha scritto nel database sbagliato, ripristina quel
+   backup con i passi 3, 4 e 8 del
+   [ripristino](doc:tenant-databases#restore-a-tenant-database). Altrimenti elimina le
+   righe che hai copiato e le chain le cui partizioni iniziano con `s3.`, e rimetti a
+   posto ogni riga che questo tenant ha modificato o eliminato, tranne posta, notifiche
+   e webhook. Quando l'altro tenant ha adottato il suo database, esegui lì le stesse
+   cancellazioni. Un backup del database misto contiene i dati di due tenant: tienilo
+   solo finché non hai controllato il risultato.
 
 **Migrare tutti.** Un rilascio che richiede uno schema nuovo va in quest'ordine:
 
@@ -544,9 +557,34 @@ login degli account restano gli stessi. Per questo i tenant vengono per ultimi:
    processo, perché può usare ancora la vecchia chiave.
 4. Per ogni tenant crea un nuovo login per ogni ruolo che ha una connessione,
    chiama `ReplaceConnectionAsync`, ed elimina il vecchio login.
-5. Esegui il passo 4 della procedura successiva, poi avvia gli altri processi.
-6. Sostituisci gli altri segreti sigillati con le vecchie chiavi, come i segreti
-   dei webhook e le concessioni dei provider: sono noti anche quelli.
+5. Esegui il passo 4 della procedura successiva. Quando risponde `ResealIncomplete`,
+   esegui il passo 4 qui sopra per ogni indice nel log, poi ripeti questo passo. Non
+   sigillare di nuovo mentre il vecchio certificato è ancora presente: terrebbe un login
+   che l'intruso conosce.
+6. Le vecchie chiavi aprono anche tutto il resto che hanno sigillato, compresi i
+   segreti delle app di autenticazione e gli hash delle password di ogni persona. Dal
+   programma descritto al passo 8 del
+   [ripristino del database degli account](doc:tenant-databases#restore-the-account-database),
+   chiama `SetPasswordAsync` con una password casuale dove `HasPasswordAsync` è true, e
+   `ResetFactorsAsync` con `FactorResetScope.Totp` per tutti, perché sigilla di nuovo
+   anche l'account. Con `AddTasselliProviderGrantStore`, chiama
+   `QueueRevocationAsync` di `IProviderGrantStore` per tutti: una concessione soltanto
+   sostituita resta valida presso il provider. Sostituisci i segreti dei webhook e
+   quelli che protegge il tuo codice.
+7. Con `AddTasselliProviderGrantStore`, avvia prima l'applicazione dove non le arriva
+   nessuna richiesta, e attendi che nessuna riga di `provider_grants` abbia `State` 1,
+   tranne quelle che il log segnala come illeggibili. Le revoche hanno bisogno delle
+   vecchie chiavi, e una persona che accede prima riprende la riga, così la vecchia
+   concessione non viene mai revocata. Poi avvia ogni processo.
+8. L'applicazione accetta ancora un token che l'intruso crea con una vecchia chiave,
+   come un [token opaco](doc:opaque-tokens). Per mettere fine a questo, chiama
+   `RevokeAllKeys` di `IKeyManager` con la `CreationDate` della prima chiave che hai
+   creato nel passo 3. Controlla con `GetAllKeys` che solo le chiavi del passo 3 non
+   siano revocate, chiama `RevokeKey` per ogni altra, e riavvia ogni processo, perché
+   uno già in esecuzione può usare le vecchie chiavi ancora per un giorno. Dopo, nulla
+   di ciò che è ancora sigillato con quelle si può leggere, come la posta in coda e i
+   valori di audit protetti, e Tasselli non ha un'operazione che sigilli tutto di nuovo:
+   controlla prima che cosa ti serve ancora.
 
 **Cambiare il certificato di Data Protection.** `ResealAsync` protegge le
 connessioni memorizzate con la chiave corrente, e quella chiave può essere ancora
@@ -594,8 +632,10 @@ due copie. Non eseguirle mai entrambe sotto un solo catalogo.
    più lunga.
 2. Ferma il sigillatore e la conservazione, e non avviare cancellazioni né
    provisioning: una sospensione non li ferma.
-3. [Chiudi il database](doc:tenant-databases#close-a-database), poi ripristina
-   sull'originale, con lo stesso nome.
+3. Fai un backup del database, se si può ancora leggere. Poi
+   [chiudilo](doc:tenant-databases#close-a-database) e ripristina con lo stesso nome.
+   Su PostgreSQL elimina l'originale e ripristina in un database nuovo: un ripristino in
+   quello vecchio mantiene ogni tabella che il backup non ha.
 4. Restituisci il database a `tenancy_admin`, perché un ripristino può lasciarlo
    all'amministratore che lo ha eseguito: `ALTER DATABASE tenant_7 OWNER TO
    tenancy_admin;` su PostgreSQL, `ALTER AUTHORIZATION ON DATABASE::tenant_7 TO
@@ -609,9 +649,10 @@ due copie. Non eseguirle mai entrambe sotto un solo catalogo.
    e concede di nuovo i diritti. `IdentityMissing` o `Identity` significa che il
    backup è più vecchio dell'ultima adozione:
    [ripara la riga](doc:tenant-databases#repair-an-identity-row) e chiamalo di nuovo.
-7. Dentro `RunMaintenanceAsync`, leggi un valore che solo questo tenant ha. Poi
-   controlla, come amministratore, che nessun altro tenant possa aprire il database. Su
-   PostgreSQL `SELECT rolname FROM pg_roles WHERE rolcanlogin AND
+7. Dentro `RunMaintenanceAsync`, leggi un valore che solo questo tenant ha. Se viene
+   rifiutato, riprova dopo cinque secondi: un nodo ricorda per quel tempo un controllo
+   fallito. Poi controlla, come amministratore, che nessun altro tenant possa aprire il
+   database. Su PostgreSQL `SELECT rolname FROM pg_roles WHERE rolcanlogin AND
    has_database_privilege(rolname, 'tenant_7', 'CONNECT');` elenca solo i login di
    questo tenant, `tenancy_admin` e i superuser. Su SQL Server `EXECUTE AS LOGIN =
    'tenant_8_app_a'; SELECT HAS_DBACCESS('tenant_7'); REVERT;` risponde 0.
@@ -669,10 +710,10 @@ che manca, e quel tenant non potrà più riaverlo.
       `SetPasswordAsync` di `PasswordCredentialService` con una password casuale: un
       link di reimpostazione da solo lascia valida quella vecchia. Per ognuna che ha
       cambiato un fattore o i codici di recupero, chiama `ResetFactorsAsync` di
-      `StrongAuthenticationService`. Quando non puoi sapere chi sono, fai entrambe le
-      cose per tutti, la password solo dove `HasPasswordAsync` è true. Proseguono con
-      la reimpostazione della password: controlla prima il loro indirizzo, che è
-      tornato indietro anch'esso.
+      `StrongAuthenticationService` con `FactorResetScope.All`. Quando non puoi sapere
+      chi sono, fai entrambe le cose per tutti, la password solo dove
+      `HasPasswordAsync` è true. Proseguono con la reimpostazione della password:
+      controlla prima il loro indirizzo, che è tornato indietro anch'esso.
    3. Disabilita di nuovo gli account che erano stati disabilitati, revoca di nuovo le
       API key e le concessioni dei provider, applica di nuovo le modifiche alle
       appartenenze e alle policy di accesso, e riesegui le cancellazioni avvenute dopo
@@ -689,8 +730,7 @@ amministratore del server, connesso a un altro database, non lasciarne entrare d
 nuove e chiudi le altre:
 
 ```sql
--- PostgreSQL. After a rename, or before a restore into the same database,
--- open it again: ALTER DATABASE <name> ALLOW_CONNECTIONS true;
+-- PostgreSQL. After a rename: ALTER DATABASE <name> ALLOW_CONNECTIONS true;
 ALTER DATABASE tenant_7 ALLOW_CONNECTIONS false;
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'tenant_7';
 ```
@@ -829,7 +869,8 @@ Che cosa cederebbe un diritto più ampio:
 L'applicazione ha bisogno anche dei tuoi soliti diritti sulle tue tabelle nel
 database degli account, e di quelli della
 [guida dell'audit](doc:audit-trail#grant-database-permissions) per la chain di
-accesso.
+accesso. Ogni login può elencare i nomi dei database del suo server, su entrambi i
+prodotti: non metterci nomi di clienti.
 
 ### Istruzioni per PostgreSQL
 

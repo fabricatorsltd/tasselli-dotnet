@@ -444,7 +444,8 @@ on. After step 5 `AdoptAsync` cannot correct it: it answers `IdentityMissing`, o
 because it uses up the id. Move the identity row instead:
 
 1. Call `SuspendAsync`, wait longer than `MaximumStaleness` plus your longest unit
-   of work, and stop the sealer, the retention and the erasures. When the adoption
+   of work, seal and export the audit chains of this tenant, whose partitions begin
+   with `s3.`, and stop the sealer, the retention and the erasures. When the adoption
    had not ended, `SuspendAsync` answers `NotReady`: nothing reaches that tenant
    yet, so go on.
 2. In the wrong database, [take the identity row away](doc:tenant-databases#repair-an-identity-row).
@@ -459,15 +460,25 @@ because it uses up the id. Move the identity row instead:
    [write the identity row](doc:tenant-databases#repair-an-identity-row) in it.
 5. Call `MigrateAllAsync`, which also gives the rights, then
    `ReplaceConnectionAsync` for each role. When the adoption had not ended, call only
-   `AdoptAsync` with the right connections and go to step 7: this tenant wrote
+   `AdoptAsync` with the right connections and end with step 7: this tenant wrote
    nothing yet.
-6. The wrong database holds the rows that this tenant wrote since the adoption, next to
-   the data of another tenant: never drop it. Back it up, and find those rows by
-   comparing it with the backup from before the adoption. Copy them to the right
-   database, and only then delete them in the wrong one. Audit chains, whose partitions
-   begin with `s3.` there, cannot be joined to another chain: delete them too, and keep
-   that backup as long as the trail.
-7. Start the stopped processes and call `ResumeAsync`.
+6. The wrong database now mixes the rows of two tenants: keep it until step 8. Back it
+   up and compare it with the backup from before the adoption. A row that is in both
+   belongs to the other tenant, also when its values differ: never copy it. Copy the
+   new rows of this tenant to the right database, but none about a row of the other
+   one, such as a line of the mail delivery log. Audit chains cannot be joined to
+   another chain: leave them out, and keep the export of step 1 as long as the trail,
+   apart from later exports, whose chains can have the same names.
+7. Start the stopped processes, call `ResumeAsync`, and run again the erasures since
+   the adoption: they ran on the wrong database.
+8. Give the other tenant its data back. When only this tenant wrote to the wrong
+   database since the backup from before the adoption, restore that backup with steps
+   3, 4 and 8 of [the restore](doc:tenant-databases#restore-a-tenant-database).
+   Otherwise delete the rows that you copied and the chains whose partitions begin with
+   `s3.`, and put back each row that this tenant changed or deleted, except mail,
+   notifications and webhooks. Once the other tenant has adopted its database, run the
+   same erasures there. A backup of the mixed database holds the data of two tenants:
+   keep it only until you have checked the result.
 
 **Migrate all.** A release that needs a new schema goes in this order:
 
@@ -526,9 +537,31 @@ logins stay the same. So the tenants come last:
    place of yours. Then start the process again, because it can still use the old one.
 4. For each tenant create a new login for each role that has a connection, call
    `ReplaceConnectionAsync`, and drop the old login.
-5. Do step 4 of the next procedure, then start the other processes.
-6. Replace the other secrets sealed with the old keys, such as webhook secrets and
-   provider grants: they are known as well.
+5. Do step 4 of the next procedure. When it answers `ResealIncomplete`, do step 4
+   above for each index in the log, then repeat this step. Do not reseal with the old
+   certificate in place: that would keep a login that the intruder knows.
+6. The old keys open everything else that they sealed, the authenticator secrets and
+   the password hashes of every person too. From the program that step 8 of
+   [the account restore](doc:tenant-databases#restore-the-account-database)
+   describes, call `SetPasswordAsync` with a random password where `HasPasswordAsync`
+   is true, and `ResetFactorsAsync` with `FactorResetScope.Totp` for everyone, because
+   it also seals the account again. With `AddTasselliProviderGrantStore`, call
+   `QueueRevocationAsync` of `IProviderGrantStore` for everyone: a grant that is only
+   replaced stays valid at the provider. Replace the webhook secrets and the secrets
+   that your own code protects.
+7. With `AddTasselliProviderGrantStore`, first start the application where no request
+   reaches it, and wait until no row of `provider_grants` has `State` 1, except one that
+   the log reports as unreadable. The revocations need the old keys, and a person who
+   signs in earlier takes the row back, so that the old grant is never revoked. Then
+   start every process.
+8. The application still accepts a token that the intruder makes with an old key, such
+   as an [opaque token](doc:opaque-tokens). To end that, call `RevokeAllKeys` of
+   `IKeyManager` with the `CreationDate` of the first key that you made in step 3.
+   Check with `GetAllKeys` that only the keys of step 3 are not revoked, call
+   `RevokeKey` for any other, and start every process again, because a running one can
+   use the old keys for another day. Nothing that is still sealed with them can be read
+   after that, such as queued mail and protected audit values, and Tasselli has no
+   operation that seals it all again: look first at what you still need.
 
 **Change the Data Protection certificate.** `ResealAsync` protects the stored
 connections with the current key, and that key can still be under the old
@@ -574,8 +607,10 @@ apart. Never run both under one catalog.
    unit of work.
 2. Stop the sealer and the retention, and start no erasure and no provisioning: a
    suspension does not stop them.
-3. [Close the database](doc:tenant-databases#close-a-database), then restore over the
-   original, under the same name.
+3. Back up the database if it can still be read. Then
+   [close it](doc:tenant-databases#close-a-database) and restore under the same name.
+   On PostgreSQL drop the original and restore into a new database: a restore into the
+   old one keeps every table that the backup does not have.
 4. Give the database back to `tenancy_admin`, because a restore can leave it with
    the administrator who ran it: `ALTER DATABASE tenant_7 OWNER TO tenancy_admin;`
    on PostgreSQL, `ALTER AUTHORIZATION ON DATABASE::tenant_7 TO tenancy_admin;` on
@@ -588,12 +623,13 @@ apart. Never run both under one catalog.
    and gives the rights again. `IdentityMissing` or `Identity` means that the backup
    is older than the last adoption:
    [repair the row](doc:tenant-databases#repair-an-identity-row) and call it again.
-7. Inside `RunMaintenanceAsync`, read a value that only this tenant has. Then check, as
-   an administrator, that no other tenant can open the database. On PostgreSQL `SELECT
-   rolname FROM pg_roles WHERE rolcanlogin AND has_database_privilege(rolname,
-   'tenant_7', 'CONNECT');` lists only the logins of this tenant, `tenancy_admin` and
-   the superusers. On SQL Server `EXECUTE AS LOGIN = 'tenant_8_app_a'; SELECT
-   HAS_DBACCESS('tenant_7'); REVERT;` answers 0.
+7. Inside `RunMaintenanceAsync`, read a value that only this tenant has. If it is
+   refused, try again after five seconds: a node remembers a failed check that long.
+   Then check, as an administrator, that no other tenant can open the database. On
+   PostgreSQL `SELECT rolname FROM pg_roles WHERE rolcanlogin AND
+   has_database_privilege(rolname, 'tenant_7', 'CONNECT');` lists only the logins of
+   this tenant, `tenancy_admin` and the superusers. On SQL Server `EXECUTE AS LOGIN =
+   'tenant_8_app_a'; SELECT HAS_DBACCESS('tenant_7'); REVERT;` answers 0.
 8. Remove what must not go out twice: mail, notifications and webhooks that were
    waiting when the backup was made wait again, also when they were sent since.
 9. Run again the erasures that happened after the backup, start the stopped
@@ -646,10 +682,10 @@ tenant that is missing, and that tenant can never have it back.
    2. For each person who changed the password since, call `SetPasswordAsync` of
       `PasswordCredentialService` with a random one: a reset link alone leaves the old
       one valid. For each who changed a factor or the recovery codes, call
-      `ResetFactorsAsync` of `StrongAuthenticationService`. When you cannot tell who
-      they are, do both for everyone, the password only where `HasPasswordAsync` is
-      true. They go on with a password reset: check their address first, which went back
-      too.
+      `ResetFactorsAsync` of `StrongAuthenticationService` with `FactorResetScope.All`.
+      When you cannot tell who they are, do both for everyone, the password only where
+      `HasPasswordAsync` is true. They go on with a password reset: check their address
+      first, which went back too.
    3. Disable again the accounts that were disabled, revoke again the API keys and the
       provider grants, apply again the changes of memberships and access policies, and
       run again the erasures that happened after the backup.
@@ -664,8 +700,7 @@ pools and the health check keep some open. As an administrator of the server,
 connected to another database, let no new one in and end the others:
 
 ```sql
--- PostgreSQL. After a rename, or before a restore into the same database,
--- open it again: ALTER DATABASE <name> ALLOW_CONNECTIONS true;
+-- PostgreSQL. After a rename: ALTER DATABASE <name> ALLOW_CONNECTIONS true;
 ALTER DATABASE tenant_7 ALLOW_CONNECTIONS false;
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'tenant_7';
 ```
@@ -801,6 +836,8 @@ What a wider right would give away:
 The application also needs your usual rights on your own tables in the account
 database, and the ones of
 [the audit guide](doc:audit-trail#grant-database-permissions) for the access chain.
+Any login can list the names of the databases on its server, on both products: keep
+the names of customers out of them.
 
 ### Statements for PostgreSQL
 
