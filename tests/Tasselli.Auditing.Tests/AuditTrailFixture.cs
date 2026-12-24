@@ -10,6 +10,7 @@ using Tasselli.Application.Security.Secrets;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Security.DataProtection;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -156,6 +157,8 @@ internal sealed class AuditTestContext(
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyTasselliAuditTables();
+        // For the databases of the tenants behind the catalog router.
+        modelBuilder.ApplyTasselliTenantIdentity();
         modelBuilder.Entity<AuditBatch>(batch =>
         {
             batch.ToTable("batches");

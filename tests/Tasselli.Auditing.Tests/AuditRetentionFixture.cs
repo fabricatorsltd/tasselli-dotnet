@@ -26,6 +26,8 @@ internal sealed class RetentionContext(
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyTasselliAuditTables();
         modelBuilder.ApplyTasselliAuditRetirements();
+        // For the databases of the tenants behind the catalog router.
+        modelBuilder.ApplyTasselliTenantIdentity();
     }
 }
 

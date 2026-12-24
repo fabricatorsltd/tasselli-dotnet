@@ -20,13 +20,20 @@ public sealed class AuditTenantExportTests
         {"id":"0192f1d2-3c4b-7a00-8000-000000000001","chainId":"Access:default","occurredUtcTicks":638000000000000000,"authorityHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","accountKey":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","eventCode":"Audit.Exported","actorKey":"auditor-1","sessionId":null,"commitment":null,"inspection":{"chainId":"Records:default","fromSequence":1,"toSequence":9,"format":"JsonLines","includesProtectedValues":true,"performedByKey":"auditor-1","onBehalfOfKey":null},"contentHash":"9a31cd7bb4e7c9c881019a8d62a1a46f522393297aad961379bb1017bfa737f0"}
         """;
 
-    [Fact]
-    public Task ExportAndVerifyReachTenantDatabasesWithoutAContextFactory() =>
-        ReachTenantDatabasesAsync(false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ExportAndVerifyReachTenantDatabasesWithoutAContextFactory(
+        bool catalog
+    ) => ReachTenantDatabasesAsync(false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresExportAndVerifyReachTenantDatabasesWithoutAContextFactory() =>
         ReachTenantDatabasesAsync(true);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresExportAndVerifyReachTheTenantDatabasesOfTheCatalog() =>
+        ReachTenantDatabasesAsync(true, true);
 
     [Fact]
     public async Task OneDatabaseHostsKeepTheirRegisteredSources()
@@ -458,7 +465,10 @@ public sealed class AuditTenantExportTests
         return (entries, manifest.RootElement.Clone());
     }
 
-    private static async Task ReachTenantDatabasesAsync(bool postgres)
+    private static async Task ReachTenantDatabasesAsync(
+        bool postgres,
+        bool catalog = false
+    )
     {
         using var signer = new PemAuditCheckpointSigner(
             new AuditCheckpointSigningOptions
@@ -470,6 +480,10 @@ public sealed class AuditTenantExportTests
             postgres,
             signer
         );
+        if (catalog)
+        {
+            await tenants.UseCatalogAsync();
+        }
         var recorder = new CollectingRecorder();
         var services = new ServiceCollection();
         services.AddLogging();
@@ -541,8 +555,11 @@ public sealed class AuditTenantExportTests
 
         // An unprefixed chain names no database; an unknown index has none.
         Assert.Null(await sources.ForChainAsync("Records:default", default));
+        // The catalog reads for an unknown index at most once a second.
+        tenants.Advance(TimeSpan.FromSeconds(2));
         Assert.Null(await sources.ForChainAsync("Records:s9.c-acme", default));
         Assert.Null(await sources.ForChainAsync("Records:s01.c-acme", default));
+        tenants.Advance(TimeSpan.FromSeconds(2));
         Assert.Null(
             await sources.ForDatabaseAsync("Records:default", 9, default)
         );
@@ -875,10 +892,14 @@ internal sealed class TestTenants : IAsyncDisposable
 {
     public IReadOnlyDictionary<short, AuditFixture> Tenants { get; }
 
-    public FakeTenantRouter Router { get; }
+    private readonly bool _postgres;
+    private CatalogTenants<AuditTestContext>? _catalog;
+
+    public FakeTenantRouter Router { get; private set; }
 
     public TestTenants(bool postgres)
     {
+        _postgres = postgres;
         Tenants = new Dictionary<short, AuditFixture>
         {
             // The router its writer sees knows database 1 only.
@@ -899,8 +920,28 @@ internal sealed class TestTenants : IAsyncDisposable
         };
     }
 
+    // Puts the two databases behind the catalog router, once they exist.
+    public async Task UseCatalogAsync()
+    {
+        _catalog = await CatalogTenants<AuditTestContext>.CreateAsync(
+            _postgres,
+            Tenants.ToDictionary(
+                pair => pair.Key,
+                pair =>
+                    (Func<AuditTestContext>)(() => pair.Value.CreateDbContext())
+            )
+        );
+        Router = new FakeTenantRouter(_catalog.Router);
+    }
+
+    public void Advance(TimeSpan by) => _catalog?.Advance(by);
+
     public async ValueTask DisposeAsync()
     {
+        if (_catalog is { } catalog)
+        {
+            await catalog.DisposeAsync();
+        }
         foreach (AuditFixture tenant in Tenants.Values)
         {
             await tenant.DisposeAsync();

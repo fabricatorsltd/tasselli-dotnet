@@ -43,13 +43,20 @@ public sealed class AuditTenantSealerTests
             AuditChainClosing.Classify(chainId, 1)
         );
 
-    [Fact]
-    public Task ThreeTenantDatabasesAndAnAccountDatabaseOfAnotherTypeAreSealed() =>
-        ThreeTenantsAndAnAccountAsync(postgres: false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ThreeTenantDatabasesAndAnAccountDatabaseOfAnotherTypeAreSealed(
+        bool catalog
+    ) => ThreeTenantsAndAnAccountAsync(false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresThreeTenantDatabasesAndAnAccountDatabaseOfAnotherTypeAreSealed() =>
         ThreeTenantsAndAnAccountAsync(postgres: true);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresThreeTenantDatabasesOfTheCatalogAreSealed() =>
+        ThreeTenantsAndAnAccountAsync(postgres: true, catalog: true);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task PostgresTwoDriversNeverSealAChainTwice()
@@ -156,9 +163,12 @@ public sealed class AuditTenantSealerTests
         }
     }
 
-    [Fact]
-    public Task LegacyDefaultChainsAreSealedClosedAnchoredAndVerifiable() =>
-        LegacyChainsAsync(postgres: false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task LegacyDefaultChainsAreSealedClosedAnchoredAndVerifiable(
+        bool catalog
+    ) => LegacyChainsAsync(false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresLegacyDefaultChainsAreSealedClosedAnchoredAndVerifiable() =>
@@ -239,12 +249,17 @@ public sealed class AuditTenantSealerTests
         await sealer.MaintainDatabaseAsync(tenants.Databases[^1]);
     }
 
-    [Fact]
-    public async Task TheHostedDriverSealsEveryDatabaseAndTheRegisteredTargets()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheHostedDriverSealsEveryDatabaseAndTheRegisteredTargets(
+        bool catalog
+    )
     {
         await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
             postgres: false,
-            2
+            2,
+            catalog: catalog
         );
         await using var identity = new AuditFixture();
         await identity.InitializeAsync();
@@ -559,12 +574,17 @@ public sealed class AuditTenantSealerTests
         );
     }
 
-    [Fact]
-    public async Task SealingRunsInTheFrameOfEachDatabaseASuspendedOneIncluded()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SealingRunsInTheFrameOfEachDatabaseASuspendedOneIncluded(
+        bool catalog
+    )
     {
         await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
             postgres: false,
-            2
+            2,
+            catalog: catalog
         );
         FakeTenantRouter router = tenants.Router;
         var anchor = new RecordingAnchor { Frame = () => router.Current };
@@ -576,7 +596,7 @@ public sealed class AuditTenantSealerTests
                 await tenants.WriteAsync(index, $"s{index}.c-acme");
             }
         }
-        router.Suspended.Add(2);
+        await tenants.SuspendAsync(2);
         void AssertFramed(params short[] databases)
         {
             Assert.Equal<short>(databases, router.Opened.Distinct().Order());
@@ -608,6 +628,50 @@ public sealed class AuditTenantSealerTests
         AssertFramed(2);
         await sealer.RequeueOrphansAsync(database);
         AssertFramed(2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATenantThatCannotBeUsedStopsNoOther(bool catalog)
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            2,
+            catalog: catalog
+        );
+        using AuditTenantSealer sealer = tenants.Sealer();
+        await tenants.WriteAsync(1, "s1.c-acme");
+        await tenants.WriteAsync(2, "s2.c-acme");
+        await tenants.BreakAsync(1);
+
+        await Task.WhenAll(await sealer.Passes.StartDueAsync(default));
+
+        Assert.Equal(0, await tenants.SealedAsync(1));
+        Assert.Equal(1, await tenants.SealedAsync(2));
+    }
+
+    [Fact]
+    public async Task ACatalogOutageKeepsTheListOfThePasses()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            2,
+            catalog: true
+        );
+        using AuditTenantSealer sealer = tenants.Sealer();
+        await Task.WhenAll(await sealer.Passes.StartDueAsync(default));
+
+        tenants.Catalog!.Unreachable = true;
+        // The passes read the list again, which fails.
+        tenants.Advance(TimeSpan.FromMinutes(2));
+        await tenants.WriteAsync(1, "s1.c-acme");
+        await tenants.WriteAsync(2, "s2.c-acme");
+        await Task.WhenAll(await sealer.Passes.StartDueAsync(default));
+
+        Assert.True(tenants.Catalog.Refused > 0);
+        Assert.Equal(1, await tenants.SealedAsync(1));
+        Assert.Equal(1, await tenants.SealedAsync(2));
     }
 
     [Fact]
@@ -1178,11 +1242,15 @@ public sealed class AuditTenantSealerTests
         return passes.Count;
     }
 
-    private static async Task ThreeTenantsAndAnAccountAsync(bool postgres)
+    private static async Task ThreeTenantsAndAnAccountAsync(
+        bool postgres,
+        bool catalog = false
+    )
     {
         await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
             postgres,
-            3
+            3,
+            catalog: catalog
         );
         using AuditTenantSealer sealer = tenants.Sealer();
         foreach (short index in new short[] { 1, 2, 3 })
@@ -1227,12 +1295,16 @@ public sealed class AuditTenantSealerTests
         }
     }
 
-    private static async Task LegacyChainsAsync(bool postgres)
+    private static async Task LegacyChainsAsync(
+        bool postgres,
+        bool catalog = false
+    )
     {
         var anchor = new RecordingAnchor();
         await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
             postgres,
-            2
+            2,
+            catalog: catalog
         );
         using AuditTenantSealer sealer = tenants.Sealer(anchor);
 
@@ -1552,7 +1624,10 @@ internal sealed class TenantDatabases : IAsyncDisposable
 
     public IReadOnlyList<TenantDatabase> Databases { get; }
 
-    public FakeTenantRouter Router { get; }
+    public FakeTenantRouter Router { get; private set; }
+
+    // Set when the databases of the tenants sit behind the catalog router.
+    public CatalogTenants<AuditTestContext>? Catalog { get; private set; }
 
     private TenantDatabases(bool postgres, int count, bool plainAccount)
     {
@@ -1640,17 +1715,38 @@ internal sealed class TenantDatabases : IAsyncDisposable
     public static async Task<TenantDatabases> CreateAsync(
         bool postgres,
         int count,
-        bool plainAccount = false
+        bool plainAccount = false,
+        bool catalog = false
     )
     {
         var databases = new TenantDatabases(postgres, count, plainAccount);
-        foreach (AuditFixture fixture in databases._tenants.Values)
-        {
-            await fixture.InitializeAsync();
-        }
-        await using DbContext account = databases.OpenAccount();
-        await account.Database.EnsureCreatedAsync();
+        await databases.InitializeAsync(catalog);
         return databases;
+    }
+
+    public async Task SuspendAsync(short index)
+    {
+        if (Catalog is { } catalog)
+        {
+            await catalog.SuspendAsync(index);
+        }
+        else
+        {
+            Router.Suspended.Add(index);
+        }
+    }
+
+    // The tenant of one database cannot be used.
+    public async Task BreakAsync(short index)
+    {
+        if (Catalog is { } catalog)
+        {
+            await catalog.BreakAsync(index);
+        }
+        else
+        {
+            Router.Unavailable.Add(index);
+        }
     }
 
     public bool Owns(short index) => index >= 1 && _tenants.ContainsKey(index);
@@ -1770,6 +1866,10 @@ internal sealed class TenantDatabases : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Catalog is { } catalog)
+        {
+            await catalog.DisposeAsync();
+        }
         if (_postgres)
         {
             await using DbContext account = OpenAccount();
@@ -1786,6 +1886,46 @@ internal sealed class TenantDatabases : IAsyncDisposable
         }
         await _seeder.DisposeAsync();
         Signer.Dispose();
+    }
+
+    private async Task InitializeAsync(bool catalog)
+    {
+        foreach (AuditFixture fixture in _tenants.Values)
+        {
+            await fixture.InitializeAsync();
+        }
+        await using DbContext account = OpenAccount();
+        await account.Database.EnsureCreatedAsync();
+        if (catalog)
+        {
+            await UseCatalogAsync();
+        }
+    }
+
+    // The account database stays the one of the harness.
+    private async Task UseCatalogAsync()
+    {
+        Catalog = await CatalogTenants<AuditTestContext>.CreateAsync(
+            _postgres,
+            _tenants.ToDictionary(
+                pair => pair.Key,
+                pair =>
+                    (Func<AuditTestContext>)(() => pair.Value.CreateDbContext())
+            ),
+            roles: TenantDatabaseAccess.Sealer
+        );
+        ITenantDatabaseRouter router = Catalog.Router;
+        Router = new FakeTenantRouter(router)
+        {
+            Running = () => Catalog.Running,
+            Principal = _ => true,
+            IndexOf = async context =>
+                await router.IndexOfAsync(context, default) ?? IndexOf(context),
+            Open = (database, access, cancellationToken) =>
+                database.Index == 0
+                    ? ValueTask.FromResult(Open(0))
+                    : router.OpenAsync(database, access, cancellationToken),
+        };
     }
 
     private DbContext OpenAccount() =>

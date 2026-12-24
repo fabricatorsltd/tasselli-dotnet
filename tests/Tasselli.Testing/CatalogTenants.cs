@@ -44,7 +44,11 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
             ? short.Parse(tenant.AsSpan(1), CultureInfo.InvariantCulture)
             : null;
 
-    private CatalogTenants(bool server, Func<string, string?>? tenantOfScope)
+    private CatalogTenants(
+        bool server,
+        Func<string, string?>? tenantOfScope,
+        TenantDatabaseAccess[] roles
+    )
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -79,6 +83,10 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
                 }
             }
         );
+        foreach (TenantDatabaseAccess role in roles)
+        {
+            services.RequireTenantDatabaseAccess(role);
+        }
         _services = services.BuildServiceProvider();
     }
 
@@ -86,10 +94,11 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
     public static async Task<CatalogTenants<TTenant>> CreateAsync(
         bool server,
         IReadOnlyDictionary<short, Func<TTenant>> databases,
-        Func<string, string?>? tenantOfScope = null
+        Func<string, string?>? tenantOfScope = null,
+        params TenantDatabaseAccess[] roles
     )
     {
-        var tenants = new CatalogTenants<TTenant>(server, tenantOfScope);
+        var tenants = new CatalogTenants<TTenant>(server, tenantOfScope, roles);
         await using CatalogOnly catalog = tenants.Catalog();
         await catalog.Database.EnsureCreatedAsync();
         foreach ((short index, Func<TTenant> open) in databases)
@@ -122,6 +131,24 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
                     ),
                 }
             );
+            // The roles besides the application, on the same database.
+            foreach (TenantDatabaseAccess role in roles)
+            {
+                TenantConnectionRecord row =
+                    role == TenantDatabaseAccess.Sealer
+                        ? new TenantSealerConnectionRecord()
+                        : new TenantRetentionConnectionRecord();
+                row.Index = index;
+                row.CredentialVersion = 1;
+                row.Sealed = TenantConnectionSeal.Seal(
+                    tenants._services.GetRequiredService<ISecretProtector>(),
+                    tenantId,
+                    index,
+                    role,
+                    database.Database.GetConnectionString()!
+                );
+                catalog.Add(row);
+            }
             database.Add(
                 new TenantIdentityRecord
                 {
