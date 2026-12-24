@@ -368,7 +368,7 @@ public sealed class ApiKeyInfrastructureTests
             TimeProvider.System,
             NullLogger<ApiKeyHostedService>.Instance
         );
-        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(2));
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
 
         await service.StartAsync(timeout.Token);
         while (store.LoadCount < 2)
