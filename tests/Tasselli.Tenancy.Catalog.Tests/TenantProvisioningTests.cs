@@ -97,14 +97,8 @@ public sealed class TenantProvisioningTests
         Task<TenantProvisioningResult> running = first.CreateAsync("a");
         await block.Entered.WaitAsync(Guard);
         Assert.Equal(new("a", 1, "Busy"), await second.CreateAsync("a"));
-        InvalidOperationException error =
-            await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
-                second.Provisioning.RetireAsync("a", CancellationToken.None)
-            );
-        Assert.Contains(
-            "Another operation",
-            error.Message,
-            StringComparison.Ordinal
+        await second.Provisioning.RefusedAsync("Busy", item =>
+            item.RetireAsync("a", CancellationToken.None)
         );
         // Another tenant does not wait.
         Assert.Equal(new("b", 7, null), await second.CreateAsync("b"));

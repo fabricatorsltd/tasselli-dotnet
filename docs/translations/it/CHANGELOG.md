@@ -102,8 +102,10 @@
   amministratore. Tasselli registra ogni passo, quindi una creazione prosegue dopo un
   processo interrotto, e controlla che un database appartenga al tenant prima di
   migrarlo. Usalo solo in un processo separato con un login che scrive il catalogo.
-  Con l'audit trail registrato, ogni modifica di un tenant aggiunge una voce nella
-  stessa transazione. Un host che non lo chiama non vede cambiamenti.
+  Un'operazione rifiutata dice perché: `ErrorType` del suo risultato, o `Reason` di
+  `TenantProvisioningException`. Con l'audit trail registrato, ogni modifica di un
+  tenant aggiunge una voce nella stessa transazione. Un host che non lo chiama non
+  vede cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 

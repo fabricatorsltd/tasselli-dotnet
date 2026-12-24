@@ -35,12 +35,11 @@ public sealed class TenantProvisioningOptions
 /// processes: it holds the tenant with a lease of two minutes that it renews
 /// while it runs, so the clocks of those processes must agree within seconds.
 /// After a process that died, the tenant is free when the lease ends. An
-/// operation without a result throws InvalidOperationException when it is
-/// refused or stops, with the reason or the type of the error and never a
-/// provider message, and TenantUnknownException for a tenant that does not exist
-/// or was retired. With the audit trail registered, every change of a tenant
-/// adds an entry in the same transaction; the account context then maps the
-/// audit tables.
+/// operation without a result throws TenantProvisioningException when it is
+/// refused or stops, TenantUnknownException for a tenant that does not exist or
+/// was retired, and AuditException when its audit entry is refused. With the
+/// audit trail registered, every change of a tenant adds an entry in the same
+/// transaction; the account context then maps the audit tables.
 /// </summary>
 public interface ITenantProvisioning
 {

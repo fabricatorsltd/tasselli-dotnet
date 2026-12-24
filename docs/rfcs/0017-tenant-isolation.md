@@ -300,11 +300,19 @@ public interface ITenantProvisioning                                     // prov
     /// <summary>Runs work in an active or suspended tenant, for example an import.</summary>
     Task RunMaintenanceAsync(string tenantId, Func<CancellationToken, Task> work, CancellationToken cancellationToken);
 }
+
+public sealed class TenantProvisioningException : InvalidOperationException  // an operation without a result
+{
+    public string Reason { get; }
+}
 ```
 
 `TenantConnections.ToString()` prints no value, as `SecretProtectionScope` does.
 `TenantProvisioningResult` names the tenant, the last completed step and the
-type of the error, never its message.
+type of the error, never its message. Suspend, resume, retire, replace and
+reseal have no result: when they are refused or stop they throw
+`TenantProvisioningException`, whose `Reason` holds the same words. Its message
+names the reason and no tenant or connection.
 
 A tenant id has 1 to 128 characters, is not blank and has no control
 characters: the limit of a session context id. Comparison is exact. The

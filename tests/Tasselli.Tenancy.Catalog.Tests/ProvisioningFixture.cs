@@ -318,6 +318,30 @@ internal sealed class IdentityDb(DbContextOptions<IdentityDb> options)
         modelBuilder.ApplyTasselliTenantIdentity();
 }
 
+internal static class ProvisioningExtensions
+{
+    /// <summary>An operation that is refused for this reason: the message names it and no tenant.</summary>
+    public static async Task<TenantProvisioningException> RefusedAsync(
+        this ITenantProvisioning provisioning,
+        string reason,
+        Func<ITenantProvisioning, Task> operation
+    )
+    {
+        TenantProvisioningException error =
+            await Assert.ThrowsAsync<TenantProvisioningException>(() =>
+                operation(provisioning)
+            );
+        Assert.Equal(reason, error.Reason);
+        Assert.StartsWith(
+            "The tenant operation stopped: " + reason + ".",
+            error.Message,
+            StringComparison.Ordinal
+        );
+        Assert.Null(error.InnerException);
+        return error;
+    }
+}
+
 // The account database as one process reaches it. A process that died reaches
 // it no more, so nothing it still runs changes the catalog.
 internal sealed class ProcessGate

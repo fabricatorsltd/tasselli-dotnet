@@ -743,9 +743,7 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
         {
             throw new TenantProvisioningException(
                 wrong.ToString(),
-                "The new connection was not stored: the check of the tenant database failed ("
-                    + wrong
-                    + ")."
+                "The check of the tenant database failed, and the new connection was not stored."
             );
         }
         await lease.WriteAsync(

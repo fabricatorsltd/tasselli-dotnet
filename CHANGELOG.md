@@ -94,9 +94,10 @@
   The host writes the code that needs an administrator in `ITenantDatabaseHost`.
   Tasselli records each step, so a creation goes on after a process that died, and
   checks that a database belongs to the tenant before it is migrated. Use it only in a
-  separate process with a login that writes the catalog. With the audit trail
-  registered, each change of a tenant adds an entry in the same transaction. A host
-  that does not call it sees no change.
+  separate process with a login that writes the catalog. An operation that is refused
+  says why: `ErrorType` of its result, or `Reason` of `TenantProvisioningException`.
+  With the audit trail registered, each change of a tenant adds an entry in the same
+  transaction. A host that does not call it sees no change.
 
 ## 0.39.2 (2026-12-24)
 

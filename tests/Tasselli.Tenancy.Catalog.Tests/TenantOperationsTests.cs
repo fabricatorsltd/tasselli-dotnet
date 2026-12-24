@@ -314,7 +314,7 @@ public sealed class TenantOperationsTests
             }
         )
         {
-            await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+            await provisioning.RefusedAsync("NotReady", _ =>
                 change("typo", CancellationToken.None)
             );
         }
@@ -355,8 +355,8 @@ public sealed class TenantOperationsTests
         Assert.Null((await process.CreateAsync("a")).ErrorType);
 
         // Its requests may still run.
-        await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
-            provisioning.RetireAsync("a", CancellationToken.None)
+        await provisioning.RefusedAsync("NotSuspended", item =>
+            item.RetireAsync("a", CancellationToken.None)
         );
         Assert.Equal("a", await process.Host.OwnerInAsync("a"));
         await provisioning.SuspendAsync("a", CancellationToken.None);
@@ -411,17 +411,17 @@ public sealed class TenantOperationsTests
             .SingleAsync(row => row.Index == 1);
 
         foreach (
-            string wrong in new[]
+            (string wrong, string reason) in new[]
             {
-                fixture.Catalog.Connections["b"],
-                fixture.Catalog.Unreachable(),
-                "secret-text",
+                (fixture.Catalog.Connections["b"], "Identity"),
+                (fixture.Catalog.Unreachable(), "Unreachable"),
+                ("secret-text", "Unreachable"),
             }
         )
         {
-            InvalidOperationException error =
-                await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
-                    process.Provisioning.ReplaceConnectionAsync(
+            TenantProvisioningException error =
+                await process.Provisioning.RefusedAsync(reason, item =>
+                    item.ReplaceConnectionAsync(
                         "a",
                         TenantDatabaseAccess.Application,
                         wrong,
@@ -433,7 +433,6 @@ public sealed class TenantOperationsTests
                 error.ToString(),
                 StringComparison.Ordinal
             );
-            Assert.Null(error.InnerException);
         }
 
         Assert.Equivalent(
@@ -495,13 +494,12 @@ public sealed class TenantOperationsTests
         );
         Dictionary<short, string> before = await SealedAsync();
 
-        InvalidOperationException error =
-            await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
-                process.Provisioning.ResealAsync(CancellationToken.None)
+        TenantProvisioningException error =
+            await process.Provisioning.RefusedAsync("ResealIncomplete", item =>
+                item.ResealAsync(CancellationToken.None)
             );
 
         Assert.Contains("1 tenant", error.Message, StringComparison.Ordinal);
-        Assert.Null(error.InnerException);
         Dictionary<short, string> after = await SealedAsync();
         Assert.NotEqual(before[1], after[1]);
         Assert.Equal(before[2], after[2]);
@@ -629,6 +627,18 @@ public sealed class TenantOperationsTests
         Assert.Equal(1, await fixture.CountAsync<TenantDatabaseRecord>());
         Assert.Equal(TenantState.Active, (await fixture.RowAsync("a")).State);
         Assert.Equal(0, await fixture.CountAsync<AuditEntryRecord>());
+    }
+
+    // A program of the host catches it and reads the reason.
+    [Fact]
+    public void The_refusal_of_an_operation_is_a_public_type()
+    {
+        Type type = typeof(TenantProvisioningException);
+
+        Assert.True(type.IsPublic && type.IsSealed);
+        Assert.Equal(typeof(InvalidOperationException), type.BaseType);
+        Assert.Empty(type.GetConstructors());
+        Assert.Empty(type.GetFields());
     }
 
     [Fact]

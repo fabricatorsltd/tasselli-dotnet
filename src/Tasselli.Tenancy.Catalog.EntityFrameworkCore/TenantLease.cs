@@ -2,33 +2,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Tasselli.Tenancy.Catalog;
 
-// Why an operation on a tenant was refused or stopped. The reason is part of
-// the documented results; the message names no tenant and no connection.
-internal sealed class TenantProvisioningException(
-    string reason,
-    string? message = null
-)
-    : InvalidOperationException(
-        message ?? "The operation on the tenant stopped: " + reason + "."
-    )
-{
-    public const string Busy = "Busy";
-    public const string LeaseLost = "LeaseLost";
-    public const string Retired = "Retired";
-    public const string OtherOrigin = "OtherOrigin";
-    public const string IndexInUse = "IndexInUse";
-    public const string NoIndexLeft = "NoIndexLeft";
-    public const string OtherConnections = "OtherConnections";
-    public const string ConnectionMissing = "ConnectionMissing";
-    public const string NotEmpty = "NotEmpty";
-    public const string IdentityMissing = "IdentityMissing";
-    public const string NotReady = "NotReady";
-    public const string NotSuspended = "NotSuspended";
-    public const string ResealIncomplete = "ResealIncomplete";
-
-    public string Reason { get; } = reason;
-}
-
 // How long a run holds a tenant. Its work ends Margin before the lease does,
 // so another run that takes the tenant does not meet it. A renewal that is slow
 // or fails has the rest of the time to succeed.
