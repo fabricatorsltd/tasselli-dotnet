@@ -1120,7 +1120,7 @@ dots and lowercase letters.
 | `Authentication.EmailConfirmationExhausted` | 400 | Attempts spent; this call deleted the challenge, request a new one |
 | `Authentication.EmailConfirmationExpired` | 400 | Expired; request a new one |
 | `Authentication.EmailConfirmationUsed` | 409 | Already confirmed |
-| `Authentication.InvalidProof` | 400 | Unknown, malformed, revoked or burned challenge or link, or one of another subject |
+| `Authentication.InvalidProof` | 400 | Unknown, malformed, revoked or burned challenge or link, one of another subject, or one requested before a password or factor change |
 
 The specific codes appear only after the challenge id or link matched a
 confirmation of the session subject.

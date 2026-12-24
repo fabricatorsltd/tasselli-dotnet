@@ -117,7 +117,7 @@ public enum EmailConfirmationStatus
     /// <summary>This call consumed the confirmation; Subject and Address are set.</summary>
     Confirmed,
 
-    /// <summary>Malformed input, unknown, revoked or burned challenge, another subject or purpose.</summary>
+    /// <summary>Malformed input, unknown, revoked or burned challenge, another subject or purpose, or credentials changed since the request.</summary>
     Invalid,
 
     /// <summary>The challenge matched and the code did not; an attempt was spent.</summary>
@@ -208,7 +208,7 @@ public sealed class EmailConfirmationService
     // The request route reports it beside the challenge id.
     internal OneTimeCodeFormat CodeFormat => _options.CodeFormat;
 
-    /// <summary>audit receives the Confirmed and Exhausted events; null writes none.</summary>
+    /// <summary>audit receives the Confirmed and Exhausted events and gives the credential version a confirmation is bound to; null writes none and binds to none.</summary>
     public EmailConfirmationService(
         IOneTimeIntentStore store,
         IAuthenticationAttemptLimiter limiter,
@@ -245,8 +245,10 @@ public sealed class EmailConfirmationService
     /// one outstanding. A full account or address key, or a failure to issue or
     /// mail, ends silently: the answer has the same shape (in Code mode a
     /// well-formed challenge id that redeems nothing) and every request takes
-    /// at least MinimumDuration. An address that is empty, longer than 256
-    /// characters or holds control characters throws
+    /// at least MinimumDuration. With an account store the confirmation is
+    /// bound to the subject's credential version, so a password write or a
+    /// factor change before the redemption invalidates it. An address that is
+    /// empty, longer than 256 characters or holds control characters throws
     /// Authentication.InvalidInput.
     /// </summary>
     public async Task<EmailConfirmationChallenge> RequestAsync(
@@ -270,9 +272,10 @@ public sealed class EmailConfirmationService
     /// Statuses other than Invalid are reported only after the challenge id
     /// matched a challenge of subject. Each call after that spends one
     /// attempt; the call that finds them spent deletes the challenge and
-    /// answers Exhausted. Under concurrent redemption exactly one caller gets
-    /// Confirmed. An exception from the audit store after Confirmed leaves
-    /// the confirmation spent.
+    /// answers Exhausted. The right code answers Invalid when the subject's
+    /// credentials changed since the request. Under concurrent redemption
+    /// exactly one caller gets Confirmed. An exception from the audit store
+    /// after Confirmed leaves the confirmation spent.
     /// </summary>
     public async Task<EmailConfirmationResult> ConfirmCodeAsync(
         AuthenticationSubject subject,
@@ -306,8 +309,10 @@ public sealed class EmailConfirmationService
 
     /// <summary>
     /// Redeems a confirmation link token. The token carries the subject, so
-    /// the link works from any device. Expired and AlreadyUsed are reported
-    /// only after the token matched; a code challenge id answers Invalid.
+    /// the link works from any device; it answers Invalid when the credentials
+    /// of that subject changed since the request. Expired and AlreadyUsed are
+    /// reported only after the token matched; a code challenge id answers
+    /// Invalid.
     /// </summary>
     public Task<EmailConfirmationResult> ConfirmLinkAsync(
         string token,
@@ -341,9 +346,8 @@ public sealed class EmailConfirmationService
             return new(Map(pending.Status));
         }
         OneTimeIntentRedemption redemption = await _intents.ConsumeAsync(
-            token,
-            Purpose,
-            0,
+            found,
+            CredentialVersionAsync,
             cancellationToken
         );
         if (redemption.Status != OneTimeIntentStatus.Redeemed)
@@ -419,11 +423,16 @@ public sealed class EmailConfirmationService
                 await AdmittedAsync(subject, normalized, now, cancellationToken)
             )
             {
+                long version = await CredentialVersionAsync(
+                    subject,
+                    cancellationToken
+                );
                 EmailConfirmationMessage message;
                 if (mode == EmailConfirmationMode.Code)
                 {
                     (answer, message) = await IssueCodeAsync(
                         subject,
+                        version,
                         normalized,
                         now,
                         cancellationToken
@@ -434,7 +443,7 @@ public sealed class EmailConfirmationService
                     IssuedOneTimeIntent issued = await _intents.IssueAsync(
                         Purpose,
                         subject,
-                        0,
+                        version,
                         _options.LinkLifetime,
                         normalized,
                         Purpose,
@@ -537,7 +546,7 @@ public sealed class EmailConfirmationService
                 id,
                 hash,
                 CodePurpose,
-                0,
+                await CredentialVersionAsync(subject, cancellationToken),
                 now,
                 cancellationToken
             )
@@ -597,6 +606,7 @@ public sealed class EmailConfirmationService
         EmailConfirmationMessage
     )> IssueCodeAsync(
         AuthenticationSubject subject,
+        long version,
         string address,
         DateTimeOffset now,
         CancellationToken cancellationToken
@@ -611,7 +621,7 @@ public sealed class EmailConfirmationService
                 id,
                 CodePurpose,
                 subject,
-                0,
+                version,
                 ChallengeDigest(secret) + Verifier(secret, code),
                 now,
                 expires
@@ -634,6 +644,18 @@ public sealed class EmailConfirmationService
             }
         );
     }
+
+    // 0 without an account store, and for a subject without an account row.
+    private async ValueTask<long> CredentialVersionAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    ) =>
+        _audit is null
+            ? 0
+            : (
+                await _audit.ReadAsync(subject, cancellationToken)
+            )?.CredentialVersion
+                ?? 0;
 
     private Task AuditAsync(
         AuthenticationSubject subject,
@@ -713,7 +735,8 @@ public static class EmailConfirmationRegistration
     /// IAuthenticationAttemptLimiter (AddTasselliPasswordStore with
     /// AddTasselliActionLimiter) and an IEmailConfirmationMailer; start fails
     /// without them. An IStrongAuthenticationStore, when registered, receives
-    /// the audit events.
+    /// the audit events and binds each confirmation to the credential version
+    /// of its subject.
     /// </summary>
     public static IServiceCollection AddTasselliEmailConfirmation(
         this IServiceCollection services,

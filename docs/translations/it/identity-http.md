@@ -1189,7 +1189,7 @@ contenere spazi, trattini, underscore o punti e lettere minuscole.
 | `Authentication.EmailConfirmationExhausted` | 400 | Tentativi finiti; questa chiamata ha eliminato la sfida, richiedine una nuova |
 | `Authentication.EmailConfirmationExpired` | 400 | Scaduta; richiedine una nuova |
 | `Authentication.EmailConfirmationUsed` | 409 | Già confermata |
-| `Authentication.InvalidProof` | 400 | Sfida o link sconosciuti, malformati, revocati o bruciati, o di un altro soggetto |
+| `Authentication.InvalidProof` | 400 | Sfida o link sconosciuti, malformati, revocati o bruciati, di un altro soggetto, o richiesti prima di una modifica della password o dei fattori |
 
 I codici specifici compaiono solo dopo che l'id di sfida o il link hanno
 corrisposto a una conferma del soggetto della sessione.

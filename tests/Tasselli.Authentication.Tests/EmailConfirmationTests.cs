@@ -501,6 +501,190 @@ public sealed class EmailConfirmationTests
         );
     }
 
+    // The token names the account, so a link opened without a subject is held
+    // to that account's version too.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACredentialChangeInvalidatesTheOutstandingLink(
+        bool withSubject
+    )
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = EmailConfirmationMode.Link
+        );
+        await f.InitializeAsync();
+        f.Audit.Versions[Subject] = 3;
+        f.Audit.Versions[Other] = 8;
+        await f.Service.RequestAsync(Subject, Address);
+        await f.Service.RequestAsync(Other, Address);
+        f.Audit.Versions[Subject] = 4;
+
+        for (int i = 0; i < 2; i++)
+        {
+            EmailConfirmationResult refused = await ConfirmAsync(0, Subject);
+            Assert.Equal(EmailConfirmationStatus.Invalid, refused.Status);
+            Assert.Null(refused.Address);
+        }
+        Assert.Empty(f.Audit.Events);
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (await ConfirmAsync(1, Other)).Status
+        );
+
+        await f.Service.RequestAsync(Subject, Address);
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (await ConfirmAsync(2, Subject)).Status
+        );
+
+        Task<EmailConfirmationResult> ConfirmAsync(
+            int sent,
+            AuthenticationSubject subject
+        ) =>
+            withSubject
+                ? f.Service.ConfirmLinkAsync(
+                    f.Mailer.Sent[sent].Token!,
+                    subject
+                )
+                : f.Service.ConfirmLinkAsync(f.Mailer.Sent[sent].Token!);
+    }
+
+    [Fact]
+    public async Task ACredentialChangeInvalidatesTheOutstandingCode()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        f.Audit.Versions[Subject] = 3;
+        EmailConfirmationChallenge before = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        f.Audit.Versions[Subject] = 4;
+
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (await ConfirmAsync(before, 0)).Status
+        );
+        Assert.Empty(f.Audit.Events);
+        EmailConfirmationChallenge after = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (await ConfirmAsync(after, 1)).Status
+        );
+
+        Task<EmailConfirmationResult> ConfirmAsync(
+            EmailConfirmationChallenge challenge,
+            int sent
+        ) =>
+            f.Service.ConfirmCodeAsync(
+                Subject,
+                challenge.ChallengeId!,
+                f.Mailer.Sent[sent].Code!
+            );
+    }
+
+    // An intent that carries version 0 redeems only for an account at 0, and
+    // without an account store every confirmation carries it.
+    [Fact]
+    public async Task ALinkAtVersionZeroRedeemsOnlyForAnAccountThatNeverChanged()
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = EmailConfirmationMode.Link
+        );
+        await f.InitializeAsync();
+        var bare = new EmailConfirmationService(
+            f.Store,
+            f.Limiter,
+            f.Mailer,
+            Microsoft.Extensions.Options.Options.Create(f.Options),
+            f.Time
+        );
+        await bare.RequestAsync(Subject, Address);
+        await bare.RequestAsync(Other, Address);
+        f.Audit.Versions[Other] = 1;
+
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (await f.Service.ConfirmLinkAsync(f.Mailer.Sent[0].Token!)).Status
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (await f.Service.ConfirmLinkAsync(f.Mailer.Sent[1].Token!)).Status
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (await bare.ConfirmLinkAsync(f.Mailer.Sent[1].Token!)).Status
+        );
+    }
+
+    [Theory]
+    [InlineData(EmailConfirmationMode.Link)]
+    [InlineData(EmailConfirmationMode.Code)]
+    public async Task APasswordResetInvalidatesTheOutstandingConfirmation(
+        EmailConfirmationMode mode
+    )
+    {
+        var mailer = new CapturingMailer();
+        await using var r = new ResetFixture(more: services =>
+        {
+            services.AddSingleton<IEmailConfirmationMailer>(mailer);
+            services.AddTasselliEmailConfirmation(options =>
+            {
+                options.Mode = mode;
+                options.CodeKey = CodeKey;
+                options.MinimumDuration = TimeSpan.Zero;
+            });
+        });
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        EmailConfirmationService confirmations =
+            r.F.Services.GetRequiredService<EmailConfirmationService>();
+        EmailConfirmationChallenge before = await confirmations.RequestAsync(
+            r.F.Subject,
+            Address
+        );
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            PasswordFixture.Network
+        );
+        Assert.Equal(
+            PasswordResetStatus.Completed,
+            await r.Reset.CompleteAsync(
+                Assert.Single(r.Mailer.Links).Token,
+                "a brand new passphrase"
+            )
+        );
+
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (await ConfirmAsync(before, mailer.Sent[0])).Status
+        );
+        EmailConfirmationChallenge after = await confirmations.RequestAsync(
+            r.F.Subject,
+            Address
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (await ConfirmAsync(after, mailer.Sent[1])).Status
+        );
+
+        Task<EmailConfirmationResult> ConfirmAsync(
+            EmailConfirmationChallenge challenge,
+            EmailConfirmationMessage mail
+        ) =>
+            mode == EmailConfirmationMode.Link
+                ? confirmations.ConfirmLinkAsync(mail.Token!)
+                : confirmations.ConfirmCodeAsync(
+                    r.F.Subject,
+                    challenge.ChallengeId!,
+                    mail.Code!
+                );
+    }
+
     [Fact]
     public async Task ALinkBoundToTheReadingSubjectRefusesAnotherAccount()
     {
@@ -1600,6 +1784,12 @@ public sealed class EmailConfirmationTests
             string Code
         )> Events { get; } = new();
 
+        // The credential version of an account; none has no row.
+        public ConcurrentDictionary<
+            AuthenticationSubject,
+            long
+        > Versions { get; } = new();
+
         public Task RecordSubjectEventAsync(
             string authority,
             AuthenticationSubject subject,
@@ -1616,7 +1806,15 @@ public sealed class EmailConfirmationTests
         public Task<AuthenticationAccount?> ReadAsync(
             AuthenticationSubject subject,
             CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
+        ) =>
+            Task.FromResult(
+                Versions.TryGetValue(subject, out long version)
+                    ? AuthenticationRules.Empty(subject) with
+                    {
+                        CredentialVersion = version,
+                    }
+                    : null
+            );
 
         public Task<AuthenticationAccount?> FindByPasskeyAsync(
             string authority,
