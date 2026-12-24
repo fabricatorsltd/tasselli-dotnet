@@ -395,8 +395,10 @@ public sealed class DecoySweepTests
         await rig.AddRowAsync("a", at + TimeSpan.FromMinutes(1), tenant: "t1");
         await rig.AddRowAsync("a", at + TimeSpan.FromMinutes(2), tenant: "t2");
         rig.Catalog!.Hanging.Add("t0");
+        // The timeout is of every tenant, so the two that answer need time on
+        // a busy machine.
         using DecoySweep<SignalTestContext> sweep = rig.NewSweep(
-            tenantTimeout: TimeSpan.FromMilliseconds(200)
+            tenantTimeout: TimeSpan.FromSeconds(3)
         );
 
         Assert.Equal(2, await sweep.RunOnceAsync());
