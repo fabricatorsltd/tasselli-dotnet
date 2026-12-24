@@ -1085,7 +1085,8 @@ Lo stesso meter contiene anche
 `tasselli.password_login.recheck_failures` e
 `tasselli.password_login.compliance_unsupported` (consulta
 [rendi più severa la policy](doc:passwords#tighten-the-policy-without-locking-anyone-out));
-`tasselli.login_flow.release_failures`, `tasselli.post_login.failures` e
+`tasselli.login_flow.release_failures`, `tasselli.step_up.release_failures`,
+`tasselli.post_login.failures` e
 `tasselli.security_events.failures` (consulta
 [autenticazione forte](doc:strong-authentication#react-to-logins-and-security-events));
 e `tasselli.email_link.delivery_failures`,

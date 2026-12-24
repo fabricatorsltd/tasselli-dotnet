@@ -122,6 +122,7 @@ public static class DeviceKeyRegistration
                 {
                     DeviceKeys = DeviceKeySupport.From(provider),
                     AccountChanges = AccountChangeSupport.From(provider),
+                    StepUpLimit = new(() => StepUpLimit.From(provider)),
                 }
             )
         );

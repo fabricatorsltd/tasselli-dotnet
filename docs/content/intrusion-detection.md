@@ -716,6 +716,7 @@ status, body and limits.
 | Device key attestation evidence missing under `Required`, or rejected | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
 | Device key attestation verifier throws, runs over its budget or returns an invalid verdict | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
 | Account change without any account change proof in `FreshFactor` mode, from `SignalAfter` on | 401 `Authentication.AccountChangeProofRequired` | `tasselli.account-change.refused` | Low |
+| TOTP code of a step-up past the limit of its session or subject (once per subject and hour) | 429 `Authentication.AttemptsExceeded` | `tasselli.step-up.limit` | Medium |
 | Native authorization code redeemed to an ID token of another issuer or subject | The login already completed and stays; the tokens are dropped | `tasselli.provider-token.subject-mismatch` | High |
 | A provider refuses the client authentication of a provider token revocation | A `Rejected` result with `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
 | The provider grant store deletes a grant it did not revoke, or finds a row it cannot read | The erasure, unlink or prune goes on; the row is deleted or kept as described | `tasselli.provider-token.abandoned` | Medium |

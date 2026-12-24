@@ -140,7 +140,10 @@ account (10 all'ora e 30 al giorno per impostazione predefinita).
 `external.reauth` ed `external.network` coprono l'avvio della
 [riautenticazione tramite provider](doc:identity-http#reauthenticate-through-an-external-provider),
 con i limiti della riautenticazione con password. `factor.rename.subject` limita
-le rinomine di fattori per soggetto via HTTP.
+le rinomine di fattori per soggetto via HTTP. `mfa.step-up.session` e
+`mfa.step-up.subject` limitano i
+[codici TOTP di una verifica rafforzata](doc:strong-authentication#limit-the-totp-codes-of-a-step-up);
+un codice giusto restituisce entrambi i tentativi.
 
 ## Provider supportati
 

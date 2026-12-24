@@ -131,7 +131,10 @@ through `ReleaseAsync`) and `email-link.pair`, `email-link.login` and
 day by default). `external.reauth` and `external.network` cover the begin of
 [provider reauthentication](doc:identity-http#reauthenticate-through-an-external-provider),
 with the limits of password reauthentication. `factor.rename.subject` limits the
-factor renames per subject over HTTP.
+factor renames per subject over HTTP. `mfa.step-up.session` and
+`mfa.step-up.subject` limit the
+[TOTP codes of a step-up](doc:strong-authentication#limit-the-totp-codes-of-a-step-up); a
+right code gives both attempts back.
 
 ## Supported providers
 
