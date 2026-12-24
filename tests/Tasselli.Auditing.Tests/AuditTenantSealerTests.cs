@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
-using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -635,19 +634,18 @@ public sealed class AuditTenantSealerTests
         using var cancel = new CancellationTokenSource();
         // An OperationCanceledException not caused by the pass's token, or
         // any other error while the pass stops.
-        var router = new FailingMaintenanceRouter(
-            tenants.Router,
-            tenants.Databases[0],
-            () =>
-            {
-                if (!stopping)
-                {
-                    return new OperationCanceledException();
-                }
-                cancel.Cancel();
-                return new InvalidOperationException();
-            }
-        );
+        var router = new FakeTenantRouter(tenants.Router)
+        {
+            List = _ => new([tenants.Databases[0]]),
+            Open = (database, access, cancellationToken) =>
+                access == TenantDatabaseAccess.Application
+                    ? throw Failure()
+                    : tenants.Router.OpenAsync(
+                        database,
+                        access,
+                        cancellationToken
+                    ),
+        };
         using var sealer = new AuditTenantSealer(
             router,
             [],
@@ -666,6 +664,16 @@ public sealed class AuditTenantSealerTests
         // A failed pass would skip the database for 30 seconds.
         tenants.Advance(TimeSpan.FromSeconds(10));
         await Assert.Single(await sealer.Passes.StartDueAsync(default));
+
+        Exception Failure()
+        {
+            if (!stopping)
+            {
+                return new OperationCanceledException();
+            }
+            cancel.Cancel();
+            return new InvalidOperationException();
+        }
     }
 
     [Fact]
@@ -1393,48 +1401,6 @@ public sealed class AuditTenantSealerTests
             );
         }
     }
-
-    // Lists one database; opening it as Application fails with the error.
-    private sealed class FailingMaintenanceRouter(
-        ITenantDatabaseRouter inner,
-        TenantDatabase listed,
-        Func<Exception> error
-    ) : ITenantDatabaseRouter
-    {
-        public TenantDatabase AccountDatabase => inner.AccountDatabase;
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => inner.ForScopeAsync(scope, cancellationToken);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => inner.ForIndexAsync(index, cancellationToken);
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            await Task.CompletedTask;
-            yield return listed;
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => inner.IndexOfAsync(context, cancellationToken);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) =>
-            access == TenantDatabaseAccess.Application
-                ? throw error()
-                : inner.OpenAsync(database, access, cancellationToken);
-    }
 }
 
 // Counts its calls: the second throws OperationCanceledException while the
@@ -1513,14 +1479,13 @@ internal sealed class TenantDatabases : IAsyncDisposable
         DbContextOptions<AuditTestContext>
     > _seeded = [];
     private readonly ServiceProvider _seeder;
-    private readonly int[] _indexQueries = [0];
     private readonly DbContextOptions _account;
     private readonly bool _postgres;
     private readonly string _accountPath;
 
     public TestClock Clock { get; }
 
-    public int IndexQueries => Volatile.Read(ref _indexQueries[0]);
+    public int IndexQueries => Router.IndexQueries;
 
     // A delegate, so the router hands each context to its caller to dispose.
     public Func<short, DbContext> Open =>
@@ -1530,7 +1495,7 @@ internal sealed class TenantDatabases : IAsyncDisposable
 
     public IReadOnlyList<TenantDatabase> Databases { get; }
 
-    public ITenantDatabaseRouter Router { get; }
+    public FakeTenantRouter Router { get; }
 
     private TenantDatabases(bool postgres, int count, bool plainAccount)
     {
@@ -1569,7 +1534,14 @@ internal sealed class TenantDatabases : IAsyncDisposable
             .. _tenants.Keys.Select(index => new TenantDatabase(index)),
             new TenantDatabase(0),
         ];
-        Router = new TestRouter(this);
+        Router = new FakeTenantRouter
+        {
+            Knows = index => Databases.Any(item => item.Index == index),
+            List = _ => new(Databases),
+            IndexOf = context => ValueTask.FromResult(IndexOf(context)),
+            Open = (database, _, _) =>
+                ValueTask.FromResult(Open(database.Index)),
+        };
         var seeding = new ServiceCollection();
         seeding.AddLogging();
         seeding.AddSingleton<TimeProvider>(Clock);
@@ -1578,7 +1550,14 @@ internal sealed class TenantDatabases : IAsyncDisposable
             IAuditPartitionResolver,
             TenantPartitionResolver
         >();
-        seeding.AddSingleton<ITenantDatabaseRouter>(new SeedingRouter());
+        seeding.AddSingleton<ITenantDatabaseRouter>(
+            new FakeTenantRouter
+            {
+                Knows = index => index >= 0,
+                List = _ => throw new NotSupportedException(),
+                IndexOf = _ => ValueTask.FromResult(Claimed.Value),
+            }
+        );
         seeding.AddTasselliAuditTrail<AuditTestContext>();
         _seeder = seeding.BuildServiceProvider();
         foreach ((short index, AuditFixture fixture) in _tenants)
@@ -1778,94 +1757,19 @@ internal sealed class TenantDatabases : IAsyncDisposable
         }
     }
 
-    private sealed class SeedingRouter : ITenantDatabaseRouter
+    // The writer's database guard: a SQLite tenant is known by its file.
+    private short? IndexOf(DbContext context)
     {
-        public TenantDatabase AccountDatabase => new(0);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<TenantDatabase?>(
-                index >= 0 ? new TenantDatabase(index) : null
-            );
-
-        public IAsyncEnumerable<TenantDatabase> AllAsync(
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult(Claimed.Value);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-    }
-
-    private sealed class TestRouter(TenantDatabases owner)
-        : ITenantDatabaseRouter
-    {
-        public TenantDatabase AccountDatabase { get; } = new(0);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult(
-                owner.Databases.FirstOrDefault(item => item.Index == index)
-            );
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            await Task.CompletedTask;
-            foreach (TenantDatabase database in owner.Databases)
-            {
-                yield return database;
-            }
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        )
-        {
-            Interlocked.Increment(ref owner._indexQueries[0]);
-            // The writer's database guard: a SQLite tenant is known by its file.
-            string? connection = context.Database.GetConnectionString();
-            return ValueTask.FromResult(
-                owner
-                    ._tenants.Where(tenant =>
-                        !tenant.Value.Postgres
-                        && connection?.Contains(
-                            tenant.Value.Path,
-                            StringComparison.Ordinal
-                        ) == true
-                    )
-                    .Select(tenant => (short?)tenant.Key)
-                    .FirstOrDefault()
-            );
-        }
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult(owner.Open(database.Index));
+        string? connection = context.Database.GetConnectionString();
+        return _tenants
+            .Where(tenant =>
+                !tenant.Value.Postgres
+                && connection?.Contains(
+                    tenant.Value.Path,
+                    StringComparison.Ordinal
+                ) == true
+            )
+            .Select(tenant => (short?)tenant.Key)
+            .FirstOrDefault();
     }
 }

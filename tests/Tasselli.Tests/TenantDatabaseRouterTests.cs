@@ -1,7 +1,7 @@
-using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Tasselli.Integrations.Tests;
 using Tasselli.Tenancy;
 using Xunit;
 
@@ -139,7 +139,7 @@ public sealed class TenantDatabaseRouterTests
         InvalidOperationException error =
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 TenantDatabaseStartCheck.CheckAsync(
-                    new NullListedRouter(),
+                    new FakeTenantRouter { List = _ => new([null]) },
                     default
                 )
             );
@@ -176,7 +176,7 @@ public sealed class TenantDatabaseRouterTests
     public void Principal_factories_after_another_router_are_refused()
     {
         var services = new ServiceCollection();
-        services.AddSingleton<ITenantDatabaseRouter>(new ListedRouter([0], 0));
+        services.AddSingleton<ITenantDatabaseRouter>(new FakeTenantRouter(0));
 
         services.AddTasselliSingleTenantDatabase<TenantContext>();
         Assert.Throws<InvalidOperationException>(() =>
@@ -202,7 +202,7 @@ public sealed class TenantDatabaseRouterTests
         using IHost host = Host(services =>
         {
             services.AddSingleton<ITenantDatabaseRouter>(
-                new ListedRouter(indexes, account)
+                new FakeTenantRouter(indexes) { AccountDatabase = new(account) }
             );
             services.RequireTenantDatabaseAccess(
                 TenantDatabaseAccess.Application
@@ -222,7 +222,7 @@ public sealed class TenantDatabaseRouterTests
         using IHost host = Host(services =>
         {
             services.AddSingleton<ITenantDatabaseRouter>(
-                new ListedRouter([0, 1], 0, lookupMisses: 1)
+                new FakeTenantRouter(0, 1) { Knows = index => index != 1 }
             );
             services.RequireTenantDatabaseAccess(
                 TenantDatabaseAccess.Application
@@ -243,7 +243,7 @@ public sealed class TenantDatabaseRouterTests
     [Fact]
     public async Task A_valid_host_router_starts_after_one_check()
     {
-        var router = new ListedRouter([0, 1, 7], 0);
+        var router = new FakeTenantRouter(0, 1, 7);
         using IHost host = Host(services =>
         {
             services.AddSingleton<ITenantDatabaseRouter>(router);
@@ -331,88 +331,5 @@ public sealed class TenantDatabaseRouterTests
     {
         public TenantContext CreateDbContext() =>
             new(Options<TenantContext>()) { Principal = principal };
-    }
-
-    private sealed class ListedRouter(
-        short[] indexes,
-        short account,
-        short? lookupMisses = null
-    ) : ITenantDatabaseRouter
-    {
-        public int Listings { get; private set; }
-
-        public TenantDatabase AccountDatabase => new(account);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult(
-                indexes.Contains(index) && index != lookupMisses
-                    ? new TenantDatabase(index)
-                    : null
-            );
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            Listings++;
-            foreach (short index in indexes)
-            {
-                await Task.Yield();
-                yield return new TenantDatabase(index);
-            }
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<short?>(null);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-    }
-
-    private sealed class NullListedRouter : ITenantDatabaseRouter
-    {
-        public TenantDatabase AccountDatabase => new(0);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(new(index));
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            await Task.Yield();
-            yield return null!;
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<short?>(null);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
     }
 }

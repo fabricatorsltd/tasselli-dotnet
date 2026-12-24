@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
@@ -2039,7 +2038,20 @@ public sealed class AuditRetentionTests
     private static async Task HostedPassCore(Func<CancellationToken, Task> pass)
     {
         await using var f = new AuditRetentionFixture();
-        var router = new FailingRouter(pass);
+        var started = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        // Runs pass on every listing of the databases and lists none.
+        var router = new FakeTenantRouter
+        {
+            Knows = _ => throw new NotSupportedException(),
+            List = async cancellationToken =>
+            {
+                started.TrySetResult();
+                await pass(cancellationToken);
+                return [];
+            },
+        };
         using AuditRetention retention = f.Retention(router: router);
         using var service = new AuditRetentionService(
             retention,
@@ -2054,11 +2066,11 @@ public sealed class AuditRetentionTests
         );
 
         await service.StartAsync(CancellationToken.None);
-        await router.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await Task.Delay(TimeSpan.FromMilliseconds(200));
         await service.StopAsync(CancellationToken.None);
 
-        Assert.Equal(1, router.Passes);
+        Assert.Equal(1, router.Listings);
         Assert.Equal(TaskStatus.RanToCompletion, service.ExecuteTask!.Status);
     }
 
@@ -2185,49 +2197,4 @@ internal sealed class FailingAnchor(Func<Exception> error)
         AuditRetirement retirement,
         CancellationToken cancellationToken
     ) => throw error();
-}
-
-// Runs pass on every listing of the databases and lists none.
-internal sealed class FailingRouter(Func<CancellationToken, Task> pass)
-    : ITenantDatabaseRouter
-{
-    private int _passes;
-
-    public int Passes => _passes;
-
-    public TaskCompletionSource Started { get; } =
-        new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-    public TenantDatabase AccountDatabase { get; } = new(0);
-
-    public ValueTask<TenantDatabase?> ForScopeAsync(
-        string scope,
-        CancellationToken cancellationToken
-    ) => throw new NotSupportedException();
-
-    public ValueTask<TenantDatabase?> ForIndexAsync(
-        short index,
-        CancellationToken cancellationToken
-    ) => throw new NotSupportedException();
-
-    public async IAsyncEnumerable<TenantDatabase> AllAsync(
-        [EnumeratorCancellation] CancellationToken cancellationToken
-    )
-    {
-        Interlocked.Increment(ref _passes);
-        Started.TrySetResult();
-        await pass(cancellationToken);
-        yield break;
-    }
-
-    public ValueTask<short?> IndexOfAsync(
-        DbContext context,
-        CancellationToken cancellationToken
-    ) => throw new NotSupportedException();
-
-    public ValueTask<DbContext> OpenAsync(
-        TenantDatabase database,
-        TenantDatabaseAccess access,
-        CancellationToken cancellationToken
-    ) => throw new NotSupportedException();
 }

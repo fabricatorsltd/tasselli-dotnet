@@ -70,13 +70,13 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     // Sees every command of every context the fixture opens.
     public CommandLog Commands { get; } = new();
 
-    public int Opened => ((TestRouter)Router).Opened;
+    public int Opened => Router.Openings.Count;
 
     public Dictionary<string, string?> CatalogTenants { get; } = [];
 
     public IServiceProvider Services { get; private set; } = null!;
 
-    public ITenantDatabaseRouter Router { get; private set; } = null!;
+    public FakeTenantRouter Router { get; private set; } = null!;
 
     public bool Tenants { get; private set; }
 
@@ -134,9 +134,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             await using DbContext context = open();
             await context.Database.EnsureCreatedAsync();
         }
-        fixture.Router = tenants
-            ? new TestRouter(fixture)
-            : new TestRouter(fixture, single: true);
+        fixture.Router = fixture.CreateRouter();
         fixture.RealOutbox = realOutbox;
         fixture._host = fixture.Build(configure, limiter, dispatch, extra);
         fixture._scope = fixture._host.Services.CreateScope();
@@ -169,7 +167,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     )
     {
         services.AddLogging();
-        services.AddSingleton(Router);
+        services.AddSingleton<ITenantDatabaseRouter>(Router);
         services.AddSingleton<TimeProvider>(Clock);
         services.AddSingleton<ITranslationCatalogSource>(Catalog);
         services.AddSingleton<IInboxAccess>(Access);
@@ -327,6 +325,49 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         }
     }
 
+    // Knows each context it opened by reference, as a product router would
+    // know the tenant tag it set.
+    private FakeTenantRouter CreateRouter()
+    {
+        var opened = new ConditionalWeakTable<DbContext, object>();
+        return new([.. _openers.Keys.Order()])
+        {
+            Scope = scope =>
+                !Tenants ? 0
+                : scope.StartsWith("missing/", StringComparison.Ordinal) ? null
+                : scope.StartsWith("b/", StringComparison.Ordinal) ? (short)2
+                : (short)1,
+            IndexOf = context =>
+                new(
+                    !Tenants ? 0
+                    : opened.TryGetValue(context, out object? index)
+                        ? (short?)index
+                    : Tagged(context)
+                ),
+            Open = (database, _, _) =>
+            {
+                DbContext context = Open(database.Index);
+                opened.Add(context, database.Index);
+                return ValueTask.FromResult(context);
+            },
+        };
+    }
+
+    // Contexts the tests open directly are matched by connection string.
+    private short? Tagged(DbContext context)
+    {
+        string? connection = context.Database.GetConnectionString();
+        foreach ((short index, Func<DbContext> open) in _openers)
+        {
+            using DbContext probe = open();
+            if (probe.Database.GetConnectionString() == connection)
+            {
+                return index;
+            }
+        }
+        return null;
+    }
+
     private Func<DbContext> Database<T>(Func<DbContextOptions<T>, T> create)
         where T : DbContext
     {
@@ -382,94 +423,6 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
             modelBuilder.ApplyTasselliNotifications();
-    }
-
-    // Knows each context it opened by reference, as a product router would
-    // know the tenant tag it set.
-    internal sealed class TestRouter(
-        NotificationStoreFixture fixture,
-        bool single = false
-    ) : ITenantDatabaseRouter
-    {
-        private readonly ConditionalWeakTable<DbContext, object> _opened = [];
-        private int _count;
-
-        public int Opened => _count;
-
-        public TenantDatabase AccountDatabase { get; } = new(0);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<TenantDatabase?>(
-                single ? new(0)
-                : scope.StartsWith("missing/", StringComparison.Ordinal) ? null
-                : scope.StartsWith("b/", StringComparison.Ordinal) ? new(2)
-                : new(1)
-            );
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<TenantDatabase?>(
-                fixture._openers.ContainsKey(index) ? new(index) : null
-            );
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            await Task.CompletedTask;
-            foreach (short index in fixture._openers.Keys.Order())
-            {
-                yield return new(index);
-            }
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        )
-        {
-            if (single)
-            {
-                return ValueTask.FromResult<short?>(0);
-            }
-            return ValueTask.FromResult(
-                _opened.TryGetValue(context, out object? index)
-                    ? (short?)index
-                    : Tagged(context)
-            );
-        }
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        )
-        {
-            DbContext context = fixture.Open(database.Index);
-            _opened.Add(context, database.Index);
-            Interlocked.Increment(ref _count);
-            return ValueTask.FromResult(context);
-        }
-
-        // Contexts the tests open directly are matched by connection string.
-        private short? Tagged(DbContext context)
-        {
-            string? connection = context.Database.GetConnectionString();
-            foreach ((short index, Func<DbContext> open) in fixture._openers)
-            {
-                using DbContext probe = open();
-                if (probe.Database.GetConnectionString() == connection)
-                {
-                    return index;
-                }
-            }
-            return null;
-        }
     }
 
     internal sealed class FakeCatalog : ITranslationCatalogSource

@@ -254,7 +254,7 @@ public sealed class TenantDatabaseWorkHintTests
                 .GetRequiredService<ITenantDatabaseRouter>();
             fixture.Router = index is null
                 ? single
-                : new AnsweringRouter(single, index);
+                : new FakeTenantRouter(single) { IndexOf = _ => index() };
             fixture.Passes = new TenantDatabasePasses(
                 fixture.Router,
                 new() { IdleInterval = TimeSpan.FromMinutes(5) },
@@ -320,39 +320,6 @@ public sealed class TenantDatabaseWorkHintTests
         {
             public WorkContext CreateDbContext() => new(fixture._options);
         }
-    }
-
-    private sealed class AnsweringRouter(
-        ITenantDatabaseRouter inner,
-        Func<ValueTask<short?>> index
-    ) : ITenantDatabaseRouter
-    {
-        public TenantDatabase AccountDatabase => inner.AccountDatabase;
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => inner.ForScopeAsync(scope, cancellationToken);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => inner.ForIndexAsync(index, cancellationToken);
-
-        public IAsyncEnumerable<TenantDatabase> AllAsync(
-            CancellationToken cancellationToken
-        ) => inner.AllAsync(cancellationToken);
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => index();
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => inner.OpenAsync(database, access, cancellationToken);
     }
 
     private sealed class FrozenClock : TimeProvider

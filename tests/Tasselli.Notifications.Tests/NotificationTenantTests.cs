@@ -352,7 +352,7 @@ public sealed class NotificationTenantTests
             server,
             tenants: true
         );
-        var router = new FaultyRouter(fixture.Router);
+        var router = new FakeTenantRouter(fixture.Router);
         using IHost host = fixture.Build(extra: services =>
             services.AddSingleton<ITenantDatabaseRouter>(router)
         );
@@ -459,50 +459,6 @@ public sealed class NotificationTenantTests
         else
         {
             options.UseSqlite(connection);
-        }
-    }
-
-    // The fixture's router whose OpenAsync throws for the broken indexes.
-    private sealed class FaultyRouter(ITenantDatabaseRouter inner)
-        : ITenantDatabaseRouter
-    {
-        public HashSet<short> Broken { get; } = [];
-
-        public ConcurrentQueue<short> Failed { get; } = [];
-
-        public TenantDatabase AccountDatabase => inner.AccountDatabase;
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => inner.ForScopeAsync(scope, cancellationToken);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => inner.ForIndexAsync(index, cancellationToken);
-
-        public IAsyncEnumerable<TenantDatabase> AllAsync(
-            CancellationToken cancellationToken
-        ) => inner.AllAsync(cancellationToken);
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => inner.IndexOfAsync(context, cancellationToken);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        )
-        {
-            if (Broken.Contains(database.Index))
-            {
-                Failed.Enqueue(database.Index);
-                throw new InvalidOperationException("Database outage.");
-            }
-            return inner.OpenAsync(database, access, cancellationToken);
         }
     }
 }

@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -47,7 +46,7 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
 
     public WebhookTestNetwork Network { get; private set; } = null!;
 
-    public ITenantDatabaseRouter Router { get; private set; } = null!;
+    public FakeTenantRouter Router { get; private set; } = null!;
 
     public IServiceProvider Services => _host!.Services;
 
@@ -89,7 +88,23 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         [
             WebhookTestNetwork.PublicAddress,
         ];
-        fixture.Router = new FixtureRouter(fixture);
+        // Reads the index off the contexts it opened, as a product router
+        // would read the tenant tag it set.
+        fixture.Router = new FakeTenantRouter([
+            .. fixture._openers.Keys.Order(),
+        ])
+        {
+            Scope = scope =>
+                scope.StartsWith("missing/", StringComparison.Ordinal) ? null
+                : scope.StartsWith("b/", StringComparison.Ordinal)
+                && databases > 1
+                    ? (short)1
+                : (short)0,
+            IndexOf = context =>
+                new(context is WebhookContext tagged ? tagged.Index : null),
+            Open = (database, _, _) =>
+                ValueTask.FromResult<DbContext>(fixture.Open(database.Index)),
+        };
         fixture._host = fixture.BuildHost(configure, store, extra, collapsing);
         return fixture;
     }
@@ -108,7 +123,7 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         );
         IServiceCollection services = builder.Services;
         services.AddLogging();
-        services.AddSingleton(Router);
+        services.AddSingleton<ITenantDatabaseRouter>(Router);
         services.AddSingleton<TimeProvider>(Clock);
         services.AddSingleton<ISecretProtector>(_protector);
         services.AddSingleton<IBinarySecretProtector>(_protector);
@@ -366,58 +381,5 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
 
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
             modelBuilder.ApplyTasselliWebhooks();
-    }
-
-    // Reads the index off the contexts it opened, as a product router would
-    // read the tenant tag it set.
-    internal sealed class FixtureRouter(WebhookStoreFixture fixture)
-        : ITenantDatabaseRouter
-    {
-        public TenantDatabase AccountDatabase { get; } = new(0);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<TenantDatabase?>(
-                scope.StartsWith("missing/", StringComparison.Ordinal) ? null
-                : scope.StartsWith("b/", StringComparison.Ordinal)
-                && fixture._openers.ContainsKey(1)
-                    ? new(1)
-                : new(0)
-            );
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<TenantDatabase?>(
-                fixture._openers.ContainsKey(index) ? new(index) : null
-            );
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            await Task.CompletedTask;
-            foreach (short index in fixture._openers.Keys.Order())
-            {
-                yield return new(index);
-            }
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult(
-                context is WebhookContext tagged ? (short?)tagged.Index : null
-            );
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<DbContext>(fixture.Open(database.Index));
     }
 }

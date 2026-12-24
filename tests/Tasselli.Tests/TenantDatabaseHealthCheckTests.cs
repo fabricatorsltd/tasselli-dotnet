@@ -1,8 +1,8 @@
-using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Tasselli.Integrations.Tests;
 using Tasselli.Tenancy;
 using Xunit;
 
@@ -13,7 +13,7 @@ public sealed class TenantDatabaseHealthCheckTests
     [Fact]
     public async Task Reachable_databases_are_healthy_and_the_check_is_ready()
     {
-        var router = new Router();
+        FakeTenantRouter router = Router();
         var tags = new List<string>();
 
         HealthReportEntry entry = await CheckAsync(router, tags: tags);
@@ -22,15 +22,15 @@ public sealed class TenantDatabaseHealthCheckTests
         Assert.Empty(entry.Data);
         Assert.Equal(["ready"], tags);
         Assert.Equal<short>([0, 1, 2], [.. router.Opened.Order()]);
-        Assert.All(router.Access, access =>
-            Assert.Equal(TenantDatabaseAccess.Application, access)
+        Assert.All(router.Openings, opening =>
+            Assert.Equal(TenantDatabaseAccess.Application, opening.Access)
         );
     }
 
     [Fact]
     public async Task A_tenant_database_that_is_down_only_degrades()
     {
-        var router = new Router { Down = [2], Throwing = [1] };
+        FakeTenantRouter router = Router(down: [2], throwing: [1]);
 
         HealthReportEntry entry = await CheckAsync(router);
 
@@ -61,7 +61,7 @@ public sealed class TenantDatabaseHealthCheckTests
     )
     {
         HealthReportEntry entry = await CheckAsync(
-            new Router { Down = [0] },
+            Router(down: [0]),
             failureStatus: configured
         );
 
@@ -72,7 +72,7 @@ public sealed class TenantDatabaseHealthCheckTests
     [Fact]
     public async Task Account_only_opens_no_tenant_database()
     {
-        var router = new Router { Down = [1, 2], ListFails = true };
+        FakeTenantRouter router = Router(down: [1, 2], listFails: true);
 
         HealthReportEntry entry = await CheckAsync(router, accountOnly: true);
 
@@ -83,9 +83,7 @@ public sealed class TenantDatabaseHealthCheckTests
     [Fact]
     public async Task A_router_that_cannot_list_is_unhealthy_without_its_message()
     {
-        HealthReportEntry entry = await CheckAsync(
-            new Router { ListFails = true }
-        );
+        HealthReportEntry entry = await CheckAsync(Router(listFails: true));
 
         Assert.Equal(HealthStatus.Unhealthy, entry.Status);
         Assert.Contains(
@@ -105,12 +103,12 @@ public sealed class TenantDatabaseHealthCheckTests
     public async Task A_tenant_database_that_never_answers_only_degrades()
     {
         // The first check pays for the start of EF Core, not the timed one.
-        await CheckAsync(new Router());
+        await CheckAsync(Router());
 
         // Database 2 stands for a driver that ignores the cancellation.
         var stuck = new TaskCompletionSource();
         HealthReportEntry entry = await CheckAsync(
-            new Router { Hanging = [1], Stuck = stuck.Task },
+            Router(hanging: [1], stuck: stuck.Task),
             timeout: TimeSpan.FromSeconds(5)
         );
         stuck.SetResult();
@@ -123,7 +121,7 @@ public sealed class TenantDatabaseHealthCheckTests
     [Fact]
     public async Task An_account_database_that_never_answers_is_unhealthy()
     {
-        var router = new Router { Hanging = [0] };
+        FakeTenantRouter router = Router(hanging: [0]);
 
         HealthReportEntry entry = await CheckAsync(
             router,
@@ -159,7 +157,7 @@ public sealed class TenantDatabaseHealthCheckTests
     }
 
     private static async Task<HealthReportEntry> CheckAsync(
-        Router router,
+        FakeTenantRouter router,
         bool accountOnly = false,
         HealthStatus? failureStatus = null,
         TimeSpan? timeout = null,
@@ -191,96 +189,52 @@ public sealed class TenantDatabaseHealthCheckTests
     private sealed class EmptyContext(DbContextOptions<EmptyContext> options)
         : DbContext(options);
 
-    private sealed class Router : ITenantDatabaseRouter
-    {
-        private readonly Lock _gate = new();
-
-        public short[] Down { get; init; } = [];
-
-        public short[] Throwing { get; init; } = [];
-
-        public short[] Hanging { get; init; } = [];
-
-        public Task Stuck { get; init; } = Task.CompletedTask;
-
-        public bool ListFails { get; init; }
-
-        public List<short> Opened { get; } = [];
-
-        public List<TenantDatabaseAccess> Access { get; } = [];
-
-        public TenantDatabase AccountDatabase { get; } = new(0);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
+    // Databases 0 to 2.
+    private static FakeTenantRouter Router(
+        short[]? down = null,
+        short[]? throwing = null,
+        short[]? hanging = null,
+        Task? stuck = null,
+        bool listFails = false
+    ) =>
+        new(0, 1, 2)
         {
-            await Task.CompletedTask;
-            if (ListFails)
+            Knows = _ => throw new NotSupportedException(),
+            List = listFails
+                ? _ => throw new InvalidOperationException("secret")
+                : null,
+            Open = async (database, _, cancellationToken) =>
             {
-                throw new InvalidOperationException("secret");
-            }
-            for (short index = 0; index < 3; index++)
-            {
-                yield return new TenantDatabase(index);
-            }
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public async ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        )
-        {
-            lock (_gate)
-            {
-                Opened.Add(database.Index);
-                Access.Add(access);
-            }
-            if (Hanging.Contains(database.Index))
-            {
-                await Task.Delay(Timeout.Infinite, cancellationToken);
-            }
-            if (database.Index == 2)
-            {
-                await Stuck;
-            }
-            if (Throwing.Contains(database.Index))
-            {
-                throw new InvalidOperationException("secret");
-            }
-            string source = Down.Contains(database.Index)
-                ? Path.Combine(
-                    Path.GetTempPath(),
-                    Guid.NewGuid().ToString("N"),
-                    "missing.db"
-                )
-                : ":memory:";
-            return new EmptyContext(
-                new DbContextOptionsBuilder<EmptyContext>()
-                    .UseSqlite(
-                        new SqliteConnectionStringBuilder
-                        {
-                            DataSource = source,
-                        }.ConnectionString
-                    )
-                    .Options
-            );
-        }
-    }
+                if (hanging?.Contains(database.Index) == true)
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                }
+                if (database.Index == 2 && stuck is not null)
+                {
+                    await stuck;
+                }
+                if (throwing?.Contains(database.Index) == true)
+                {
+                    throw new InvalidOperationException("secret");
+                }
+                string source =
+                    down?.Contains(database.Index) == true
+                        ? Path.Combine(
+                            Path.GetTempPath(),
+                            Guid.NewGuid().ToString("N"),
+                            "missing.db"
+                        )
+                        : ":memory:";
+                return new EmptyContext(
+                    new DbContextOptionsBuilder<EmptyContext>()
+                        .UseSqlite(
+                            new SqliteConnectionStringBuilder
+                            {
+                                DataSource = source,
+                            }.ConnectionString
+                        )
+                        .Options
+                );
+            },
+        };
 }

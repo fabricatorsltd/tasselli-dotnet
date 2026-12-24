@@ -145,10 +145,10 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
             await Task.Delay(IdleWarmUp);
             long commitsBefore = await CommitsAsync(store);
             long from = Stopwatch.GetTimestamp();
-            int[] opensBefore = store.Router.Opens();
+            int[] opensBefore = store.Opens();
             await Task.Delay(Window);
             long until = Stopwatch.GetTimestamp();
-            int[] opensAfter = store.Router.Opens();
+            int[] opensAfter = store.Opens();
             long commitsAfter = await CommitsAsync(store);
             await host.StopAsync();
             double seconds = Stopwatch.GetElapsedTime(from, until).TotalSeconds;
@@ -402,11 +402,15 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
     // counted.
     private sealed class LoadStore
     {
+        private readonly int _stores;
+
         public CommandCounter Commands { get; } = new();
 
         public DbContextOptions<TenantStoreContext> Options { get; }
 
-        public LoadRouter Router { get; }
+        // Indexes 0 to stores - 1, all on the one database; index 0 is also
+        // the account database and holds every scope.
+        public FakeTenantRouter Router { get; }
 
         public LoadStore(NotificationStoreFixture fixture, int stores, int pool)
         {
@@ -425,72 +429,27 @@ public sealed class NotificationLoadTests(ITestOutputHelper output)
             )
                 .AddInterceptors(Commands)
                 .Options;
-            Router = new LoadRouter(this, stores);
+            _stores = stores;
+            Router = new FakeTenantRouter([
+                .. Enumerable.Range(0, stores).Select(index => (short)index),
+            ])
+            {
+                Scope = _ => 0,
+                IndexOf = _ => new(0),
+                Open = (_, _, _) => ValueTask.FromResult<DbContext>(Open()),
+            };
         }
 
         public TenantStoreContext Open() => new(Options);
-    }
 
-    // Indexes 0 to stores - 1, all on the one database; index 0 is also the
-    // account database and holds every scope.
-    private sealed class LoadRouter(LoadStore store, int stores)
-        : ITenantDatabaseRouter
-    {
-        private readonly int[] _opens = new int[stores];
-
-        public TenantDatabase AccountDatabase { get; } = new(0);
-
-        public int[] Opens()
-        {
-            int[] copy = new int[_opens.Length];
-            for (int index = 0; index < copy.Length; index++)
-            {
-                copy[index] = Volatile.Read(ref _opens[index]);
-            }
-            return copy;
-        }
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(new(0));
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<TenantDatabase?>(
-                index >= 0 && index < stores ? new(index) : null
-            );
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [System.Runtime.CompilerServices.EnumeratorCancellation]
-                CancellationToken cancellationToken
-        )
-        {
-            await Task.CompletedTask;
-            for (short index = 0; index < stores; index++)
-            {
-                yield return new(index);
-            }
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<short?>(0);
-
-#pragma warning disable CA2000 // the caller owns the opened context
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        )
-        {
-            Interlocked.Increment(ref _opens[database.Index]);
-            return ValueTask.FromResult<DbContext>(store.Open());
-        }
-#pragma warning restore CA2000
+        public int[] Opens() =>
+            [
+                .. Enumerable
+                    .Range(0, _stores)
+                    .Select(index =>
+                        Router.Opened.Count(opened => opened == index)
+                    ),
+            ];
     }
 
     // Every command at the moment it starts, failed ones too.

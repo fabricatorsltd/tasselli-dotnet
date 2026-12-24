@@ -18,6 +18,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Secrets;
+using Tasselli.Tenancy;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.AspNetCore;
 using Tasselli.Webhooks.EntityFrameworkCore;
@@ -1214,7 +1215,7 @@ internal sealed class WebhookHttpFixture : IAsyncDisposable
         IServiceCollection services = builder.Services;
         builder.Logging.ClearProviders();
         builder.Logging.AddProvider(fixture.Logs);
-        services.AddSingleton(fixture.Store.Router);
+        services.AddSingleton<ITenantDatabaseRouter>(fixture.Store.Router);
         services.AddSingleton<TimeProvider>(fixture.Store.Clock);
         services.AddSingleton<ISecretProtector>(fixture.Store.Runtime.Secrets);
         services.AddSingleton(fixture.Store.Runtime.Payloads);

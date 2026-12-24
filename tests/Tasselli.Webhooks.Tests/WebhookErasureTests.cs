@@ -27,8 +27,10 @@ public sealed class WebhookErasureTests
             await WebhookStoreFixture.CreateAsync(databases: 2);
         await fixture.SubscribeAsync("b/t", database: 1);
         await fixture.PublishAsync("b/t", subjects: [Subject]);
+        var router = new FakeTenantRouter(fixture.Router);
+        router.Broken.Add(0);
         var store = new EfWebhookErasure(
-            new FailingRouter(fixture.Router, 0),
+            router,
             NullLogger<EfWebhookErasure>.Instance
         );
         ImmutableArray<SubjectErasureStoreReport> reports =
@@ -178,41 +180,5 @@ public sealed class WebhookErasureTests
         Assert.All(again, report =>
             Assert.Equal(0, report.Deleted + report.Redacted)
         );
-    }
-
-    private sealed class FailingRouter(
-        ITenantDatabaseRouter inner,
-        short failing
-    ) : ITenantDatabaseRouter
-    {
-        public TenantDatabase AccountDatabase => inner.AccountDatabase;
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => inner.ForScopeAsync(scope, cancellationToken);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => inner.ForIndexAsync(index, cancellationToken);
-
-        public IAsyncEnumerable<TenantDatabase> AllAsync(
-            CancellationToken cancellationToken
-        ) => inner.AllAsync(cancellationToken);
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => inner.IndexOfAsync(context, cancellationToken);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) =>
-            database.Index == failing
-                ? throw new InvalidOperationException("database down")
-                : inner.OpenAsync(database, access, cancellationToken);
     }
 }

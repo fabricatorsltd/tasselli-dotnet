@@ -55,7 +55,7 @@ public sealed partial class SessionHttpTests
     {
         await using AccessChainFixture<AccessChainContext> chain =
             await SealedChainAsync();
-        await using TestTenantRouter router =
+        await using TestTenants tenants =
             await AuditTenantExportTests.TenantDatabasesAsync(
                 false,
                 chain.Signer
@@ -63,7 +63,7 @@ public sealed partial class SessionHttpTests
         await using var host = new HttpFixture();
         // A host router without the opt-in still routes by the prefix: its
         // writer refuses unprefixed partitions, so they are legacy here.
-        await StartTenantAuditAsync(host, chain, router, optIn: false);
+        await StartTenantAuditAsync(host, chain, tenants, optIn: false);
         Caller caller = await OldSessionAsync(host, SessionProfile.Native);
         using (
             HttpResponseMessage exported = await caller.SendAsync(
@@ -108,13 +108,13 @@ public sealed partial class SessionHttpTests
     {
         await using AccessChainFixture<AccessChainContext> chain =
             await SealedChainAsync();
-        await using TestTenantRouter router =
+        await using TestTenants tenants =
             await AuditTenantExportTests.TenantDatabasesAsync(
                 postgres,
                 chain.Signer
             );
         await using var host = new HttpFixture();
-        await StartTenantAuditAsync(host, chain, router);
+        await StartTenantAuditAsync(host, chain, tenants);
         Assert.Null(
             host.App.Services.GetService<IDbContextFactory<AuditTestContext>>()
         );
@@ -211,13 +211,13 @@ public sealed partial class SessionHttpTests
     {
         await using AccessChainFixture<AccessChainContext> chain =
             await SealedChainAsync();
-        await using TestTenantRouter router =
+        await using TestTenants tenants =
             await AuditTenantExportTests.TenantDatabasesAsync(
                 postgres,
                 chain.Signer
             );
         await using var host = new HttpFixture();
-        await StartTenantAuditAsync(host, chain, router);
+        await StartTenantAuditAsync(host, chain, tenants);
         Caller caller = await OldSessionAsync(host, SessionProfile.Native);
 
         using (
@@ -337,14 +337,14 @@ public sealed partial class SessionHttpTests
     private static Task StartTenantAuditAsync(
         HttpFixture host,
         AccessChainFixture<AccessChainContext> chain,
-        TestTenantRouter router,
+        TestTenants tenants,
         bool optIn = true
     ) =>
         host.StartAsync(
             services: services =>
             {
                 services.AddTasselliAssurance();
-                services.AddSingleton<ITenantDatabaseRouter>(router);
+                services.AddSingleton<ITenantDatabaseRouter>(tenants.Router);
                 services.Configure<AuditPartitionOptions>(options =>
                     options.PrefixedPartitionsOnly = optIn
                 );

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Secrets;
+using Tasselli.Tenancy;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
 
@@ -65,7 +66,7 @@ public sealed class WebhookOptInTests
         await using WebhookStoreFixture fixture =
             await WebhookStoreFixture.CreateAsync();
         builder.Services.AddLogging();
-        builder.Services.AddSingleton(fixture.Router);
+        builder.Services.AddSingleton<ITenantDatabaseRouter>(fixture.Router);
         builder.Services.AddTasselliWebhooks(webhooks =>
             webhooks.Type("a.b", type => type.Describe("A."))
         );
@@ -85,7 +86,7 @@ public sealed class WebhookOptInTests
             new HostApplicationBuilderSettings()
         );
         builder.Services.AddLogging();
-        builder.Services.AddSingleton(fixture.Router);
+        builder.Services.AddSingleton<ITenantDatabaseRouter>(fixture.Router);
         builder.Services.AddSingleton<ISecretProtector>(
             fixture.Runtime.Secrets
         );
@@ -114,7 +115,7 @@ public sealed class WebhookOptInTests
             new HostApplicationBuilderSettings()
         );
         builder.Services.AddLogging();
-        builder.Services.AddSingleton(fixture.Router);
+        builder.Services.AddSingleton<ITenantDatabaseRouter>(fixture.Router);
         builder.Services.AddSingleton<ISecretProtector>(
             fixture.Runtime.Secrets
         );

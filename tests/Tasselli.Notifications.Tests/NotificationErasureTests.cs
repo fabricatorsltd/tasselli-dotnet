@@ -85,7 +85,7 @@ public sealed class NotificationErasureTests
         await SeedAsync(fixture, h.A, h.B);
         var catalog = new FakeDecoyCatalog();
         catalog.AddAccount(h.A, "decoy-a@example.invalid");
-        var router = new FaultyRouter(fixture.Router);
+        var router = new FakeTenantRouter(fixture.Router);
         string before = await SnapshotAsync(fixture);
 
         SubjectErasureReport decoy = await h.Eraser(
@@ -297,7 +297,7 @@ public sealed class NotificationErasureTests
         );
         await h.SeedAsync();
         await SeedAsync(fixture, h.A, h.B);
-        var router = new FaultyRouter(fixture.Router);
+        var router = new FakeTenantRouter(fixture.Router);
         router.Broken.Add(1);
         var id = Guid.NewGuid();
 
@@ -1068,49 +1068,4 @@ public sealed class NotificationErasureTests
         Guid Staff,
         Guid Group
     );
-
-    // The fixture's router that records the databases it opens and throws
-    // for the broken indexes.
-    private sealed class FaultyRouter(ITenantDatabaseRouter inner)
-        : ITenantDatabaseRouter
-    {
-        public HashSet<short> Broken { get; } = [];
-
-        public ConcurrentQueue<short> Opened { get; } = [];
-
-        public TenantDatabase AccountDatabase => inner.AccountDatabase;
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => inner.ForScopeAsync(scope, cancellationToken);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => inner.ForIndexAsync(index, cancellationToken);
-
-        public IAsyncEnumerable<TenantDatabase> AllAsync(
-            CancellationToken cancellationToken
-        ) => inner.AllAsync(cancellationToken);
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => inner.IndexOfAsync(context, cancellationToken);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        )
-        {
-            if (Broken.Contains(database.Index))
-            {
-                throw new InvalidOperationException("Database outage.");
-            }
-            Opened.Enqueue(database.Index);
-            return inner.OpenAsync(database, access, cancellationToken);
-        }
-    }
 }

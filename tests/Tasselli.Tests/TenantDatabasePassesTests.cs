@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Tasselli.Integrations.Tests;
 using Tasselli.Tenancy;
 using Xunit;
 
@@ -14,7 +13,7 @@ public sealed class TenantDatabasePassesTests
     [Fact]
     public async Task Passes_run_at_most_parallelism_databases_at_a_time()
     {
-        var router = new ListRouter(0, 1, 2, 3, 4);
+        var router = new FakeTenantRouter(0, 1, 2, 3, 4);
         var gates = new ConcurrentDictionary<short, TaskCompletionSource>();
         int active = 0;
         int peak = 0;
@@ -63,7 +62,7 @@ public sealed class TenantDatabasePassesTests
         bool work = false;
         int runs = 0;
         var passes = Passes(
-            new ListRouter(0),
+            new FakeTenantRouter(0),
             new()
             {
                 MinimumInterval = TimeSpan.FromSeconds(1),
@@ -109,7 +108,7 @@ public sealed class TenantDatabasePassesTests
         var logger = new ListLogger();
         var runs = new ConcurrentQueue<short>();
         var passes = new TenantDatabasePasses(
-            new ListRouter(1, 2),
+            new FakeTenantRouter(1, 2),
             new() { IdleInterval = TimeSpan.FromSeconds(1) },
             (database, _) =>
             {
@@ -153,7 +152,7 @@ public sealed class TenantDatabasePassesTests
     public async Task A_hint_passes_the_database_at_once()
     {
         var clock = new ManualClock();
-        var router = new ListRouter(0);
+        var router = new FakeTenantRouter(0);
         var release = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
@@ -204,7 +203,7 @@ public sealed class TenantDatabasePassesTests
     public async Task A_router_list_with_a_duplicate_index_keeps_the_previous_list()
     {
         var clock = new ManualClock();
-        var router = new ListRouter(0, 1);
+        var router = new FakeTenantRouter(0, 1);
         var runs = new ConcurrentQueue<short>();
         var logger = new ListLogger();
         var passes = new TenantDatabasePasses(
@@ -240,7 +239,7 @@ public sealed class TenantDatabasePassesTests
     public async Task A_database_listed_again_while_its_pass_runs_never_runs_twice()
     {
         var clock = new ManualClock();
-        var router = new ListRouter(5);
+        var router = new FakeTenantRouter(5);
         var gate = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
@@ -295,7 +294,7 @@ public sealed class TenantDatabasePassesTests
         );
         int runs = 0;
         var passes = Passes(
-            new ListRouter(3),
+            new FakeTenantRouter(3),
             new()
             {
                 MinimumInterval = TimeSpan.FromSeconds(30),
@@ -326,7 +325,7 @@ public sealed class TenantDatabasePassesTests
     public async Task A_database_the_router_stops_listing_is_no_longer_passed()
     {
         var clock = new ManualClock();
-        var router = new ListRouter(0, 1);
+        var router = new FakeTenantRouter(0, 1);
         var runs = new ConcurrentQueue<short>();
         var passes = Passes(
             router,
@@ -355,7 +354,7 @@ public sealed class TenantDatabasePassesTests
     public async Task A_database_dropped_during_its_pass_is_forgotten_when_the_pass_ends()
     {
         var clock = new ManualClock();
-        var router = new ListRouter(5);
+        var router = new FakeTenantRouter(5);
         var gate = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
@@ -395,7 +394,7 @@ public sealed class TenantDatabasePassesTests
     {
         var logger = new ListLogger();
         var passes = new TenantDatabasePasses(
-            new ScriptedRouter(_ => [new(0), null]),
+            Scripted(_ => [new(0), null]),
             new(),
             (_, _) => ValueTask.FromResult(false),
             logger,
@@ -418,7 +417,7 @@ public sealed class TenantDatabasePassesTests
         var clock = new ManualClock();
         var logger = new ListLogger();
         var passes = new TenantDatabasePasses(
-            new ScriptedRouter(
+            Scripted(
                 _ => [new(0)],
                 _ => throw new InvalidOperationException("Host=secret-host")
             ),
@@ -450,7 +449,7 @@ public sealed class TenantDatabasePassesTests
         var clock = new ManualClock();
         int runs = 0;
         var passes = Passes(
-            new ScriptedRouter(
+            Scripted(
                 _ => [new(0)],
                 cancellationToken =>
                 {
@@ -505,7 +504,7 @@ public sealed class TenantDatabasePassesTests
         {
             Assert.Throws<ArgumentException>(() =>
                 Passes(
-                    new ListRouter(0),
+                    new FakeTenantRouter(0),
                     options,
                     TimeProvider.System,
                     (_, _) => ValueTask.FromResult(false)
@@ -529,7 +528,7 @@ public sealed class TenantDatabasePassesTests
         )
         {
             _ = Passes(
-                new ListRouter(0),
+                new FakeTenantRouter(0),
                 options,
                 TimeProvider.System,
                 (_, _) => ValueTask.FromResult(false)
@@ -543,7 +542,7 @@ public sealed class TenantDatabasePassesTests
         var clock = new TimerClock();
         int runs = 0;
         var passes = Passes(
-            new ListRouter(0),
+            new FakeTenantRouter(0),
             new() { MinimumInterval = TimeSpan.FromSeconds(1) },
             clock,
             (_, _) =>
@@ -577,7 +576,7 @@ public sealed class TenantDatabasePassesTests
             TaskCreationOptions.RunContinuationsAsynchronously
         );
         var passes = Passes(
-            new ListRouter(0, 1),
+            new FakeTenantRouter(0, 1),
             new() { Parallelism = 1 },
             clock,
             async (_, _) =>
@@ -609,6 +608,19 @@ public sealed class TenantDatabasePassesTests
         TimeProvider clock,
         Func<TenantDatabase, CancellationToken, ValueTask<bool>> pass
     ) => new(router, options, pass, new ListLogger(), clock);
+
+    // Lists one answer after the other, then the last again.
+    private static FakeTenantRouter Scripted(
+        params Func<CancellationToken, TenantDatabase?[]>[] listings
+    )
+    {
+        int next = 0;
+        return new()
+        {
+            List = token =>
+                new(listings[Math.Min(next++, listings.Length - 1)](token)),
+        };
+    }
 
     private static async Task RunDue(TenantDatabasePasses passes, int expected)
     {
@@ -707,114 +719,5 @@ public sealed class TenantDatabasePassesTests
             Messages.Enqueue(
                 formatter(state, exception) + (exception?.Message ?? "")
             );
-    }
-
-    private sealed class ListRouter(params short[] indexes)
-        : ITenantDatabaseRouter
-    {
-        private readonly List<short> _indexes = [.. indexes];
-
-        public TenantDatabase AccountDatabase => new(_indexes[0]);
-
-        public void Remove(short index)
-        {
-            lock (_indexes)
-            {
-                _indexes.Remove(index);
-            }
-        }
-
-        public void Add(short index)
-        {
-            lock (_indexes)
-            {
-                _indexes.Add(index);
-            }
-        }
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult(
-                _indexes.Contains(index) ? new TenantDatabase(index) : null
-            );
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            short[] snapshot;
-            lock (_indexes)
-            {
-                snapshot = [.. _indexes];
-            }
-            foreach (short index in snapshot)
-            {
-                await Task.Yield();
-                yield return new TenantDatabase(index);
-            }
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<short?>(null);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-    }
-
-    private sealed class ScriptedRouter(
-        params Func<CancellationToken, TenantDatabase?[]>[] listings
-    ) : ITenantDatabaseRouter
-    {
-        private int _listings;
-
-        public TenantDatabase AccountDatabase => new(0);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            TenantDatabase?[] listed = listings[
-                Math.Min(_listings++, listings.Length - 1)
-            ]
-                (cancellationToken);
-            foreach (TenantDatabase? database in listed)
-            {
-                await Task.Yield();
-                yield return database!;
-            }
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<short?>(null);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
     }
 }

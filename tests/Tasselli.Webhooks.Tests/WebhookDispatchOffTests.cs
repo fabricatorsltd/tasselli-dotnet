@@ -166,7 +166,7 @@ public sealed class WebhookDispatchOffTests
     {
         await using WebhookStoreFixture fixture =
             await WebhookStoreFixture.CreateAsync();
-        var router = new RouterCounter(fixture.Router);
+        var router = new FakeTenantRouter(fixture.Router);
         using IHost host = fixture.BuildHost(
             store: options => options.Dispatch = dispatch,
             extra: services =>
@@ -179,10 +179,10 @@ public sealed class WebhookDispatchOffTests
             host
         );
 
-        int before = router.Hints;
+        int before = router.IndexQueries;
         await writer.PublishAsync(Event("saved"), context);
         // The writer itself asks the router once for each publish.
-        int publish = router.Hints - before;
+        int publish = router.IndexQueries - before;
         await context.SaveChangesAsync();
         await using (
             IDbContextTransaction committed =
@@ -213,7 +213,10 @@ public sealed class WebhookDispatchOffTests
             )
         );
         // One hint for each of the three commits.
-        Assert.Equal(4 * publish + (dispatch ? 3 : 0), router.Hints - before);
+        Assert.Equal(
+            4 * publish + (dispatch ? 3 : 0),
+            router.IndexQueries - before
+        );
     }
 
     [Fact]
@@ -288,7 +291,7 @@ public sealed class WebhookDispatchOffTests
     {
         await using WebhookStoreFixture fixture =
             await WebhookStoreFixture.CreateAsync();
-        var router = new RouterCounter(fixture.Router);
+        var router = new FakeTenantRouter(fixture.Router);
         using IHost host = fixture.BuildHost(store: Fast, extra: services =>
         {
             WithoutSender(services);
@@ -307,7 +310,7 @@ public sealed class WebhookDispatchOffTests
         await host.StopAsync();
 
         Assert.False(runtime.Dispatch);
-        Assert.Equal(0, router.Opened);
+        Assert.Empty(router.Openings);
     }
 
     private static void Off(WebhookStoreOptions options) =>
@@ -440,50 +443,6 @@ public sealed class WebhookDispatchOffTests
         {
             Interlocked.Increment(ref _count);
             return ValueTask.FromResult(result);
-        }
-    }
-
-    // Counts what a hint asks the router, and the contexts it opens.
-    private sealed class RouterCounter(ITenantDatabaseRouter inner)
-        : ITenantDatabaseRouter
-    {
-        public int Hints { get; private set; }
-
-        public int Opened { get; private set; }
-
-        public TenantDatabase AccountDatabase => inner.AccountDatabase;
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => inner.ForScopeAsync(scope, cancellationToken);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => inner.ForIndexAsync(index, cancellationToken);
-
-        public IAsyncEnumerable<TenantDatabase> AllAsync(
-            CancellationToken cancellationToken
-        ) => inner.AllAsync(cancellationToken);
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        )
-        {
-            Hints++;
-            return inner.IndexOfAsync(context, cancellationToken);
-        }
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        )
-        {
-            Opened++;
-            return inner.OpenAsync(database, access, cancellationToken);
         }
     }
 }

@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -85,7 +84,7 @@ public sealed class AuditTenantExportTests
             1
         );
         var services = new ServiceCollection();
-        services.AddSingleton(tenants.Router);
+        services.AddSingleton<ITenantDatabaseRouter>(tenants.Router);
         services.Configure<AuditPartitionOptions>(options =>
             options.PrefixedPartitionsOnly = true
         );
@@ -103,12 +102,12 @@ public sealed class AuditTenantExportTests
     [Fact]
     public async Task AHostRouterOrTheOptInRoutesByThePrefix()
     {
-        await using var router = new TestTenantRouter(false);
+        await using var tenants = new TestTenants(false);
 
         // A host router routes without the opt-in: its writer already
         // refuses unprefixed partitions, so an unprefixed chain is legacy.
         await using (
-            ServiceProvider plain = ExportServices(router, optIn: false)
+            ServiceProvider plain = ExportServices(tenants, optIn: false)
         )
         {
             IAuditChainSource registered = Assert.Single(
@@ -133,7 +132,7 @@ public sealed class AuditTenantExportTests
         // The tenant sealer's own opt-in sets the shared one.
         await using (
             ServiceProvider sealing = ExportServices(
-                router,
+                tenants,
                 optIn: false,
                 more: services =>
                     services.AddTasselliAuditTenantSealer<AuditTestContext>(
@@ -186,7 +185,7 @@ public sealed class AuditTenantExportTests
         if (hostRouter)
         {
             builder.Services.AddSingleton<ITenantDatabaseRouter>(
-                new IndexRouter()
+                new FakeTenantRouter(0, 1)
             );
         }
         else
@@ -243,7 +242,13 @@ public sealed class AuditTenantExportTests
     {
         await using var tenant = new AuditFixture();
         await tenant.InitializeAsync();
-        var host = new IndexRouter { Open = tenant.CreateDbContext };
+        short index = 0;
+        var host = new FakeTenantRouter(0, 1)
+        {
+            IndexOf = _ => new(index),
+            Open = (_, _, _) =>
+                ValueTask.FromResult<DbContext>(tenant.CreateDbContext()),
+        };
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IDbContextFactory<AuditTestContext>>(tenant);
@@ -269,7 +274,7 @@ public sealed class AuditTenantExportTests
         );
 
         // The writer's context is on the database the partition names.
-        host.Index = partition.StartsWith("s1.", StringComparison.Ordinal)
+        index = partition.StartsWith("s1.", StringComparison.Ordinal)
             ? (short)1
             : (short)0;
         await using AuditTestContext context = tenant.CreateDbContext();
@@ -373,14 +378,14 @@ public sealed class AuditTenantExportTests
     /// s1.c-acme planted row by row, as someone with database access could,
     /// which a correct router never serves. Every chain is sealed with signer.
     /// </summary>
-    internal static async Task<TestTenantRouter> TenantDatabasesAsync(
+    internal static async Task<TestTenants> TenantDatabasesAsync(
         bool postgres,
         IAuditCheckpointSigner signer
     )
     {
-        var router = new TestTenantRouter(postgres);
-        AuditFixture first = router.Tenants[1];
-        AuditFixture second = router.Tenants[2];
+        var tenants = new TestTenants(postgres);
+        AuditFixture first = tenants.Tenants[1];
+        AuditFixture second = tenants.Tenants[2];
         await first.InitializeAsync();
         await second.InitializeAsync();
         await AddEntriesAsync(first, "s1.c-acme", 3);
@@ -401,7 +406,7 @@ public sealed class AuditTenantExportTests
             ).SealAsync(tenant.Source, chainId, "sealer-a", default);
         }
         await PlantCopyAsync(first, second, "Records:s1.c-acme");
-        return router;
+        return tenants;
     }
 
     /// <summary>
@@ -461,14 +466,14 @@ public sealed class AuditTenantExportTests
                 Keys = [new("k1", AuditFixture.Pem())],
             }
         );
-        await using TestTenantRouter router = await TenantDatabasesAsync(
+        await using TestTenants tenants = await TenantDatabasesAsync(
             postgres,
             signer
         );
         var recorder = new CollectingRecorder();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<ITenantDatabaseRouter>(router);
+        services.AddSingleton<ITenantDatabaseRouter>(tenants.Router);
         services.Configure<AuditPartitionOptions>(options =>
             options.PrefixedPartitionsOnly = true
         );
@@ -797,16 +802,16 @@ public sealed class AuditTenantExportTests
     }
 
     private static ServiceProvider ExportServices(
-        TestTenantRouter? router,
+        TestTenants? tenants,
         bool optIn,
         Action<IServiceCollection>? more = null
     )
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        if (router is not null)
+        if (tenants is not null)
         {
-            services.AddSingleton<ITenantDatabaseRouter>(router);
+            services.AddSingleton<ITenantDatabaseRouter>(tenants.Router);
         }
         if (optIn)
         {
@@ -863,63 +868,35 @@ public sealed class AuditTenantExportTests
 }
 
 /// <summary>
-/// A host router over AuditFixture databases with indexes 1 and 2; contexts
+/// AuditFixture databases with indexes 1 and 2 behind a router; contexts
 /// open with the fixture's options, no IDbContextFactory is registered.
 /// </summary>
-internal sealed class TestTenantRouter(bool postgres)
-    : ITenantDatabaseRouter,
-        IAsyncDisposable
+internal sealed class TestTenants : IAsyncDisposable
 {
-    public IReadOnlyDictionary<short, AuditFixture> Tenants { get; } =
-        new Dictionary<short, AuditFixture>
+    public IReadOnlyDictionary<short, AuditFixture> Tenants { get; }
+
+    public FakeTenantRouter Router { get; }
+
+    public TestTenants(bool postgres)
+    {
+        Tenants = new Dictionary<short, AuditFixture>
         {
+            // The router its writer sees knows database 1 only.
             [1] = new(postgres, tenants: true, register: services =>
                 services.AddSingleton<ITenantDatabaseRouter>(
-                    new WriterRouter(1)
+                    new FakeTenantRouter(1) { IndexOf = _ => new(1) }
                 )
             ),
             [2] = new(postgres, tenants: true),
         };
-
-    public TenantDatabase AccountDatabase { get; } = new(1);
-
-    public ValueTask<TenantDatabase?> ForScopeAsync(
-        string scope,
-        CancellationToken cancellationToken
-    ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-    public ValueTask<TenantDatabase?> ForIndexAsync(
-        short index,
-        CancellationToken cancellationToken
-    ) =>
-        ValueTask.FromResult(
-            Tenants.ContainsKey(index) ? new TenantDatabase(index) : null
-        );
-
-    public async IAsyncEnumerable<TenantDatabase> AllAsync(
-        [EnumeratorCancellation] CancellationToken cancellationToken
-    )
-    {
-        await Task.CompletedTask;
-        foreach (short index in Tenants.Keys.Order())
+        Router = new FakeTenantRouter(1, 2)
         {
-            yield return new TenantDatabase(index);
-        }
-    }
-
-    public ValueTask<short?> IndexOfAsync(
-        DbContext context,
-        CancellationToken cancellationToken
-    ) => ValueTask.FromResult<short?>(null);
-
-    public async ValueTask<DbContext> OpenAsync(
-        TenantDatabase database,
-        TenantDatabaseAccess access,
-        CancellationToken cancellationToken
-    )
-    {
-        await Task.CompletedTask;
-        return Tenants[database.Index].CreateDbContext();
+            IndexOf = _ => new((short?)null),
+            Open = (database, _, _) =>
+                ValueTask.FromResult<DbContext>(
+                    Tenants[database.Index].CreateDbContext()
+                ),
+        };
     }
 
     public async ValueTask DisposeAsync()
@@ -929,91 +906,4 @@ internal sealed class TestTenantRouter(bool postgres)
             await tenant.DisposeAsync();
         }
     }
-}
-
-/// <summary>
-/// The router a tenant database's writer sees: every context it opens is on
-/// index, the only database it knows.
-/// </summary>
-internal sealed class WriterRouter(short index) : ITenantDatabaseRouter
-{
-    public TenantDatabase AccountDatabase { get; } = new(index);
-
-    public ValueTask<TenantDatabase?> ForScopeAsync(
-        string scope,
-        CancellationToken cancellationToken
-    ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-    public ValueTask<TenantDatabase?> ForIndexAsync(
-        short other,
-        CancellationToken cancellationToken
-    ) => ValueTask.FromResult(other == index ? AccountDatabase : null);
-
-    public async IAsyncEnumerable<TenantDatabase> AllAsync(
-        [EnumeratorCancellation] CancellationToken cancellationToken
-    )
-    {
-        await Task.CompletedTask;
-        yield return AccountDatabase;
-    }
-
-    public ValueTask<short?> IndexOfAsync(
-        DbContext context,
-        CancellationToken cancellationToken
-    ) => ValueTask.FromResult<short?>(index);
-
-    public ValueTask<DbContext> OpenAsync(
-        TenantDatabase database,
-        TenantDatabaseAccess access,
-        CancellationToken cancellationToken
-    ) => throw new NotSupportedException();
-}
-
-/// <summary>
-/// A host router over databases 0 and 1; every context is on Index, and
-/// Open, when set, opens both.
-/// </summary>
-internal sealed class IndexRouter : ITenantDatabaseRouter
-{
-    public short Index { get; set; }
-
-    public Func<DbContext>? Open { get; init; }
-
-    public TenantDatabase AccountDatabase { get; } = new(0);
-
-    public ValueTask<TenantDatabase?> ForScopeAsync(
-        string scope,
-        CancellationToken cancellationToken
-    ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-    public ValueTask<TenantDatabase?> ForIndexAsync(
-        short index,
-        CancellationToken cancellationToken
-    ) =>
-        ValueTask.FromResult(
-            index is 0 or 1 ? new TenantDatabase(index) : null
-        );
-
-    public async IAsyncEnumerable<TenantDatabase> AllAsync(
-        [EnumeratorCancellation] CancellationToken cancellationToken
-    )
-    {
-        await Task.CompletedTask;
-        yield return new TenantDatabase(0);
-        yield return new TenantDatabase(1);
-    }
-
-    public ValueTask<short?> IndexOfAsync(
-        DbContext context,
-        CancellationToken cancellationToken
-    ) => ValueTask.FromResult<short?>(Index);
-
-    public ValueTask<DbContext> OpenAsync(
-        TenantDatabase database,
-        TenantDatabaseAccess access,
-        CancellationToken cancellationToken
-    ) =>
-        Open is { } open
-            ? ValueTask.FromResult(open())
-            : throw new NotSupportedException();
 }

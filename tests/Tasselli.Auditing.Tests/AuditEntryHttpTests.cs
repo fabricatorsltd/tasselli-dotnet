@@ -980,13 +980,13 @@ public sealed partial class SessionHttpTests
     {
         await using var chain = AccessChainFixture.WithContext();
         await chain.InitializeAsync();
-        await using TestTenantRouter router =
+        await using TestTenants tenants =
             await AuditTenantExportTests.TenantDatabasesAsync(
                 postgres,
                 chain.Signer
             );
         await AuditTenantExportTests.AddEntriesAsync(
-            router.Tenants[1],
+            tenants.Tenants[1],
             "s1.c-beta",
             2
         );
@@ -1008,7 +1008,7 @@ public sealed partial class SessionHttpTests
         await host.StartAsync(
             services: services =>
             {
-                services.AddSingleton<ITenantDatabaseRouter>(router);
+                services.AddSingleton<ITenantDatabaseRouter>(tenants.Router);
                 services.Configure<AuditPartitionOptions>(options =>
                     options.PrefixedPartitionsOnly = true
                 );

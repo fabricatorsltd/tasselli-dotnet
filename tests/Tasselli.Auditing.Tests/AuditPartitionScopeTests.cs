@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -1488,8 +1487,7 @@ public sealed class AuditPartitionScopeTests
     // Two tenant databases (1 and 2) behind a router that answers a context's
     // index from its connection string; or the built-in single router.
     private sealed class PartitionHost
-        : ITenantDatabaseRouter,
-            IDbContextFactory<AuditTestContext>,
+        : IDbContextFactory<AuditTestContext>,
             IAsyncDisposable
     {
         private readonly Dictionary<
@@ -1514,11 +1512,19 @@ public sealed class AuditPartitionScopeTests
 
         public IAuditTrail Trail => Services.GetRequiredService<IAuditTrail>();
 
-        public TenantDatabase AccountDatabase => new(1);
+        public FakeTenantRouter Router { get; }
 
         private PartitionHost(bool postgres, bool single, bool policy)
         {
             _postgres = postgres;
+            Router = new FakeTenantRouter(1, 2)
+            {
+                IndexOf = context => ValueTask.FromResult(IndexOf(context)),
+                Open = (database, _, _) =>
+                    ValueTask.FromResult<DbContext>(
+                        CreateUnwatched(database.Index)
+                    ),
+            };
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton<TimeProvider>(Clock);
@@ -1536,7 +1542,7 @@ public sealed class AuditPartitionScopeTests
             }
             else
             {
-                services.AddSingleton<ITenantDatabaseRouter>(this);
+                services.AddSingleton<ITenantDatabaseRouter>(Router);
             }
             services.AddTasselliAuditTrail<AuditTestContext>();
             if (policy)
@@ -1608,7 +1614,7 @@ public sealed class AuditPartitionScopeTests
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton<TimeProvider>(Clock);
-            services.AddSingleton<ITenantDatabaseRouter>(this);
+            services.AddSingleton<ITenantDatabaseRouter>(Router);
             services.AddTasselliAuditTrail<AuditTestContext>();
             return services.BuildServiceProvider();
         }
@@ -1668,59 +1674,6 @@ public sealed class AuditPartitionScopeTests
                 .ToListAsync();
         }
 
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult(
-                _watched.ContainsKey(index) ? new TenantDatabase(index) : null
-            );
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            await Task.CompletedTask;
-            foreach (short index in _watched.Keys)
-            {
-                yield return new TenantDatabase(index);
-            }
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        )
-        {
-            // The database itself, not the connection string: SQL Server
-            // drops the password from it once the connection has opened.
-            string? identity = Identity(context);
-            short? index = UnknownContexts
-                ? null
-                : _watched
-                    .Keys.Where(item =>
-                    {
-                        using AuditTestContext known = CreateUnwatched(item);
-                        return Identity(known) == identity;
-                    })
-                    .Select(item => (short?)item)
-                    .FirstOrDefault();
-            return ValueTask.FromResult(index);
-        }
-
-#pragma warning disable CA2000 // the caller owns the opened context
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<DbContext>(CreateUnwatched(database.Index));
-#pragma warning restore CA2000
-
         public async ValueTask DisposeAsync()
         {
             if (_postgres)
@@ -1736,6 +1689,23 @@ public sealed class AuditPartitionScopeTests
             {
                 File.Delete(file);
             }
+        }
+
+        private short? IndexOf(DbContext context)
+        {
+            // The database itself, not the connection string: SQL Server
+            // drops the password from it once the connection has opened.
+            string? identity = Identity(context);
+            return UnknownContexts
+                ? null
+                : _watched
+                    .Keys.Where(item =>
+                    {
+                        using AuditTestContext known = CreateUnwatched(item);
+                        return Identity(known) == identity;
+                    })
+                    .Select(item => (short?)item)
+                    .FirstOrDefault();
         }
 
         // SQLite reports the resolved file path once open, so it is placed by

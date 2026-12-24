@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -19,16 +18,30 @@ namespace Tasselli.Integrations.Tests;
 internal sealed class MailTenantFixture : IAsyncDisposable
 {
     private readonly List<string> _paths = [];
+    private readonly Dictionary<
+        short,
+        DbContextOptions<MailOutboxContext>
+    > _options = [];
+    private readonly ConditionalWeakTable<DbContext, Tag> _tags = [];
 
     public bool Server { get; }
 
-    public MailTenantRouter Router { get; }
+    // Answers the index of a context from a tag set on the contexts it opens,
+    // which IndexReported can override.
+    public FakeTenantRouter Router { get; }
+
+    public IInterceptor[] Interceptors { get; set; } = [];
+
+    public Func<short, short?>? IndexReported { get; set; }
+
+    public HashSet<short> Unmapped { get; } = [];
+
+    public IEnumerable<TenantDatabase> Databases =>
+        _options.Keys.Order().Select(index => new TenantDatabase(index));
 
     public MailTenantFixture(int databases, bool server = false)
     {
         Server = server;
-        var options =
-            new Dictionary<short, DbContextOptions<MailOutboxContext>>();
         for (short index = 0; index < databases; index++)
         {
             var builder = new DbContextOptionsBuilder<MailOutboxContext>();
@@ -49,16 +62,27 @@ internal sealed class MailTenantFixture : IAsyncDisposable
                     "Data Source=" + path + ";Pooling=False;Default Timeout=30"
                 );
             }
-            options[index] = builder.Options;
+            _options[index] = builder.Options;
         }
-        Router = new MailTenantRouter(options);
+        Router = new FakeTenantRouter([.. _options.Keys.Order()])
+        {
+            Scope = _ => 0,
+            IndexOf = context =>
+                new(
+                    !_tags.TryGetValue(context, out Tag? tag) ? null
+                    : IndexReported is { } report ? report(tag.Index)
+                    : tag.Index
+                ),
+            Open = (database, _, _) =>
+                ValueTask.FromResult(Open(database.Index)),
+        };
     }
 
     public TenantDatabase Database(int index) => new((short)index);
 
     public async Task InitializeAsync()
     {
-        foreach (TenantDatabase database in Router.Databases)
+        foreach (TenantDatabase database in Databases)
         {
             await using DbContext context = await Router.OpenAsync(
                 database,
@@ -151,10 +175,10 @@ internal sealed class MailTenantFixture : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        Router.Failing.Clear();
+        Router.Broken.Clear();
         if (Server)
         {
-            foreach (TenantDatabase database in Router.Databases)
+            foreach (TenantDatabase database in Databases)
             {
                 await using DbContext context = await Router.OpenAsync(
                     database,
@@ -170,7 +194,29 @@ internal sealed class MailTenantFixture : IAsyncDisposable
         }
     }
 
-    private sealed class AccountFactory(MailTenantRouter router)
+    private DbContext Open(short index)
+    {
+        if (Unmapped.Contains(index))
+        {
+            return new BareContext(
+                new DbContextOptionsBuilder<BareContext>()
+                    .UseSqlite("Data Source=:memory:")
+                    .Options
+            );
+        }
+        DbContextOptions<MailOutboxContext> chosen = _options[index];
+        if (Interceptors.Length > 0)
+        {
+            chosen = new DbContextOptionsBuilder<MailOutboxContext>(chosen)
+                .AddInterceptors(Interceptors)
+                .Options;
+        }
+        var context = new MailOutboxContext(chosen);
+        _tags.Add(context, new Tag(index));
+        return context;
+    }
+
+    private sealed class AccountFactory(FakeTenantRouter router)
         : IDbContextFactory<MailOutboxContext>
     {
         public MailOutboxContext CreateDbContext() =>
@@ -184,102 +230,6 @@ internal sealed class MailTenantFixture : IAsyncDisposable
                     .AsTask()
                     .GetAwaiter()
                     .GetResult();
-    }
-}
-
-// One database per index; IndexOfAsync answers from a tag set on the
-// contexts it opens, which IndexReported can override.
-internal sealed class MailTenantRouter(
-    Dictionary<short, DbContextOptions<MailOutboxContext>> options
-) : ITenantDatabaseRouter
-{
-    private readonly ConditionalWeakTable<DbContext, Tag> _tags = [];
-
-    public IInterceptor[] Interceptors { get; set; } = [];
-
-    public Func<short, short?>? IndexReported { get; set; }
-
-    public ConcurrentDictionary<short, int> Opens { get; } = new();
-
-    public HashSet<short> Unmapped { get; } = [];
-
-    public HashSet<short> Failing { get; } = [];
-
-    public IEnumerable<TenantDatabase> Databases =>
-        options.Keys.Order().Select(index => new TenantDatabase(index));
-
-    public TenantDatabase AccountDatabase { get; } = new(0);
-
-    public ValueTask<TenantDatabase?> ForScopeAsync(
-        string scope,
-        CancellationToken cancellationToken
-    ) => ValueTask.FromResult<TenantDatabase?>(AccountDatabase);
-
-    public ValueTask<TenantDatabase?> ForIndexAsync(
-        short index,
-        CancellationToken cancellationToken
-    ) =>
-        ValueTask.FromResult<TenantDatabase?>(
-            options.ContainsKey(index) ? new TenantDatabase(index) : null
-        );
-
-    public async IAsyncEnumerable<TenantDatabase> AllAsync(
-        [EnumeratorCancellation] CancellationToken cancellationToken
-    )
-    {
-        await Task.CompletedTask;
-        foreach (TenantDatabase database in Databases)
-        {
-            yield return database;
-        }
-    }
-
-    public ValueTask<short?> IndexOfAsync(
-        DbContext context,
-        CancellationToken cancellationToken
-    ) =>
-        ValueTask.FromResult(
-            _tags.TryGetValue(context, out Tag? tag)
-                ? IndexReported is { } report
-                    ? report(tag.Index)
-                    : tag.Index
-                : null
-        );
-
-    public ValueTask<DbContext> OpenAsync(
-        TenantDatabase database,
-        TenantDatabaseAccess access,
-        CancellationToken cancellationToken
-    )
-    {
-        Opens.AddOrUpdate(database.Index, 1, (_, count) => count + 1);
-        if (Failing.Contains(database.Index))
-        {
-            throw new InvalidOperationException("The database is down.");
-        }
-        // The caller owns and disposes the context.
-#pragma warning disable CA2000
-        if (Unmapped.Contains(database.Index))
-        {
-            return ValueTask.FromResult<DbContext>(
-                new BareContext(
-                    new DbContextOptionsBuilder<BareContext>()
-                        .UseSqlite("Data Source=:memory:")
-                        .Options
-                )
-            );
-        }
-        DbContextOptions<MailOutboxContext> chosen = options[database.Index];
-        if (Interceptors.Length > 0)
-        {
-            chosen = new DbContextOptionsBuilder<MailOutboxContext>(chosen)
-                .AddInterceptors(Interceptors)
-                .Options;
-        }
-        var context = new MailOutboxContext(chosen);
-        _tags.Add(context, new Tag(database.Index));
-        return ValueTask.FromResult<DbContext>(context);
-#pragma warning restore CA2000
     }
 
     private sealed class BareContext(DbContextOptions<BareContext> options)

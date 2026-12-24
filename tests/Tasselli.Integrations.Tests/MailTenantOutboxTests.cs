@@ -428,7 +428,7 @@ public sealed class MailTenantOutboxTests
         await fixture.InitializeAsync();
         var transport = new RecordingTransport();
         await using ServiceProvider provider = fixture.Services(transport);
-        fixture.Router.IndexReported = index => (short)(index + 5);
+        fixture.IndexReported = index => (short)(index + 5);
         MailEnqueueResult queued = await provider
             .GetRequiredService<ITenantMailOutbox>()
             .For(fixture.Database(1))
@@ -502,7 +502,7 @@ public sealed class MailTenantOutboxTests
         await fixture.InitializeAsync();
         var transport = new RecordingTransport();
         await using ServiceProvider provider = fixture.Services(transport);
-        fixture.Router.Unmapped.Add(2);
+        fixture.Unmapped.Add(2);
         MailOutboxTenantDispatcher dispatcher =
             provider.GetRequiredService<MailOutboxTenantDispatcher>();
         await provider
@@ -524,7 +524,7 @@ public sealed class MailTenantOutboxTests
         await using ServiceProvider provider = fixture.Services(
             new RecordingTransport()
         );
-        fixture.Router.Failing.Add(1);
+        fixture.Router.Broken.Add(1);
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await provider
                 .GetRequiredService<MailOutboxTenantDispatcher>()
@@ -602,7 +602,7 @@ public sealed class MailTenantOutboxTests
         MailEnqueueResult other = await outbox
             .For(fixture.Database(2))
             .EnqueueAndSaveAsync(MailTenantFixture.Item("other@example.test"));
-        fixture.Router.Failing.Add(3);
+        fixture.Router.Broken.Add(3);
         MailOutboxTenantDispatcher dispatcher =
             provider.GetRequiredService<MailOutboxTenantDispatcher>();
         await dispatcher.StartAsync(default);
@@ -614,7 +614,7 @@ public sealed class MailTenantOutboxTests
         {
             await dispatcher.StopAsync(default);
         }
-        Assert.True(fixture.Router.Opens.GetValueOrDefault((short)3) > 0);
+        Assert.Contains((short)3, fixture.Router.Failed);
         // Database 2 is passed before database 1 reruns its found work.
         Assert.InRange(
             transport
@@ -638,7 +638,7 @@ public sealed class MailTenantOutboxTests
                 options.PollInterval = TimeSpan.FromMinutes(5),
             tenant: options => options.IdleInterval = TimeSpan.FromMinutes(5)
         );
-        fixture.Router.Interceptors =
+        fixture.Interceptors =
         [
             provider.GetRequiredService<MailOutboxWorkHintForwarder>(),
         ];
@@ -648,8 +648,8 @@ public sealed class MailTenantOutboxTests
         try
         {
             await WaitAsync(() =>
-                fixture.Router.Databases.All(database =>
-                    fixture.Router.Opens.GetValueOrDefault(database.Index) > 0
+                fixture.Databases.All(database =>
+                    fixture.Router.Opened.Contains(database.Index)
                 )
             );
             // Without the hint the next pass is ten minutes away.
@@ -953,7 +953,7 @@ public sealed class MailTenantOutboxTests
             MailAddresses = [subject],
         };
 
-        fixture.Router.Failing.Add(3);
+        fixture.Router.Broken.Add(3);
         ImmutableArray<SubjectErasureStoreReport> reports =
             await store.EraseAsync(scope, default);
         Assert.Equal(

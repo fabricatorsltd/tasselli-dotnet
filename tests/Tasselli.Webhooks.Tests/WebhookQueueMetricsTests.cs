@@ -115,23 +115,23 @@ public sealed class WebhookQueueMetricsTests
     public async Task AStaleSampleReportsNothingAndAFailedOneIsCounted()
     {
         await using WebhookStoreFixture fixture = await CreateAsync();
-        var router = new ScriptedRouter(fixture.Router);
+        var router = new FakeTenantRouter(fixture.Router);
         using IHost host = Build(fixture, router);
         using var gauges = new Gauges(Sampler(host.Services));
         await gauges.SampleAsync();
-        router.Failing.Add(0);
+        router.Broken.Add(0);
         fixture.Clock.Advance(TimeSpan.FromMinutes(2));
         InvalidOperationException error =
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 gauges.SampleAsync()
             );
-        Assert.Equal("Injected.", error.Message);
+        Assert.Equal("The database is down.", error.Message);
         // One failure keeps the last sample, up to three intervals.
         fixture.Clock.Advance(TimeSpan.FromMinutes(1));
         Assert.Equal(0, gauges.Read()[Messages]);
         fixture.Clock.Advance(TimeSpan.FromTicks(1));
         Assert.Empty(gauges.Read());
-        router.Failing.Clear();
+        router.Broken.Clear();
         await gauges.SampleAsync();
         Assert.Equal(0, gauges.Read()[Messages]);
         Assert.Equal(
@@ -167,7 +167,7 @@ public sealed class WebhookQueueMetricsTests
             Row(second, now - TimeSpan.TicksPerHour),
             Row(second, now)
         );
-        var router = new ScriptedRouter(fixture.Router);
+        var router = new FakeTenantRouter(fixture.Router);
         using IHost host = Build(fixture, router);
         using var gauges = new Gauges(Sampler(host.Services));
         await gauges.SampleAsync();
@@ -176,7 +176,7 @@ public sealed class WebhookQueueMetricsTests
         Assert.Equal(3, read[Deliveries + " state=due"]);
         Assert.Equal(3600, read[OldestDue]);
         Assert.Equal(2, read[Subscriptions + " state=enabled"]);
-        router.Failing.Add(1);
+        router.Broken.Add(1);
         fixture.Clock.Advance(TimeSpan.FromMinutes(4));
         await gauges.SampleAsync();
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -192,13 +192,15 @@ public sealed class WebhookQueueMetricsTests
     public async Task ADatabaseWithoutTheTablesIsSkipped()
     {
         await using WebhookStoreFixture fixture = await CreateAsync();
-        var router = new ScriptedRouter(fixture.Router)
+        var router = new FakeTenantRouter(fixture.Router)
         {
-            Open = () =>
-                new EmptyContext(
-                    new DbContextOptionsBuilder<EmptyContext>()
-                        .UseSqlite("Data Source=:memory:")
-                        .Options
+            Open = (_, _, _) =>
+                ValueTask.FromResult<DbContext>(
+                    new EmptyContext(
+                        new DbContextOptionsBuilder<EmptyContext>()
+                            .UseSqlite("Data Source=:memory:")
+                            .Options
+                    )
                 ),
         };
         using IHost host = Build(fixture, router);
@@ -386,10 +388,12 @@ public sealed class WebhookQueueMetricsTests
                 : builder.UseSqlServer("Server=sqlserver.invalid");
         builder.AddInterceptors(server);
         await using WebhookStoreFixture fixture = await CreateAsync();
-        var router = new ScriptedRouter(fixture.Router)
+        var router = new FakeTenantRouter(fixture.Router)
         {
-            Open = () =>
-                new WebhookStoreFixture.WebhookContext(builder.Options, 0),
+            Open = (_, _, _) =>
+                ValueTask.FromResult<DbContext>(
+                    new WebhookStoreFixture.WebhookContext(builder.Options, 0)
+                ),
         };
         using IHost host = Build(fixture, router);
         using var gauges = new Gauges(Sampler(host.Services));
@@ -466,8 +470,8 @@ public sealed class WebhookQueueMetricsTests
     public async Task ARunningHostSamplesWithoutTheStoreAndSurvivesAFailure()
     {
         await using WebhookStoreFixture fixture = await CreateAsync();
-        var router = new ScriptedRouter(fixture.Router);
-        router.Failing.Add(0);
+        var router = new FakeTenantRouter(fixture.Router);
+        router.Broken.Add(0);
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
             new HostApplicationBuilderSettings()
         );
@@ -482,7 +486,7 @@ public sealed class WebhookQueueMetricsTests
         await host.StartAsync();
         await UntilAsync(() => gauges.Outcomes.Contains("outcome=failed"));
         Assert.Empty(gauges.Read());
-        router.Failing.Clear();
+        router.Broken.Clear();
         await UntilAsync(() => gauges.Outcomes.Contains("outcome=complete"));
         await host.StopAsync();
     }
@@ -990,45 +994,6 @@ public sealed class WebhookQueueMetricsTests
             }
             _read.Add(string.Join(' ', texts.Prepend(instrument.Name)), value);
         }
-    }
-
-    private sealed class ScriptedRouter(ITenantDatabaseRouter inner)
-        : ITenantDatabaseRouter
-    {
-        public ConcurrentBag<short> Failing { get; } = [];
-
-        public Func<DbContext>? Open { get; init; }
-
-        public TenantDatabase AccountDatabase => inner.AccountDatabase;
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => inner.ForScopeAsync(scope, cancellationToken);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => inner.ForIndexAsync(index, cancellationToken);
-
-        public IAsyncEnumerable<TenantDatabase> AllAsync(
-            CancellationToken cancellationToken
-        ) => inner.AllAsync(cancellationToken);
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => inner.IndexOfAsync(context, cancellationToken);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) =>
-            Failing.Contains(database.Index)
-                ? throw new InvalidOperationException("Injected.")
-            : Open is { } open ? ValueTask.FromResult(open())
-            : inner.OpenAsync(database, access, cancellationToken);
     }
 
     private sealed class EmptyContext(DbContextOptions<EmptyContext> options)

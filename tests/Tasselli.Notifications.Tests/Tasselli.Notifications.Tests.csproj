@@ -26,6 +26,7 @@
   </ItemGroup>
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>
+    <Compile Include="../Tasselli.Testing/FakeTenantRouter.cs" Link="Shared/FakeTenantRouter.cs" />
     <Compile Include="../Tasselli.Testing/LoadFactAttribute.cs" Link="Shared/LoadFactAttribute.cs" />
     <Compile Include="../Tasselli.Testing/FlowSpans.cs" Link="Shared/FlowSpans.cs" />
     <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />

@@ -1,10 +1,10 @@
 using System.Data.Common;
-using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
+using Tasselli.Integrations.Tests;
 using Tasselli.Tenancy;
 using Xunit;
 
@@ -289,7 +289,7 @@ public sealed class TenantDatabaseWorkHintInterceptorTests
 
         private HintDatabase()
         {
-            var router = new OneRouter();
+            var router = new FakeTenantRouter(0) { IndexOf = _ => new(0) };
             _passes = new TenantDatabasePasses(
                 router,
                 new() { IdleInterval = TimeSpan.FromMinutes(5) },
@@ -373,43 +373,6 @@ public sealed class TenantDatabaseWorkHintInterceptorTests
             InterceptionResult result,
             CancellationToken cancellationToken = default
         ) => throw new InvalidOperationException("Commit refused.");
-    }
-
-    private sealed class OneRouter : ITenantDatabaseRouter
-    {
-        public TenantDatabase AccountDatabase => new(0);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<TenantDatabase?>(
-                index == 0 ? new TenantDatabase(0) : null
-            );
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            await Task.Yield();
-            yield return new TenantDatabase(0);
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<short?>(0);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
     }
 
     private sealed class FrozenClock : TimeProvider

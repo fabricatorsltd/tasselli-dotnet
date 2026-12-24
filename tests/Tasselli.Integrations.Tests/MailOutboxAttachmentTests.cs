@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -138,7 +137,7 @@ public sealed class MailOutboxAttachmentTests
             {
                 services.AddSingleton<IMailAttachmentSource>(source);
                 services.AddSingleton<ITenantDatabaseRouter>(
-                    new FakeRouter(0, 0)
+                    new FakeTenantRouter(0) { IndexOf = _ => new(0) }
                 );
             }
         );
@@ -170,7 +169,7 @@ public sealed class MailOutboxAttachmentTests
             {
                 services.AddSingleton<IMailAttachmentSource>(source);
                 services.AddSingleton<ITenantDatabaseRouter>(
-                    new FakeRouter(0, 5)
+                    new FakeTenantRouter(0) { IndexOf = _ => new(5) }
                 );
             }
         );
@@ -199,7 +198,7 @@ public sealed class MailOutboxAttachmentTests
             new RecordingTransport(),
             extra: services =>
                 services.AddSingleton<ITenantDatabaseRouter>(
-                    new FakeRouter(0, null)
+                    new FakeTenantRouter(0) { IndexOf = _ => new((short?)null) }
                 )
         );
         IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
@@ -624,7 +623,7 @@ public sealed class MailOutboxAttachmentTests
             transport,
             extra: services =>
                 services.AddSingleton<ITenantDatabaseRouter>(
-                    new FakeRouter(0, 0)
+                    new FakeTenantRouter(0) { IndexOf = _ => new(0) }
                 )
         );
         MailEnqueueResult queued = await provider
@@ -1142,41 +1141,4 @@ public sealed class MailOutboxAttachmentTests
         }
     }
 
-    private sealed class FakeRouter(short account, short? written)
-        : ITenantDatabaseRouter
-    {
-        public TenantDatabase AccountDatabase { get; } = new(account);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(AccountDatabase);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<TenantDatabase?>(
-                index == account ? AccountDatabase : null
-            );
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            await Task.CompletedTask;
-            yield return AccountDatabase;
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult(written);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-    }
 }

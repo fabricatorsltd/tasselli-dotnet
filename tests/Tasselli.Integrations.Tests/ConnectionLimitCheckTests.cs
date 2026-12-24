@@ -5,7 +5,6 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.Data.SqlClient;
@@ -391,7 +390,7 @@ public sealed class ConnectionLimitCheckTests
         var log = new List<Entry>();
         var router = new TenantRouter(Tenant("one", "a"))
         {
-            Open = (_, access, text, _) =>
+            OpenText = (_, access, text, _) =>
                 ValueTask.FromResult<DbContext>(
                     Context(text + ";Application Name=" + access)
                 ),
@@ -431,7 +430,7 @@ public sealed class ConnectionLimitCheckTests
         var log = new List<Entry>();
         var router = new TenantRouter(Tenant("one", "a"), Tenant("one", "b"))
         {
-            Open = (database, access, text, _) =>
+            OpenText = (database, access, text, _) =>
                 access == TenantDatabaseAccess.Application
                 || database.Index == 0
                     ? ValueTask.FromResult<DbContext>(Context(text))
@@ -479,7 +478,7 @@ public sealed class ConnectionLimitCheckTests
             Tenant("one", "b")
         )
         {
-            Open = async (database, _, text, _) =>
+            OpenText = async (database, _, text, _) =>
             {
                 switch (database.Index)
                 {
@@ -555,7 +554,7 @@ public sealed class ConnectionLimitCheckTests
         var clock = new StepClock();
         var router = new TenantRouter(Tenant("one", "a"))
         {
-            Open = async (_, _, text, _) =>
+            OpenText = async (_, _, text, _) =>
             {
                 Interlocked.Increment(ref opens);
                 reached.TrySetResult();
@@ -612,7 +611,7 @@ public sealed class ConnectionLimitCheckTests
             .. Enumerable.Repeat(Tenant("one", "a"), 9),
         ])
         {
-            List = async () =>
+            Listing = async () =>
             {
                 if (listing)
                 {
@@ -620,7 +619,7 @@ public sealed class ConnectionLimitCheckTests
                     await never.Task;
                 }
             },
-            Open = async (_, _, text, _) =>
+            OpenText = async (_, _, text, _) =>
             {
                 reached.TrySetResult();
                 await never.Task;
@@ -672,7 +671,7 @@ public sealed class ConnectionLimitCheckTests
         var log = new List<Entry>();
         var router = new TenantRouter
         {
-            List = () => throw new KeyNotFoundException("tenant-catalog"),
+            Listing = () => throw new KeyNotFoundException("tenant-catalog"),
         };
         await using ServiceProvider services = Tenants(log, router, _ => { });
 
@@ -690,7 +689,7 @@ public sealed class ConnectionLimitCheckTests
         var log = new List<Entry>();
         var router = new TenantRouter("one", "two", "three")
         {
-            Open = (_, _, text, _) =>
+            OpenText = (_, _, text, _) =>
                 ValueTask.FromResult<DbContext>(
                     new AppContext(
                         new DbContextOptionsBuilder<AppContext>()
@@ -721,7 +720,7 @@ public sealed class ConnectionLimitCheckTests
         services.AddSingleton<ILogger<ConnectionLimitCheck>>(
             new ListLogger(log)
         );
-        services.AddSingleton<ITenantDatabaseRouter>(router);
+        services.AddSingleton<ITenantDatabaseRouter>(router.Router);
         services.AddTasselliConnectionLimitCheck(
             options =>
             {
@@ -737,7 +736,7 @@ public sealed class ConnectionLimitCheckTests
         await CheckAsync(provider);
 
         Assert.Empty(log);
-        Assert.Equal(0, router.Listings);
+        Assert.Equal(0, router.Router.Listings);
     }
 
     [Fact]
@@ -820,7 +819,7 @@ public sealed class ConnectionLimitCheckTests
         var log = new List<Entry>();
         var router = new TenantRouter("one", "two")
         {
-            Open = (_, _, _, _) => throw new KeyNotFoundException(),
+            OpenText = (_, _, _, _) => throw new KeyNotFoundException(),
         };
         await using ServiceProvider services = Tenants(
             log,
@@ -850,7 +849,7 @@ public sealed class ConnectionLimitCheckTests
             server.Connect("d")
         )
         {
-            Open = (_, _, text, _) =>
+            OpenText = (_, _, text, _) =>
             {
                 var context = new AppContext(
                     new DbContextOptionsBuilder<AppContext>()
@@ -1036,7 +1035,7 @@ public sealed class ConnectionLimitCheckTests
             log,
             new TenantRouter(server.Connect("a"))
             {
-                Open = async (_, _, _, token) =>
+                OpenText = async (_, _, _, token) =>
                     await factory.CreateDbContextAsync(token),
             },
             options => options.Instances = 1000
@@ -1066,7 +1065,7 @@ public sealed class ConnectionLimitCheckTests
         }.ConnectionString;
         var router = new TenantRouter(text)
         {
-            Open = async (_, _, _, token) =>
+            OpenText = async (_, _, _, token) =>
             {
                 AppContext context = new(
                     new DbContextOptionsBuilder<AppContext>()
@@ -1103,7 +1102,7 @@ public sealed class ConnectionLimitCheckTests
         string text = tenant.Connect("a");
         var router = new TenantRouter(text)
         {
-            Open = (_, _, _, _) =>
+            OpenText = (_, _, _, _) =>
             {
                 AppContext context = new(
                     new DbContextOptionsBuilder<AppContext>()
@@ -1140,10 +1139,10 @@ public sealed class ConnectionLimitCheckTests
         using var logs = new AllLogs();
         await using ServiceProvider services = WithEfLogs(logs, services =>
         {
-            services.AddSingleton<ITenantDatabaseRouter>(
-                provider => new TenantRouter(server.Connect("tenant-a"))
+            services.AddSingleton<ITenantDatabaseRouter>(provider =>
+                new TenantRouter(server.Connect("tenant-a"))
                 {
-                    Open = (_, _, text, _) =>
+                    OpenText = (_, _, text, _) =>
                     {
                         AppContext context = provider
                             .GetRequiredService<IDbContextFactory<AppContext>>()
@@ -1151,7 +1150,7 @@ public sealed class ConnectionLimitCheckTests
                         context.Database.SetConnectionString(text);
                         return ValueTask.FromResult<DbContext>(context);
                     },
-                }
+                }.Router
             );
             services.AddTasselliTenantConnectionLimitCheck();
         });
@@ -1384,7 +1383,7 @@ public sealed class ConnectionLimitCheckTests
         {
             services.AddSingleton(clock);
         }
-        services.AddSingleton<ITenantDatabaseRouter>(router);
+        services.AddSingleton<ITenantDatabaseRouter>(router.Router);
         services.AddTasselliTenantConnectionLimitCheck(configure);
         extra?.Invoke(services);
         // The start check of the declared roles is not under test.
@@ -1443,12 +1442,13 @@ public sealed class ConnectionLimitCheckTests
     }
 
     // One database for each connection string, with its position as the index.
-    private sealed class TenantRouter(params string[] connections)
-        : ITenantDatabaseRouter
+    private sealed class TenantRouter
     {
-        public List<string> Connections { get; } = [.. connections];
+        public List<string> Connections { get; }
 
-        public Func<Task> List { get; init; } = () => Task.CompletedTask;
+        public FakeTenantRouter Router { get; }
+
+        public Func<Task> Listing { get; init; } = () => Task.CompletedTask;
 
         public Func<
             TenantDatabase,
@@ -1456,51 +1456,31 @@ public sealed class ConnectionLimitCheckTests
             string,
             CancellationToken,
             ValueTask<DbContext>
-        > Open { get; init; } =
+        > OpenText { get; init; } =
             (_, _, text, _) => ValueTask.FromResult<DbContext>(Context(text));
 
-        public int Listings { get; private set; }
-
-        public TenantDatabase AccountDatabase => new(0);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
+        public TenantRouter(params string[] connections)
         {
-            Listings++;
-            await List();
-            for (short index = 0; index < Connections.Count; index++)
+            Connections = [.. connections];
+            Router = new FakeTenantRouter
             {
-                yield return new TenantDatabase(index);
-            }
+                Knows = _ => throw new NotSupportedException(),
+                List = async _ =>
+                {
+                    await Listing();
+                    return Connections.Select(
+                        (_, index) => new TenantDatabase((short)index)
+                    );
+                },
+                Open = (database, access, cancellationToken) =>
+                    OpenText(
+                        database,
+                        access,
+                        Connections[database.Index],
+                        cancellationToken
+                    ),
+            };
         }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) =>
-            Open(
-                database,
-                access,
-                Connections[database.Index],
-                cancellationToken
-            );
     }
 
     // Its timers end only when a test ends them.
