@@ -112,11 +112,11 @@ jobs:
         with:
           ref: ${{ needs.release.outputs.sha }}
           persist-credentials: false
+      # No cache: a restore does not check again the hash of a package that is
+      # already extracted, and what is packed here is what gets published.
       - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
-          cache: true
-          cache-dependency-path: '**/packages.lock.json'
 
       - name: Validate nuget.org publishing configuration
         if: ${{ !contains(needs.release.outputs.tag, '-') }}
