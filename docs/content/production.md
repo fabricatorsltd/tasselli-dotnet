@@ -140,20 +140,75 @@ builder.Services.AddTasselliConnectionLimitCheck<AppDbContext>(options =>
 
 It adds up the pools of the registered contexts, multiplies them by `Instances`,
 adds `ReservedConnections` and logs a warning when the server accepts fewer. It
-runs once in the background. A database problem never stops the host: the check
-logs another warning if it cannot read the limit.
+runs in the background, once unless you set `Interval`. A database problem never
+stops the host: the check logs another warning if it cannot read the limit.
 
 - Call it once for each context. The context needs a registered
   `IDbContextFactory`; pass `contextFactory` for one that connects as another
   principal, such as the audit sealer.
 - PostgreSQL gives its own limit, without the connections it reserves for
   superusers and privileged roles. Set `ServerConnectionLimit` for SQL Server,
-  and for a PostgreSQL server behind a pooler such as PgBouncer. The value then
-  applies to every server the host uses.
+  and for a PostgreSQL server behind a pooler such as PgBouncer. Set it also when
+  the check logs that it cannot read the limit, which happens with a context that
+  owns its connection, or gets one with `SetDbConnection`, for example from its own
+  data source. The value then applies to every server the host uses.
 - Contexts with the same connection string count as one pool, also when each has
   its own `NpgsqlDataSource`.
-- It does not see tenant databases, connections opened outside the registered
-  contexts, or a limit set on one database or role.
+- A server is known by its name and port in the connection string, and a list of
+  hosts by the text of `Host` alone, in any letter case. Two names of the same
+  server, or two lists that overlap, count as different servers, and the sum of
+  each is then too low. Two lists that differ only by `Port` count as one server,
+  and its sum is too high.
+- It does not see connections opened outside the registered contexts, or a limit
+  set on one database or role. It sees
+  [tenant databases](doc:production#tenant-databases) only when you add them.
+
+### Tenant databases
+
+A host with [a database per tenant](doc:tenant-databases#a-database-per-tenant)
+adds the databases of its `ITenantDatabaseRouter` to the same check, with or
+without registered contexts:
+
+```csharp
+builder.Services.AddTasselliTenantConnectionLimitCheck(options =>
+{
+    options.Instances = 3;
+    options.Interval = TimeSpan.FromHours(1);
+});
+```
+
+Each database is compared with the limit of its own server, together with the
+registered contexts on that server. The check lists the databases with `AllAsync`
+and opens a context on each with `OpenAsync` to read the pool size from its
+connection string. It connects only to read the limit: once for each PostgreSQL
+server, through up to two other databases when the first does not answer, and
+never when `ServerConnectionLimit` is set.
+
+- **Counted roles.** `Application` always. `Sealer` and `Retention` count when a
+  feature of this host declares them with `RequireTenantDatabaseAccess`, as the
+  audit sealer and the audit retention do. If your own code opens one of these
+  roles, declare it with the same call, or its pools are not counted.
+- **The sum is the worst case,** with every pool full. With many tenants and the
+  default of 100 connections per pool it is always above the limit. Set a small
+  `Maximum Pool Size` in the connection string of each tenant. If the sum still
+  does not fit, put a connection pooler in front of the server and set
+  `ServerConnectionLimit` to the client connections the pooler accepts.
+- **New tenants.** A tenant added after the start is not counted until the next
+  check. Set `Interval`, from one minute to one day, to repeat the check. It logs
+  a warning again only when the numbers change.
+- **Failures.** A context that the router refuses, or does not open within 5
+  seconds, is left out, and one warning says how many databases that affects and
+  why. A registered context has the same 5 seconds. Work that is still running
+  from an earlier check, on a database, on a registered context or on the list of
+  databases, is not started again: if it never ends, that part is left out until
+  the host restarts.
+- **Duration.** The check spends at most one minute on opening the contexts, the
+  registered ones included. It then reads the limits of up to four servers at the
+  same time, with 15 seconds for each attempt.
+- **Logs.** The lines of the check name the server, never a tenant, a user or a
+  connection string, and EF Core does not log the reading of the limit. An
+  `NpgsqlDataSource` with its own logger still writes the database name at the
+  `Debug` level.
 
 ## Pooled contexts
 

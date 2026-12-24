@@ -3262,7 +3262,6 @@
   "The most instances of this host that run at once, with the extra ones of a rolling deployment. 1 by default.",
   "The connections to keep free for migrations, backups, administration and other applications on the same server. 10 by default.",
   "The connections the server accepts from this host. Null, the default, reads the limit from PostgreSQL. A value replaces that reading and applies to every server; set it for any other provider, and for a PostgreSQL server reached through a connection pooler.",
-  "Compares, once at start, the connections the pools of this host can open with the limit of the database server, and logs a warning when they can exceed it. It runs in the background, and a database problem never stops the host. Call it once for each context; contextFactory names a factory that connects as another principal, and the registered IDbContextFactory of TContext is used without it. The options are shared by all calls.",
   "The provider accepted the credentials; whether they may send from the mailbox is unknown.",
   "The verifier does not say.",
   "The same entry must give the same variant on every node: the send and a later preview both ask.",
@@ -3765,5 +3764,8 @@
   "App ids whose items belong to the lane.",
   "Template keys whose items belong to the lane.",
   "Places of every batch the lane fills before other items; at least 1, the default. The places it does not need go to the others.",
-  "Items that keep places in every batch, such as security notices next to a newsletter. Empty by default: the items due first go first. At most MailOutboxLane.MaximumLanes, whose Reserved places add up to less than BatchSize: the others are for the items of no lane."
+  "Items that keep places in every batch, such as security notices next to a newsletter. Empty by default: the items due first go first. At most MailOutboxLane.MaximumLanes, whose Reserved places add up to less than BatchSize: the others are for the items of no lane.",
+  "Compares the connections the pools of this host can open with the limit of the database server, once at start or also after each Interval, and logs a warning when they can exceed it. It runs in the background, and a database problem never stops the host. Call it once for each context; contextFactory names a factory that connects as another principal, and the registered IDbContextFactory of TContext is used without it. The options are shared by all calls.",
+  "Adds the pools of every database of the registered ITenantDatabaseRouter to the connection limit check, with or without AddTasselliConnectionLimitCheck. It counts the Application role, and Sealer and Retention when a feature of this host declares them with RequireTenantDatabaseAccess. It connects only to read the limit of a PostgreSQL server. A database the router does not open in 5 seconds is left out with a warning. Start fails without a router. The options are shared with AddTasselliConnectionLimitCheck.",
+  "How long after a check the next one runs, from one minute to one day, for a host that gains tenant databases while it runs. A repeated check logs only what changed since the one before. Null, the default, checks once at start."
 ]

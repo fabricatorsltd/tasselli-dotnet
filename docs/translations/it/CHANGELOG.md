@@ -38,6 +38,17 @@
   servono vanno all'altra posta, che ne conserva sempre alcuni propri. Funziona con il
   dispatcher singolo e con quello per tenant, non richiede migrazioni e vale per la
   posta già in coda. Un host che non imposta corsie invia le stesse query di prima.
+- Aggiunge `AddTasselliTenantConnectionLimitCheck`, che aggiunge ogni database
+  dell'`ITenantDatabaseRouter` al controllo opt-in del limite di connessioni, ognuno
+  confrontato con il limite del proprio server. `ConnectionLimitOptions.Interval`
+  ripete il controllo per i tenant aggiunti mentre l'host è in esecuzione, e un
+  controllo ripetuto scrive nel log solo ciò che è cambiato. Senza la chiamata e
+  senza `Interval` il controllo funziona come prima, a parte la correzione
+  seguente.
+- Corretti i nomi dei server nel controllo del limite di connessioni. Due elenchi di
+  host scritti con un alias di `Host`, come `Server=a,b`, contavano come un solo
+  server e potevano dare un avviso falso, e un server scritto con maiuscole e
+  minuscole diverse contava come due.
 
 ## 0.39.1 (2026-12-23)
 

@@ -22,8 +22,23 @@ public sealed class ConnectionLimitOptions
     /// </summary>
     public int? ServerConnectionLimit { get; set; }
 
+    /// <summary>
+    /// How long after a check the next one runs, from one minute to one day,
+    /// for a host that gains tenant databases while it runs. A repeated check
+    /// logs only what changed since the one before. Null, the default, checks
+    /// once at start.
+    /// </summary>
+    public TimeSpan? Interval { get; set; }
+
+    internal bool TenantDatabases { get; set; }
+
     internal bool IsValid() =>
         Instances > 0
         && ReservedConnections >= 0
-        && ServerConnectionLimit is null or > 0;
+        && ServerConnectionLimit is null or > 0
+        && (
+            Interval is not { } interval
+            || interval >= TimeSpan.FromMinutes(1)
+                && interval <= TimeSpan.FromDays(1)
+        );
 }

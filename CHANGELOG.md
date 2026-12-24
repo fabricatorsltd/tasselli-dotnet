@@ -36,6 +36,15 @@
   other mail, which always keeps some of its own. It works for the single and the
   tenant dispatcher, needs no migration and applies to mail already queued. A host
   that sets no lane sends the same queries as before.
+- Add `AddTasselliTenantConnectionLimitCheck`, which adds every database of the
+  `ITenantDatabaseRouter` to the opt-in connection limit check, each compared
+  with the limit of its own server. `ConnectionLimitOptions.Interval` repeats the
+  check for tenants added while the host runs, and a repeated check logs only what
+  changed. Without the call and without `Interval` the check works as before, apart
+  from the next fix.
+- Fix the server names of the connection limit check. Two host lists written with
+  an alias of `Host`, such as `Server=a,b`, counted as one server and could give a
+  false warning, and one server written in two letter cases counted as two.
 
 ## 0.39.1 (2026-12-23)
 

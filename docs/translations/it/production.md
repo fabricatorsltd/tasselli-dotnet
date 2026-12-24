@@ -147,20 +147,80 @@ builder.Services.AddTasselliConnectionLimitCheck<AppDbContext>(options =>
 
 Somma i pool dei contesti registrati, li moltiplica per `Instances`, aggiunge
 `ReservedConnections` e scrive un avviso nel log quando il server ne accetta di
-meno. Gira una volta sola in background. Un problema del database non ferma mai
-l'host: il controllo scrive un altro avviso se non riesce a leggere il limite.
+meno. Gira in background, una volta sola se non imposti `Interval`. Un problema
+del database non ferma mai l'host: il controllo scrive un altro avviso se non
+riesce a leggere il limite.
 
 - Chiamalo una volta per ogni contesto. Il contesto ha bisogno di una
   `IDbContextFactory` registrata; passa `contextFactory` per uno che si connette
   con un altro utente, come il sealer dell'audit.
 - PostgreSQL fornisce il proprio limite, senza le connessioni che riserva ai
   superuser e ai ruoli privilegiati. Imposta `ServerConnectionLimit` per SQL
-  Server, e per un server PostgreSQL dietro un pooler come PgBouncer. Il valore
-  vale allora per ogni server usato dall'host.
+  Server, e per un server PostgreSQL dietro un pooler come PgBouncer. Impostalo
+  anche quando il controllo scrive nel log che non riesce a leggere il limite, come
+  accade con un contesto che possiede la propria connessione, o la riceve con
+  `SetDbConnection`, per esempio da un proprio data source. Il valore vale allora
+  per ogni server usato dall'host.
 - I contesti con la stessa stringa di connessione contano come un solo pool,
   anche quando ognuno ha il proprio `NpgsqlDataSource`.
-- Non vede i database di tenant, le connessioni aperte fuori dai contesti
-  registrati o un limite impostato su un singolo database o ruolo.
+- Un server è riconosciuto dal nome e dalla porta nella stringa di connessione, e
+  un elenco di host dal solo testo di `Host`, senza distinguere maiuscole e
+  minuscole. Due nomi dello stesso server, o due elenchi che si sovrappongono,
+  contano come server diversi, e la somma di ognuno è allora troppo bassa. Due
+  elenchi che differiscono solo per `Port` contano come un server solo, e la sua
+  somma è troppo alta.
+- Non vede le connessioni aperte fuori dai contesti registrati o un limite
+  impostato su un singolo database o ruolo. Vede i
+  [database di tenant](doc:production#tenant-databases) solo quando li aggiungi.
+
+### Database di tenant
+
+Un host con [un database per tenant](doc:tenant-databases#a-database-per-tenant)
+aggiunge i database del suo `ITenantDatabaseRouter` allo stesso controllo, con o
+senza contesti registrati:
+
+```csharp
+builder.Services.AddTasselliTenantConnectionLimitCheck(options =>
+{
+    options.Instances = 3;
+    options.Interval = TimeSpan.FromHours(1);
+});
+```
+
+Ogni database è confrontato con il limite del proprio server, insieme ai contesti
+registrati su quel server. Il controllo elenca i database con `AllAsync` e apre un
+contesto su ognuno con `OpenAsync`, per leggere la dimensione del pool dalla
+stringa di connessione. Si connette solo per leggere il limite: una volta per ogni
+server PostgreSQL, tramite al massimo altri due database quando il primo non
+risponde, e mai quando `ServerConnectionLimit` è impostato.
+
+- **Ruoli contati.** `Application` sempre. `Sealer` e `Retention` contano quando
+  una funzionalità di questo host li dichiara con `RequireTenantDatabaseAccess`,
+  come fanno il sealer e la retention dell'audit. Se il tuo codice apre uno di
+  questi ruoli, dichiaralo con la stessa chiamata, altrimenti i suoi pool non
+  vengono contati.
+- **La somma è il caso peggiore,** con tutti i pool pieni. Con molti tenant e il
+  valore predefinito di 100 connessioni per pool supera sempre il limite. Imposta
+  un `Maximum Pool Size` piccolo nella stringa di connessione di ogni tenant. Se
+  la somma non rientra ancora nel limite, metti un pooler di connessioni davanti
+  al server e imposta `ServerConnectionLimit` alle connessioni client che il
+  pooler accetta.
+- **Nuovi tenant.** Un tenant aggiunto dopo l'avvio non viene contato fino al
+  controllo successivo. Imposta `Interval`, da un minuto a un giorno, per ripetere
+  il controllo. Scrive di nuovo un avviso solo quando i numeri cambiano.
+- **Errori.** Un contesto che il router rifiuta, o non apre entro 5 secondi, resta
+  escluso, e un solo avviso dice quanti database sono coinvolti e perché. Un
+  contesto registrato ha gli stessi 5 secondi. Ciò che è ancora in corso da un
+  controllo precedente, su un database, su un contesto registrato o sull'elenco dei
+  database, non viene avviato di nuovo: se non finisce mai, quella parte resta
+  esclusa fino al riavvio dell'host.
+- **Durata.** Il controllo impiega al massimo un minuto per aprire i contesti,
+  compresi quelli registrati. Poi legge i limiti di al massimo quattro server alla
+  volta, con 15 secondi per ogni tentativo.
+- **Log.** Le righe del controllo indicano il server, mai un tenant, un utente o
+  una stringa di connessione, ed EF Core non scrive nel log la lettura del limite.
+  Un `NpgsqlDataSource` con un proprio logger scrive comunque il nome del database
+  al livello `Debug`.
 
 ## Contesti in pool
 
