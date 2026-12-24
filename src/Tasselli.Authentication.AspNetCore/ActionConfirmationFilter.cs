@@ -493,7 +493,8 @@ internal sealed partial class ActionConfirmationFilter(
         }
     }
 
-    internal static void Signal(
+    // False when nothing was queued.
+    internal static bool Signal(
         HttpContext http,
         string rule,
         SecuritySeverity severity,
@@ -504,11 +505,11 @@ internal sealed partial class ActionConfirmationFilter(
         IServiceProvider services = http.RequestServices;
         if (services.GetService<ISecuritySignalWriter>() is not { } writer)
         {
-            return;
+            return false;
         }
         try
         {
-            writer.TryWrite(
+            return writer.TryWrite(
                 new SecuritySignal(
                     Guid.NewGuid(),
                     rule,
@@ -531,6 +532,7 @@ internal sealed partial class ActionConfirmationFilter(
         {
             // A broken writer never changes the answer; the writer counts
             // what it refuses.
+            return false;
         }
     }
 

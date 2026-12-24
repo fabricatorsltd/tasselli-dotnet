@@ -635,7 +635,7 @@ action name, except for `not-configured`, which carries the route pattern:
 | `tasselli.action.ticket.secret` | Medium | A known selector arrives with the wrong secret |
 | `tasselli.action.locked` | Medium | A challenge locks after phrase mismatches |
 | `tasselli.action.unconsumed` | High | A handler returned without consuming |
-| `tasselli.action.not-configured` | Medium | The expected header reached an endpoint without an action |
+| `tasselli.action.not-configured` | Medium | The expected header reached an endpoint without an action; once an hour per client network on each node |
 | `tasselli.action.challenge.limit` | Low | A subject hit the challenge window; once an hour per subject and action on each node |
 
 The device key proofs raise their own signals and counters, listed in

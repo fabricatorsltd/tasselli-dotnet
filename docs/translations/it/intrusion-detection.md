@@ -740,7 +740,7 @@ stessi limiti.
 | Login con provider, soggetto decoy risolto | `Authentication.ExternalRejected` | `decoy.oidc.resolved` | High |
 | Login con provider, il claim email coincide con un login decoy | Invariato: l'handle di registrazione e `NotLinked` | `decoy.oidc.email` | Medium |
 | Login con passkey | La risposta normale | `decoy.passkey.resolved` | Critical |
-| Credenziale API presentata | `Denied`, come per qualsiasi selettore sconosciuto | `decoy.credential.presented` | Critical se il segreto corrisponde, altrimenti High |
+| Credenziale API presentata (una volta per decoy, gravità e partizione di rete del client ogni ora) | `Denied`, come per qualsiasi selettore sconosciuto | `decoy.credential.presented` | Critical se il segreto corrisponde, altrimenti High |
 | Avvio di sessione con una prova valida | `Authentication.InvalidSession`; la sessione viene revocata subito | `decoy.session.refused` | Critical |
 | Avvio di sessione con una prova non valida | Il rifiuto proprio dello store | `decoy.session.probe` | High |
 | Hook di collisione del prodotto | La tua risposta normale | `decoy.collision` | High |
@@ -751,7 +751,7 @@ stessi limiti.
 | Ticket d'azione con selettore noto e segreto sbagliato | Una nuova challenge | `tasselli.action.ticket.secret` | Medium |
 | Challenge d'azione bloccata da frasi errate | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.locked` | Medium |
 | Handler d'azione terminato senza consumare il ticket | La risposta propria dell'handler | `tasselli.action.unconsumed` | High |
-| `X-Tasselli-Action-Expected` su un endpoint senza azione | 400 `Authentication.ActionConfirmationNotConfigured` | `tasselli.action.not-configured` (dettaglio: il pattern della route) | Medium |
+| `X-Tasselli-Action-Expected` su un endpoint senza azione (una volta per partizione di rete del client ogni ora) | 400 `Authentication.ActionConfirmationNotConfigured` | `tasselli.action.not-configured` (dettaglio: il pattern della route) | Medium |
 | Finestra delle challenge raggiunta per un soggetto e un'azione | 429 `Authentication.ActionConfirmationLimit` | `tasselli.action.challenge.limit` | Low |
 | Firma ben formata che fallisce per una chiave del dispositivo registrata, in verifica rafforzata o al login | 400 `Authentication.InvalidProof` | `tasselli.device-key.signature` | Medium |
 | Id di una chiave del dispositivo di un altro soggetto o client in verifica rafforzata o al login | 403 `Authentication.MethodUnavailable` | `tasselli.device-key.foreign` | High |
@@ -983,6 +983,15 @@ aumentano il conteggio di quell'avviso. Alla fine della finestra, Tasselli
 invia un **avviso di aggiornamento** con il conteggio totale se è cresciuto. Un
 avviso di aggiornamento riporta la fine della finestra come `lastSeenAt`: il
 marcatore non conserva un orario esatto.
+
+Le regole segnate "una volta per partizione di rete del client ogni ora" salvano
+un segnale per ora di orologio su ogni nodo, quindi il conteggio del loro avviso
+non cresce con le ripetizioni. Per una credenziale decoy e per l'header dell'azione attesa, un
+nodo segue 4.096 di questi segnali all'ora. Oltre, le reti che non ha ancora visto
+condividono un solo segnale per regola, e per decoy e gravità, fino alla fine
+dell'ora: il primo uso di una credenziale piantata viene segnalato anche allora.
+Dentro un'esecuzione dell'esercitazione ogni uso di una credenziale decoy viene
+segnalato.
 
 I limiti impediscono a un'ondata di riempire la tua outbox o la tua casella di
 posta. Ogni classe ha un proprio contatore orario, quindi una classe non

@@ -152,6 +152,22 @@ internal sealed class AccessAddressWatch
         }
     }
 
+    // IPv4 by address and IPv6 by /64, as ClientIpExtensions partitions.
+    internal static string Partition(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+        if (address.AddressFamily != AddressFamily.InterNetworkV6)
+        {
+            return "ip:" + address;
+        }
+        byte[] bytes = address.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return "ip:" + new IPAddress(bytes) + "/64";
+    }
+
     private void Roll(DateTimeOffset now)
     {
         long window = now.UtcTicks / Window.Ticks;
@@ -235,21 +251,5 @@ internal sealed class AccessAddressWatch
         catch (Exception)
 #pragma warning restore CA1031
         { }
-    }
-
-    // IPv4 by address and IPv6 by /64, as ClientIpExtensions partitions.
-    private static string Partition(IPAddress address)
-    {
-        if (address.IsIPv4MappedToIPv6)
-        {
-            address = address.MapToIPv4();
-        }
-        if (address.AddressFamily != AddressFamily.InterNetworkV6)
-        {
-            return "ip:" + address;
-        }
-        byte[] bytes = address.GetAddressBytes();
-        Array.Clear(bytes, 8, 8);
-        return "ip:" + new IPAddress(bytes) + "/64";
     }
 }

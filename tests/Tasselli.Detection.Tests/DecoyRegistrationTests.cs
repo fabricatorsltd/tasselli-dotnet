@@ -920,6 +920,114 @@ public sealed class DecoyAttemptObserverTests
         Assert.Equal(run, drained[1].DrillRunId);
     }
 
+    // A planted secret can be presented without end, so its signal is raised
+    // once per decoy, result, client network and hour.
+    [Fact]
+    public void AnApiCredentialSignalsOncePerDecoyResultNetworkAndHour()
+    {
+        var writer = new RecordingSignalWriter();
+        DecoyAttemptObserver observer = Observer(writer);
+
+        for (int index = 0; index < 20; index++)
+        {
+            observer.OnAttempt(Credential("ip:198.51.100.7"));
+        }
+        Assert.Equal(
+            SecuritySeverity.High,
+            Assert.Single(writer.Signals).Severity
+        );
+
+        // The planted secret after a wrong one, another decoy, another
+        // network and a caller without an address.
+        for (int index = 0; index < 2; index++)
+        {
+            observer.OnAttempt(Credential("ip:198.51.100.7", matched: true));
+            observer.OnAttempt(
+                Credential("ip:198.51.100.7", entry: Guid.NewGuid())
+            );
+            observer.OnAttempt(Credential("ip:198.51.100." + (8 + index)));
+            observer.OnAttempt(Credential(null));
+        }
+        Assert.Equal(
+            [
+                SecuritySeverity.High,
+                SecuritySeverity.Critical,
+                SecuritySeverity.High,
+                SecuritySeverity.High,
+                SecuritySeverity.High,
+                SecuritySeverity.High,
+                SecuritySeverity.High,
+            ],
+            writer.Signals.Select(signal => signal.Severity)
+        );
+
+        observer.OnAttempt(
+            Credential("ip:198.51.100.7", at: TimeSpan.FromHours(1))
+        );
+        Assert.Equal(8, writer.Signals.Count);
+    }
+
+    [Fact]
+    public void EveryLoginAttemptOfADecoyStillSignals()
+    {
+        var writer = new RecordingSignalWriter();
+        DecoyAttemptObserver observer = Observer(writer);
+        var attempt = new AuthenticationAttempt(
+            AuthenticationAttemptMethod.Password,
+            AuthenticationAttemptOutcome.Rejected,
+            DetectionTestTime.Start
+        )
+        {
+            Decoy = true,
+            DecoyEntryId = Entry.Id,
+            NetworkPartition = "ip:198.51.100.7",
+        };
+
+        observer.OnAttempt(attempt);
+        observer.OnAttempt(attempt);
+
+        Assert.Equal(2, writer.Signals.Count);
+    }
+
+    [Fact]
+    public void AnApiCredentialSignalAFullQueueRefusedIsRaisedByTheNextHit()
+    {
+        var writer = new RecordingSignalWriter { Full = true };
+        DecoyAttemptObserver observer = Observer(writer);
+
+        observer.OnAttempt(Credential("ip:198.51.100.7"));
+        Assert.Empty(writer.Signals);
+        writer.Full = false;
+        observer.OnAttempt(Credential("ip:198.51.100.7"));
+        observer.OnAttempt(Credential("ip:198.51.100.7"));
+
+        Assert.Single(writer.Signals);
+    }
+
+    // Drill runs reuse their decoys: every run raises its signal, and none
+    // hides a hit outside a run.
+    [Fact]
+    public void ADrillRunNeitherMeetsNorSpendsTheApiCredentialLimit()
+    {
+        var writer = new RecordingSignalWriter();
+        DecoyAttemptObserver observer = Observer(new DrillSignalWriter(writer));
+
+        for (int index = 0; index < 2; index++)
+        {
+            using (DrillRunScope.Begin(Guid.NewGuid()))
+            {
+                observer.OnAttempt(Credential("ip:198.51.100.7"));
+            }
+        }
+        observer.OnAttempt(Credential("ip:198.51.100.7"));
+        observer.OnAttempt(Credential("ip:198.51.100.7"));
+
+        Assert.Equal(
+            [true, true, false],
+            writer.Signals.Select(signal => signal.Drill)
+        );
+    }
+
     [Fact]
     public void AQueuedSignalWithAnInvalidRuleLeavesTheQueueAndIsDropped()
     {
@@ -1101,6 +1209,26 @@ public sealed class DecoyAttemptObserverTests
             _ => throw new ArgumentOutOfRangeException(nameof(method)),
         };
     }
+
+    private static AuthenticationAttempt Credential(
+        string? network,
+        bool matched = false,
+        Guid? entry = null,
+        TimeSpan at = default
+    ) =>
+        new(
+            AuthenticationAttemptMethod.ApiCredential,
+            matched
+                ? AuthenticationAttemptOutcome.ProofVerified
+                : AuthenticationAttemptOutcome.Rejected,
+            DetectionTestTime.Start + at
+        )
+        {
+            Decoy = true,
+            DecoyEntryId = entry ?? Entry.Id,
+            SecretMatched = matched,
+            NetworkPartition = network,
+        };
 
     private static DecoyAttemptObserver Observer(
         ISecuritySignalWriter writer,

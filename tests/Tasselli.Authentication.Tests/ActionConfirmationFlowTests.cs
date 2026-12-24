@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -2000,6 +2001,96 @@ public sealed partial class SessionHttpTests
         );
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Equal(1, plain);
+    }
+
+    // Anyone can send the header to a public endpoint, so the signal is
+    // raised once per client network and hour; every request is refused.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARefusedHeaderSignalsOncePerNetworkAndHour(bool detection)
+    {
+        await using var host = new HttpFixture();
+        var signals = new RecordingSignalWriter();
+        await StartActionAsync(
+            host,
+            app =>
+            {
+                app.Use(
+                    (http, next) =>
+                    {
+                        http.Connection.RemoteIpAddress = IPAddress.Parse(
+                            http.Request.Headers["X-Test-Ip"].ToString()
+                        );
+                        return next(http);
+                    }
+                );
+                app.UseTasselliActionConfirmation();
+                app.MapPost("/public-write", () => Results.Ok())
+                    .AllowAnonymous();
+                app.MapPost("/other-write", () => Results.Ok())
+                    .AllowAnonymous();
+            },
+            more: services =>
+            {
+                if (detection)
+                {
+                    services.AddSingleton<ISecuritySignalWriter>(signals);
+                }
+            }
+        );
+        using HttpClient client = host.App.GetTestClient();
+        async Task SendAsync(string address, string path = "/public-write")
+        {
+            using HttpRequestMessage request = new(HttpMethod.Post, path);
+            request.Headers.Add(ExpectedHeader, "1");
+            request.Headers.Add("X-Test-Ip", address);
+            Assert.Equal(
+                "Authentication.ActionConfirmationNotConfigured",
+                await EnvelopeAsync(
+                    await client.SendAsync(request),
+                    HttpStatusCode.BadRequest
+                )
+            );
+        }
+
+        for (int index = 0; index < 20; index++)
+        {
+            await SendAsync("198.51.100.7");
+        }
+        await SendAsync("198.51.100.7", "/other-write");
+        if (!detection)
+        {
+            Assert.Empty(signals.Signals);
+            return;
+        }
+        SecuritySignal first = Assert.Single(signals.Signals);
+        Assert.Equal(SecurityRules.ActionNotConfigured, first.Rule);
+        Assert.Equal(SecuritySeverity.Medium, first.Severity);
+        Assert.Equal("ip:198.51.100.7", first.SourcePartition);
+        Assert.Equal("/public-write", first.Detail);
+
+        // One IPv6 /64 is one network.
+        await SendAsync("2001:db8:0:1::1");
+        await SendAsync("2001:db8:0:1::2");
+        Assert.Equal(
+            ["ip:198.51.100.7", "ip:2001:db8:0:1::/64"],
+            signals.Signals.Select(signal => signal.SourcePartition)
+        );
+
+        host.State.Base.Clock.Advance(TimeSpan.FromHours(1));
+        await SendAsync("198.51.100.7");
+        await SendAsync("198.51.100.7");
+        Assert.Equal(3, signals.Signals.Count);
+
+        // A signal the full queue refused is raised by the next request.
+        signals.Full = true;
+        await SendAsync("203.0.113.9");
+        signals.Full = false;
+        await SendAsync("203.0.113.9");
+        await SendAsync("203.0.113.9");
+        Assert.Equal(1, signals.Dropped);
+        Assert.Equal(4, signals.Signals.Count);
     }
 
     [Fact]

@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Authentication.ActionConfirmation;
+using Tasselli.Kernel.AspNetCore;
 using Tasselli.Kernel.Common;
 
 namespace Tasselli.Authentication.AspNetCore;
@@ -503,6 +504,10 @@ internal sealed class ActionConfirmationState
 
     private int _pipeline;
 
+    // The networks that sent the expected header to an endpoint without an
+    // action. _limits holds the subjects.
+    internal SourceSignalState ExpectedHeaders { get; } = new();
+
     internal bool PipelineReady => Volatile.Read(ref _pipeline) == 1;
 
     internal bool TryMarkPipeline() =>
@@ -648,15 +653,7 @@ internal sealed class ActionConfirmationMiddleware(
             // Either way nothing confirms the write, so it is refused too.
             if (endpoint is not null)
             {
-                ActionConfirmationFilter.Signal(
-                    context,
-                    SecurityRules.ActionNotConfigured,
-                    SecuritySeverity.Medium,
-                    context
-                        .Features.Get<SessionHttpIdentityFeature>()
-                        ?.Identity.Session.Authentication.Subject,
-                    (endpoint as RouteEndpoint)?.RoutePattern.RawText
-                );
+                SignalOnce(context, endpoint);
             }
             return ActionConfirmationFilter
                 .Deny(
@@ -674,6 +671,49 @@ internal sealed class ActionConfirmationMiddleware(
                 .ExecuteAsync(context);
         }
         return next(context);
+    }
+
+    // One signal per client network and hour. A signal the queue refuses gives
+    // its claim back, so the next request raises it.
+    private static void SignalOnce(HttpContext context, Endpoint endpoint)
+    {
+        IServiceProvider services = context.RequestServices;
+        if (services.GetService<ISecuritySignalWriter>() is null)
+        {
+            return;
+        }
+        SourceSignalState claims = services
+            .GetRequiredService<ActionConfirmationState>()
+            .ExpectedHeaders;
+        var claim = new SourceSignal(
+            context.GetClientIpPartition(),
+            SecurityRules.ActionNotConfigured,
+            SecuritySeverity.Medium
+        );
+        if (
+            !claims.TryClaim(
+                claim,
+                (
+                    services.GetService<TimeProvider>() ?? TimeProvider.System
+                ).GetUtcNow()
+            )
+        )
+        {
+            return;
+        }
+        bool queued = ActionConfirmationFilter.Signal(
+            context,
+            claim.Rule,
+            claim.Severity,
+            context
+                .Features.Get<SessionHttpIdentityFeature>()
+                ?.Identity.Session.Authentication.Subject,
+            (endpoint as RouteEndpoint)?.RoutePattern.RawText
+        );
+        if (!queued)
+        {
+            claims.Release(claim);
+        }
     }
 }
 
