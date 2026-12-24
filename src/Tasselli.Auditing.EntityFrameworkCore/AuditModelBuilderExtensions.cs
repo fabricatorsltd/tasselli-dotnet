@@ -400,14 +400,20 @@ internal sealed class AuditModel
                     $"{type.DisplayName()} is owned; audit its owner instead."
                 );
             }
+            string? tenant = TenantColumn(type);
             if (
                 mode == AuditDisconnectedUpdates.Reload
                 && !type.GetProperties()
-                    .Any(property => property.IsConcurrencyToken)
+                    .Any(property =>
+                        property.IsConcurrencyToken && property.Name != tenant
+                    )
             )
             {
+                string besides = tenant is null
+                    ? ""
+                    : " besides its tenant column, which never changes,";
                 throw new InvalidOperationException(
-                    $"{type.DisplayName()} needs a concurrency token for DisconnectedUpdates.Reload; add one or use Refuse."
+                    $"{type.DisplayName()} needs a concurrency token{besides} for DisconnectedUpdates.Reload; add one or use Refuse."
                 );
             }
             CheckRules(type, settings);
@@ -544,6 +550,13 @@ internal sealed class AuditModel
             && Type.GetTypeCode(type)
                 is >= TypeCode.SByte
                     and <= TypeCode.Decimal;
+
+    // IsTenantOwned makes the tenant column a token, but it never changes, so
+    // it does not show that the row did. By name: this package does not
+    // reference the one of the rows.
+    private static string? TenantColumn(IEntityType type) =>
+        type.GetRootType().FindAnnotation("Tasselli:TenantOwned")?.Value
+        as string;
 
     // Declared fields must name mapped scalar or complex properties, an enum
     // hint must match its property, and a key must not equal the stored name

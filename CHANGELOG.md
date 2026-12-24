@@ -62,7 +62,9 @@
   one, and the host does not start while an entity is undeclared or a mapping would
   leave rows unprotected. `ITenantRows.RunAcrossTenantsAsync` runs the work that is
   meant for every tenant. A table that already has its tenant column needs no
-  migration. A host that does not use the package sees no change.
+  migration. An audited entity of a tenant still needs a concurrency token of its
+  own for `DisconnectedUpdates.Reload`. A host that does not use the package sees no
+  change.
 
 ## 0.39.2 (2026-12-24)
 

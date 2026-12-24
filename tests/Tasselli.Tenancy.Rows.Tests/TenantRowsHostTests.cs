@@ -170,6 +170,37 @@ public sealed class TenantRowsHostTests
         });
     }
 
+    // The audit trail reads the old values of a row that it did not see being
+    // loaded, and needs a token that shows a change after that read. The
+    // tenant column is a token that never changes.
+    [Fact]
+    public async Task The_tenant_column_is_not_the_version_of_an_audited_row()
+    {
+        await using ServiceProvider services = new ServiceCollection()
+            .AddLogging()
+            .AddDbContext<UnversionedDb>(options =>
+                options.UseSqlite("Data Source=:memory:")
+            )
+            .AddTasselliAuditTrail<UnversionedDb>()
+            .AddTasselliTenantRows<UnversionedDb>()
+            .BuildServiceProvider();
+        await using AsyncServiceScope scope = services.CreateAsyncScope();
+        UnversionedDb context =
+            scope.ServiceProvider.GetRequiredService<UnversionedDb>();
+        context.Add(new Unversioned());
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                context.SaveChangesAsync()
+            );
+
+        Assert.Contains(
+            "needs a concurrency token besides its tenant column",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
     [Fact]
     public void The_audit_trail_runs_between_the_two_interceptors()
     {
@@ -547,6 +578,28 @@ public sealed class TenantRowsHostTests
                 line.IsTenantOwned(this, row => row.TenantId);
                 line.Property(row => row.Version).IsConcurrencyToken();
                 line.IsAuditedRecord(options => options.EntityType("line"));
+            });
+        }
+    }
+
+    [AuditedRecord]
+    private sealed class Unversioned
+    {
+        public int Id { get; set; }
+
+        public string TenantId { get; set; } = "";
+    }
+
+    private sealed class UnversionedDb(DbContextOptions<UnversionedDb> options)
+        : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyTasselliAuditTables();
+            modelBuilder.Entity<Unversioned>(row =>
+            {
+                row.IsTenantOwned(this, entity => entity.TenantId);
+                row.IsAuditedRecord(options => options.EntityType("row"));
             });
         }
     }

@@ -67,7 +67,9 @@
   di un altro tenant e l'host non parte finché un'entità non è dichiarata o un mapping
   lascerebbe righe senza protezione. `ITenantRows.RunAcrossTenantsAsync` esegue il
   lavoro destinato a tutti i tenant. Una tabella che ha già la colonna del tenant non
-  richiede migrazioni. Un host che non usa il pacchetto non vede cambiamenti.
+  richiede migrazioni. Un'entità di un tenant soggetta ad audit ha comunque bisogno di
+  un proprio token di concorrenza per `DisconnectedUpdates.Reload`. Un host che non
+  usa il pacchetto non vede cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 
