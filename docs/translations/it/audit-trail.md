@@ -477,12 +477,18 @@ posto di `AddTasselliAuditSealer`. Il sealer apre ogni database con il suo login
 di sigillatore: quello di un tenant viene dal catalogo, quello del database degli
 account da `AccountSealerContextFactory`, e nessuno dei due ripiega
 sull'applicazione. Gli serve anche il login applicativo di ogni tenant, per
-controllare che il database sia quello giusto.
+controllare che il database sia quello giusto. Legge il catalogo con il proprio
+login degli account, perché quello dell'applicazione
+[non ha alcun diritto sulle connessioni del sealer](doc:tenant-databases#logins-and-connections).
 
 ```csharp
 services.AddTasselliTenantDatabases<AccountDb, TenantDbContext>(
     (options, connectionString) => options.UseNpgsql(connectionString),
-    catalog => catalog.AccountSealerContextFactory = provider => accountSealerFactory);
+    catalog =>
+    {
+        catalog.AccountSealerContextFactory = provider => accountSealerFactory;
+        catalog.CatalogContextFactory = provider => accountSealerFactory;
+    });
 services.AddTasselliAuditTrail<TenantDbContext>();
 services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
 {
@@ -1927,14 +1933,16 @@ salti un passo.
 | Host | Registra | Si connette come |
 | --- | --- | --- |
 | Nodi applicativi | Il catalogo, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditSessionActor`, e dove leggono o esportano `AddTasselliAuditEntryReader<TContext>`, `AddTasselliAuditExport` e le route | `Application` in ogni database di tenant; il database delle identità come suo principal applicativo |
-| Host sealer | Il catalogo, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditTenantSealer<TContext>`, `AddTasselliAccessChain<IdentityDbContext>` | `Sealer` e `Application` in ogni database di tenant; il database delle identità come suo principal del sealer. Detiene la chiave di checkpoint |
-| Host di retention | Il catalogo, `AddTasselliAccessChainRecorder<IdentityDbContext>`, `AddTasselliAuditRetention` | `Retention` e `Application` in ogni database di tenant; il database delle identità come suoi principal applicativo e di retention. Detiene la chiave di retention, mai quella di checkpoint |
+| Host sealer | Il catalogo, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditTenantSealer<TContext>`, `AddTasselliAccessChain<IdentityDbContext>` | `Sealer` e `Application` in ogni database di tenant; il database delle identità come suo principal del sealer, che legge anche il catalogo, e come principal applicativo per il key ring. Detiene la chiave di checkpoint |
+| Host di retention | Il catalogo, `AddTasselliAccessChainRecorder<IdentityDbContext>`, `AddTasselliAuditRetention` | `Retention` e `Application` in ogni database di tenant; il database delle identità come principal applicativo e come suo principal di retention, che legge anche il catalogo. Detiene la chiave di retention, mai quella di checkpoint |
 
 Il catalogo è
 `AddTasselliTenantDatabases`, e il database delle identità è il suo database degli
 account.
 
-Un nodo applicativo può eseguire anche il sealer. L'host di retention resta un
+Un nodo applicativo può eseguire anche il sealer. Così si rinuncia alla separazione
+dei due: il processo legge allora le connessioni del sealer, quindi chi prende il
+controllo dell'applicazione può scrivere sigilli. L'host di retention resta un
 container a sé: rifiuta di avviarsi accanto a qualsiasi sealer o signer di
 checkpoint.
 
@@ -2014,8 +2022,24 @@ audit trail".
 
 ### Passo 4: sigillare con un solo sealer dei tenant
 
-L'host sealer registra il catalogo del Passo 1 con
-`catalog.AccountSealerContextFactory = provider => identitySealerFactory`, e poi:
+L'host sealer registra il catalogo del Passo 1 con due factory, che si connettono
+entrambe al database delle identità come suo principal del sealer:
+
+```csharp
+services.AddTasselliTenantDatabases<IdentityDbContext, TenantDbContext>(
+    (options, connectionString) => options.UseNpgsql(connectionString),
+    catalog =>
+    {
+        catalog.AccountSealerContextFactory = provider => identitySealerFactory;
+        catalog.CatalogContextFactory = provider => identitySealerFactory;
+    });
+```
+
+Questo host legge anche le connessioni del sealer dei tenant. Senza
+`CatalogContextFactory` le legge con la factory registrata, quella
+dell'applicazione, e non si avvia, perché l'applicazione non ha alcun diritto su di
+esse. Non darle quel diritto: l'applicazione condivide il key ring, quindi potrebbe
+decifrare i login del sealer e scrivere sigilli. Poi:
 
 ```csharp
 services.AddTasselliAuditTrail<TenantDbContext>();
@@ -2072,11 +2096,23 @@ export.
 
 ### Passo 6: ritirare con un host dedicato
 
-L'host di retention registra il catalogo del Passo 1 con
-`catalog.AccountRetentionContextFactory`, una factory che si connette al database
-delle identità come suo principal di retention. La
-`IDbContextFactory<IdentityDbContext>` registrata resta quella applicativa, per il
-recorder e il catalogo. Poi:
+L'host di retention registra il catalogo del Passo 1 con due factory, che si
+connettono entrambe al database delle identità come suo principal di retention:
+
+```csharp
+services.AddTasselliTenantDatabases<IdentityDbContext, TenantDbContext>(
+    (options, connectionString) => options.UseNpgsql(connectionString),
+    catalog =>
+    {
+        catalog.AccountRetentionContextFactory = provider => identityRetentionFactory;
+        catalog.CatalogContextFactory = provider => identityRetentionFactory;
+    });
+```
+
+La `IDbContextFactory<IdentityDbContext>` registrata resta quella applicativa, per il
+recorder e il key ring, e qui non legge mai il catalogo: l'applicazione non deve
+avere alcun diritto sulle connessioni di retention, che possono eliminare voci
+dell'audit. Senza `CatalogContextFactory` l'host non si avvia. Poi:
 
 ```csharp
 services.AddTasselliAccessChainRecorder<IdentityDbContext>();
@@ -2090,10 +2126,12 @@ services.AddTasselliAuditRetention(options =>
 });
 ```
 
-L'host apre ogni database come `Retention`, compreso quello degli account, e quel
-principal ha bisogno solo dei diritti di retention di "Concedere i permessi del
-database". Leggi "Ritirare le voci vecchie" e "Chiavi e chi le detiene" prima
-della prima esecuzione.
+L'host apre ogni database come `Retention`, compreso quello degli account. In un
+database di tenant quel principal ha bisogno dei suoi diritti di retention, di
+`CONNECT` e di `SELECT` su `tenancy_identity`, e di nient'altro: vedi
+[Login e connessioni](doc:tenant-databases#logins-and-connections). Leggi
+"Ritirare le voci vecchie" e "Chiavi e chi le detiene" prima della prima
+esecuzione.
 
 ### Spostare un'azienda in un altro database
 
@@ -2525,21 +2563,24 @@ stessi tre principal. Le righe `security` valgono una volta, nel database a cui
 si connette il tuo context delle identità: la access chain, gli eventi di
 ispezione e `Audit.Retired` stanno lì, a qualunque tenant appartenga una chain.
 
-Non eseguire gli script qui sopra invariati in un database di tenant. Lo script
-PostgreSQL nomina entrambi gli schemi nella stessa istruzione (`GRANT USAGE ON
-SCHEMA audit, security`, e ogni `GRANT` sulle tabelle `audit.` insieme alle
-tabelle `security.`), quindi fallisce dove lo schema `security` non esiste.
-Dividilo per schema: tieni gli oggetti `audit` e `USAGE ON SCHEMA audit` per i
-database di tenant, e gli oggetti `security` e `USAGE ON SCHEMA security` per il
-database delle identità. Lo script SQL Server ha un'istruzione per oggetto,
-quindi elimina le righe dell'altro schema. I ruoli PostgreSQL appartengono al
-server, quindi esegui le istruzioni `CREATE ROLE` una volta per server e le
-istruzioni `GRANT` una volta per database. Utenti e ruoli SQL Server
-appartengono a un database, quindi creali in ciascuno.
+Non eseguire gli script qui sopra in un database di tenant. Nominano entrambi gli
+schemi, e tralasciano ciò che lì serve a ciascuno dei tre principal oltre alle
+tabelle dell'audit: `CONNECT`, che gli altri tenant non devono avere, e `SELECT` su
+`tenancy_identity`, che ogni ruolo legge con il proprio login prima del suo lavoro.
+Le istruzioni per un database di tenant, per PostgreSQL e SQL Server, e la tabella di
+chi può fare cosa sono in
+[Login e connessioni](doc:tenant-databases#logins-and-connections).
 
-Esegui questi grant per un nuovo tenant nel tuo `ITenantDatabaseHost`, dopo le
-sue migrazioni, così che valgano prima che il tenant sia attivo. Il sealer dei
-tenant apre ogni database elencato come principal del sealer, quindi aspettati che la passata di un database senza i grant fallisca.
+Nel database delle identità, dai i diritti degli script qui sopra ai ruoli
+`account_app`, `account_sealer` e `account_retention` di quella pagina, al posto di
+`audit_app`, `audit_sealer` e `audit_retention`. Togli gli oggetti `audit` quando il
+context delle identità non li mappa. Li mappa quando il processo di provisioning
+registra l'audit trail, i cui diritti sono anch'essi in quella pagina.
+
+Esegui i grant di un database di tenant nel tuo `ITenantDatabaseHost`, dopo ogni
+migrazione, così che valgano prima che il tenant sia attivo. Senza, una creazione che
+richiede questi ruoli si ferma dopo il passo 5, e la passata di un database esistente
+fallisce.
 
 Con un database per tenant, ogni ruolo di accesso si connette con la connessione
 che il catalogo conserva per quel ruolo, e il database degli account con la
