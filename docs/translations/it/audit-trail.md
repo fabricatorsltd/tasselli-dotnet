@@ -1717,7 +1717,13 @@ firmano.
 `AuditRetention.RetireAsync` passa su ogni database del router;
 `RetireDatabaseAsync` e `RetireChainAsync` prendono un database o una chain.
 `PassInterval` (almeno un minuto) esegue lo stesso passaggio come hosted
-service. Ogni chain attraversa questi passi:
+service, con una differenza: `RetireAsync` si ferma al primo database che
+fallisce e lancia il suo errore, mentre il passaggio hosted continua con quello
+successivo. Registra nel log l'indice e il tipo di errore di un database di
+tenant che è fallito, e alla fine l'errore del database degli account. Il
+passaggio successivo li riprova entrambi.
+
+Ogni chain attraversa questi passi:
 
 1. Un ritiro interrotto (rimangono righe fino alla sua sequenza) viene
    completato per primo.

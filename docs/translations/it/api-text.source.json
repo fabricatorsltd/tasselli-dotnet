@@ -2666,7 +2666,7 @@
   "The access chain source; from the database the seal of the origin's Audit.Retired event attests RetiredUtcTicks. Without it the origin is RetirementUnattested.",
   "The group of PresenceAccess.Shared, \"shared\".",
   "The hub refused a watch; the client stops.",
-  "The interval of the hosted pass over every database; null (the default) runs none.",
+  "The interval of the hosted pass over every database; null (the default) runs none. Unlike RetireAsync, the pass goes on after a database that fails and logs the failure.",
   "The latest retirement of the chain, its origin; null when none.",
   "The latest retirement of the chain; null when none or when the context does not map audit_retirements.",
   "The lifetimes and limits the store applies; the host binds them from its action confirmation options.",

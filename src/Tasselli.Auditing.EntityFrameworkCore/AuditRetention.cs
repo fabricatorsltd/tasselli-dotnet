@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -51,7 +52,11 @@ public sealed class AuditRetentionOptions
     /// <summary>Seals (with their entries) deleted per transaction, 1 to 5000.</summary>
     public int DeleteBatchSize { get; set; } = 500;
 
-    /// <summary>The interval of the hosted pass over every database; null (the default) runs none.</summary>
+    /// <summary>
+    /// The interval of the hosted pass over every database; null (the default)
+    /// runs none. Unlike RetireAsync, the pass goes on after a database that
+    /// fails and logs the failure.
+    /// </summary>
     public TimeSpan? PassInterval { get; set; }
 
     /// <summary>The minimum retention of each class, its retention period unless overridden.</summary>
@@ -542,13 +547,15 @@ public sealed class AuditRetention : IDisposable
         return (stored, false);
     }
 
-    // The pass of the hosted service: a tenant database that fails is logged
-    // and the next one still runs. Error types only, never a message.
+    // The pass of the hosted service: a database that fails does not stop the
+    // next one. A tenant database is logged here, with the error type and never
+    // a message; the failure of the account database is thrown at the end.
     internal async Task RetireEachAsync(
         ILogger logger,
         CancellationToken cancellationToken
     )
     {
+        ExceptionDispatchInfo? account = null;
         await foreach (
             TenantDatabase database in _router.AllAsync(cancellationToken)
         )
@@ -558,13 +565,15 @@ public sealed class AuditRetention : IDisposable
                 await RetireDatabaseAsync(database, cancellationToken);
             }
             catch (Exception error)
-                when (database.Index != 0
-                    && (
-                        error is not OperationCanceledException
-                        || !cancellationToken.IsCancellationRequested
-                    )
+                when (error is not OperationCanceledException
+                    || !cancellationToken.IsCancellationRequested
                 )
             {
+                if (database.Index == 0)
+                {
+                    account = ExceptionDispatchInfo.Capture(error);
+                    continue;
+                }
                 logger.LogError(
                     "The audit retention pass of tenant database {Index} failed with {ErrorType}.",
                     database.Index,
@@ -572,6 +581,7 @@ public sealed class AuditRetention : IDisposable
                 );
             }
         }
+        account?.Throw();
     }
 
     private async ValueTask<AuditRetentionResult> DatabaseAsync(

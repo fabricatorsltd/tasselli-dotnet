@@ -1607,7 +1607,12 @@ is part of the chain id, every checkpoint and retirement signs it.
 
 `AuditRetention.RetireAsync` runs over every database of the router;
 `RetireDatabaseAsync` and `RetireChainAsync` take one database or one chain.
-`PassInterval` (at least one minute) runs the same pass as a hosted service.
+`PassInterval` (at least one minute) runs the same pass as a hosted service,
+with one difference: `RetireAsync` stops at the first database that fails and
+throws its error, while the hosted pass goes on with the next one. It logs the
+index and the error type of a tenant database that failed, and the error of the
+account database at the end. The next pass tries both again.
+
 Each chain goes through these steps:
 
 1. An interrupted retirement (rows at or below its sequence left) is finished

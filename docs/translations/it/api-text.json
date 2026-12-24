@@ -2693,7 +2693,7 @@
   "The caller's tenant, company and app, from trusted server-side context.": "Tenant, azienda e app del chiamante, da un contesto attendibile lato server.",
   "The group of PresenceAccess.Shared, \"shared\".": "Il gruppo di PresenceAccess.Shared, \"shared\".",
   "The hub refused a watch; the client stops.": "L'hub ha rifiutato un watch; il client si ferma.",
-  "The interval of the hosted pass over every database; null (the default) runs none.": "L'intervallo del passaggio hosted su ogni database; null (il valore predefinito) non ne esegue nessuno.",
+  "The interval of the hosted pass over every database; null (the default) runs none. Unlike RetireAsync, the pass goes on after a database that fails and logs the failure.": "L'intervallo del passaggio hosted su ogni database; null (il valore predefinito) non ne esegue nessuno. A differenza di RetireAsync, il passaggio continua dopo un database che fallisce e registra l'errore nel log.",
   "The latest retirement of the chain, its origin; null when none.": "L'ultimo ritiro della chain, la sua origine; null quando non ce n'è.",
   "The latest retirement of the chain; null when none or when the context does not map audit_retirements.": "L'ultimo ritiro della chain; null quando non ce n'è o quando il context non mappa audit_retirements.",
   "The length of a resource key: 64 lowercase hex characters.": "La lunghezza di una chiave di risorsa: 64 caratteri esadecimali minuscoli.",

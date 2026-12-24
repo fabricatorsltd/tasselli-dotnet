@@ -878,6 +878,67 @@ public sealed class AuditRetentionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task AnAccountDatabaseThatFailsIsReportedAfterTheTenants(
+        bool tenants
+    )
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        FakeTenantRouter router = new(tenants ? [0, 1, 2] : [0])
+        {
+            Open = (_, _, _) => new(f.CreateDbContext()),
+        };
+        router.Unavailable.Add(0);
+        router.Unavailable.Add(1);
+        using AuditRetention retention = f.Retention(router: router);
+        var logger = new WarningLogger<AuditRetentionService>();
+        using var service = new AuditRetentionService(
+            retention,
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditRetentionOptions
+                {
+                    PassInterval = TimeSpan.FromHours(1),
+                }
+            ),
+            f.Clock,
+            logger
+        );
+
+        await service.StartAsync(CancellationToken.None);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (logger.Causes.Count == 0)
+        {
+            await Task.Delay(20, guard.Token);
+        }
+        await service.StopAsync(CancellationToken.None);
+
+        // One database: the line of a host without tenants, with its error.
+        Assert.Equal(
+            "The tenant is unavailable.",
+            Assert
+                .IsType<InvalidOperationException>(Assert.Single(logger.Causes))
+                .Message
+        );
+        Assert.Equal(
+            tenants
+                ?
+                [
+                    "The audit retention pass of tenant database 1 failed with InvalidOperationException.",
+                    "The audit retention pass failed.",
+                ]
+                : ["The audit retention pass failed."],
+            logger.Errors
+        );
+        Assert.Equal<short>(tenants ? [0, 1, 2] : [0], router.Runs);
+        await using RetentionContext db = f.CreateDbContext();
+        Assert.Equal(tenants, await db.Set<AuditRetirementRecord>().AnyAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task ATenantThatCannotBeUsedDoesNotStopTheRetentionPass(
         bool catalog
     )
@@ -2304,15 +2365,18 @@ public sealed class AuditRetentionTests
     }
 }
 
-// Keeps the text of every warning and of every error.
+// Keeps the text of every warning and of every error, and what caused one.
 internal sealed class WarningLogger<T> : ILogger<T>
 {
     private readonly ConcurrentQueue<string> _warnings = new();
     private readonly ConcurrentQueue<string> _errors = new();
+    private readonly ConcurrentQueue<Exception> _causes = new();
 
     public IReadOnlyList<string> Warnings => [.. _warnings];
 
     public IReadOnlyList<string> Errors => [.. _errors];
+
+    public IReadOnlyList<Exception> Causes => [.. _causes];
 
     public IDisposable? BeginScope<TState>(TState state)
         where TState : notnull => null;
@@ -2335,6 +2399,10 @@ internal sealed class WarningLogger<T> : ILogger<T>
         else if (logLevel == LogLevel.Error)
         {
             _errors.Enqueue(formatter(state, exception));
+            if (exception is not null)
+            {
+                _causes.Enqueue(exception);
+            }
         }
     }
 }

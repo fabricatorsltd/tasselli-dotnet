@@ -9,9 +9,10 @@
   unreachable, timeout, identity, schema o credential. Per ogni host, un database
   per cui il controllo non ha tempo conta come non controllato invece che
   irraggiungibile.
-- Il passaggio di `AuditRetentionService` continua con il tenant successivo
-  quando la retention di uno fallisce, e registra il suo indice e il tipo di
-  errore. `RetireAsync` si ferma ancora al primo database che fallisce.
+- Il passaggio di `AuditRetentionService` continua con il database successivo
+  quando la retention di uno fallisce. Registra l'indice e il tipo di errore di
+  un tenant, e alla fine l'errore del database degli account. `RetireAsync` si
+  ferma ancora al primo database che fallisce.
 - La lettura dei testi di notifica inclusi nel pacchetto, condivisa da più
   pubblicazioni, non gira più dentro il tenant della prima.
 - I pacchetti contengono la documentazione XML, quindi un editor o un assistente di
