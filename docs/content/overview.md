@@ -63,7 +63,8 @@ mail.
   headers, [attachments](doc:connected-mail#attachments) by value or by reference,
   a [tenant dispatcher](doc:background-work#dispatch-the-outbox-of-every-tenant-database),
   and [notifications](doc:notifications) with an inbox, realtime and mail delivery.
-- Data and collaboration: [tenant databases](doc:tenant-databases),
+- Data and collaboration: [tenant isolation](doc:tenant-isolation),
+  [tenant databases](doc:tenant-databases),
   [single-use emailed intents](doc:one-time-intents) and
   [document presence](doc:presence).
 - Runtime: [presentation](doc:presentation-localization) with a zoned

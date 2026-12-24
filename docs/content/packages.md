@@ -27,8 +27,8 @@ only in the integration layer that actually needs it.
 | Google/Apple/Microsoft sign-in | `Tasselli.Authentication.OpenIdConnect` | [BFF and OIDC](doc:bff-authentication) |
 | Operation audit trail | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
 | Per-tenant databases | `Tasselli.Tenancy.EntityFrameworkCore` | [Tenant databases](doc:tenant-databases) |
-| Catalog of the tenants with a database each, and the router over it | `Tasselli.Tenancy.Catalog.EntityFrameworkCore` | [Reference](doc:api.tasselli.tenancy.catalog.entityframeworkcore) |
-| Rows of many tenants in one database | `Tasselli.Tenancy.Rows.EntityFrameworkCore` | [Reference](doc:api.tasselli.tenancy.rows.entityframeworkcore) |
+| Catalog of the tenants with a database each, and the router over it | `Tasselli.Tenancy.Catalog.EntityFrameworkCore` | [A database per tenant](doc:tenant-databases#a-database-per-tenant) |
+| Rows of many tenants in one database | `Tasselli.Tenancy.Rows.EntityFrameworkCore` | [Keep each tenant's data apart](doc:tenant-isolation) |
 | Notification inbox routes, hub and one-click unsubscribe route | `Tasselli.Notifications.AspNetCore` | [Notifications](doc:notifications#http-routes) |
 | Document presence routes and hub, with the service and stores in `Tasselli.Infrastructure` | `Tasselli.Presence.AspNetCore` | [Document presence](doc:presence#http-routes) |
 | Search across modules and usage memory routes, with the services and stores in `Tasselli.Infrastructure` | `Tasselli.Search.AspNetCore` | [Search and usage memory](doc:search#register-search) |

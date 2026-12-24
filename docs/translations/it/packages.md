@@ -28,8 +28,8 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Accesso con Google, Apple o Microsoft | `Tasselli.Authentication.OpenIdConnect` | [BFF e OIDC](doc:bff-authentication) |
 | Audit trail delle operazioni | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Riferimento](doc:api.tasselli.auditing) |
 | Database per tenant | `Tasselli.Tenancy.EntityFrameworkCore` | [Database dei tenant](doc:tenant-databases) |
-| Catalogo dei tenant con un database ciascuno, e il router che lo usa | `Tasselli.Tenancy.Catalog.EntityFrameworkCore` | [Riferimento](doc:api.tasselli.tenancy.catalog.entityframeworkcore) |
-| Righe di molti tenant in un solo database | `Tasselli.Tenancy.Rows.EntityFrameworkCore` | [Riferimento](doc:api.tasselli.tenancy.rows.entityframeworkcore) |
+| Catalogo dei tenant con un database ciascuno, e il router che lo usa | `Tasselli.Tenancy.Catalog.EntityFrameworkCore` | [Un database per tenant](doc:tenant-databases#a-database-per-tenant) |
+| Righe di molti tenant in un solo database | `Tasselli.Tenancy.Rows.EntityFrameworkCore` | [Tenere separati i dati di ogni tenant](doc:tenant-isolation) |
 | Route dell'inbox, hub e route di disiscrizione con un clic delle notifiche | `Tasselli.Notifications.AspNetCore` | [Notifiche](doc:notifications#http-routes) |
 | Route e hub della presenza sui documenti, con il servizio e gli store in `Tasselli.Infrastructure` | `Tasselli.Presence.AspNetCore` | [Presenza sui documenti](doc:presence#http-routes) |
 | Route di ricerca tra i moduli e di memoria d'uso, con servizi e store in `Tasselli.Infrastructure` | `Tasselli.Search.AspNetCore` | [Ricerca e memoria d'uso](doc:search#register-search) |
