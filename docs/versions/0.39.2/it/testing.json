@@ -1,0 +1,5 @@
+{
+  "title": "Testare il prodotto con gli helper di Tasselli",
+  "summary": "Sposta a mano l'orologio nei test ed eseguili su un PostgreSQL o SQL Server usa e getta.",
+  "group": "Estendibilità"
+}

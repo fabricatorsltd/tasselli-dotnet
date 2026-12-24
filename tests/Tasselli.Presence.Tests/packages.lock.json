@@ -378,26 +378,26 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.39.1, )"
+          "Tasselli.Kernel": "[0.39.2, )"
         }
       },
       "tasselli.authentication": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.authentication.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Authentication": "[0.39.1, )",
-          "Tasselli.Kernel.AspNetCore": "[0.39.1, )"
+          "Tasselli.Authentication": "[0.39.2, )",
+          "Tasselli.Kernel.AspNetCore": "[0.39.2, )"
         }
       },
       "tasselli.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )",
+          "Tasselli.Application": "[0.39.2, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )"
         }
       },
@@ -405,10 +405,10 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
-          "Tasselli.Application": "[0.39.1, )",
-          "Tasselli.Caching.FusionCache": "[0.39.1, )",
-          "Tasselli.Kernel": "[0.39.1, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.1, )",
+          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Caching.FusionCache": "[0.39.2, )",
+          "Tasselli.Kernel": "[0.39.2, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )",
           "libsodium": "[1.0.22, )"
         }
@@ -419,21 +419,21 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.39.1, )"
+          "Tasselli.Kernel": "[0.39.2, )"
         }
       },
       "tasselli.presence.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )",
-          "Tasselli.Kernel.AspNetCore": "[0.39.1, )",
-          "Tasselli.Realtime.SignalR": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Kernel.AspNetCore": "[0.39.2, )",
+          "Tasselli.Realtime.SignalR": "[0.39.2, )"
         }
       },
       "tasselli.realtime.signalr": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.tenancy.entityframeworkcore": {

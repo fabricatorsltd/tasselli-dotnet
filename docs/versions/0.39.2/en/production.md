@@ -1,0 +1,251 @@
+# Run Tasselli in production
+
+A library cannot choose runtime settings: they belong to your application. This
+page lists the ones that matter for a host built on Tasselli, what is not
+supported, and how to size the database side.
+
+## Runtime settings
+
+| Setting | Advice |
+| --- | --- |
+| Tiered compilation and dynamic PGO | Leave the defaults, which are on. With PGO off, the loops we measured ran up to 2.2 times slower. |
+| `PublishReadyToRun` | Set it in the application when cold start matters, for example when instances scale from zero. It also compiles the Tasselli assemblies. It makes the output larger and does not make a warm server faster. |
+| Server GC | Web projects use it by default. Workstation GC uses less memory on a small instance. |
+| DATAS | On by default with server GC since .NET 9: the heap grows and shrinks with the load. Keep it, and turn it off only after you measured your own load. |
+
+Measure with the memory and CPU limits of the real deployment, because the
+garbage collector sizes itself from them.
+
+## Container memory
+
+In a container with a memory limit, the managed heap can use 75% of it by
+default. Leave the rest for thread stacks, native libraries and TLS.
+
+Password hashing is the largest single user of memory in Tasselli. One Argon2id
+verification takes 19 MiB, and an [imported hash](/tasselli-dotnet/0.39.2/en/passwords#import-existing-hashes)
+may ask for up to four times that. This memory is native: the .NET heap limit
+does not count it, so it has to fit in what the heap leaves free.
+`MaximumConcurrentVerifications` caps how many run at once in a process, so plan
+for:
+
+```text
+MaximumConcurrentVerifications x 19 MiB        (x 4 with imported hashes)
+```
+
+When you do not set the option, Tasselli allows as many as fit in an eighth of
+the memory .NET reports, which is the heap limit, or the physical memory when
+there is no limit:
+
+```text
+slot    = 19 MiB, or the memory of DummyHash when that is larger
+default = reported memory / 8 / slot, rounded down
+          at least 1, at most the processor count and 64
+```
+
+These defaults are computed, not measured, for a container with the default heap
+limit and enough processors:
+
+| Container | Reported memory | Default | Native memory |
+| --- | --- | --- | --- |
+| 256 MiB | 192 MiB | 1 | 19 MiB |
+| 512 MiB | 384 MiB | 2 | 38 MiB |
+| 1 GiB | 768 MiB | 5 | 95 MiB |
+| 4 GiB | 3 GiB | 20 | 380 MiB |
+
+The default is an estimate. Set the option yourself, or give the container more
+memory, in these cases:
+
+- Imported hashes cost their own memory, up to 76 MiB each. The default counts
+  it only when [`DummyHash`](/tasselli-dotnet/0.39.2/en/passwords#verify-a-login) has their parameters.
+- Other processes in the container leave less room.
+- Your own `IPasswordHasher` needs more than 19 MiB.
+- Code that calls the hasher directly does not pass through the gate.
+- You raised the heap limit. The default rises with it, and above about 89% of
+  the container its share is more than what is left.
+
+On Linux, a container that passes its memory limit is usually killed, without a
+.NET exception.
+
+A value you set is kept, also when it does not fit. With `AddTasselliPasswords`
+the host then starts and logs one warning in the category
+`Tasselli.Authentication.Passwords`:
+
+- `PasswordCredentialOptions.MaximumConcurrentVerifications is ...`: the value
+  is higher than what fits. Set it to the number in the message or less, or give
+  the container more memory.
+- `One password check takes ... MiB of native memory, which does not fit ...`:
+  not even one check fits, which can also happen with the default. Give the
+  container more memory.
+
+When you bind the options from configuration, a value equal to the default of
+that moment counts as not set, and still follows a `DummyHash` you set later. To
+fix the number, assign it in code after the binding.
+
+More callers wait at the [verification gate](/tasselli-dotnet/0.39.2/en/passwords#storage-and-hashing)
+when the number is small, and a caller that waits 5 seconds gets a 429. An
+unknown login costs a full verification too, so a small gate is easier to keep
+full on purpose. The limit per network slows this down only when the host passes
+the [client network](/tasselli-dotnet/0.39.2/en/passwords#limits-and-the-client-ip), as the Tasselli
+login route does.
+
+## Not supported
+
+**Invariant globalization.** Do not set `InvariantGlobalization` or
+`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT`. Tasselli normalizes Unicode text, and
+without the ICU data the runtime can leave text that is not ASCII unchanged
+without an error, as we saw on macOS. Search then keeps the accents, so `ete` no
+longer finds `été`, and two spellings of the same character give different
+action phrase digests. Some container images turn the mode on: Alpine and
+chiseled .NET images do. Use an image that includes ICU, such as the chiseled
+`-extra` variants, or install ICU and set the variable to `false`.
+
+**Native AOT and trimming.** A host that uses EF Core or the interactive login
+is not supported with `PublishAot` or `PublishTrimmed`. EF Core and other
+dependencies need code that these modes remove.
+
+**HTTP JSON options without a type resolver.** Do not set
+`TypeInfoResolver = null` in `ConfigureHttpJsonOptions`: the host does not
+start. Leave the default, or set a `DefaultJsonTypeInfoResolver` or a
+source-generated `JsonSerializerContext`.
+
+## Database connections
+
+Every instance has its own connection pool, and every distinct connection
+string has a pool of its own. Npgsql and SqlClient both stop at 100 connections
+per pool by default, while PostgreSQL accepts 100 in total by default. Keep:
+
+```text
+instances x pools per instance x pool limit  <  server connection limit
+```
+
+- Count the extra instances that run during a rolling deployment.
+- Count one pool for each database principal, such as the audit sealer, and one
+  for each [tenant database](/tasselli-dotnet/0.39.2/en/tenant-databases).
+- Leave room for migrations, backups and administration.
+- Set the limit in the connection string: `Maximum Pool Size` on Npgsql,
+  `Max Pool Size` on SqlClient. A smaller pool that makes a request wait briefly
+  is better than a server that refuses connections.
+
+A host can check this at start. The check is off unless you register it:
+
+```csharp
+using Tasselli.Infrastructure.Persistence;
+
+builder.Services.AddTasselliConnectionLimitCheck<AppDbContext>(options =>
+{
+    options.Instances = 3;
+    options.ReservedConnections = 10;
+});
+```
+
+It adds up the pools of the registered contexts, multiplies them by `Instances`,
+adds `ReservedConnections` and logs a warning when the server accepts fewer. It
+runs once in the background. A database problem never stops the host: the check
+logs another warning if it cannot read the limit.
+
+- Call it once for each context. The context needs a registered
+  `IDbContextFactory`; pass `contextFactory` for one that connects as another
+  principal, such as the audit sealer.
+- PostgreSQL gives its own limit, without the connections it reserves for
+  superusers and privileged roles. Set `ServerConnectionLimit` for SQL Server,
+  and for a PostgreSQL server behind a pooler such as PgBouncer. The value then
+  applies to every server the host uses.
+- Contexts with the same connection string count as one pool, also when each has
+  its own `NpgsqlDataSource`.
+- It does not see tenant databases, connections opened outside the registered
+  contexts, or a limit set on one database or role.
+
+## Pooled contexts
+
+`AddPooledDbContextFactory` reuses `DbContext` instances instead of building one
+for each operation. It pools contexts, not connections, and changes none of the
+limits above. The Tasselli stores ask for an `IDbContextFactory<TContext>`, so
+the registration is the only change:
+
+```csharp
+builder.Services.AddPooledDbContextFactory<AppDbContext>(options =>
+    options.UseNpgsql(connectionString));
+```
+
+Use it only for a context that holds no tenant, user or other request state. A
+pooled instance goes from one request to the next, and EF Core resets only its
+own state: a field or property you set on the instance stays there and reaches
+the next request. EF Core also refuses to pool a context whose constructor takes
+anything besides its options.
+
+| Context | Pooled |
+| --- | --- |
+| Sessions, passwords and the other authentication stores, [audited](/tasselli-dotnet/0.39.2/en/audit-trail) records, webhooks, mail outbox, notifications, search, presence, detection and database tracing | Yes |
+| Context with a tenant or user field, for example for a query filter | No |
+| Contexts that an `ITenantDatabaseRouter` opens for [a database per tenant](/tasselli-dotnet/0.39.2/en/tenant-databases#a-database-per-tenant) | No: the connection and the tenant tag belong to one tenant |
+
+## Command timeouts and retries
+
+A command times out after 30 seconds by default on Npgsql and SqlClient. Set a
+shorter limit for contexts that serve requests, so a slow database does not
+hold every connection, and run migrations with their own longer one:
+
+```csharp
+builder.Services.AddDbContextFactory<AppDbContext>(options =>
+    options.UseNpgsql(connectionString, npgsql => npgsql
+        .CommandTimeout(10)
+        .EnableRetryOnFailure()));
+```
+
+`EnableRetryOnFailure` repeats an operation after a transient error, such as a
+failover or a deadlock. The Tasselli stores work under a retrying strategy. In
+your own code:
+
+- open a transaction inside `Database.CreateExecutionStrategy().ExecuteAsync`,
+  because the strategy refuses one opened outside it;
+- expect the whole delegate to run again, so keep mail and HTTP calls out of it
+  and use the [outbox](/tasselli-dotnet/0.39.2/en/background-work);
+- add the retries to the timeout: the worst case of a request is the sum of all
+  its attempts and the waits between them.
+
+## Health checks
+
+Tasselli has two ready-made checks for ASP.NET Core health checks. They are off
+unless you add them:
+
+```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Tasselli.Security.DataProtection;
+using Tasselli.Tenancy;
+
+builder.Services.AddHealthChecks()
+    .AddTasselliDatabases()
+    .AddTasselliKeyRing();
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+});
+```
+
+| Check | Unhealthy | Degraded |
+| --- | --- | --- |
+| `AddTasselliDatabases` connects to every database of the registered [`ITenantDatabaseRouter`](/tasselli-dotnet/0.39.2/en/tenant-databases) | The account database does not answer, or the router cannot list the databases | Only other databases do not answer |
+| `AddTasselliKeyRing` reads the [Data Protection keys](/tasselli-dotnet/0.39.2/en/secret-protection) from their storage and decrypts the current one | The storage does not answer, there is no key, or this instance can decrypt no valid key | No key is valid now, or this instance can decrypt an older valid key but not the current one |
+
+- ASP.NET Core answers 200 for Degraded, so one tenant database that is down
+  does not take every instance out of rotation. The data of the entry names the
+  indexes, such as `database:3`.
+- With many tenant databases, pass `accountOnly: true` to the readiness check:
+  otherwise every probe connects to all of them, four at a time.
+- Each check ends after 5 seconds; pass `timeout` for another limit. A database
+  that has not answered after four fifths of it counts as down, with the reason
+  `timeout`.
+- Give the probe that calls the endpoint a longer timeout than the checks. The
+  Kubernetes default is 1 second: with it, one tenant database that hangs fails
+  the probe of every instance before the 200 arrives.
+- An instance with a wrong certificate can add a key of its own when it starts,
+  and then reports Healthy although it cannot read older secrets. The other
+  instances report Degraded, because they cannot decrypt the new key: check the
+  certificates of all of them.
+- Keep both out of the liveness probe. A restart does not repair a database, and
+  it drops the requests the instance is serving.
+- The checks say that a database accepts connections, not that its migrations
+  ran. They never report exception messages.
+- A host without a router adds one with `AddTasselliSingleTenantDatabase`.

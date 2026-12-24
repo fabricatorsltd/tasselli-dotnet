@@ -1,0 +1,5 @@
+{
+  "title": "Emettere token opachi e cursori protetti",
+  "summary": "Lega un token cifrato e con scadenza a un record tipizzato e al suo proprietario, e proteggi con esso i cursori di paginazione.",
+  "group": "Contratti applicativi"
+}
