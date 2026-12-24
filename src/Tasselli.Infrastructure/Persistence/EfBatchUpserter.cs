@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -18,6 +19,10 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
             .Method
             .GetGenericMethodDefinition()
             .MakeGenericMethod(typeof(TKey));
+
+    private static readonly MethodInfo PartPredicateMethod =
+        typeof(EfBatchUpserter<TDbContext, TEntity, TKey>)
+            .GetMethod(nameof(PartPredicate), BindingFlags.NonPublic | BindingFlags.Static)!;
 
     private readonly IDbContextFactory<TDbContext> _dbContextFactory;
     private readonly IEfUpsertMap<TDbContext, TEntity, TKey> _map;
@@ -48,17 +53,27 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
         // Scope remains a mandatory caller-intent guard even though incoming
         // business keys drive the preload. This prevents accidental full-table
         // operations while allowing a date-drifted row to be found and updated.
+        // It never narrows the rows: what keeps tenants apart is the key.
         if (scope is null)
         {
             throw new InvalidOperationException(
                 $"UpsertBatchAsync for {typeof(TEntity).Name} requires a non-null scope.");
         }
 
+        // Compared by reference, no stored row would match and every incoming
+        // row would be inserted.
+        if (ComparedByReference(_map.KeySelectorExpr.Body) is { } keyType)
+        {
+            throw new InvalidOperationException(
+                $"The upsert key {keyType.Name} of {typeof(TEntity).Name} is compared by reference: use a record, a tuple, an anonymous type or a class that overrides Equals and GetHashCode.");
+        }
+
         await using TDbContext dbContext = await _dbContextFactory.CreateDbContextAsync(cancellationToken);
         DbSet<TEntity> set = _map.DbSet(dbContext);
 
-        var keys = incoming.Select(_keySelector).Distinct().ToList();
-        Expression<Func<TEntity, bool>> keyPredicate = BuildKeyPredicate(keys);
+        Expression<Func<TEntity, bool>> keyPredicate = _map.KeySelectorExpr.Body is NewExpression { Arguments.Count: > 1 } parts
+            ? BuildPartsPredicate(parts, incoming)
+            : BuildKeyPredicate(incoming.Select(_keySelector).Distinct().ToList());
         List<TEntity> existing = await set.Where(keyPredicate).ToListAsync(cancellationToken);
 
         var existingMap = existing
@@ -101,6 +116,26 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
         }
     }
 
+    // The key, or a part of a key whose type compares its parts one by one. A
+    // type with an Equals of its own answers for its parts itself.
+    private static Type? ComparedByReference(Expression key)
+    {
+        Type type = key.Type;
+        MethodInfo? equals = type.GetMethod(nameof(Equals), [typeof(object)]);
+        if (type.IsClass && type != typeof(object) && equals?.DeclaringType == typeof(object))
+        {
+            return type;
+        }
+        MethodInfo? typed = type.GetMethod(nameof(Equals), [type]);
+        bool byParts = typeof(ITuple).IsAssignableFrom(type)
+            || type.IsDefined(typeof(CompilerGeneratedAttribute), false)
+            || typed?.IsDefined(typeof(CompilerGeneratedAttribute), false) == true
+            || equals?.DeclaringType == typeof(ValueType);
+        return byParts && key is NewExpression parts
+            ? parts.Arguments.Select(ComparedByReference).FirstOrDefault(static part => part is not null)
+            : null;
+    }
+
     internal Expression<Func<TEntity, bool>> BuildKeyPredicate(List<TKey> keys)
     {
         ParameterExpression parameter = _map.KeySelectorExpr.Parameters[0];
@@ -109,6 +144,37 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
         MemberExpression keysAccess = Expression.Field(Expression.Constant(box), nameof(KeyBox.Keys));
         MethodCallExpression contains = Expression.Call(ContainsMethod, keysAccess, keyBody);
         return Expression.Lambda<Func<TEntity, bool>>(contains, parameter);
+    }
+
+    // A key of several columns cannot be compared as one value in a query, so
+    // each column is matched on its own. The rows of other combinations that
+    // this also reads stay unchanged: rows are paired by the whole key.
+    private Expression<Func<TEntity, bool>> BuildPartsPredicate(
+        NewExpression key,
+        IReadOnlyCollection<TEntity> incoming)
+    {
+        ParameterExpression parameter = _map.KeySelectorExpr.Parameters[0];
+        Expression body = key.Arguments
+            .Select(part => (Expression)PartPredicateMethod
+                .MakeGenericMethod(part.Type)
+                .Invoke(null, [part, parameter, incoming])!)
+            .Aggregate(Expression.AndAlso);
+        return Expression.Lambda<Func<TEntity, bool>>(body, parameter);
+    }
+
+    private static MethodCallExpression PartPredicate<TPart>(
+        Expression part,
+        ParameterExpression parameter,
+        IReadOnlyCollection<TEntity> incoming)
+    {
+        Func<TEntity, TPart> read = Expression.Lambda<Func<TEntity, TPart>>(part, parameter).Compile();
+        var box = new PartBox<TPart> { Values = incoming.Select(read).Distinct().ToList() };
+        return Expression.Call(
+            typeof(Enumerable),
+            nameof(Enumerable.Contains),
+            [typeof(TPart)],
+            Expression.Field(Expression.Constant(box), nameof(PartBox<>.Values)),
+            part);
     }
 
     private static void CopyUpdatableScalarValues(
@@ -131,5 +197,10 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
     private sealed class KeyBox
     {
         public List<TKey> Keys = null!;
+    }
+
+    private sealed class PartBox<TPart>
+    {
+        public List<TPart> Values = null!;
     }
 }

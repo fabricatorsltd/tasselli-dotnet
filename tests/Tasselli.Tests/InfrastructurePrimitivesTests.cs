@@ -1,3 +1,5 @@
+using System.Linq.Expressions;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -114,6 +116,214 @@ public sealed class InfrastructurePrimitivesTests
         Assert.Equal(7, persisted.ExternalId);
     }
 
+    [Fact]
+    public async Task Batch_upserter_with_a_key_of_two_columns_leaves_the_rows_of_another_tenant()
+    {
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync();
+        DbContextOptions<InvoiceContext> options =
+            new DbContextOptionsBuilder<InvoiceContext>()
+                .UseSqlite(connection)
+                .Options;
+        await using (InvoiceContext seed = new(options))
+        {
+            await seed.Database.EnsureCreatedAsync();
+            seed.Invoices.AddRange(
+                new()
+                {
+                    TenantId = "a",
+                    Number = "1",
+                    Note = "a1",
+                },
+                new()
+                {
+                    TenantId = "b",
+                    Number = "2",
+                    Note = "b2",
+                },
+                new()
+                {
+                    TenantId = "b",
+                    Number = "3",
+                    Note = "b3",
+                }
+            );
+            await seed.SaveChangesAsync();
+        }
+        EfBatchUpserter<InvoiceContext, Invoice, InvoiceKey> upserter = new(
+            new InvoiceFactory(options),
+            new EfUpsertMap<InvoiceContext, Invoice, InvoiceKey>(
+                static context => context.Invoices,
+                static row => new InvoiceKey(row.TenantId, row.Number)
+            ),
+            NullLogger<
+                EfBatchUpserter<InvoiceContext, Invoice, InvoiceKey>
+            >.Instance
+        );
+
+        await upserter.UpsertBatchAsync(
+            [
+                new()
+                {
+                    TenantId = "b",
+                    Number = "1",
+                    Note = "new",
+                },
+                new()
+                {
+                    TenantId = "b",
+                    Number = "2",
+                    Note = "changed",
+                },
+            ],
+            static row => row.TenantId == "b",
+            CancellationToken.None
+        );
+
+        await using InvoiceContext verify = new(options);
+        Assert.Equal(
+            ["a 1 a1", "b 1 new", "b 2 changed", "b 3 b3"],
+            await verify
+                .Invoices.OrderBy(row => row.TenantId)
+                .ThenBy(row => row.Number)
+                .Select(row => row.TenantId + " " + row.Number + " " + row.Note)
+                .ToArrayAsync()
+        );
+    }
+
+    // The key itself, or a part of a key that compares its parts.
+    [Fact]
+    public async Task Batch_upserter_refuses_a_key_compared_by_reference()
+    {
+        string[][] results =
+        [
+            await UpsertInvoicesAsync(
+                static row => new PlainKey(row.TenantId, row.Number),
+                Refused(nameof(PlainKey))
+            ),
+            await UpsertInvoicesAsync(
+                static row => new { row.TenantId, row.Hash },
+                Refused("Byte[]")
+            ),
+            await UpsertInvoicesAsync(
+                static row => new HashKey(row.TenantId, row.Hash),
+                Refused("Byte[]")
+            ),
+            await UpsertInvoicesAsync(
+                static row => new HashValue(row.TenantId, row.Hash),
+                Refused("Byte[]")
+            ),
+            await UpsertInvoicesAsync(
+                static row => new ValueTuple<string, byte[]>(
+                    row.TenantId,
+                    row.Hash
+                ),
+                Refused("Byte[]")
+            ),
+        ];
+
+        Assert.All(results, rows => Assert.Equal(["a 1 old", "b 1 old"], rows));
+
+        static Func<Func<Task>, Task> Refused(string type) =>
+            async upsert =>
+                Assert.Contains(
+                    type,
+                    (
+                        await Assert.ThrowsAsync<InvalidOperationException>(
+                            upsert
+                        )
+                    ).Message,
+                    StringComparison.Ordinal
+                );
+    }
+
+    [Fact]
+    public async Task Batch_upserter_finds_the_stored_row_by_any_key_compared_by_value()
+    {
+        string[][] results =
+        [
+            await UpsertInvoicesAsync(static row => new RecordKey(
+                row.TenantId,
+                row.Branch,
+                row.Kind,
+                row.Day
+            )),
+            await UpsertInvoicesAsync(static row => new
+            {
+                row.TenantId,
+                row.Branch,
+                row.Kind,
+                row.Day,
+            }),
+            await UpsertInvoicesAsync(static row => new ValueTuple<
+                string,
+                string?,
+                DayOfWeek
+            >(row.TenantId, row.Branch, row.Kind)),
+            await UpsertInvoicesAsync(static row => new EqualKey(
+                row.TenantId,
+                row.Number
+            )),
+            await UpsertInvoicesAsync(static row => new ComparedHashKey(
+                row.TenantId,
+                row.Hash
+            )),
+        ];
+
+        Assert.All(results, rows => Assert.Equal(["a 1 old", "b 1 new"], rows));
+    }
+
+    // One incoming row, for a stored invoice of tenant b.
+    private static async Task<string[]> UpsertInvoicesAsync<TKey>(
+        Expression<Func<Invoice, TKey>> key,
+        Func<Func<Task>, Task>? check = null
+    )
+        where TKey : notnull
+    {
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync();
+        DbContextOptions<InvoiceContext> options =
+            new DbContextOptionsBuilder<InvoiceContext>()
+                .UseSqlite(connection)
+                .Options;
+        await using (InvoiceContext seed = new(options))
+        {
+            await seed.Database.EnsureCreatedAsync();
+            seed.Invoices.AddRange(New("a", "old"), New("b", "old"));
+            await seed.SaveChangesAsync();
+        }
+        EfBatchUpserter<InvoiceContext, Invoice, TKey> upserter = new(
+            new InvoiceFactory(options),
+            new EfUpsertMap<InvoiceContext, Invoice, TKey>(
+                static context => context.Invoices,
+                key
+            ),
+            NullLogger<EfBatchUpserter<InvoiceContext, Invoice, TKey>>.Instance
+        );
+        Task Upsert() =>
+            upserter.UpsertBatchAsync(
+                [New("b", "new")],
+                static row => row.TenantId == "b",
+                CancellationToken.None
+            );
+        await (check is null ? Upsert() : check(Upsert));
+        await using InvoiceContext verify = new(options);
+        return await verify
+            .Invoices.OrderBy(row => row.Id)
+            .Select(row => row.TenantId + " " + row.Number + " " + row.Note)
+            .ToArrayAsync();
+
+        static Invoice New(string tenant, string note) =>
+            new()
+            {
+                TenantId = tenant,
+                Number = "1",
+                Note = note,
+                Kind = DayOfWeek.Friday,
+                Day = new(2026, 1, 2),
+            };
+    }
+
     private sealed record TestEvent(string Value) : IDomainEvent;
 
     private sealed class RecordingHandler : IDomainEventHandler<TestEvent>
@@ -180,6 +390,81 @@ public sealed class InfrastructurePrimitivesTests
                 .Property(static entity => entity.Id)
                 .ValueGeneratedOnAdd();
         }
+    }
+
+    private sealed class Invoice
+    {
+        public int Id { get; set; }
+
+        public string TenantId { get; set; } = string.Empty;
+
+        public string Number { get; set; } = string.Empty;
+
+        public string Note { get; set; } = string.Empty;
+
+        public string? Branch { get; set; }
+
+        public DayOfWeek Kind { get; set; }
+
+        public DateOnly Day { get; set; }
+
+        public byte[] Hash { get; set; } = [1, 2];
+    }
+
+    private readonly record struct InvoiceKey(string TenantId, string Number);
+
+    private sealed record RecordKey(
+        string TenantId,
+        string? Branch,
+        DayOfWeek Kind,
+        DateOnly Day
+    );
+
+    private sealed record HashKey(string TenantId, byte[] Hash);
+
+    private readonly record struct HashValue(string TenantId, byte[] Hash);
+
+    // Its own Equals compares the bytes.
+    private sealed record ComparedHashKey(string TenantId, byte[] Hash)
+    {
+        public bool Equals(ComparedHashKey? other) =>
+            other is not null
+            && other.TenantId == TenantId
+            && other.Hash.AsSpan().SequenceEqual(Hash);
+
+        public override int GetHashCode() =>
+            HashCode.Combine(TenantId, Hash.Length);
+    }
+
+    private sealed class PlainKey(string tenantId, string number)
+    {
+        public string TenantId { get; } = tenantId;
+
+        public string Number { get; } = number;
+    }
+
+    private sealed class EqualKey(string tenantId, string number)
+    {
+        private readonly (string, string) _parts = (tenantId, number);
+
+        public override bool Equals(object? obj) =>
+            obj is EqualKey other && other._parts == _parts;
+
+        public override int GetHashCode() => _parts.GetHashCode();
+    }
+
+    private sealed class InvoiceContext(
+        DbContextOptions<InvoiceContext> options
+    ) : DbContext(options)
+    {
+        public DbSet<Invoice> Invoices => Set<Invoice>();
+    }
+
+    private sealed class InvoiceFactory(
+        DbContextOptions<InvoiceContext> options
+    ) : IDbContextFactory<InvoiceContext>
+    {
+        public InvoiceContext CreateDbContext() => new(options);
     }
 
     private sealed class TestFactory(DbContextOptions<UpsertContext> options)
