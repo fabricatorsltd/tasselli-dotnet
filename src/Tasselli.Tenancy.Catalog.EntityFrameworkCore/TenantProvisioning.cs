@@ -1,0 +1,757 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Scoping;
+using Tasselli.Application.Security.Secrets;
+
+namespace Tasselli.Tenancy.Catalog;
+
+// Decides the order of the steps on a tenant database and records each one
+// (RFC 0017, Create and migrate). The host's code runs between two catalog
+// writes, and a step that was not recorded runs again.
+internal sealed partial class TenantProvisioning<TAccount, TTenant>(
+    TenantCatalogStore<TAccount> store,
+    TenantOwnerDatabase<TTenant> owners,
+    ITenantDatabaseHost<TTenant> host,
+    TenantDatabases<TTenant> databases,
+    TenantCatalog catalog,
+    TenantProvisioningAudit audit,
+    ISecretProtector protector,
+    IOptions<TenantProvisioningOptions> options,
+    ILogger<ITenantProvisioning> logger
+) : ITenantProvisioning
+    where TAccount : DbContext
+    where TTenant : DbContext
+{
+    private static readonly TenantDatabaseAccess[] Roles =
+        Enum.GetValues<TenantDatabaseAccess>();
+
+    public Task<TenantProvisioningResult> CreateAsync(
+        string tenantId,
+        TenantStart start,
+        CancellationToken cancellationToken
+    )
+    {
+        RequireValid(tenantId);
+        RequireDefined(start);
+        return ReportAsync(
+            tenantId,
+            progress =>
+                ProvisionAsync(
+                    tenantId,
+                    null,
+                    null,
+                    start,
+                    progress,
+                    cancellationToken
+                ),
+            cancellationToken
+        );
+    }
+
+    public Task<TenantProvisioningResult> AdoptAsync(
+        string tenantId,
+        short index,
+        TenantConnections connections,
+        TenantStart start,
+        CancellationToken cancellationToken
+    )
+    {
+        RequireValid(tenantId);
+        // Index 0 is the account database.
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(index);
+        ArgumentNullException.ThrowIfNull(connections);
+        ArgumentException.ThrowIfNullOrWhiteSpace(connections.Application);
+        RequireDefined(start);
+        return ReportAsync(
+            tenantId,
+            progress =>
+                ProvisionAsync(
+                    tenantId,
+                    index,
+                    connections,
+                    start,
+                    progress,
+                    cancellationToken
+                ),
+            cancellationToken
+        );
+    }
+
+    public async Task<IReadOnlyList<TenantProvisioningResult>> MigrateAllAsync(
+        int parallelism,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(parallelism, 1);
+        IReadOnlyList<TenantCatalogRow> rows = (
+            await catalog.ReadAsync(cancellationToken)
+        ).Rows;
+        var results = new TenantProvisioningResult[rows.Count];
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, rows.Count),
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = parallelism,
+                CancellationToken = cancellationToken,
+            },
+            async (position, token) =>
+            {
+                string tenantId = rows[position].TenantId;
+                results[position] = await ReportAsync(
+                    tenantId,
+                    progress => MigrateReadyAsync(tenantId, progress, token),
+                    token
+                );
+            }
+        );
+        return results;
+    }
+
+    public Task SuspendAsync(
+        string tenantId,
+        CancellationToken cancellationToken
+    ) =>
+        SetStateAsync(
+            tenantId,
+            TenantState.Suspended,
+            TenantProvisioningAudit.Suspended,
+            cancellationToken
+        );
+
+    public Task ResumeAsync(
+        string tenantId,
+        CancellationToken cancellationToken
+    ) =>
+        SetStateAsync(
+            tenantId,
+            TenantState.Active,
+            TenantProvisioningAudit.Resumed,
+            cancellationToken
+        );
+
+    public async Task RetireAsync(
+        string tenantId,
+        CancellationToken cancellationToken
+    )
+    {
+        await ChangeAsync(
+            tenantId,
+            // Its database can still be in use, and an id is never given back.
+            row =>
+                row.State == TenantState.Active
+                    ? throw new TenantProvisioningException(
+                        TenantProvisioningException.NotSuspended,
+                        "An active tenant is not retired. Suspend it first."
+                    )
+                    : row.State != TenantState.Retired,
+            lease =>
+                lease.WriteAsync(
+                    async (context, row, token) =>
+                    {
+                        foreach (TenantDatabaseAccess access in Roles)
+                        {
+                            await RemoveConnectionAsync(
+                                context,
+                                row.Index,
+                                access,
+                                token
+                            );
+                        }
+                        await ChangeStateAsync(
+                            context,
+                            row,
+                            TenantState.Retired,
+                            TenantProvisioningAudit.Retired,
+                            token
+                        );
+                    }
+                ),
+            cancellationToken
+        );
+        await ReadCatalogAsync();
+    }
+
+    // Steps 1 to 7.
+    private async Task ProvisionAsync(
+        string tenantId,
+        short? index,
+        TenantConnections? given,
+        TenantStart start,
+        Progress progress,
+        CancellationToken cancellationToken
+    )
+    {
+        TenantLease<TAccount>? held = await EnterAsync(
+            tenantId,
+            index,
+            progress,
+            cancellationToken
+        );
+        if (held is null)
+        {
+            if (given is not null)
+            {
+                await RequireStoredAsync(
+                    tenantId,
+                    index!.Value,
+                    given,
+                    cancellationToken
+                );
+            }
+            return;
+        }
+        await using TenantLease<TAccount> lease = held;
+        progress.Of(lease.Row);
+        // An adoption that goes on uses the connections of this call, which
+        // can correct the ones that stopped the last one.
+        if (
+            lease.Row.Step < TenantProvisioningStep.Connected
+            || given is not null
+        )
+        {
+            await ConnectAsync(lease, given);
+            progress.Of(lease.Row);
+        }
+        if (lease.Row.Step < TenantProvisioningStep.Identified)
+        {
+            await MigrateAsync(
+                lease,
+                given is not null
+                || lease.Row.Step >= TenantProvisioningStep.Examined
+                    ? TenantUnidentified.Accepted
+                    : TenantUnidentified.Empty,
+                progress
+            );
+        }
+        if (lease.Row.Step < TenantProvisioningStep.Opened)
+        {
+            await OpenAsync(lease);
+            await RecordAsync(lease, TenantProvisioningStep.Opened);
+            progress.Of(lease.Row);
+        }
+        await lease.WriteAsync(
+            async (context, row, token) =>
+            {
+                row.Step = TenantProvisioningStep.Completed;
+                await ChangeStateAsync(
+                    context,
+                    row,
+                    start == TenantStart.Active
+                        ? TenantState.Active
+                        : TenantState.Suspended,
+                    start == TenantStart.Active
+                        ? TenantProvisioningAudit.Activated
+                        : TenantProvisioningAudit.Suspended,
+                    token
+                );
+            }
+        );
+        progress.Of(lease.Row);
+        await ReadCatalogAsync();
+    }
+
+    // Step 1, or the lease on a creation or an adoption that stopped; null for
+    // a tenant that is ready.
+    private Task<TenantLease<TAccount>?> EnterAsync(
+        string tenantId,
+        short? index,
+        Progress progress,
+        CancellationToken cancellationToken
+    ) =>
+        store.EnterAsync(
+            tenantId,
+            index,
+            row => IsUnfinished(row, index, progress),
+            (context, row, token) =>
+                audit.AppendAsync(
+                    context,
+                    row,
+                    TenantProvisioningAudit.Created,
+                    [
+                        TenantProvisioningAudit.State(
+                            null,
+                            TenantState.Provisioning
+                        ),
+                        TenantProvisioningAudit.Change(
+                            "adopted",
+                            null,
+                            row.Adopted
+                        ),
+                    ],
+                    token
+                ),
+            cancellationToken
+        );
+
+    private static bool IsUnfinished(
+        TenantDatabaseRecord row,
+        short? index,
+        Progress progress
+    )
+    {
+        progress.Of(row);
+        return row.State == TenantState.Retired
+                ? throw new TenantProvisioningException(
+                    TenantProvisioningException.Retired
+                )
+            : row.Adopted != index is not null
+                ? throw new TenantProvisioningException(
+                    TenantProvisioningException.OtherOrigin
+                )
+            : index is { } chosen && row.Index != chosen
+                ? throw new TenantProvisioningException(
+                    TenantProvisioningException.IndexInUse
+                )
+            : row.State == TenantState.Provisioning;
+    }
+
+    // Step 2. The connections exist only in memory until they are stored, so
+    // the host's code and the write are one step.
+    private async Task ConnectAsync(
+        TenantLease<TAccount> lease,
+        TenantConnections? given
+    )
+    {
+        var target = new TenantTarget(lease.Row.TenantId, lease.Row.Index);
+        TenantConnections connections = given
+            ?? await lease.RunAsync(token => host.CreateAsync(target, token))
+            ?? throw new InvalidOperationException(
+                "CreateAsync returned no connections."
+            );
+        // Before they are stored: the next call then asks the host again.
+        RequireRoles(access => connections.Of(access) is not null);
+        string?[] values =
+        [
+            .. Roles.Select(access =>
+                connections.Of(access) is { } connection
+                    ? Seal(lease.Row, access, connection)
+                    : null
+            ),
+        ];
+        await lease.WriteAsync(
+            async (context, row, token) =>
+            {
+                foreach (TenantDatabaseAccess access in Roles)
+                {
+                    if (values[(int)access] is { } value)
+                    {
+                        await store.StoreConnectionAsync(
+                            context,
+                            row.Index,
+                            access,
+                            value,
+                            token
+                        );
+                    }
+                    else
+                    {
+                        await RemoveConnectionAsync(
+                            context,
+                            row.Index,
+                            access,
+                            token
+                        );
+                    }
+                }
+                row.Step = TenantProvisioningStep.Connected;
+            }
+        );
+    }
+
+    // Steps 3 to 5 of a tenant that is created or adopted. The check runs again
+    // in every run: what the host opens can have changed since the last one.
+    private async Task MigrateAsync(
+        TenantLease<TAccount> lease,
+        TenantUnidentified unidentified,
+        Progress progress
+    )
+    {
+        await ExamineAsync(lease, unidentified);
+        await RecordAsync(lease, TenantProvisioningStep.Examined);
+        progress.Of(lease.Row);
+        int version = await RunMigrationAsync(lease);
+        await RecordAsync(lease, TenantProvisioningStep.Migrated);
+        progress.Of(lease.Row);
+        await IdentifyAsync(lease, version, add: true);
+        await RecordAsync(lease, TenantProvisioningStep.Identified);
+        progress.Of(lease.Row);
+    }
+
+    // The same steps of a ready tenant, whose row keeps its last step. The
+    // lease is renewed before each one that changes the database.
+    private async Task MigrateReadyAsync(
+        string tenantId,
+        Progress progress,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TenantLease<TAccount>? lease = await store.TakeAsync(
+            tenantId,
+            row =>
+            {
+                progress.Index = row.Index;
+                return row.State is TenantState.Active or TenantState.Suspended
+                    ? true
+                    : throw new TenantProvisioningException(
+                        TenantProvisioningException.Retired
+                    );
+            },
+            cancellationToken
+        );
+        await ExamineAsync(lease!, TenantUnidentified.Refused);
+        progress.Step = TenantProvisioningStep.Examined;
+        await lease!.WriteAsync();
+        int version = await RunMigrationAsync(lease);
+        progress.Step = TenantProvisioningStep.Migrated;
+        await lease.WriteAsync();
+        await IdentifyAsync(lease, version, add: false);
+        progress.Step = TenantProvisioningStep.Identified;
+    }
+
+    private Task ExamineAsync(
+        TenantLease<TAccount> lease,
+        TenantUnidentified unidentified
+    ) =>
+        lease.RunAsync(token =>
+            owners.ExamineAsync(lease.Row, unidentified, token)
+        );
+
+    private Task<int> RunMigrationAsync(TenantLease<TAccount> lease)
+    {
+        var target = new TenantTarget(lease.Row.TenantId, lease.Row.Index);
+        return lease.RunAsync(token => host.MigrateAsync(target, token));
+    }
+
+    private Task IdentifyAsync(
+        TenantLease<TAccount> lease,
+        int version,
+        bool add
+    ) =>
+        lease.RunAsync(token =>
+            owners.IdentifyAsync(lease.Row, version, add, token)
+        );
+
+    // Step 6. Tasselli uses the connections here for the first time.
+    private Task OpenAsync(TenantLease<TAccount> lease) =>
+        lease.RunAsync(async token =>
+        {
+            TenantCredential[] stored = await store.ConnectionsAsync(
+                lease.Row.Index,
+                token
+            );
+            RequireRoles(access => stored[(int)access].Sealed is not null);
+            foreach (
+                TenantDatabaseAccess access in Roles.Where(access =>
+                    stored[(int)access].Sealed is not null
+                )
+            )
+            {
+                if (
+                    await CheckAsync(lease.Row, stored, access, token) is
+                    { } fault
+                )
+                {
+                    throw new TenantProvisioningException(fault.ToString());
+                }
+            }
+        });
+
+    private Task<TenantDatabaseFault?> CheckAsync(
+        TenantDatabaseRecord row,
+        TenantCredential[] credentials,
+        TenantDatabaseAccess access,
+        CancellationToken cancellationToken
+    ) =>
+        databases.ExamineAsync(
+            new(
+                row.Index,
+                row.TenantId,
+                row.State,
+                row.InstanceId,
+                credentials
+            ),
+            access,
+            cancellationToken
+        );
+
+    // A run that goes on after a later step repeats this one: the recorded
+    // step never goes down. The write also proves that the lease still holds.
+    private static Task RecordAsync(
+        TenantLease<TAccount> lease,
+        TenantProvisioningStep step
+    ) =>
+        lease.WriteAsync(
+            (_, row, _) =>
+            {
+                if (row.Step < step)
+                {
+                    row.Step = step;
+                }
+                return Task.CompletedTask;
+            }
+        );
+
+    private Task ChangeStateAsync(
+        TAccount context,
+        TenantDatabaseRecord row,
+        TenantState state,
+        string code,
+        CancellationToken cancellationToken
+    )
+    {
+        TenantState before = row.State;
+        row.State = state;
+        return audit.AppendAsync(
+            context,
+            row,
+            code,
+            [TenantProvisioningAudit.State(before, state)],
+            cancellationToken
+        );
+    }
+
+    // An adoption that is repeated after its end changes nothing, so other
+    // connections must not look stored.
+    private async Task RequireStoredAsync(
+        string tenantId,
+        short index,
+        TenantConnections given,
+        CancellationToken cancellationToken
+    )
+    {
+        TenantCredential[] stored = await store.ConnectionsAsync(
+            index,
+            cancellationToken
+        );
+        if (
+            Roles.Any(access =>
+                (
+                    stored[(int)access].Sealed is { } value
+                        ? TenantConnectionSeal.Open(
+                            protector,
+                            tenantId,
+                            index,
+                            access,
+                            value
+                        )
+                        : null
+                ) != given.Of(access)
+            )
+        )
+        {
+            throw new TenantProvisioningException(
+                TenantProvisioningException.OtherConnections
+            );
+        }
+    }
+
+    private void RequireRoles(Func<TenantDatabaseAccess, bool> has)
+    {
+        if (!options.Value.RequiredAccess.All(has))
+        {
+            throw new TenantProvisioningException(
+                TenantProvisioningException.ConnectionMissing
+            );
+        }
+    }
+
+    private string Seal(
+        TenantDatabaseRecord row,
+        TenantDatabaseAccess access,
+        string connection
+    ) =>
+        TenantConnectionSeal.Seal(
+            protector,
+            row.TenantId,
+            row.Index,
+            access,
+            connection
+        );
+
+    private static async Task RemoveConnectionAsync(
+        TAccount context,
+        short index,
+        TenantDatabaseAccess access,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            await TenantCatalogStore<TAccount>.FindConnectionAsync(
+                context,
+                index,
+                access,
+                cancellationToken
+            ) is
+            { } row
+        )
+        {
+            context.Remove(row);
+        }
+    }
+
+    private async Task SetStateAsync(
+        string tenantId,
+        TenantState state,
+        string code,
+        CancellationToken cancellationToken
+    )
+    {
+        await ChangeAsync(
+            tenantId,
+            // Only the last step of a creation makes a tenant reachable.
+            row =>
+                NotRetired(row) && row.State == TenantState.Provisioning
+                    ? throw new TenantProvisioningException(
+                        TenantProvisioningException.NotReady,
+                        "The creation of the tenant has not ended. Go on with it, or retire the tenant."
+                    )
+                    : row.State != state,
+            lease =>
+                lease.WriteAsync(
+                    (context, row, token) =>
+                        ChangeStateAsync(context, row, state, code, token)
+                ),
+            cancellationToken
+        );
+        await ReadCatalogAsync();
+    }
+
+    private static bool NotRetired(TenantDatabaseRecord row) =>
+        row.State != TenantState.Retired
+            ? true
+            : throw new TenantUnknownException();
+
+    // One operation without a result: it holds the tenant while it works.
+    private async Task ChangeAsync(
+        string tenantId,
+        Func<TenantDatabaseRecord, bool> admit,
+        Func<TenantLease<TAccount>, Task> work,
+        CancellationToken cancellationToken
+    )
+    {
+        RequireValid(tenantId);
+        _ = await GuardAsync(
+            async () =>
+            {
+                await using TenantLease<TAccount>? lease =
+                    await store.TakeAsync(tenantId, admit, cancellationToken);
+                if (lease is not null)
+                {
+                    await work(lease);
+                }
+                return true;
+            },
+            cancellationToken
+        );
+    }
+
+    // What the caller sees names the type of a foreign error and never holds
+    // its message, not even as an inner exception.
+    private static async Task<T> GuardAsync<T>(
+        Func<Task<T>> work,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            return await work();
+        }
+        catch (Exception error)
+            when (error
+                    is not (
+                        TenantProvisioningException
+                        or TenantMappingException
+                        or TenantAccessException
+                        or AuditException
+                    )
+            )
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new TenantProvisioningException(error.GetType().Name);
+        }
+    }
+
+    // Turns the end of a run into its result. A cancellation by the caller and
+    // a missing mapping, which is a mistake in the code, still throw.
+    private async Task<TenantProvisioningResult> ReportAsync(
+        string tenantId,
+        Func<Progress, Task> run,
+        CancellationToken cancellationToken
+    )
+    {
+        var progress = new Progress();
+        string? reason = null;
+        try
+        {
+            await run(progress);
+        }
+        catch (Exception error) when (error is not TenantMappingException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            reason = ReasonOf(error);
+            LogStopped(logger, progress.Index, (int)progress.Step, reason);
+        }
+        return new(tenantId, (int)progress.Step, reason);
+    }
+
+    // This process then knows the change without waiting for the next read. A
+    // failure is in the log of the catalog and changes nothing here.
+    private async Task ReadCatalogAsync() => _ = await catalog.TryReadAsync();
+
+    // The type and never the message: a provider names the server, the
+    // database and the login there.
+    private static string ReasonOf(Exception error) =>
+        error switch
+        {
+            TenantProvisioningException own => own.Reason,
+            AuditException refused => refused.Code,
+            _ => error.GetType().Name,
+        };
+
+    private static void RequireValid(string tenantId)
+    {
+        ArgumentNullException.ThrowIfNull(tenantId);
+        if (!TenantIds.IsValid(tenantId))
+        {
+            throw new ArgumentException(
+                "A tenant id has 1 to 128 characters, is not blank and has no control characters.",
+                nameof(tenantId)
+            );
+        }
+    }
+
+    private static void RequireDefined(TenantStart start)
+    {
+        if (!Enum.IsDefined(start))
+        {
+            throw new ArgumentOutOfRangeException(nameof(start));
+        }
+    }
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "The provisioning of tenant database {Index} stopped after step {Step} ({ErrorType})."
+    )]
+    private static partial void LogStopped(
+        ILogger logger,
+        short index,
+        int step,
+        string errorType
+    );
+
+    // How far a run came, also when it throws.
+    private sealed class Progress
+    {
+        public short Index { get; set; }
+
+        public TenantProvisioningStep Step { get; set; }
+
+        public void Of(TenantDatabaseRecord row)
+        {
+            Index = row.Index;
+            Step = row.Step;
+        }
+    }
+}

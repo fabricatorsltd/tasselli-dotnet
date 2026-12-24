@@ -48,7 +48,15 @@ internal interface ITenantCatalogSource
 // A context without the mapping a host has to apply: a mistake in the code, so
 // its message says what is missing.
 internal sealed class TenantMappingException(string message)
-    : InvalidOperationException(message);
+    : InvalidOperationException(message)
+{
+    public static TenantMappingException Catalog(Type context) =>
+        new(
+            "Call ApplyTasselliTenantCatalog in OnModelCreating of "
+                + context.Name
+                + "."
+        );
+}
 
 // Reads the catalog in the account database. The login of a process has no
 // grant on the connections of a role it does not use, so only the declared
@@ -76,11 +84,7 @@ internal sealed class EfTenantCatalogSource<TAccount>(
             .CreateDbContextAsync(cancellationToken);
         if (context.Model.FindEntityType(typeof(TenantDatabaseRecord)) is null)
         {
-            throw new TenantMappingException(
-                "Call ApplyTasselliTenantCatalog in OnModelCreating of "
-                    + typeof(TAccount).Name
-                    + "."
-            );
+            throw TenantMappingException.Catalog(typeof(TAccount));
         }
         // Index 0 is the account database and has no row.
         var databases = await context

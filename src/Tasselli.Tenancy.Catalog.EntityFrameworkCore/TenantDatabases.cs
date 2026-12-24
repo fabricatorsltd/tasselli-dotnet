@@ -131,6 +131,26 @@ internal sealed partial class TenantDatabases<TTenant>
             ? ValueTask.FromResult(check)
             : new(CheckAsync(entry, access, cancellationToken));
 
+    /// <summary>
+    /// Checks a connection that the catalog does not list, or not yet. Null when
+    /// it reaches the database that the row names.
+    /// </summary>
+    public async Task<TenantDatabaseFault?> ExamineAsync(
+        TenantCatalogRow row,
+        TenantDatabaseAccess access,
+        CancellationToken cancellationToken
+    )
+    {
+        var entry = new TenantCatalogEntry(row, new(row.Index, row.TenantId));
+        TenantDatabaseOutcome outcome = await RunCheckAsync(
+                entry,
+                access,
+                entry.Handle.Role(access)
+            )
+            .WaitAsync(cancellationToken);
+        return outcome.Failed?.Fault;
+    }
+
     private static string RequireTenant() =>
         TenantFrame.Current?.TenantId ?? throw new TenantRequiredException();
 

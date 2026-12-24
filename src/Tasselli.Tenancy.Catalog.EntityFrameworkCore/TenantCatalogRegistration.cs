@@ -155,6 +155,69 @@ public static class TenantCatalogRegistration
         );
     }
 
+    /// <summary>
+    /// Registers ITenantProvisioning, which creates, migrates and retires the
+    /// tenant databases with the code of THost. Call it after
+    /// AddTasselliTenantDatabases, only in a separate process that no request
+    /// reaches: its login writes the four tables of the catalog, and THost holds
+    /// the administrator credential. THost is a singleton.
+    /// </summary>
+    /// <typeparam name="TAccount">The context of the account database.</typeparam>
+    /// <typeparam name="TTenant">The context of a tenant database.</typeparam>
+    /// <typeparam name="THost">The host's code that creates, migrates and opens a tenant database.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configure">Sets the provisioning options.</param>
+    /// <returns>The service collection.</returns>
+    public static IServiceCollection AddTasselliTenantProvisioning<
+        TAccount,
+        TTenant,
+        THost
+    >(
+        this IServiceCollection services,
+        Action<TenantProvisioningOptions>? configure = null
+    )
+        where TAccount : DbContext
+        where TTenant : DbContext
+        where THost : class, ITenantDatabaseHost<TTenant>
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (
+            !IsRegistered<TenantAccountFactories<TAccount>>(services)
+            || !IsRegistered<TenantDatabases<TTenant>>(services)
+        )
+        {
+            throw new InvalidOperationException(
+                "Call AddTasselliTenantDatabases with the same context types before AddTasselliTenantProvisioning."
+            );
+        }
+        if (IsRegistered<ITenantProvisioning>(services))
+        {
+            throw new InvalidOperationException(
+                "AddTasselliTenantProvisioning is already called."
+            );
+        }
+        services
+            .AddOptions<TenantProvisioningOptions>()
+            .Configure(options => configure?.Invoke(options))
+            .Validate(
+                options => options.IsValid(),
+                "Invalid tenant provisioning configuration."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(TenantLeaseTimes.Default);
+        services.AddSingleton<TenantCatalogStore<TAccount>>();
+        services.AddSingleton<TenantOwnerDatabase<TTenant>>();
+        services.AddSingleton<TenantProvisioningAudit>();
+        services.AddSingleton<ITenantDatabaseHost<TTenant>, THost>();
+        return services.AddSingleton<
+            ITenantProvisioning,
+            TenantProvisioning<TAccount, TTenant>
+        >();
+    }
+
+    private static bool IsRegistered<TService>(IServiceCollection services) =>
+        services.Any(descriptor => descriptor.ServiceType == typeof(TService));
+
     private static TenantCatalogOptions<TAccount> Options<TAccount>(
         IServiceProvider provider
     )

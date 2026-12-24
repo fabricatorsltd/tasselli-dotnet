@@ -81,6 +81,15 @@
   `ApplyTasselliTenantCatalog` e la riga di identità con `ApplyTasselliTenantIdentity`,
   e genera entrambe le migrazioni. Un host che non usa il pacchetto non vede
   cambiamenti.
+- Aggiunto `AddTasselliTenantProvisioning`, opt-in, a
+  `Tasselli.Tenancy.Catalog.EntityFrameworkCore`: `ITenantProvisioning` crea, adotta,
+  migra, sospende e ritira i database dei tenant (RFC 0017).
+  L'host scrive in `ITenantDatabaseHost` il codice che richiede un
+  amministratore. Tasselli registra ogni passo, quindi una creazione prosegue dopo un
+  processo interrotto, e controlla che un database appartenga al tenant prima di
+  migrarlo. Usalo solo in un processo separato con un login che scrive il catalogo.
+  Con l'audit trail registrato, ogni modifica di un tenant aggiunge una voce nella
+  stessa transazione. Un host che non lo chiama non vede cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 

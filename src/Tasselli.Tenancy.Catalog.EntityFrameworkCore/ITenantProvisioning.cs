@@ -1,0 +1,164 @@
+namespace Tasselli.Tenancy.Catalog;
+
+/// <summary>What a tenant can do once its database is ready.</summary>
+public enum TenantStart
+{
+    /// <summary>Its requests and its background work run.</summary>
+    Active = 0,
+
+    /// <summary>Nothing runs until ResumeAsync, for example while RunMaintenanceAsync imports its data.</summary>
+    Suspended = 1,
+}
+
+/// <summary>Settings of AddTasselliTenantProvisioning, checked when the host starts.</summary>
+public sealed class TenantProvisioningOptions
+{
+    /// <summary>
+    /// The access roles every tenant needs a connection for, Application by
+    /// default. The provisioning process does not run the features, so it
+    /// cannot learn them: add Sealer and Retention when other processes seal
+    /// the audit trail or run its retention. Application cannot be removed.
+    /// </summary>
+    public ISet<TenantDatabaseAccess> RequiredAccess { get; } =
+        new HashSet<TenantDatabaseAccess> { TenantDatabaseAccess.Application };
+
+    internal bool IsValid() =>
+        RequiredAccess.Contains(TenantDatabaseAccess.Application)
+        && RequiredAccess.All(Enum.IsDefined);
+}
+
+/// <summary>
+/// Creates, adopts, migrates, suspends and retires the tenant databases and
+/// replaces their credentials. Only a separate process that no request reaches
+/// uses it: its login writes the catalog, and its host code holds the
+/// administrator credential. One operation at a time works on a tenant, across
+/// processes: it holds the tenant with a lease of two minutes that it renews
+/// while it runs, so the clocks of those processes must agree within seconds.
+/// After a process that died, the tenant is free when the lease ends. An
+/// operation without a result throws InvalidOperationException when it is
+/// refused or stops, with the reason or the type of the error and never a
+/// provider message, and TenantUnknownException for a tenant that does not exist
+/// or was retired. With the audit trail registered, every change of a tenant
+/// adds an entry in the same transaction; the account context then maps the
+/// audit tables.
+/// </summary>
+public interface ITenantProvisioning
+{
+    /// <summary>
+    /// Creates the database of a new tenant, or goes on with a creation that
+    /// stopped, from the first step that was not recorded. The tenant cannot be
+    /// reached before the last step. A tenant that is ready, also a suspended
+    /// one, is left as it is and its result has no error. The id of a retired
+    /// tenant is refused.
+    /// </summary>
+    /// <param name="tenantId">The tenant id: 1 to 128 characters, not blank, no control characters. It is compared exactly.</param>
+    /// <param name="start">Whether the tenant starts active or suspended.</param>
+    /// <param name="cancellationToken">Stops the run; a later call goes on.</param>
+    /// <returns>How far the tenant came.</returns>
+    Task<TenantProvisioningResult> CreateAsync(
+        string tenantId,
+        TenantStart start,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// Registers a tenant database that exists already, under the index its data
+    /// names, and migrates it. Nothing in a database without an identity row can
+    /// prove whose it is, so the caller answers for the connections: check a
+    /// value that only this tenant has before the call. A database that another
+    /// tenant created or adopted is refused. A call after an adoption that
+    /// stopped stores the given connections again. Later creations continue after
+    /// the highest index.
+    /// </summary>
+    /// <param name="tenantId">The tenant id, as for CreateAsync.</param>
+    /// <param name="index">The index of the database, 1 or more. An index in use is refused, also the one of a retired tenant.</param>
+    /// <param name="connections">The connection strings of the database.</param>
+    /// <param name="start">Whether the tenant starts active or suspended.</param>
+    /// <param name="cancellationToken">Stops the run; a later call goes on.</param>
+    /// <returns>How far the tenant came.</returns>
+    Task<TenantProvisioningResult> AdoptAsync(
+        string tenantId,
+        short index,
+        TenantConnections connections,
+        TenantStart start,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// Migrates every active and suspended tenant database. One that fails does
+    /// not stop the others. A database without its identity row is not migrated.
+    /// Read the results before you roll out code that raises
+    /// RequiredSchemaVersion. A cancellation throws and gives no result; a
+    /// second call migrates every database again. Throws
+    /// TenantUnavailableException when the catalog cannot be read.
+    /// </summary>
+    /// <param name="parallelism">How many databases are migrated at a time, 1 or more.</param>
+    /// <param name="cancellationToken">Stops the run.</param>
+    /// <returns>One result for each database, by index.</returns>
+    Task<IReadOnlyList<TenantProvisioningResult>> MigrateAllAsync(
+        int parallelism,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// Suspends an active tenant: its requests are refused and its mail,
+    /// notifications and webhooks wait. Every node knows it within
+    /// RefreshInterval, or MaximumStaleness while the catalog cannot be read.
+    /// </summary>
+    /// <param name="tenantId">The tenant id.</param>
+    /// <param name="cancellationToken">Stops the operation.</param>
+    /// <returns>A task that ends when the state is stored.</returns>
+    Task SuspendAsync(string tenantId, CancellationToken cancellationToken);
+
+    /// <summary>Makes a suspended tenant active again.</summary>
+    /// <param name="tenantId">The tenant id.</param>
+    /// <param name="cancellationToken">Stops the operation.</param>
+    /// <returns>A task that ends when the state is stored.</returns>
+    Task ResumeAsync(string tenantId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// States that the database of a tenant no longer exists: deletes its stored
+    /// connections for good and keeps its row, so neither its id nor its index
+    /// is used again. The tenant must be suspended, or its creation must not
+    /// have ended. Suspend it, wait longer than MaximumStaleness and the longest
+    /// unit of work, export the audit trail and drop the database before the
+    /// call.
+    /// </summary>
+    /// <param name="tenantId">The tenant id.</param>
+    /// <param name="cancellationToken">Stops the operation.</param>
+    /// <returns>A task that ends when the state is stored.</returns>
+    Task RetireAsync(string tenantId, CancellationToken cancellationToken);
+}
+
+/// <summary>How far CreateAsync, AdoptAsync or MigrateAllAsync brought a tenant. Its text does not name the tenant.</summary>
+/// <param name="TenantId">The tenant id.</param>
+/// <param name="LastStep">
+/// The last completed step, 0 when there is none: 1 the index is reserved, 2 the
+/// connections are stored, 3 the database is examined, 4 migrated, 5 has its
+/// identity row, 6 opens with every role, 7 the tenant is ready. MigrateAllAsync
+/// runs the steps 3 to 5.
+/// </param>
+/// <param name="ErrorType">
+/// Null when nothing failed. Otherwise the type of the exception, never its
+/// message, or a reason of Tasselli: Busy, another operation works on the
+/// tenant; LeaseLost, it took the tenant over; Retired; OtherOrigin, a creation
+/// cannot go on with an adoption nor the reverse; IndexInUse; NoIndexLeft, after
+/// 32,767; OtherConnections, the tenant is adopted already with other ones;
+/// ConnectionMissing, a role of RequiredAccess has none; NotEmpty, the new
+/// database has tables and no identity row; IdentityMissing; Identity, it is the
+/// database of another tenant; Schema, it is below RequiredSchemaVersion;
+/// Unreachable, Timeout and Credential, a stored connection does not open; or
+/// the code of an audit error.
+/// </param>
+public sealed record TenantProvisioningResult(
+    string TenantId,
+    int LastStep,
+    string? ErrorType
+)
+{
+    /// <inheritdoc />
+    public override string ToString() =>
+        FormattableString.Invariant(
+            $"[tenant provisioning result: step {LastStep}, error {ErrorType ?? "none"}]"
+        );
+}

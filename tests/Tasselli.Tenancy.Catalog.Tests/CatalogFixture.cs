@@ -276,7 +276,7 @@ internal sealed class CatalogFixture(bool server) : IAsyncDisposable
         }
     }
 
-    private DbContextOptions<T> Options<T>(string connection)
+    public DbContextOptions<T> Options<T>(string connection)
         where T : DbContext
     {
         var options = new DbContextOptionsBuilder<T>();
@@ -284,7 +284,8 @@ internal sealed class CatalogFixture(bool server) : IAsyncDisposable
         return options.Options;
     }
 
-    private string NewConnection(string name)
+    /// <summary>The connection of a database that does not exist yet; the fixture deletes it.</summary>
+    public string NewConnection(string name)
     {
         string connection = server
             ? TestServer.ConnectionString(
