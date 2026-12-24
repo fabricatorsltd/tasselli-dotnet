@@ -345,8 +345,8 @@ sessione parte.
 soggetto bloccato esegue le stesse letture e la stessa singola verifica
 dell'hash di qualsiasi altro. Una password errata risponde `Failed` e scrive la
 solita riga di rifiuto. Solo una password corretta risponde `Blocked`, con
-`BlockedReason` e `HasSecondFactor`: nessuna prova, nessun ricalcolo, il
-tentativo sul nome di login restituito e una riga di audit
+`BlockedReason` e `HasSecondFactor`: nessuna prova, nessun ricalcolo, i
+tentativi sul login e sull'account restituiti e una riga di audit
 `Authentication.LoginBlocked`. Quando `HasSecondFactor` è true, non rivelare mai
 il blocco finché ogni fattore non è riuscito; le route di login lo fanno.
 
@@ -395,17 +395,20 @@ fattore. Con l'authority predefinita di Tasselli ricevono la stessa offerta.
 
 ## Limiti e IP del client
 
-Ogni chiave viene acquisita tutta o nessuna, prima di qualsiasi lavoro che
-dipenda dall'account, quindi i tentativi concorrenti ammettono esattamente il
-limite. Le chiavi della coppia, della rete, della riautenticazione e del reset
-contano anche i successi. Un login la cui password viene verificata restituisce
-i suoi tentativi di `password.login.name`, quindi solo le verifiche fallite
-consumano il budget del nome; un successo non azzera nient'altro:
+Ogni chiave viene acquisita tutta o nessuna, quindi i tentativi concorrenti
+ammettono esattamente il limite. Le due chiavi dell'account vengono prese subito
+dopo la risposta del resolver, le altre prima di qualsiasi lavoro che dipenda
+dall'account. Le chiavi della coppia, della rete, della riautenticazione e del
+reset contano anche i successi. Un login la cui password viene verificata
+restituisce i suoi tentativi di `password.login.name` e
+`password.login.account`, quindi solo le verifiche fallite consumano quei
+budget; un successo non azzera nient'altro:
 
 | Chiave | Partizione | Predefinito | Opzione |
 | --- | --- | --- | --- |
 | `password.login.pair` | login più rete | 10 ogni 15 minuti | `LoginPairLimit` |
 | `password.login.name` | login, da qualsiasi rete | 100 all'ora e 500 al giorno | `LoginNameLimits` |
+| `password.login.account` | l'account a cui risolve il login | 100 all'ora e 500 al giorno | `LoginNameLimits` |
 | `password.network` | rete | 300 ogni 15 minuti | `NetworkLimit` |
 | `password.reauth` | soggetto della sessione | 10 al minuto e 200 al giorno | `ReauthSubjectLimits` |
 | `password.reset.pair` | login più rete | 3 all'ora | `ResetPairLimit` |
@@ -420,13 +423,25 @@ terza parte che spende 500 fallimenti su un login in un giorno, cosa che un
 solo indirizzo può fare entro il limite della coppia in circa 13 ore, blocca il
 login con password per quel login, password corretta compresa, fino a un
 giorno. I login corretti non lo consumano mai, quindi gli accessi del
-titolare non avvicinano quel giorno. Una password verificata restituisce il
-tentativo sul nome qualunque sia l'esito, `SecondFactorRequired` compreso. La
-restituzione è best effort: se fallisce, il tentativo resta contato, il login
-mantiene il suo esito e `tasselli.password_login.release_failures` sul meter
-`Tasselli.Authentication` lo conta. Anche la riautenticazione usa
-`password.network`. Le partizioni sono salvate solo all'interno del digest HMAC
+titolare non avvicinano quel giorno. Una password verificata restituisce i
+tentativi sul nome e sull'account qualunque sia l'esito, `SecondFactorRequired`
+compreso. La restituzione è best effort: se fallisce, i tentativi restano
+contati, il login mantiene il suo esito e
+`tasselli.password_login.release_failures` sul meter `Tasselli.Authentication`
+lo conta. Anche la riautenticazione usa `password.network`. Le partizioni sono salvate solo all'interno del digest HMAC
 del limiter; consulta [limiti di azione](doc:action-limits).
+
+La chiave dell'account conta insieme ogni login che il resolver associa a un
+account, per esempio un nome utente, un indirizzo email e ogni variante di
+scrittura che accetta, con i valori di `LoginNameLimits`. Quando è piena, la
+password viene comunque verificata ma il login risponde `Failed`, come per una
+password errata, mai `Throttled`: un tempo di attesa che solo un account può dare
+rivelerebbe che il login ne ha uno. Un login che non risolve ad alcun account usa
+una chiave propria, così le chiamate al limiter sono le stesse. Fino alla fine
+della finestra anche la password corretta del titolare riceve la risposta di una
+password errata, e un reset della password non svuota la chiave; gli altri metodi
+di accesso continuano a funzionare.
+`tasselli.password_login.account_limited` conta questi login.
 
 Passa la rete del client come `NetworkPartition`, di solito
 `HttpContext.GetClientIpPartition()`. Un valore null o `"anonymous"`, che
@@ -1082,6 +1097,8 @@ Quando cresce, alcuni account hanno bisogno di un
 Non ha tag e non scrive righe di log, quindi non dice quali account.
 
 Lo stesso meter contiene anche
+`tasselli.password_login.account_limited` (consulta
+[i limiti e l'IP del client](doc:passwords#limits-and-the-client-ip)),
 `tasselli.password_login.recheck_failures` e
 `tasselli.password_login.compliance_unsupported` (consulta
 [rendi più severa la policy](doc:passwords#tighten-the-policy-without-locking-anyone-out));

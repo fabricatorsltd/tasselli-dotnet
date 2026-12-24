@@ -897,6 +897,20 @@ internal sealed class ErasureHarness : IAsyncDisposable
                     partition
                 )
             ),
+            .. new[]
+            {
+                key,
+                AuthenticationRules.Hash("absent:" + partition),
+            }.SelectMany(account =>
+                passwords.LoginNameLimits.Select(l =>
+                    ActionLimitDigest.KeyHash(
+                        secret,
+                        "password.login.account",
+                        l.Window.Ticks,
+                        account
+                    )
+                )
+            ),
             .. passwords.ResetLoginLimits.Select(l =>
                 ActionLimitDigest.KeyHash(
                     secret,

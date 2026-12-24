@@ -904,6 +904,11 @@ internal static class ActionLimitDigest
             }
         }
         Add("password.reauth", accountKey, passwords.ReauthSubjectLimits);
+        Add(
+            PasswordCredentialService.AccountLimitKey,
+            accountKey,
+            passwords.LoginNameLimits
+        );
         Add("password.reset.account", accountKey, passwords.ResetAccountLimits);
         Add(
             "mfa.login.subject",
@@ -940,6 +945,11 @@ internal static class ActionLimitDigest
                 normalized.ToUpperInvariant()
             );
             Add("password.login.name", partition, passwords.LoginNameLimits);
+            Add(
+                PasswordCredentialService.AccountLimitKey,
+                PasswordCredentialService.AbsentAccount(partition),
+                passwords.LoginNameLimits
+            );
             Add("password.reset.login", partition, passwords.ResetLoginLimits);
             Add("email-link.login", partition, identity.EmailLink.LoginLimits);
             Add(

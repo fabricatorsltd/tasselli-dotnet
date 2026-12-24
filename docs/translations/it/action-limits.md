@@ -125,8 +125,9 @@ prima che il chiamante prosegua, così un tentativo conta anche quando il
 chiamante fallisce dopo. Un errore transitorio ripete l'intera acquisizione; una
 ripetizione dopo una conferma persa può contare un tentativo due volte, mai
 zero. `ReleaseAsync` restituisce un'acquisizione per chiave, allo stesso modo;
-il login con password lo usa per restituire il tentativo di
-`password.login.name` di una password verificata. Le chiavi sono `password.login.pair`, `password.login.name`,
+il login con password lo usa per restituire i tentativi di
+`password.login.name` e `password.login.account` di una password verificata. Le
+chiavi sono `password.login.pair`, `password.login.name`, `password.login.account`,
 `password.network`, `password.reauth`, `password.reset.pair`,
 `password.reset.login`, `password.reset.network`, `passkey.login.network` e
 `passkey.login.global`, nella stessa tabella `action_limits` e con la stessa

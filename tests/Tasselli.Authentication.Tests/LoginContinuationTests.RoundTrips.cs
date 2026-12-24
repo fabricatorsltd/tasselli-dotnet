@@ -509,7 +509,7 @@ public sealed partial class LoginContinuationTests
         // Commands and transaction commands (BEGIN, COMMIT, ROLLBACK and
         // savepoints) on SQLite: in 0.37.0 these counts were 23 and 14, 15
         // and 2, 45 and 18, 41 and 12.
-        (int, int)[] sqlite = [(15, 6), (12, 2), (30, 10), (28, 8)];
+        (int, int)[] sqlite = [(21, 10), (17, 4), (39, 12), (37, 10)];
         (int, int)[] counted = [wrongCold, wrong, successNewNetwork, success];
         if (!postgres)
         {

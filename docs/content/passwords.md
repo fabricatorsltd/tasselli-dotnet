@@ -328,7 +328,7 @@ link whose mailed login now resolves to a different account answers
 blocked subject takes the same reads and the same single hash verification as
 any other. A wrong password answers `Failed` and writes the usual rejection row.
 Only a correct password answers `Blocked`, with `BlockedReason` and
-`HasSecondFactor`: no proof, no rehash, the login-name attempt given back and an
+`HasSecondFactor`: no proof, no rehash, the login and account attempts given back and an
 `Authentication.LoginBlocked` audit row. When `HasSecondFactor` is true, never
 reveal the block until every factor has succeeded; the login routes do that.
 
@@ -374,16 +374,18 @@ Tasselli's default authority both get the same offer.
 
 ## Limits and the client IP
 
-Every key is acquired all or none, before any account-dependent work, so
-concurrent attempts admit exactly the limit. The pair, network, reauthentication
+Every key is acquired all or none, so concurrent attempts admit exactly the
+limit. The two account keys are taken right after the resolver answers, the
+others before any account-dependent work. The pair, network, reauthentication
 and reset keys count successes too. A login whose password verifies gives its
-`password.login.name` attempts back, so only failed verifications spend the
-name budget; nothing else is reset on a success:
+`password.login.name` and `password.login.account` attempts back, so only
+failed verifications spend those budgets; nothing else is reset on a success:
 
 | Key | Partition | Default | Option |
 | --- | --- | --- | --- |
 | `password.login.pair` | login plus network | 10 per 15 minutes | `LoginPairLimit` |
 | `password.login.name` | login, from any network | 100 per hour and 500 per day | `LoginNameLimits` |
+| `password.login.account` | the account the login resolves to | 100 per hour and 500 per day | `LoginNameLimits` |
 | `password.network` | network | 300 per 15 minutes | `NetworkLimit` |
 | `password.reauth` | session subject | 10 per minute and 200 per day | `ReauthSubjectLimits` |
 | `password.reset.pair` | login plus network | 3 per hour | `ResetPairLimit` |
@@ -398,12 +400,23 @@ online-guessing ceiling, and it has a residual cost: a third party who spends
 limit in about 13 hours, blocks password login for that login, the correct
 password included, for up to a day. Correct logins never spend it, so the
 owner's own sign-ins do not bring that day closer. A verified password gives
-the name attempt back whatever the outcome, `SecondFactorRequired` included.
-The give-back is best effort: when it fails, the attempt stays counted, the
-login keeps its outcome and `tasselli.password_login.release_failures` on
-the `Tasselli.Authentication` meter counts it. Reauthentication also takes
+the name and account attempts back whatever the outcome, `SecondFactorRequired`
+included. The give-back is best effort: when it fails, the attempts stay
+counted, the login keeps its outcome and
+`tasselli.password_login.release_failures` on the `Tasselli.Authentication`
+meter counts it. Reauthentication also takes
 `password.network`. Partitions are stored only inside the limiter's HMAC
 digest; see [action limits](doc:action-limits).
+
+The account key counts together every login the resolver maps to one account,
+for example a username, an email address and each spelling it accepts, with the
+values of `LoginNameLimits`. When it is full, the password is still verified but
+the login answers `Failed`, as for a wrong password, never `Throttled`: a retry
+time only an account can give would reveal that the login has one. A login that
+resolves to no account takes a key of its own, so the limiter calls are the
+same. Until the window ends the owner's correct password is answered as a wrong
+one too, and a password reset does not empty the key; the other sign-in methods
+keep working. `tasselli.password_login.account_limited` counts these logins.
 
 Pass the client network as `NetworkPartition`, usually
 `HttpContext.GetClientIpPartition()`. A null value or `"anonymous"`, which
@@ -1002,6 +1015,8 @@ whatever the user typed. When it grows, some accounts need a
 has no tags and writes no log line, so it does not say which accounts.
 
 The same meter also carries
+`tasselli.password_login.account_limited` (see
+[limits and the client IP](doc:passwords#limits-and-the-client-ip)),
 `tasselli.password_login.recheck_failures` and
 `tasselli.password_login.compliance_unsupported` (see
 [tighten the policy](doc:passwords#tighten-the-policy-without-locking-anyone-out));
