@@ -354,6 +354,52 @@ builder.Services.AddTasselliMailTemplateStore<AppDbContext>(options =>
 Anche la cache di parsing di Scriban usa come chiave uno SHA-256 di ogni
 sorgente.
 
+### Chi può modificare un template
+
+Un template decide dove va ogni valore del suo modello, quindi chi lo modifica
+maneggia quei valori. Affida ogni chiave di template alle persone a cui affideresti il
+suo modello:
+
+| Template | Chi lo modifica |
+| --- | --- |
+| Reimpostazione della password, link di accesso, conferma, invito, codice monouso | Solo chi gestisce l'host. Distribuiscili con l'applicazione |
+| Testi senza segreti nel modello, come una newsletter o l'avviso di un ordine | Un cliente può modificarli, per la propria posta |
+| Un layout | Le persone a cui affidi ogni template che lo indica: riceve l'intero modello come `data` |
+
+- **Controlla la chiave sul server a ogni salvataggio.** Tieni un elenco delle chiavi
+  che un cliente può modificare, rifiuta tutte le altre e controlla anche la
+  `LayoutKey`. Le varianti seguono la stessa regola: il tuo `IMailTemplateVariants`
+  restituisce il testo di un cliente solo per quelle chiavi.
+- **Offri le parole al posto del template.** Per lasciare che un cliente cambi il tono
+  di un messaggio che contiene un link, il template resta tuo e il suo saluto o la sua
+  firma arrivano come valore del modello. `Html` gli applica l'escape; con
+  `HtmlExplicitEscaping` stampalo con `html.escape`, altrimenti il suo testo diventa
+  markup.
+- **I limiti del renderer non giudicano un testo.** Limitano l'output, i cicli e ciò
+  che un template può raggiungere, non quanto dura né che cosa fa con il suo modello.
+
+Mostra un'anteprima prima di salvare. Genera il testo con dati di esempio fissi, mai
+con i dati di una persona reale o con un link funzionante, e mostra l'HTML in un frame
+senza script e senza accesso alla tua pagina:
+
+```csharp
+using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+limit.CancelAfter(TimeSpan.FromSeconds(5));
+LocalizedMail preview = await Task
+    .Run(() => templates.RenderAsync(edited, SampleData, limit.Token), limit.Token)
+    .WaitAsync(limit.Token);
+```
+
+Il token limita il tempo: un template ancora in esecuzione si ferma al suo passo
+successivo. Un singolo passo, come la ricerca in un testo molto lungo, può durare ancora
+qualche secondo, e fino ad allora la chiamata terrebbe ferma la tua richiesta. `Task.Run` con `WaitAsync` chiude la richiesta in tempo
+e lascia finire quel passo in background, quindi limita anche quante anteprime può
+avviare una persona.
+
+```html
+<iframe sandbox srcdoc="(the encoded HtmlBody)"></iframe>
+```
+
 ## Varianti
 
 Un host può volere parole diverse per la stessa mail, per tema, canale di
