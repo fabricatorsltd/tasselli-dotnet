@@ -516,8 +516,8 @@ upgrade, names no database and exists in several. The tenant sealer:
 2. once the chain had no new seal for `OrphanAge`, signs a final checkpoint
    at its head (or keeps the last one when it already covers the head),
    anchors it when an `IAuditCheckpointAnchor` is registered, and closes the
-   chain. A failed signature or anchor leaves the chain open for the next
-   scan. A legacy head with no seal yet has nothing to sign and stays open.
+   chain. A failed signature or anchor leaves that chain open for the next
+   scan, and the others are closed. A legacy head with no seal yet has nothing to sign and stays open.
 
 The final checkpoint is anchored through
 `IAuditCheckpointAnchor.AnchorAsync(checkpoint, databaseIndex, cancellationToken)`.
@@ -775,6 +775,18 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
 - Each pass seals the chains with the oldest pending entries first, and writes
   interval checkpoints for chains never checkpointed first, then for those
   whose last checkpoint is oldest, so busy partitions cannot starve the others.
+- A chain that fails does not stop the others: the pass goes on, then fails with
+  the first error. A chain that failed, or that another sealer holds, is tried
+  again at every pass, after the others and without taking one of their
+  `ChainsPerPass` places. A pass ends early only when the database no longer
+  answers.
+- The log names a chain that failed, with its tenant database under the tenant
+  sealer: at the first failure, then once per `CheckpointScanInterval` until the
+  chain goes on. It gives the type of the error, never its text, except for a chain
+  without a head (next point), where it says what to restore.
+- The sealer creates the head of a new chain. It never creates one for a chain
+  that already has seals or checkpoints: sealing that chain fails until you
+  restore the head row, from the backup its newest seal comes from.
 - `sealerContextFactory` should connect as the sealer database principal. Without
   it the sealer uses the application factory and logs a warning at start,
   because then the application principal can also write seals. Set
@@ -795,10 +807,14 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   receipt is saved in `ExternalReceipt`. Tasselli ships no anchor. Without one,
   removal of the newest entries and the head is not detectable beyond the last
   checkpoint someone kept elsewhere.
-- The hosted sealer also runs maintenance every `MaintenanceInterval` (1 day):
-  it reports orphaned entries (`tasselli.audit.orphan_entries`) and removes
-  pending rows that match no entry (`tasselli.audit.pending_rejected`). After
-  a pending row was deleted by hand, call
+- The hosted sealer also runs maintenance every `MaintenanceInterval` (1 day),
+  also when a chain fails (then again after `OrphanAge`, when that is shorter): it
+  reports orphaned entries
+  (`tasselli.audit.orphan_entries`), looking back `OrphanWindow` (7 days), and
+  removes pending rows that match no entry (`tasselli.audit.pending_rejected`),
+  whatever their date. Both leave the last `OrphanAge` (1 hour) alone. An entry
+  and its pending row are written by one transaction, so a transaction still open
+  never looks like either. After a pending row was deleted by hand, call
   `AuditTrailMaintenance<TContext>.RequeueOrphansAsync` to re-insert it. The
   orphan count and the requeue run on the application factory, or on the
   `maintenanceContextFactory` passed to `AddTasselliAuditSealer`; the cleanup
@@ -825,7 +841,9 @@ hosted sealers run every `CheckpointScanInterval` (5 minutes by default, and on
 `AuditSealerOptions` as well as `AuditTenantSealerOptions`; the first scan runs
 at start). The checkpoint of a quiet chain can therefore arrive up to
 `CheckpointInterval` plus `CheckpointScanInterval` after its last one. A scan
-takes `ChainsPerPass` chains (100 by default). When that page was full and at
+takes `ChainsPerPass` chains (100 by default). A chain that cannot be signed
+does not stop the others and is tried after them in the next page; three failures
+in a row end the page, as when the signer is down. When that page was full and at
 least one of its chains was signed or refused, the next poll takes another page,
 so many chains that go quiet together are signed page by page. Refused chains
 are skipped and take no place in the page. The scan of a tenant database works
@@ -963,9 +981,9 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   chained events with neither seal nor pending row are counted on
   `tasselli.audit.orphan_entries`, and pending rows that match no chained
   event, or an already sealed one, are deleted and counted on
-  `tasselli.audit.pending_rejected`. Both look back `OrphanWindow` (7 days)
-  and ignore rows younger than `OrphanAge` (1 hour), as set on
-  `AccessChainOptions`. `AccessChainMaintenance.RequeueOrphansAsync` puts
+  `tasselli.audit.pending_rejected`. The orphan count looks back `OrphanWindow`
+  (7 days), the removal has no such limit, and both ignore rows younger than
+  `OrphanAge` (1 hour), as set on `AccessChainOptions`. `AccessChainMaintenance.RequeueOrphansAsync` puts
   orphans back in the queue.
 
 ### Enable it on every node, then backfill

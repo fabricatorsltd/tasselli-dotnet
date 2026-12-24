@@ -1,5 +1,8 @@
 using System.Collections.Immutable;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Auditing;
@@ -146,13 +149,155 @@ public sealed class AuditTenantSealerScanTests
         Assert.Empty(await UnsignedAsync(tenants, 1));
     }
 
+    [Fact]
+    public async Task AFailedChainHoldsUpNothingElseOfItsDatabase()
+    {
+        await using TenantDatabases tenants = await QuietAsync(1, 2);
+        AuditFixture database = tenants.Tenant(1);
+        // More entries for a chain whose head is gone, so it always fails.
+        await tenants.WriteAsync(1, "s1.c-x0");
+        await using (AuditTestContext context = database.CreateDbContext())
+        {
+            await context
+                .Set<AuditChainHeadRecord>()
+                .Where(head => head.ChainId == "Records:s1.c-x0")
+                .ExecuteDeleteAsync();
+            context.Add(
+                new AuditPendingRecord
+                {
+                    EntryId = Guid.NewGuid(),
+                    ChainId = "Records:s1.c-x1",
+                }
+            );
+            await context.SaveChangesAsync();
+        }
+        tenants.Advance(TimeSpan.FromSeconds(1));
+        await tenants.WriteAsync(1, "s1.c-new");
+        var log = new WarningLogger<AuditTenantSealer>();
+        using AuditTenantSealer sealer = Sealer(tenants, logger: log);
+
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            sealer.SealDatabaseAsync(tenants.Databases[0])
+        );
+        Assert.Contains(log.Errors, line =>
+            line.Contains("Records:s1.c-x0", StringComparison.Ordinal)
+            && line.Contains("restore the head row", StringComparison.Ordinal)
+        );
+        // Sealed before: x0 and x1. Now: new, and x1 has its checkpoint.
+        Assert.Equal(3, await tenants.SealedAsync(1));
+        Assert.Empty(await UnsignedAsync(tenants, 1));
+
+        // The hosted pass still runs the maintenance once it is due.
+        tenants.Advance(TimeSpan.FromHours(3));
+        await RunDuePassesAsync(sealer);
+        await using AuditTestContext left = database.CreateDbContext();
+        Assert.Equal(
+            "Records:s1.c-x0",
+            (await left.Set<AuditPendingRecord>().SingleAsync()).ChainId
+        );
+    }
+
+    // An own chain, and a legacy one, whose head is also read to know whether
+    // the chain is closed.
+    [Theory]
+    [InlineData("s1.c-x0")]
+    [InlineData("aaa")]
+    public async Task AHeadThatCannotBeReadHoldsUpNothingElseOfItsDatabase(
+        string partition
+    )
+    {
+        string broken = "Records:" + partition;
+        await using TenantDatabases tenants = await QuietAsync(1, 2);
+        await QuietChainAsync(tenants, 1, "aaa");
+        await tenants.WriteAsync(1, partition);
+        tenants.Advance(TimeSpan.FromSeconds(1));
+        await tenants.WriteAsync(1, "s1.c-new");
+        AuditFixture database = tenants.Tenant(1);
+        await using (AuditTestContext context = database.CreateDbContext())
+        {
+            context.Add(
+                new AuditPendingRecord
+                {
+                    EntryId = Guid.NewGuid(),
+                    ChainId = "Records:s1.c-x1",
+                }
+            );
+            await context.SaveChangesAsync();
+        }
+        var log = new WarningLogger<AuditTenantSealer>();
+        using AuditTenantSealer sealer = Sealer(
+            tenants,
+            router: new UnreadableHead(tenants.Router, broken),
+            logger: log
+        );
+
+        // The scan needs more than one page, and a failed pass pauses.
+        for (int pass = 0; pass < 4; pass++)
+        {
+            await RunDuePassesAsync(sealer);
+            tenants.Advance(TimeSpan.FromMinutes(1));
+        }
+        // Sealed before: x0, x1 and aaa. Now: new.
+        Assert.Equal(4, await tenants.SealedAsync(1));
+        Assert.DoesNotContain(await UnsignedAsync(tenants, 1), chain =>
+            chain != broken && chain != "Records:aaa"
+        );
+
+        tenants.Advance(TimeSpan.FromHours(3));
+        await RunDuePassesAsync(sealer);
+        await using AuditTestContext left = database.CreateDbContext();
+        Assert.Equal(
+            broken,
+            (await left.Set<AuditPendingRecord>().SingleAsync()).ChainId
+        );
+        Assert.Contains(log.Errors, line =>
+            line.Contains(
+                broken + " of tenant database 1 ",
+                StringComparison.Ordinal
+            )
+        );
+        Assert.DoesNotContain(log.Errors, line =>
+            line.Contains("v-secret", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
+    public async Task ALegacyChainThatCannotBeClosedDoesNotHoldUpTheOthers()
+    {
+        await using TenantDatabases tenants = await QuietAsync(1, 0);
+        await QuietChainAsync(tenants, 1, "aaa");
+        await QuietChainAsync(tenants, 1, "bbb");
+        tenants.Advance(TimeSpan.FromHours(2));
+        var signer = new FailingSigner(tenants.Signer)
+        {
+            // The chains are closed in the order of their names.
+            FailsAt = 1,
+        };
+        using AuditTenantSealer sealer = Sealer(tenants, signer: signer);
+
+        // The scan skips the two chains on its first page; they are closed
+        // after its last one.
+        Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[0]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sealer.SealDatabaseAsync(tenants.Databases[0])
+        );
+
+        Assert.Null(await tenants.HeadOwnerAsync(1, "Records:aaa"));
+        Assert.Equal(
+            "tasselli:closed:s1",
+            await tenants.HeadOwnerAsync(1, "Records:bbb")
+        );
+    }
+
     private AuditTenantSealer Sealer(
         TenantDatabases tenants,
         int parallelism = 4,
-        IAuditCheckpointSigner? signer = null
+        IAuditCheckpointSigner? signer = null,
+        ITenantDatabaseRouter? router = null,
+        ILogger<AuditTenantSealer>? logger = null
     ) =>
         new(
-            tenants.Router,
+            router ?? tenants.Router,
             [],
             [],
             Options.Create(
@@ -166,7 +311,7 @@ public sealed class AuditTenantSealerScanTests
             signer ?? tenants.Signer,
             [],
             tenants.Clock,
-            _log
+            logger ?? _log
         );
 
     private static async Task<int> RunDuePassesAsync(AuditTenantSealer sealer)
@@ -237,6 +382,8 @@ public sealed class AuditTenantSealerScanTests
     {
         public bool Fails { get; set; }
 
+        public int FailsAt { get; init; }
+
         public int Calls { get; private set; }
 
         public string KeyId => inner.KeyId;
@@ -260,9 +407,108 @@ public sealed class AuditTenantSealerScanTests
         )
         {
             Calls++;
-            return Fails
+            return Fails || Calls == FailsAt
                 ? throw new InvalidOperationException("Signer down.")
                 : inner.SignAsync(keyId, payload, cancellationToken);
+        }
+    }
+
+    // Opens contexts on which every statement about the head of one chain
+    // fails.
+    private sealed class UnreadableHead(
+        ITenantDatabaseRouter inner,
+        string chainId
+    ) : DbCommandInterceptor, ITenantDatabaseRouter
+    {
+        public TenantDatabase AccountDatabase => inner.AccountDatabase;
+
+        public ValueTask<TenantDatabase?> ForScopeAsync(
+            string scope,
+            CancellationToken cancellationToken
+        ) => inner.ForScopeAsync(scope, cancellationToken);
+
+        public ValueTask<TenantDatabase?> ForIndexAsync(
+            short index,
+            CancellationToken cancellationToken
+        ) => inner.ForIndexAsync(index, cancellationToken);
+
+        public IAsyncEnumerable<TenantDatabase> AllAsync(
+            CancellationToken cancellationToken
+        ) => inner.AllAsync(cancellationToken);
+
+        public ValueTask<short?> IndexOfAsync(
+            DbContext context,
+            CancellationToken cancellationToken
+        ) => inner.IndexOfAsync(context, cancellationToken);
+
+        public async ValueTask<DbContext> OpenAsync(
+            TenantDatabase database,
+            TenantDatabaseAccess access,
+            CancellationToken cancellationToken
+        )
+        {
+            DbContext context = await inner.OpenAsync(
+                database,
+                access,
+                cancellationToken
+            );
+            if (context is not AuditTestContext)
+            {
+                return context;
+            }
+            await using (context)
+            {
+                var options =
+                    (DbContextOptions<AuditTestContext>)
+                        context.GetService<IDbContextOptions>();
+                return new AuditTestContext(
+                    new DbContextOptionsBuilder<AuditTestContext>(options)
+                        .AddInterceptors(this)
+                        .Options
+                );
+            }
+        }
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Check(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Check(command);
+            return ValueTask.FromResult(result);
+        }
+
+        private void Check(DbCommand command)
+        {
+            if (
+                command.CommandText.Contains(
+                    "audit_chain_heads",
+                    StringComparison.Ordinal
+                )
+                && command
+                    .Parameters.Cast<DbParameter>()
+                    .Any(parameter => chainId.Equals(parameter.Value))
+            )
+            {
+                throw new InvalidOperationException("v-secret");
+            }
         }
     }
 

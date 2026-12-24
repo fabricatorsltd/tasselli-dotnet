@@ -48,9 +48,22 @@ public sealed class EfAccessChainSource<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        // Oldest backlog first, so busy partitions cannot starve the rest.
+        IQueryable<AuthenticationAuditChainRecord> chains =
+            context.Set<AuthenticationAuditChainRecord>();
+        IQueryable<AuthenticationAuditRecord> audits =
+            context.Set<AuthenticationAuditRecord>();
+        IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
+        // Oldest backlog first, so busy partitions cannot starve the rest;
+        // rows that ReadPendingAsync never returns take no place.
         return await context
             .Set<AccessPendingRecord>()
+            .Where(row =>
+                chains.Any(chain =>
+                    chain.AuditId == row.AuditId && chain.ChainId == row.ChainId
+                )
+                && audits.Any(audit => audit.Id == row.AuditId)
+                && !seals.Any(seal => seal.AuditId == row.AuditId)
+            )
             .GroupBy(row => row.ChainId)
             .Select(group => new
             {
@@ -152,6 +165,30 @@ public sealed class EfAccessChainSource<TContext>(
             )
             {
                 return null;
+            }
+            if (
+                await context
+                    .Set<AccessSealRecord>()
+                    .AnyAsync(
+                        seal => seal.ChainId == chainId,
+                        cancellationToken
+                    )
+                || await context
+                    .Set<AccessCheckpointRecord>()
+                    .AnyAsync(
+                        checkpoint => checkpoint.ChainId == chainId,
+                        cancellationToken
+                    )
+            )
+            {
+                // Another sealer may have created the head and sealed since
+                // it was looked for; else a new head would start the chain a
+                // second time.
+                if (attempt == 0)
+                {
+                    continue;
+                }
+                throw new AuditHeadMissingException(chainId);
             }
             context.Add(
                 new AccessChainHeadRecord
@@ -960,15 +997,17 @@ public sealed class AccessChainMaintenance<TContext>(
     }
 
     /// <summary>
-    /// Deletes pending rows recorded between now minus OrphanWindow and now
-    /// minus OrphanAge that match no chained event of their chain, or whose
-    /// event is already sealed; returns how many.
+    /// Deletes pending rows that match no chained event of their chain, or
+    /// whose event is already sealed, whatever their date except those
+    /// recorded within OrphanAge of now; returns how many.
     /// </summary>
     public async Task<int> CleanupPendingAsync(
         CancellationToken cancellationToken = default
     )
     {
-        (long from, long to) = Window();
+        long now = clock.GetUtcNow().UtcTicks;
+        long before = now - options.Value.OrphanAge.Ticks;
+        long after = now + options.Value.OrphanAge.Ticks;
         await using TContext context = await (
             sealer?.Factory ?? factory
         ).CreateDbContextAsync(cancellationToken);
@@ -977,11 +1016,17 @@ public sealed class AccessChainMaintenance<TContext>(
         IQueryable<AuthenticationAuditRecord> audits =
             context.Set<AuthenticationAuditRecord>();
         IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
-        return await context
+        // An event and its pending row are written by one transaction. A row
+        // the first statement returns is therefore committed, and so is its
+        // event before the second one starts: only a statement of its own,
+        // not one that reads the events first, can tell that none exists.
+        IQueryable<AccessPendingRecord> rejected = context
             .Set<AccessPendingRecord>()
             .Where(pending =>
-                pending.OccurredUtcTicks >= from
-                && pending.OccurredUtcTicks < to
+                (
+                    pending.OccurredUtcTicks < before
+                    || pending.OccurredUtcTicks > after
+                )
                 && (
                     !chains.Any(chain =>
                         chain.AuditId == pending.AuditId
@@ -990,8 +1035,27 @@ public sealed class AccessChainMaintenance<TContext>(
                     || !audits.Any(audit => audit.Id == pending.AuditId)
                     || seals.Any(seal => seal.AuditId == pending.AuditId)
                 )
-            )
-            .ExecuteDeleteAsync(cancellationToken);
+            );
+        int total = 0;
+        while (true)
+        {
+            Guid[] page = await rejected
+                .OrderBy(pending => pending.AuditId)
+                .Select(pending => pending.AuditId)
+                .Take(PageSize)
+                .ToArrayAsync(cancellationToken);
+            int deleted =
+                page.Length == 0
+                    ? 0
+                    : await rejected
+                        .Where(pending => page.Contains(pending.AuditId))
+                        .ExecuteDeleteAsync(cancellationToken);
+            total += deleted;
+            if (deleted == 0 || page.Length < PageSize)
+            {
+                return total;
+            }
+        }
     }
 
     /// <summary>

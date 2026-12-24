@@ -2121,12 +2121,15 @@ public sealed class AuditRetentionTests
     }
 }
 
-// Keeps the text of every warning.
+// Keeps the text of every warning and of every error.
 internal sealed class WarningLogger<T> : ILogger<T>
 {
     private readonly ConcurrentQueue<string> _warnings = new();
+    private readonly ConcurrentQueue<string> _errors = new();
 
     public IReadOnlyList<string> Warnings => [.. _warnings];
+
+    public IReadOnlyList<string> Errors => [.. _errors];
 
     public IDisposable? BeginScope<TState>(TState state)
         where TState : notnull => null;
@@ -2145,6 +2148,10 @@ internal sealed class WarningLogger<T> : ILogger<T>
         if (logLevel == LogLevel.Warning)
         {
             _warnings.Enqueue(formatter(state, exception));
+        }
+        else if (logLevel == LogLevel.Error)
+        {
+            _errors.Enqueue(formatter(state, exception));
         }
     }
 }

@@ -112,7 +112,7 @@ public interface IAuditChainSource
 {
     AuditStream Stream { get; }
 
-    /// <summary>Chains that have pending rows, at most limit.</summary>
+    /// <summary>Chains that have pending rows ReadPendingAsync returns, at most limit.</summary>
     Task<IReadOnlyList<string>> ListPendingChainsAsync(
         int limit,
         CancellationToken cancellationToken
@@ -124,7 +124,7 @@ public interface IAuditChainSource
         CancellationToken cancellationToken
     );
 
-    /// <summary>Takes or renews the chain lease; null when another owner holds it. Creates the head at genesis.</summary>
+    /// <summary>Takes or renews the chain lease; null when another owner holds it. Creates the head at genesis, but never for a chain that has seals or checkpoints: that throws.</summary>
     Task<AuditChainHead?> TryLeaseAsync(
         string chainId,
         string owner,
