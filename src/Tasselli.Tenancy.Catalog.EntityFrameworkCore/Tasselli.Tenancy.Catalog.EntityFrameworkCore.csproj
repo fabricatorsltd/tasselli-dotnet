@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <RootNamespace>Tasselli.Tenancy.Catalog</RootNamespace>
+    <Description>A database for each tenant: the catalog in the account database, the router over it and the check that a connection reaches the database it was meant for.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Tasselli.Application/Tasselli.Application.csproj" />
+    <ProjectReference Include="../Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+  </ItemGroup>
+</Project>

@@ -43,6 +43,7 @@
     <Project Path="src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
     <Project Path="src/Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj" />
     <Project Path="src/Tasselli.Kernel/Tasselli.Kernel.csproj" />
+    <Project Path="src/Tasselli.Tenancy.Catalog.EntityFrameworkCore/Tasselli.Tenancy.Catalog.EntityFrameworkCore.csproj" />
     <Project Path="src/Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj" />
     <Project Path="src/Tasselli.Tenancy.Rows.EntityFrameworkCore/Tasselli.Tenancy.Rows.EntityFrameworkCore.csproj" />
     <Project Path="src/Tasselli.Testing/Tasselli.Testing.csproj" />

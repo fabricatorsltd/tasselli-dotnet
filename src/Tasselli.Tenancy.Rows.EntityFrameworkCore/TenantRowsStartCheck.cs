@@ -51,6 +51,8 @@ internal static class TenantRowsRules
         "Tasselli.Authentication.EntityFrameworkCore",
         "Tasselli.Detection.EntityFrameworkCore",
         "Tasselli.Infrastructure",
+        "Tasselli.Tenancy.Catalog.EntityFrameworkCore",
+        "Tasselli.Tenancy.EntityFrameworkCore",
         "Tasselli.Webhooks.EntityFrameworkCore",
     ];
 

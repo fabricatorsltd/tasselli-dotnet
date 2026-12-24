@@ -1053,6 +1053,10 @@
       "project": "src/Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj"
     },
     {
+      "id": "Tasselli.Tenancy.Catalog.EntityFrameworkCore",
+      "project": "src/Tasselli.Tenancy.Catalog.EntityFrameworkCore/Tasselli.Tenancy.Catalog.EntityFrameworkCore.csproj"
+    },
+    {
       "id": "Tasselli.Tenancy.Rows.EntityFrameworkCore",
       "project": "src/Tasselli.Tenancy.Rows.EntityFrameworkCore/Tasselli.Tenancy.Rows.EntityFrameworkCore.csproj"
     },

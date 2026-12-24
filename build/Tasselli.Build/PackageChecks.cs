@@ -480,6 +480,7 @@ internal static class PackageChecks
                 "Tasselli.Auditing.EntityFrameworkCore",
                 "Tasselli.Auditing.AspNetCore",
                 "Tasselli.Tenancy.EntityFrameworkCore",
+                "Tasselli.Tenancy.Catalog.EntityFrameworkCore",
                 "Tasselli.Tenancy.Rows.EntityFrameworkCore",
                 "Tasselli.Notifications.AspNetCore",
                 "Tasselli.Presence.AspNetCore",
