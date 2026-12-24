@@ -873,6 +873,25 @@ internal sealed partial class WebhookWorker(
             now
         );
 
+    // The claimable rows with the time each has been ready since: its due
+    // time or, when later, the end of its subscription's pause. The pause is
+    // on the subscription alone, so without it a delivery that waited would
+    // count as late, and go before the ones that did not wait.
+    private static IQueryable<Ready> ReadyRows(DbContext context, long now) =>
+        from row in Claimable(context, now)
+        join subscription in context.Set<WebhookSubscriptionRecord>()
+            on row.SubscriptionId equals subscription.Id
+        select new Ready
+        {
+            Scope = row.Scope,
+            SubscriptionId = row.SubscriptionId,
+            Since =
+                subscription.PausedUntilUtcTicks > row.DueUtcTicks
+                    ? subscription.PausedUntilUtcTicks.Value
+                    : row.DueUtcTicks,
+            PausedUntil = subscription.PausedUntilUtcTicks ?? 0,
+        };
+
     // The scopes with claimable rows come first, earliest due first, then the
     // rows of each, so a scope with a thousand due rows never hides another
     // scope. A scope is read for its subscriptions, and each subscription for
@@ -889,14 +908,14 @@ internal sealed partial class WebhookWorker(
     )
     {
         int batch = runtime.Store.BatchSize;
-        var scopes = await Claimable(context, now)
+        var scopes = await ReadyRows(context, now)
             .GroupBy(row => row.Scope)
             .Select(group => new
             {
                 Scope = group.Key,
-                Due = group.Min(row => row.DueUtcTicks),
+                Since = group.Min(row => row.Since),
             })
-            .OrderBy(item => item.Due)
+            .OrderBy(item => item.Since)
             .ThenBy(item => item.Scope)
             .Take(batch)
             .ToArrayAsync(cancellationToken);
@@ -955,15 +974,16 @@ internal sealed partial class WebhookWorker(
             var ids = new Queue<Guid>();
             if (room > 0)
             {
-                var subscriptions = await Claimable(context, now)
+                var subscriptions = await ReadyRows(context, now)
                     .Where(row => row.Scope == item.Scope)
                     .GroupBy(row => row.SubscriptionId)
                     .Select(group => new
                     {
                         Subscription = group.Key,
-                        Due = group.Min(row => row.DueUtcTicks),
+                        Since = group.Min(row => row.Since),
+                        PausedUntil = group.Max(row => row.PausedUntil),
                     })
-                    .OrderBy(entry => entry.Due)
+                    .OrderBy(entry => entry.Since)
                     .Take(room)
                     .ToArrayAsync(cancellationToken);
                 foreach (var subscription in subscriptions)
@@ -982,12 +1002,22 @@ internal sealed partial class WebhookWorker(
                     {
                         continue;
                     }
+                    // After a pause the rows it held go by the attempts they
+                    // had, fewest first, so one the endpoint always refuses
+                    // never keeps the others from their turn. The length of
+                    // the pause is the subscription's, so a first attempt does
+                    // not shorten it. A test goes first: a person waits.
+                    long paused = subscription.PausedUntil;
                     Guid[] rows = await Claimable(context, now)
                         .Where(row =>
                             row.Scope == item.Scope
                             && row.SubscriptionId == subscription.Subscription
                         )
-                        .OrderBy(row => row.DueUtcTicks)
+                        .OrderByDescending(row => row.Ping)
+                        .ThenBy(row =>
+                            row.DueUtcTicks < paused ? paused : row.DueUtcTicks
+                        )
+                        .ThenBy(row => row.Attempts)
                         .ThenBy(row => row.Id)
                         .Take(cap)
                         .Select(row => row.Id)
@@ -1086,6 +1116,8 @@ internal sealed partial class WebhookWorker(
                 subscription.Url,
                 subscription.UrlChangedUtcTicks,
                 subscription.Version,
+                subscription.FailureCount,
+                subscription.PausedUntilUtcTicks,
                 message.Type,
                 message.CreatedUtcTicks,
                 message.Sealed,
@@ -1113,6 +1145,11 @@ internal sealed partial class WebhookWorker(
             new Uri(loaded.Url),
             loaded.UrlChangedUtcTicks,
             loaded.Version,
+            // A row is claimed only while no pause runs, so one that runs now
+            // comes from an attempt claimed with this one: the count has it.
+            loaded.PausedUntilUtcTicks > now
+                ? Math.Max(1, loaded.FailureCount)
+                : loaded.FailureCount + 1,
             loaded.Type,
             loaded.CreatedUtcTicks,
             loaded.Sealed,
@@ -1395,6 +1432,9 @@ internal sealed partial class WebhookWorker(
             && (!challenge || outcome.Confirmed);
         WebhookDeliveryEndReason? ended = null;
         long? retryDue = null;
+        // One jitter for the row and the pause: with as many attempts as the
+        // subscription has failures, both end together.
+        double jitter = WebhookRetry.Jitter();
         if (!delivered)
         {
             if (row.Ping)
@@ -1406,12 +1446,7 @@ internal sealed partial class WebhookWorker(
             }
             else
             {
-                TimeSpan delay = WebhookRetry.Delay(
-                    row.Attempts,
-                    Settings,
-                    outcome.RetryAfter
-                );
-                long due = now + delay.Ticks;
+                long due = After(row.Attempts);
                 if (due >= row.AgeFromUtcTicks + Settings.MaximumAge.Ticks)
                 {
                     ended = WebhookDeliveryEndReason.Expired;
@@ -1522,6 +1557,12 @@ internal sealed partial class WebhookWorker(
         }
         return true;
 
+        long After(int failures) =>
+            now
+            + WebhookRetry
+                .Delay(failures, Settings, outcome.RetryAfter, () => jitter)
+                .Ticks;
+
         Task<int> UnitAsync(DbContext context, CancellationToken cancel) =>
             WebhookStrategy.RunAsync(context, async () =>
             {
@@ -1562,7 +1603,12 @@ internal sealed partial class WebhookWorker(
                         row,
                         outcome,
                         now,
-                        retry,
+                        loaded.Failure,
+                        // Also when the row ends by its age: the others of
+                        // that age would all be sent at once.
+                        delivered || disabled
+                            ? null
+                            : (After(1), After(loaded.Failure)),
                         cancel
                     );
                 }
@@ -1746,15 +1792,17 @@ internal sealed partial class WebhookWorker(
     }
 
     // A 2xx clears the failure state. Any other answer starts or extends it,
-    // keeps the 410 streak and pauses the subscription until the next
-    // attempt, so a dead endpoint with many queued messages costs a few
-    // attempts per pause window.
+    // keeps the 410 streak and pauses the subscription for a time that grows
+    // with its failures in a row, whichever rows failed, so a dead endpoint
+    // with many queued messages costs a few attempts per pause window. The
+    // rows that wait stay as they are: the claim reads the pause.
     private static async Task SubscriptionEffectsAsync(
         DbContext context,
         WebhookDeliveryRecord row,
         WebhookSendOutcome outcome,
         long now,
-        long? retryDue,
+        int failure,
+        (long First, long Grown)? pause,
         CancellationToken cancellationToken
     )
     {
@@ -1810,10 +1858,7 @@ internal sealed partial class WebhookWorker(
                                 item => item.FailingSinceUtcTicks,
                                 item => item.FailingSinceUtcTicks ?? now
                             )
-                            .SetProperty(
-                                item => item.FailureCount,
-                                item => item.FailureCount + 1
-                            )
+                            .SetFailure(failure, pause)
                             .SetProperty(
                                 item => item.GoneStreak,
                                 item => item.GoneStreak + 1
@@ -1825,8 +1870,7 @@ internal sealed partial class WebhookWorker(
                             .SetProperty(
                                 item => item.GoneLastUtcTicks,
                                 (long?)now
-                            )
-                            .SetPause(retryDue),
+                            ),
                     cancellationToken
                 );
         }
@@ -1840,10 +1884,7 @@ internal sealed partial class WebhookWorker(
                                 item => item.FailingSinceUtcTicks,
                                 item => item.FailingSinceUtcTicks ?? now
                             )
-                            .SetProperty(
-                                item => item.FailureCount,
-                                item => item.FailureCount + 1
-                            )
+                            .SetFailure(failure, pause)
                             .SetProperty(item => item.GoneStreak, 0)
                             .SetProperty(
                                 item => item.GoneSinceUtcTicks,
@@ -1852,32 +1893,7 @@ internal sealed partial class WebhookWorker(
                             .SetProperty(
                                 item => item.GoneLastUtcTicks,
                                 (long?)null
-                            )
-                            .SetPause(retryDue),
-                    cancellationToken
-                );
-        }
-        if (retryDue is null)
-        {
-            return;
-        }
-        long? paused = await set.AsNoTracking()
-            .Where(item => item.Id == id)
-            .Select(item => item.PausedUntilUtcTicks)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (paused is { } until)
-        {
-            await context
-                .Set<WebhookDeliveryRecord>()
-                .Where(item =>
-                    item.SubscriptionId == id
-                    && item.Id != row.Id
-                    && item.State == WebhookDeliveryState.Pending
-                    && item.DueUtcTicks < until
-                )
-                .ExecuteUpdateAsync(
-                    update =>
-                        update.SetProperty(item => item.DueUtcTicks, until),
+                            ),
                     cancellationToken
                 );
         }
@@ -1937,11 +1953,21 @@ internal sealed partial class WebhookWorker(
         long CreatedUtcTicks
     );
 
+    private sealed class Ready
+    {
+        public required string Scope { get; init; }
+        public required Guid SubscriptionId { get; init; }
+        public required long Since { get; init; }
+        public required long PausedUntil { get; init; }
+    }
+
     private sealed record Loaded(
         WebhookSubscriptionState State,
         Uri Url,
         long UrlChanged,
         long Version,
+        // The number of this attempt among the failures in a row, if it fails.
+        int Failure,
         string Type,
         long MessageCreated,
         byte[] Sealed,
@@ -1954,24 +1980,37 @@ internal sealed partial class WebhookWorker(
 
 internal static class WebhookUpdates
 {
-    // Raises the pause of the subscription to due in the same statement,
-    // never lowering a longer one; nothing changes without a due time.
-    public static UpdateSettersBuilder<WebhookSubscriptionRecord> SetPause(
+    // Counts a failure and raises the pause of the subscription in the same
+    // statement. The failure is its number in a row, from the count read before
+    // the send: attempts that run together have the same number, so however
+    // many of them fail the count grows by one. A stored count under the one
+    // read was cleared meanwhile, by a 2xx or a person: this failure is then a
+    // first one. A longer pause stays, and none is set without a retry.
+    public static UpdateSettersBuilder<WebhookSubscriptionRecord> SetFailure(
         this UpdateSettersBuilder<WebhookSubscriptionRecord> update,
-        long? due
+        int failure,
+        (long First, long Grown)? pause
     )
     {
-        if (due is { } pause)
+        int before = failure - 1;
+        update.SetProperty(
+            item => item.FailureCount,
+            item =>
+                item.FailureCount == before ? failure
+                : item.FailureCount == 0 ? 1
+                : item.FailureCount
+        );
+        if (pause is not var (first, grown))
         {
-            update.SetProperty(
-                item => item.PausedUntilUtcTicks,
-                item =>
-                    item.PausedUntilUtcTicks == null
-                    || item.PausedUntilUtcTicks < pause
-                        ? (long?)pause
-                        : item.PausedUntilUtcTicks
-            );
+            return update;
         }
-        return update;
+        return update.SetProperty(
+            item => item.PausedUntilUtcTicks,
+            item =>
+                item.PausedUntilUtcTicks
+                >= (item.FailureCount < before ? first : grown)
+                    ? item.PausedUntilUtcTicks
+                    : (long?)(item.FailureCount < before ? first : grown)
+        );
     }
 }

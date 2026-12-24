@@ -171,25 +171,28 @@ public sealed class WebhookStoreShapeTests
     }
 
     [Fact]
-    public void RetryAfterReplacesTheDelayWithinTheCaps()
+    public void RetryAfterOnlyLengthensTheDelay()
     {
         var options = new WebhookOptions();
-        Assert.Equal(
-            TimeSpan.FromSeconds(90),
-            WebhookRetry.Delay(1, options, TimeSpan.FromSeconds(90))
-        );
-        Assert.Equal(
-            options.FirstBackoff,
-            WebhookRetry.Delay(1, options, TimeSpan.FromSeconds(1))
-        );
-        Assert.Equal(
-            options.FirstBackoff,
-            WebhookRetry.Delay(1, options, TimeSpan.FromSeconds(-50))
-        );
-        Assert.Equal(
-            TimeSpan.FromHours(1),
-            WebhookRetry.Delay(1, options, TimeSpan.FromDays(2))
-        );
+        // Attempt 1 waits 5 to 10 seconds, attempt 8 waits 640 to 1280.
+        Assert.Equal(TimeSpan.FromSeconds(90), Delay(1, 90, 1));
+        Assert.Equal(TimeSpan.FromHours(1), Delay(1, 172_800, 0));
+        foreach (double asked in new[] { -50, 0, 1, 90, 639 })
+        {
+            Assert.Equal(TimeSpan.FromSeconds(640), Delay(8, asked, 0));
+        }
+        Assert.Equal(TimeSpan.FromSeconds(1000), Delay(8, 1000, 0));
+        Assert.Equal(TimeSpan.FromSeconds(1280), Delay(8, 1000, 1));
+        // The hour bounds what the receiver asks for, not the backoff.
+        Assert.Equal(options.MaximumBackoff, Delay(20, 172_800, 1));
+
+        TimeSpan Delay(int attempt, double asked, double jitter) =>
+            WebhookRetry.Delay(
+                attempt,
+                options,
+                TimeSpan.FromSeconds(asked),
+                () => jitter
+            );
     }
 
     private sealed class CurrentContext(

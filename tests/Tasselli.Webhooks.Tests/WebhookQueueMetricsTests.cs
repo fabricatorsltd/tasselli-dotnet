@@ -281,7 +281,7 @@ public sealed class WebhookQueueMetricsTests
         [
             .. log.Commands,
         ];
-        Assert.Equal(12, commands.Length);
+        Assert.Equal(14, commands.Length);
         await using WebhookStoreFixture.WebhookContext context = fixture.Open();
         await context.Database.OpenConnectionAsync();
         foreach (
@@ -372,11 +372,72 @@ public sealed class WebhookQueueMetricsTests
         using IHost host = Build(fixture, router);
         using var gauges = new Gauges(Sampler(host.Services));
         await gauges.SampleAsync();
-        Assert.Equal(13, server.Texts.Count);
+        Assert.Equal(15, server.Texts.Count);
         Assert.All(server.Texts, text =>
             Assert.Contains(limit, text, StringComparison.Ordinal)
         );
         Assert.Equal(2, gauges.Read()[Deliveries + " state=due"]);
+    }
+
+    // The dispatcher's claim, which reads the same deliveries, translates too.
+    [Theory]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    public async Task AClaimTranslatesOnEveryServer(string provider)
+    {
+        int reads = 0;
+        var server = new FakeServer
+        {
+            Answer = _ =>
+                Interlocked.Increment(ref reads) switch
+                {
+                    // The messages to fan out: none.
+                    1 => new DataTable(),
+                    // The scopes, the deliveries in flight, the subscriptions
+                    // of the scope and the rows of its subscription.
+                    2 => Table("tenant", 1L),
+                    3 => new DataTable(),
+                    4 => Table(Guid.NewGuid(), 1L, 0L),
+                    5 => Table(Guid.NewGuid()),
+                    _ => new DataTable(),
+                },
+        };
+        var builder =
+            new DbContextOptionsBuilder<WebhookStoreFixture.WebhookContext>();
+        _ =
+            provider == "postgres"
+                ? builder.UseNpgsql("Host=postgres.invalid")
+                : builder.UseSqlServer("Server=sqlserver.invalid");
+        builder.AddInterceptors(server);
+        await using WebhookStoreFixture fixture = await CreateAsync();
+        var router = new ScriptedRouter(fixture.Router)
+        {
+            Open = () =>
+                new WebhookStoreFixture.WebhookContext(builder.Options, 0),
+        };
+        using IHost host = Build(fixture, router);
+
+        await host
+            .Services.GetRequiredService<WebhookDispatcher>()
+            .PassAsync(new TenantDatabase(0), default);
+
+        // The claim itself, after its four reads.
+        Assert.Contains(
+            "UPDATE",
+            server.Texts.ElementAt(5),
+            StringComparison.Ordinal
+        );
+
+        static DataTable Table(params object[] values)
+        {
+            var table = new DataTable();
+            foreach (object value in values)
+            {
+                table.Columns.Add(null, value.GetType());
+            }
+            table.Rows.Add(values);
+            return table;
+        }
     }
 
     [Fact]
@@ -583,13 +644,23 @@ public sealed class WebhookQueueMetricsTests
         Assert.Equal(120, read[OldestDue]);
         // The gauge agrees with the dispatcher.
         Assert.Single(await fixture.Worker().ClaimAsync(default));
-        // The pause is over: its delivery is due since it was published.
+        // The pause is over: its deliveries are due since it ended, so the
+        // oldest is the one another dispatcher took and left.
         fixture.Clock.Advance(TimeSpan.FromMinutes(10));
         await gauges.SampleAsync();
         read = gauges.Read();
         Assert.Equal(3, read[Deliveries + " state=due"]);
         Assert.Equal(1, read[Deliveries + " state=later"]);
-        Assert.Equal(3600, read[OldestDue]);
+        Assert.Equal(720, read[OldestDue]);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(20));
+        await fixture.ReadAsync(context =>
+            context
+                .Set<WebhookDeliveryRecord>()
+                .Where(row => row.SubscriptionId == healthy)
+                .ExecuteDeleteAsync()
+        );
+        await gauges.SampleAsync();
+        Assert.Equal(1200, gauges.Read()[OldestDue]);
     }
 
     private static async Task MessagesAsync(bool server)
@@ -971,6 +1042,9 @@ public sealed class WebhookQueueMetricsTests
     {
         public ConcurrentQueue<string> Texts { get; } = new();
 
+        // The answer to a read; a gauge's without it.
+        public Func<string, DataTable>? Answer { get; init; }
+
         public ValueTask<InterceptionResult> ConnectionOpeningAsync(
             DbConnection connection,
             ConnectionEventData eventData,
@@ -989,6 +1063,14 @@ public sealed class WebhookQueueMetricsTests
         {
             string text = command.CommandText;
             Texts.Enqueue(text);
+            if (Answer is { } answer)
+            {
+                return ValueTask.FromResult(
+                    InterceptionResult<DbDataReader>.SuppressWithResult(
+                        answer(text).CreateDataReader()
+                    )
+                );
+            }
             using var table = new DataTable();
             if (text.Contains("GROUP BY", StringComparison.Ordinal))
             {
@@ -1013,6 +1095,21 @@ public sealed class WebhookQueueMetricsTests
                 InterceptionResult<DbDataReader>.SuppressWithResult(
                     table.CreateDataReader()
                 )
+            );
+        }
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Texts.Enqueue(command.CommandText);
+            return ValueTask.FromResult(
+                InterceptionResult<int>.SuppressWithResult(1)
             );
         }
     }

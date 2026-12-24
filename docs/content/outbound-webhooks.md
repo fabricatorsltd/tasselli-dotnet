@@ -379,11 +379,25 @@ with the option off too, so an old proof never counts for a new URL.
 Every non-2xx is retried until the delivery is older than `MaximumAge` (72
 hours by default), then it ends `Failed` with `Expired`. The delay after
 attempt `n` is `uniform(ceiling / 2, ceiling)` with `ceiling = min(MaximumBackoff,
-FirstBackoff * 2^(n-1))`; a `Retry-After` answer replaces it, within
-`FirstBackoff` and one hour. A failed attempt pauses the subscription until
-its next attempt, in the database, so a dead endpoint with a thousand queued
-messages costs a few attempts per pause window and every node honors it. An
-`Unreachable` attempt stores no duration, and no response body is stored
+FirstBackoff * 2^(n-1))`. A `Retry-After` answer that asks for more lengthens
+it, up to one hour; one that asks for less changes nothing.
+
+A failed attempt also pauses the subscription, in the database, so a dead
+endpoint with a thousand queued messages costs a few attempts per pause window
+and every node honors it. The pause is as long as that delay, `Retry-After`
+included, but `n` counts the failures in a row of the subscription and not the
+attempts of the delivery. Attempts in flight together are one failure, and any
+2xx ends the pause and the count. The pause is stored on the subscription alone:
+a failure writes the same few rows however many deliveries wait, and the
+delivery log gives the end of the pause as their next due time.
+
+When a pause ends, a test message goes first, then the deliveries with the
+fewest attempts. An endpoint that refuses some events and accepts the others
+therefore gets the others: a refused one goes behind those not tried yet. A
+long run of refused events still delays the ones after it, because each pause
+lets only `PerSubscriptionInFlight` deliveries go.
+
+An `Unreachable` attempt stores no duration, and no response body is stored
 unless `StoreResponseExcerpt` is on: then the first 256 bytes of the raw
 body are kept, decoded as UTF-8 with control characters replaced, and
 sealed.
@@ -434,13 +448,14 @@ notice. An early start is harmless: delivered messages are skipped.
 ### Maintenance and retention
 
 Every `MaintenanceInterval` per database: a subscription failing for
-`DisableAfter` with at least ten failed attempts is disabled with `Failing`, and
-one with a complete 410 streak with `Gone`; the pending deliveries of a disabled
-or unverified subscription end `Disabled`, and so does one whose subscription
-was deleted while it was written; deliveries past their age end `Expired` even
-when their subscription is paused; expired secrets are deleted; and messages
-older than `Retention` (14 days) are deleted with their subjects, deliveries and
-attempts, unless the message is not fanned out yet or a delivery still waits.
+`DisableAfter` with at least ten failures in a row, counted as for the pause, is
+disabled with `Failing`, and one with a complete 410 streak with `Gone`; the
+pending deliveries of a disabled or unverified subscription end `Disabled`, and
+so does one whose subscription was deleted while it was written; deliveries past
+their age end `Expired` even when their subscription is paused; expired secrets
+are deleted; and messages older than `Retention` (14 days) are deleted with
+their subjects, deliveries and attempts, unless the message is not fanned out
+yet or a delivery still waits.
 `IWebhookSubscriptionObserver` is told once when a subscription has been failing
 for `WarnAfter` and once when it is disabled; that includes a disable by the
 gate or by a final answer. The observer runs after the change committed, with a
@@ -1205,7 +1220,7 @@ builder.Services.AddTasselliWebhookQueueMetrics(options =>
 | Instrument on `Tasselli.Webhooks` | Meaning |
 | --- | --- |
 | `tasselli.webhooks.queue.deliveries{state}` | Deliveries that have not ended. `due`: a dispatcher can claim it now, also after another one died with it. `later`: it waits for a retry or for a paused subscription, or its subscription is not enabled and the maintenance will end it. `leased`: a dispatcher holds it |
-| `tasselli.webhooks.queue.deliveries.oldest_age` (`s`) | How long the oldest `due` delivery has been due; 0 when none is |
+| `tasselli.webhooks.queue.deliveries.oldest_age` (`s`) | How long the oldest `due` delivery has been due, counted from the end of its subscription's pause when that came later; 0 when none is |
 | `tasselli.webhooks.queue.messages` | Messages not fanned out yet. They have no delivery, so the first two gauges do not show them |
 | `tasselli.webhooks.queue.messages.oldest_age` (`s`) | Age of the oldest of those messages; 0 when there is none |
 | `tasselli.webhooks.subscriptions{state,reason}` | Subscriptions by state: `enabled`, `unverified`, `disabled`. A disabled one also has the reason: `person`, `failing`, `gone`, `host`, `rejected` |
@@ -1229,7 +1244,8 @@ builder.Services.AddTasselliWebhookQueueMetrics(options =>
 - **Limit.** When a count stops at `CountLimit`, the outcome of the sample is
   `limited` and its counts mean "at least". With more subscriptions than the limit
   in one database, every number of the subscription gauge can be too low. Raise the
-  limit if you need the exact numbers. The limit does not change the ages.
+  limit if you need the exact numbers. The limit does not change the ages, but of
+  the deliveries that a pause held it looks at no more than `CountLimit`.
 - **Several databases.** The counts are summed and the ages are the highest. No tag
   names the database, because it can identify a tenant. When one database fails, the
   others are still reported and the sums leave it out, so alert on `failed` too.
@@ -1274,7 +1290,9 @@ groups:
 `due` also counts the deliveries that wait for a free slot under `PerScopeInFlight`
 and `PerSubscriptionInFlight`. One tenant with many events and a slow endpoint can
 therefore raise the age while the others are served: look at the delivery log
-before you add nodes. A high `later` alone means that endpoints fail, not that the
+before you add nodes. An endpoint that answers again after a long failure does the
+same: its pause is cleared, and each delivery of its backlog counts from its own due
+time until it is sent. A high `later` alone means that endpoints fail, not that the
 dispatcher is slow.
 
 ## Operations and security

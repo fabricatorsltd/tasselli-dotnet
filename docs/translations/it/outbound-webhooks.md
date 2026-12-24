@@ -390,11 +390,26 @@ non vale mai per un nuovo URL.
 Ogni risposta non 2xx è ritentata finché la consegna ha più di `MaximumAge` (72
 ore di default), poi finisce `Failed` con `Expired`. Il ritardo dopo il tentativo
 `n` è `uniform(ceiling / 2, ceiling)` con `ceiling = min(MaximumBackoff,
-FirstBackoff * 2^(n-1))`; una risposta `Retry-After` lo sostituisce, tra
-`FirstBackoff` e un'ora. Un tentativo fallito mette in pausa la sottoscrizione
-fino al prossimo tentativo, nel database, quindi un endpoint morto con mille
-messaggi in coda costa pochi tentativi per finestra di pausa e ogni nodo la
-rispetta. Un tentativo `Unreachable` non salva nessuna durata, e nessun corpo
+FirstBackoff * 2^(n-1))`. Una risposta `Retry-After` che chiede di più lo
+allunga, fino a un'ora; una che chiede di meno non cambia nulla.
+
+Un tentativo fallito mette anche in pausa la sottoscrizione, nel database,
+quindi un endpoint morto con mille messaggi in coda costa pochi tentativi per
+finestra di pausa e ogni nodo la rispetta. La pausa dura quanto quel ritardo,
+`Retry-After` compreso, ma `n` conta i fallimenti di fila della sottoscrizione e
+non i tentativi della consegna. I tentativi in corso insieme sono un solo
+fallimento, e una risposta 2xx qualsiasi chiude la pausa e azzera il conteggio.
+La pausa è salvata solo sulla sottoscrizione: un fallimento scrive le stesse
+poche righe, qualunque sia il numero di consegne in attesa, e il log delle
+consegne riporta la fine della pausa come loro prossima scadenza.
+
+Quando una pausa finisce, un messaggio di prova passa per primo, poi le consegne
+con meno tentativi. Un endpoint che rifiuta alcuni eventi e accetta gli altri
+riceve quindi gli altri: uno rifiutato passa dietro a quelli non ancora tentati.
+Una lunga serie di eventi rifiutati ritarda comunque quelli che la seguono,
+perché ogni pausa lascia partire solo `PerSubscriptionInFlight` consegne.
+
+Un tentativo `Unreachable` non salva nessuna durata, e nessun corpo
 di risposta è salvato a meno che `StoreResponseExcerpt` sia attivo: allora
 sono conservati i primi 256 byte del corpo grezzo, decodificati come UTF-8 con
 i caratteri di controllo sostituiti, e sigillati.
@@ -449,14 +464,15 @@ sono saltati.
 ### Manutenzione e retention
 
 Ogni `MaintenanceInterval` per database: una sottoscrizione che fallisce da
-`DisableAfter` con almeno dieci tentativi falliti è disabilitata con `Failing`,
-e una con una serie completa di 410 con `Gone`; le consegne in attesa di una
-sottoscrizione disabilitata o non verificata finiscono `Disabled`, e così una
-consegna la cui sottoscrizione è stata eliminata mentre veniva scritta; le
-consegne oltre la loro età finiscono `Expired` anche se la sottoscrizione è in
-pausa; i segreti scaduti sono eliminati; e i messaggi più vecchi di `Retention`
-(14 giorni) sono eliminati con soggetti, consegne e tentativi, a meno che il
-messaggio non sia ancora distribuito o una consegna sia ancora in attesa.
+`DisableAfter` con almeno dieci fallimenti di fila, contati come per la pausa, è
+disabilitata con `Failing`, e una con una serie completa di 410 con `Gone`; le
+consegne in attesa di una sottoscrizione disabilitata o non verificata finiscono
+`Disabled`, e così una consegna la cui sottoscrizione è stata eliminata mentre
+veniva scritta; le consegne oltre la loro età finiscono `Expired` anche se la
+sottoscrizione è in pausa; i segreti scaduti sono eliminati; e i messaggi più
+vecchi di `Retention` (14 giorni) sono eliminati con soggetti, consegne e
+tentativi, a meno che il messaggio non sia ancora distribuito o una consegna sia
+ancora in attesa.
 `IWebhookSubscriptionObserver` è avvisato una volta quando una sottoscrizione
 fallisce da `WarnAfter` e una volta quando è disabilitata, anche dal gate o da
 una risposta definitiva. L'observer gira dopo il commit, con un budget di 10
@@ -1251,7 +1267,7 @@ builder.Services.AddTasselliWebhookQueueMetrics(options =>
 | Strumento su `Tasselli.Webhooks` | Significato |
 | --- | --- |
 | `tasselli.webhooks.queue.deliveries{state}` | Consegne non concluse. `due`: un dispatcher può prenderla ora, anche dopo che un altro è morto mentre la teneva. `later`: aspetta un nuovo tentativo o una sottoscrizione in pausa, oppure la sua sottoscrizione non è abilitata e la manutenzione la chiuderà. `leased`: la tiene un dispatcher |
-| `tasselli.webhooks.queue.deliveries.oldest_age` (`s`) | Da quanto tempo è scaduta la più vecchia consegna `due`; 0 se non ce ne sono |
+| `tasselli.webhooks.queue.deliveries.oldest_age` (`s`) | Da quanto tempo è scaduta la più vecchia consegna `due`, contando dalla fine della pausa della sua sottoscrizione se è venuta dopo; 0 se non ce ne sono |
 | `tasselli.webhooks.queue.messages` | Messaggi non ancora distribuiti alle sottoscrizioni. Non hanno consegne, quindi i primi due gauge non li mostrano |
 | `tasselli.webhooks.queue.messages.oldest_age` (`s`) | Età del più vecchio di questi messaggi; 0 se non ce ne sono |
 | `tasselli.webhooks.subscriptions{state,reason}` | Sottoscrizioni per stato: `enabled`, `unverified`, `disabled`. Una disabilitata ha anche il motivo: `person`, `failing`, `gone`, `host`, `rejected` |
@@ -1275,7 +1291,8 @@ builder.Services.AddTasselliWebhookQueueMetrics(options =>
 - **Limite.** Quando un conteggio si ferma a `CountLimit`, l'esito del campione è
   `limited` e i suoi conteggi significano "almeno". Con più sottoscrizioni del limite
   in un database, ogni numero del gauge delle sottoscrizioni può essere troppo basso.
-  Alza il limite se ti servono i numeri esatti. Il limite non cambia le età.
+  Alza il limite se ti servono i numeri esatti. Il limite non cambia le età, ma delle
+  consegne trattenute da una pausa ne guarda al massimo `CountLimit`.
 - **Più database.** I conteggi sono sommati e le età sono le più alte. Nessun tag
   nomina il database, perché può identificare un tenant. Quando un database
   fallisce, gli altri sono ancora riportati e le somme non lo comprendono: metti un
@@ -1322,8 +1339,10 @@ groups:
 `due` conta anche le consegne che aspettano un posto libero sotto
 `PerScopeInFlight` e `PerSubscriptionInFlight`. Un tenant con molti eventi e un
 endpoint lento può quindi alzare l'età mentre gli altri sono serviti: guarda il log
-delle consegne prima di aggiungere nodi. Un `later` alto da solo significa che gli
-endpoint falliscono, non che il dispatcher è lento.
+delle consegne prima di aggiungere nodi. Lo stesso fa un endpoint che risponde di
+nuovo dopo un lungo guasto: la sua pausa è azzerata, e ogni consegna del suo arretrato
+conta dalla propria scadenza finché non è inviata. Un `later` alto da solo significa
+che gli endpoint falliscono, non che il dispatcher è lento.
 
 ## Operazioni e sicurezza
 

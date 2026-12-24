@@ -3077,7 +3077,6 @@
   "How long a subscription fails before it is disabled; above WarnAfter, 1 hour to 30 days, default 5 days.",
   "The ceiling of the delay after the first attempt; 1 second to 5 minutes, default 10 seconds.",
   "How long a delivery is retried; 1 hour to 7 days, default 72 hours.",
-  "The longest delay between attempts; FirstBackoff to 24 hours, default 2 hours.",
   "The largest data object of an event; 1 KiB to 1 MiB, default 64 KiB.",
   "The most subscriptions of one scope; 1 to 100, default 20.",
   "Deliveries sent at the same time by one node and database; 2 to 64, default 8.",
@@ -3373,5 +3372,6 @@
   "1 to 30 lowercase ASCII letters, digits or underscores, starting with a letter.",
   "Inserts the incoming rows, or updates the stored rows with the same key. The key alone decides which stored row is updated: where rows belong to tenants, it must contain the tenant, for example a record struct with the tenant and the number. The scope must not be null and states which rows the caller means. It does not filter: a stored row outside it is updated too when its key matches, so it does not protect the rows of another tenant.",
   "The property that tells rows apart, or a new expression over several properties, such as row => new InvoiceKey(row.TenantId, row.Number). Where rows belong to tenants, it must contain the tenant: otherwise an incoming row updates the row of another tenant with the same number. Keys are compared by value: use a record, a tuple or an anonymous type. A class that does not override Equals is refused at the first batch.",
-  "Runs after the incoming values are copied to a stored row, for example to keep a column as it was."
+  "Runs after the incoming values are copied to a stored row, for example to keep a column as it was.",
+  "The longest delay between attempts, unless a Retry-After answer asks for more, up to 1 hour; FirstBackoff to 24 hours, default 2 hours."
 ]

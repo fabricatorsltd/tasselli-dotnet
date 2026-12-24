@@ -220,9 +220,37 @@ internal sealed class WebhookQueueSampler : BackgroundService
             cut |= reached >= _options.CountLimit;
             if (claimed > 0)
             {
+                // A delivery that a pause held is due since the pause ended.
+                // Those are read apart, so that the others stay one ordered
+                // range of the index.
+                IQueryable<WebhookSubscriptionRecord> subscriptions =
+                    context.Set<WebhookSubscriptionRecord>();
                 oldestDue = Earlier(
                     oldestDue,
-                    await FirstAsync(claimable.Select(row => row.DueUtcTicks))
+                    await FirstAsync(
+                        claimable
+                            .Where(row =>
+                                !subscriptions.Any(subscription =>
+                                    subscription.Id == row.SubscriptionId
+                                    && subscription.PausedUntilUtcTicks
+                                        > row.DueUtcTicks
+                                )
+                            )
+                            .Select(row => row.DueUtcTicks)
+                    )
+                );
+                oldestDue = Earlier(
+                    oldestDue,
+                    await (
+                        from row in claimable
+                        join subscription in subscriptions
+                            on row.SubscriptionId equals subscription.Id
+                        where subscription.PausedUntilUtcTicks > row.DueUtcTicks
+                        orderby row.DueUtcTicks
+                        select subscription.PausedUntilUtcTicks
+                    )
+                        .Take(_options.CountLimit)
+                        .MinAsync(cancellationToken)
                 );
             }
         }
