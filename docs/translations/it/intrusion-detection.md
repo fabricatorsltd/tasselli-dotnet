@@ -118,9 +118,8 @@ public sealed class DetectionDbContext(DbContextOptions<DetectionDbContext> opti
   nessuna chiave esterna verso le tue tabelle.
 - Il contesto richiede un `IDbContextFactory<TContext>`. Registralo con
   `AddDbContextFactory`.
-- Le tabelle funzionano su SQLite, PostgreSQL e SQL Server. SQLite e PostgreSQL
-  girano nei test di Tasselli; il mapping per SQL Server è controllato senza
-  un server attivo, come per ogni altro store di Tasselli.
+- Le tabelle funzionano su SQLite, PostgreSQL e SQL Server. I test di Tasselli
+  girano su tutti e tre, con SQL Server 2022.
 
 ## Registrare avvisi e sink
 

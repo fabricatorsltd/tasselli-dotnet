@@ -573,12 +573,10 @@ onto this API:
 The store uses only provider-neutral EF operations: the locale filter is a
 disjunction of plain parameters, not a collection or JSON parameter, and an
 insert conflict is detected by re-reading the row after a `DbUpdateException`,
-not by a provider error code. Tasselli runs the store against SQLite and
-PostgreSQL; `SyncAsync` runs against SQLite. For SQL Server it checks the
-generated DDL, the SQL that each store operation sends and the read and insert
-that `SyncAsync` sends,
-without a live server; run your own integration tests against your SQL Server
-before release.
+not by a provider error code. Tasselli runs the store against SQLite,
+PostgreSQL and SQL Server 2022. `SyncAsync` runs against SQLite only: for SQL
+Server the read and the insert it sends are checked without a live server, so
+try it on yours before release.
 
 Next: [mail setup](doc:mail-setup) and
 [presentation localization](doc:presentation-localization).

@@ -141,10 +141,9 @@ right code gives both attempts back.
 
 The limiter uses no hand-written SQL, only EF queries, `ExecuteUpdate`,
 `SaveChanges` and savepoints, so it works on any relational provider with
-savepoint support. Tasselli runs it against SQLite and PostgreSQL, including
-the concurrency and deadlock tests. For SQL Server it checks the generated DDL
-without a live server; run your own concurrency test against SQL Server before
-release.
+savepoint support. Tasselli runs it against SQLite, PostgreSQL and SQL Server
+2022, including the concurrency tests, and the deadlock tests against the last
+two.
 
 ## Bounds
 

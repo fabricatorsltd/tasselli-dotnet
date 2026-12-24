@@ -479,9 +479,8 @@ li coprono.
 - Creazione o restrizione della sessione dopo il riscatto.
 
 Lo store usa solo operazioni EF indipendenti dal provider. Tasselli lo esegue
-su SQLite e PostgreSQL e verifica la DDL per SQL Server senza un server attivo.
-Non esiste uno store in memoria: Tasselli non distribuisce adattatori in
-memoria per i propri store di sicurezza.
+su SQLite, PostgreSQL e SQL Server 2022. Non esiste uno store in memoria:
+Tasselli non distribuisce adattatori in memoria per i propri store di sicurezza.
 
 Avanti: [autenticazione forte](doc:strong-authentication) e
 [configurazione della posta](doc:mail-setup).

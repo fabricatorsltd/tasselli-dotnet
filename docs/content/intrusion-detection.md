@@ -115,9 +115,8 @@ public sealed class DetectionDbContext(DbContextOptions<DetectionDbContext> opti
   tables.
 - The context needs an `IDbContextFactory<TContext>`. Register it with
   `AddDbContextFactory`.
-- The tables work on SQLite, PostgreSQL and SQL Server. SQLite and PostgreSQL
-  run in Tasselli's tests; the SQL Server mapping is checked without a live
-  server, as for every other Tasselli store.
+- The tables work on SQLite, PostgreSQL and SQL Server. Tasselli's tests run on
+  all three, with SQL Server 2022.
 
 ## Register alerts and sinks
 

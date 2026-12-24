@@ -458,9 +458,8 @@ revokes both; the email login and reset purposes do not cover them.
 - Session creation or restriction after redemption.
 
 The store uses only provider-neutral EF operations. Tasselli runs it against
-SQLite and PostgreSQL and checks its SQL Server DDL without a live server. There
-is no in-memory store: Tasselli ships no in-memory adapters for its security
-stores.
+SQLite, PostgreSQL and SQL Server 2022. There is no in-memory store: Tasselli
+ships no in-memory adapters for its security stores.
 
 Next: [strong authentication](doc:strong-authentication) and
 [mail setup](doc:mail-setup).

@@ -597,11 +597,9 @@ Lo store usa solo operazioni EF indipendenti dal provider: il filtro sui locale 
 una disgiunzione di parametri semplici, non un parametro di collezione o JSON, e
 un conflitto in inserimento viene rilevato rileggendo la riga dopo una
 `DbUpdateException`, non tramite un codice di errore del provider. Tasselli
-esegue lo store su SQLite e PostgreSQL; `SyncAsync` viene eseguito su SQLite.
-Per SQL Server verifica la DDL generata, l'SQL inviato da ogni operazione dello
-store e la lettura e l'inserimento inviati da `SyncAsync`, senza un server
-attivo; esegui i tuoi test di
-integrazione sul tuo SQL Server prima del rilascio.
+esegue lo store su SQLite, PostgreSQL e SQL Server 2022. `SyncAsync` viene
+eseguito solo su SQLite: per SQL Server la lettura e l'inserimento che invia sono
+controllati senza un server attivo, quindi provalo sul tuo prima del rilascio.
 
 Avanti: [configurazione della posta](doc:mail-setup) e
 [localizzazione della presentazione](doc:presentation-localization).

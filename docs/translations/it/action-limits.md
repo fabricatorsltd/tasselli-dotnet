@@ -150,9 +150,8 @@ un codice giusto restituisce entrambi i tentativi.
 
 Il limiter non usa SQL scritto a mano, solo query EF, `ExecuteUpdate`,
 `SaveChanges` e savepoint, quindi funziona con qualsiasi provider relazionale che
-supporti i savepoint. Tasselli lo esegue su SQLite e PostgreSQL, inclusi i test
-di concorrenza e deadlock. Per SQL Server verifica la DDL generata senza un server
-attivo; esegui un tuo test di concorrenza su SQL Server prima del rilascio.
+supporti i savepoint. Tasselli lo esegue su SQLite, PostgreSQL e SQL Server 2022,
+inclusi i test di concorrenza; quelli sui deadlock girano sugli ultimi due.
 
 ## Limiti
 
