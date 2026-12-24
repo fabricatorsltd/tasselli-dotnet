@@ -250,9 +250,7 @@ internal sealed class NotificationCatalogCache(
             || now - failedAt >= FailureBackoff
         )
         {
-            var mine = new Lazy<Task>(() =>
-                Task.Run(() => RefreshAsync(key, scope, locale))
-            );
+            var mine = new Lazy<Task>(() => StartRead(key, scope, locale));
             Lazy<Task> running = _reads.GetOrAdd(key, mine);
             if (ReferenceEquals(running, mine))
             {
@@ -290,6 +288,20 @@ internal sealed class NotificationCatalogCache(
                 ? latest.Snapshot
                 : packaged
         );
+    }
+
+    // The read serves every publication of this key, so it carries nothing of
+    // the one that started it, such as a tenant that ends before the read.
+    private Task StartRead(
+        (string, string, string, string) key,
+        TranslationCatalogScope scope,
+        string locale
+    )
+    {
+        using AsyncFlowControl? flow = ExecutionContext.IsFlowSuppressed()
+            ? null
+            : ExecutionContext.SuppressFlow();
+        return Task.Run(() => RefreshAsync(key, scope, locale));
     }
 
     // Never throws; a source that ignores its token is abandoned at

@@ -2,6 +2,8 @@
 
 ## 0.40.0 (unreleased)
 
+- A read of the packaged notification texts, which several publications share,
+  no longer runs in the tenant of the first one.
 - The packages carry their XML documentation, so an editor or a coding assistant
   shows the summaries of the types and members that have one. The API reference
   gains the summaries of constructors, fields and parameters that it left out.

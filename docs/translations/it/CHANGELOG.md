@@ -2,6 +2,8 @@
 
 ## 0.40.0 (non rilasciata)
 
+- La lettura dei testi di notifica inclusi nel pacchetto, condivisa da più
+  pubblicazioni, non gira più dentro il tenant della prima.
 - I pacchetti contengono la documentazione XML, quindi un editor o un assistente di
   programmazione mostra le descrizioni dei tipi e dei membri che ne hanno una. Il
   riferimento delle API guadagna le descrizioni di costruttori, campi e parametri che
