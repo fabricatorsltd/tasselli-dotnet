@@ -1,0 +1,432 @@
+# Configure external login providers at runtime
+
+Existing
+[Google/Apple/Microsoft integration](/tasselli-dotnet/0.39.2/en/oidc-login) remains unchanged.
+
+Use `Tasselli.Authentication.OpenIdConnect` for two additive code-flow drivers:
+OIDC validates signed identity tokens using discovery and public signing keys;
+OAuth obtains a stable identity through authenticated provider APIs. Both use
+maintained ASP.NET Core protocol handlers. Neither signs the provider principal
+into your application's session. Your completion adapter creates the existing
+[local session/MFA handoff](/tasselli-dotnet/0.39.2/en/strong-authentication).
+
+## Separate trusted host policy from tenant configuration
+
+The host registers `ExternalProviderDriver` definitions at startup. A driver
+selects OIDC or OAuth, default scopes, client-secret POST or Basic authentication,
+and separate approved HTTPS origins for authorization, discovery, signing keys,
+token exchange and UserInfo. These policies are executable-host configuration;
+tenant data cannot install drivers or expand network access. OAuth drivers also
+approve exact authorization, token and self-profile URLs. Origin approval alone
+is insufficient: `/users/somebody-else` on a trusted API must not replace the
+authenticated self-profile endpoint. Extra API reads remain host-adapter code.
+
+`IExternalProviderSource` resolves current `ExternalProviderDefinition` data for
+an already admitted `ExternalProviderKey(TenantId, ProviderId)`. An empty tenant
+ID means host-wide configuration. Use `StaticExternalProviderSource` for startup
+configuration, or implement the source against your database for runtime tenant
+settings. Both paths use the same bridge, without a restart. The source must not
+hide a current disable or revision change behind stale configuration caching.
+
+A definition contains no credential: client ID, stable client-instance namespace,
+revision, issuer, endpoints and scopes are separate from
+`IExternalProviderSecretSource`. Resolve the secret for the **exact binding and
+revision**. Use the existing [secret protection facilities](/tasselli-dotnet/0.39.2/en/secret-protection)
+for product-owned persistence; do not put secrets in definitions, state or logs.
+
+An unset scope list uses the driver's defaults (`openid email` for OIDC, an empty
+list for OAuth); an explicit list replaces them. OIDC must include `openid`.
+PKCE is enabled by default. Disabling it requires explicit trusted driver opt-in.
+The driver must also explicitly permit OIDC reauthentication before a tenant
+configuration can enable it. OAuth never supplies fresh authentication evidence.
+
+## Register a reusable OAuth driver
+
+For example, a GitHub driver can use the standard JSON reader:
+
+```csharp
+services.AddTasselliExternalProviders(
+    new OidcBffOptions(new Uri("https://app.example.test"), "/api"),
+    new ExternalProviderDriver("github", ExternalLoginProtocol.OAuth2)
+    {
+        AuthorizationOrigins = [new Uri("https://github.com")],
+        AuthorizationEndpoints = [new Uri("https://github.com/login/oauth/authorize")],
+        TokenOrigins = [new Uri("https://github.com")],
+        TokenEndpoints = [new Uri("https://github.com/login/oauth/access_token")],
+        UserInfoOrigins = [new Uri("https://api.github.com")],
+        UserInfoEndpoints = [new Uri("https://api.github.com/user")],
+        DefaultScopes = ["read:user", "user:email"],
+    });
+services.AddKeyedSingleton<IExternalOAuthIdentityReader>(
+    "github",
+    new JsonOAuthIdentityReader(
+        subjectProperty: "id",
+        pictureProperty: "avatar_url"));
+```
+
+Register product implementations of `IExternalProviderSource`,
+`IExternalProviderSecretSource`, `IExternalLoginIntentStore` and
+`IExternalLoginCompletion`. A tenant definition selects the registered `github`
+driver and configures `https://github.com/login/oauth/authorize`,
+`https://github.com/login/oauth/access_token` and `https://api.github.com/user`.
+Use a stable `ClientNamespace` for this provider application; recreating an
+unrelated provider application must not silently reuse old external-account keys.
+Changing driver/identity authority also creates a distinct account-link namespace;
+secret rotation does not change that stable authority.
+
+The reader accepts string or unsigned integer subject IDs, never display names as
+identity. Its email-verification default is false. GitHub private-email selection
+requires a consumer adapter that checks the authenticated `/user/emails` response;
+requesting `user:email` alone does not prove a public profile email is verified.
+Discord avatar URL composition is likewise adapter behavior. A custom keyed
+reader uses `ExternalOAuthIdentityContext.GetAsync` for bounded, role-approved
+provider API requests, without exposing the access token. API requests carry a
+stable Tasselli User-Agent. Returned pictures are validated but never fetched.
+
+For a generic OIDC driver, configure metadata, key, authorization and token origin
+policies and set the tenant definition's exact `Issuer` and `MetadataAddress`.
+Discovery must return that exact issuer and approved endpoints. A scope list such
+as `openid profile email` requests optional signed name/picture data. Scope and
+profile availability remain provider-specific. The driver also
+maps signed `xms_edov` and `is_private_email` claims to
+`ExternalLoginIdentity.EmailDomainOwnerVerified` and `IsPrivateEmail` under the
+[same rules](/tasselli-dotnet/0.39.2/en/oidc-scopes-profile#read-optional-email-claims). OAuth
+identities leave both null. A tenant-configured issuer can send either claim
+name, so check the identity's `Issuer` first: `xms_edov` is meaningful only from
+Microsoft and `is_private_email` only from Apple.
+
+## Bind the BFF flow and complete locally
+
+Install `UseTasselliOidcBff` with verified server-to-server provenance on a
+BFF-only pipeline. Install product `UseAuthentication` when configured, then
+`UseTasselliExternalLoginCallbacks` before authorization/endpoints. This lets
+a product completion adapter inspect its current session without requiring a
+local login for the external-login callback. The fixed callback is `/auth/external/callback`, prefixed by
+the configured public BFF path base: the example registers
+`https://app.example.test/api/auth/external/callback` with the provider.
+See [BFF transport](/tasselli-dotnet/0.39.2/en/bff-authentication); arbitrary forwarded browser headers
+cannot establish the public origin or an admitted tenant.
+
+A product-owned, CSRF-protected JSON POST resolves the tenant/provider key after
+current admission and calls `ExternalLoginBridge.BeginAsync(http, key, context)`.
+Do not map an anonymous tenant header directly to that trusted key. The
+`OidcLoginContext` carries a product intent, purpose and local return path.
+Account linking requires the product's existing fresh-authentication policy.
+
+The protected protocol state and durable intent bind tenant, provider,
+client namespace, revision, effective configuration and trusted driver policy.
+Both protocol correlation and the separate host-only browser-binding cookie are
+required. Current configuration is rechecked before callback network access,
+credential retrieval and completion; altered or disabled configurations fail
+closed. Configuration rotation requires a new login attempt, without an implicit
+old-secret fallback. Unrelated tenant flows remain independent.
+
+Every runtime provider answers on the same callback. An authorization response can
+name its issuer in the `iss` parameter
+([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), and the bridge compares it
+with the definition of the provider before it uses the code:
+
+- For OIDC, `iss` must equal the definition's `Issuer`, character for character.
+  A response without it is refused when the discovery document says
+  `authorization_response_iss_parameter_supported`, and goes on otherwise.
+- For OAuth, no metadata proves the definition's `Issuer`. An `iss` must equal it,
+  or be an HTTPS address on the origin of the definition's
+  `AuthorizationEndpoint`. A response without `iss` goes on, because nothing says
+  whether the provider sends one. For a new definition, set `Issuer` to the
+  issuer the provider publishes, for GitHub `https://github.com/login/oauth`.
+  Keep the value of an existing one: account links are keyed by it.
+
+An empty, repeated or different `iss` answers `Authentication.ExternalRejected`
+like every other refusal, without a call to the token endpoint.
+
+A response that goes on without `iss` is not checked, and nothing proves the
+definition itself. Before you save a definition that somebody else supplies, make
+sure that its `Issuer` belongs to that provider.
+
+`IExternalLoginIntentStore` must match this complete binding, browser hash and UTC
+lifetime **atomically** before one-use consumption. Use shared durable storage,
+prune expired intents and enforce product pending-flow quotas. The real PostgreSQL
+consumer fixture tests wrong tenant/client/revision/fingerprint and concurrent
+consumption; Tasselli supplies no process-local production fallback.
+
+`IExternalLoginCompletion.AuthorizeAsync` runs before redirect and completion.
+`CompleteAsync` must atomically compare the current provider revision/enablement
+and current tenant/user/link/session admission when persisting the local result
+and audit. A second resolver read alone cannot close a disable race. If the
+configuration store and completion store cannot share a transaction, the product
+must implement an equivalent fencing protocol. Stable external-account keys
+include protocol, trusted driver, provider scope/client namespace, issuer and subject; matching email
+never grants linking or membership.
+
+For explicit OIDC reauthentication, fresh signed `auth_time`, the expected issuer
+and external subject, current session/action binding and maximum authentication
+age are mandatory. The product must recheck session epochs and action admission.
+OAuth cannot satisfy this purpose: use the account's local passkey/TOTP or another
+approved fresh-authentication method instead. Provider `amr`/`acr` does not confer
+local MFA. Keep mail/CRM consent and stored grants separate from login consent.
+
+## Sign in through Tasselli
+
+A runtime provider can end in the same Tasselli login as the
+[fixed providers](/tasselli-dotnet/0.39.2/en/oidc-login#sign-in-through-tasselli): the same
+`ILoginProviderLinks`, login continuation, blocked-account and second-factor
+handling, registration handle and finish route. It works for every registered
+driver, OIDC with discovery or plain OAuth2 with pinned endpoints.
+
+```csharp
+services.AddTasselliExternalProviders(publicOptions, drivers);
+services.AddSingleton<IExternalProviderSource, ProductProviderSource>();
+services.AddTasselliExternalProviderSecrets(configuration.GetSection("Tasselli:ExternalProviders"));
+services.AddTasselliExternalLoginIntentStore<ProductDbContext>();
+services.AddTasselliIdentityExternalLogin();
+services.AddScoped<ILoginProviderLinks, ProductLoginProviderLinks>();
+
+app.UseTasselliExternalLoginCallbacks();
+app.MapTasselliLogin();   // POST /auth/identity/login/browser/oidc/complete
+
+app.MapPost("/auth/external/{provider}/begin", async (
+    HttpContext http, string provider, ExternalLoginBridge bridge) =>
+{
+    ExternalProviderKey key = await AdmitAsync(http, provider); // product admission
+    await bridge.BeginAsync(http, key, TasselliOidcLogin.CreateContext(http, "/dashboard"));
+    // Turn the 302 into { authorizationUrl } as on the fixed path.
+});
+```
+
+`AddTasselliIdentityExternalLogin()` calls `AddTasselliIdentityOidcLogin()` and
+registers `TasselliExternalLoginCompletion` as `IExternalLoginCompletion` unless
+the host registered its own. It handles Login contexts made by
+`TasselliOidcLogin.CreateContext` and refuses every other context with
+`Authentication.ExternalRejected`: Link and Reauthenticate stay product-owned,
+as on the fixed path. A product completion that owns Link calls
+`TasselliExternalLogin.AuthorizeLogin(context)` from `AuthorizeAsync` and
+`TasselliExternalLogin.CompleteLoginAsync(http, login)` from `CompleteAsync`
+for the Login contexts it does not handle itself. The bridge calls
+`AuthorizeAsync` at begin and again at the callback before `CompleteAsync`, so
+`TasselliExternalLoginCompletion` refuses a foreign context there, without an
+audit row. Only a product completion that calls
+`TasselliExternalLogin.CompleteLoginAsync` with such a context gets the fixed
+path's single `Authentication.ExternalLoginRejected` row.
+
+The begin, callback and finish steps are those of the fixed path. The callback is
+`/auth/external/callback`; the completion turns the validated identity into an
+`OidcExternalIdentity` and calls `ILoginProviderLinks.ResolveAsync`:
+
+| Member | Value |
+| --- | --- |
+| `ProviderId` | `ExternalAccount.LinkProviderId`: `external.` and 43 base64url characters |
+| `ExternalAccount` | `ExternalAccountNamespace(Protocol, DriverId, TenantId, ProviderId, ClientNamespace)` |
+| `Issuer`, `Subject` | the configured issuer and the stable provider subject |
+| `Email`, `EmailVerified`, `DisplayName`, `PictureUrl` | presentation only |
+| `ProviderAuthenticatedAt` | signed `auth_time` for OIDC; always null for OAuth |
+
+Key the link by `ProviderId`, `Issuer` and `Subject`, never by email. The
+`LinkProviderId` is a SHA-256 of protocol, driver, tenant, provider and client
+namespace, so a product that already keys fixed links by provider id, issuer and
+subject separates tenants and client namespaces without a new column, and a fixed
+provider id (lowercase letters, digits and `-`) can never equal it. It carries no
+revision or fingerprint: configuration and secret rotation keep the links, and a
+new client namespace starts new ones. `ListLinkedProvidersAsync`, `UnlinkAsync`
+and `DELETE /login-providers/{providerId}` take the same `LinkProviderId`. A
+subject that is not linked answers 403 `Authentication.AccountNotLinked` with a
+registration handle; the registered identity keeps `ExternalAccount`, so the
+product links it under the same key.
+
+### Store the intents
+
+`AddTasselliExternalLoginIntentStore<TContext>()` registers
+`EfExternalLoginIntentStore` on `authentication_external_login_intents`, and
+`AddTasselliOidcLoginIntentStore<TContext>()` registers `EfOidcLoginIntentStore`
+on `authentication_oidc_login_intents` for the fixed providers. Apply
+`ExternalLoginIntentConfiguration` and `OidcLoginIntentConfiguration` (each takes
+an optional schema) and generate the migration with the EF tools, for example
+`dotnet ef migrations add TasselliLoginIntents`; Tasselli ships no migration.
+Consumption reads the row by id, compares the provider binding, the browser
+binding and the lifetime with ordinal comparisons, and then marks it consumed in
+one conditional `UPDATE`: a mismatch consumes nothing, a case-insensitive
+collation never widens the match, and concurrent callers on any instance have one
+winner. A consumed or expired intent never returns again. Register
+[`AddTasselliIdentityCleanup`](/tasselli-dotnet/0.39.2/en/one-time-intents#clean-up) to delete expired
+rows, or call `PurgeAsync` on your own schedule: without either they stay. Any
+browser session client can start a login, so also limit the begin route per client
+and network with the [action limiter](/tasselli-dotnet/0.39.2/en/action-limits).
+A Reauthenticate intent records the subject key,
+and [subject erasure](/tasselli-dotnet/0.39.2/en/subject-erasure) deletes those rows.
+
+### Read the client secrets from configuration
+
+`AddTasselliExternalProviderSecrets(section)` registers
+`ConfigurationExternalProviderSecretSource`. Each entry names `TenantId` (empty
+for host-wide), `ProviderId`, `ClientNamespace`, `Revision` and `Secret`; the
+lookup needs exactly one entry for the binding's exact revision, with no fallback
+to another one. `AddTasselliOidcClientSecrets(section)` registers
+`ConfigurationOidcClientSecretSource` with a `ClientSecrets` object keyed by fixed
+provider id. Both read the current options on every token exchange, fail closed
+when a secret is missing, blank or ambiguous, and never put it in an error,
+log or `ToString`. Keep the values in a secret store or environment variables.
+Apple needs a signed client-secret JWT: implement `IOidcClientSecretSource` with
+`AppleClientSecret.Create` for it.
+
+```json
+{
+  "Tasselli": {
+    "ExternalProviders": {
+      "ClientSecrets": [
+        { "TenantId": "", "ProviderId": "discord", "ClientNamespace": "app-1", "Revision": "3", "Secret": "<from a secret store>" }
+      ]
+    }
+  }
+}
+```
+
+### Disable a provider during a login
+
+The bridge rechecks the provider's enablement and revision before it consumes the
+intent and before the completion runs. After the callback, the login can still
+take a while: the finish, a second factor (up to `ContinuationLifetime`) or a
+registration handle (up to `OidcRegistrationLifetime`), all bounded by
+`StepUpMaximumAge` after the provider login. So Tasselli checks the provider again
+through `IExternalAccountAdmission` right before it issues the session, after a
+second factor too, and when a registration handle is redeemed.
+`AddTasselliExternalProviders` registers the default, which reads
+`IExternalProviderSource` and requires the namespace's provider to be configured,
+enabled, under the same driver, protocol and client namespace; a host can
+register its own first. A provider disabled or recreated in between answers 403
+`Authentication.MethodUnavailable` at the finish or second-factor route and ends
+the continuation. `TasselliOidcRegistration.RedeemAsync` throws
+`StrongAuthenticationException` with the same code and registers nothing; the
+product's route chooses the status (403 recommended). Two cases are deliberate:
+- When the finish hands off to a second factor, the provider is checked only
+  when the factor completes, so a user may enter the factor and be refused then.
+  No session is issued; it costs only that extra step.
+- A retry of a lost finish response within `RetryWindow` (at most 1 minute)
+  returns the session already issued without a new check. That session passed
+  the check when it was issued, and a replay creates nothing new.
+
+A session already issued stays valid: revoke the sessions of the provider's links
+when a disable must end them too. A product `ILoginContinuationStore` must
+round-trip `OidcExternalIdentity.ExternalAccount` in full, as the EF store does;
+a store that drops it skips the recheck.
+
+## Revoke provider tokens with a keyed adapter
+
+A driver can keep the tokens its provider issues and revoke
+them later: see [keep and revoke provider tokens](/tasselli-dotnet/0.39.2/en/oidc-login#keep-and-revoke-provider-tokens)
+for retention, the sink and the outcomes. A driver whose provider publishes an RFC 7009
+`revocation_endpoint` lists it in `RevocationEndpoints` and Tasselli calls it. A provider
+with its own revocation API needs a keyed `IProviderTokenRevocationAdapter`, registered
+under the driver id.
+
+GitHub is such a provider. Its OAuth app tokens do not expire and no refresh token is
+issued, so retention `Revocation` delivers the access token. GitHub revokes the grant with
+`DELETE /applications/{client_id}/grant`, basic authentication with the client id and
+secret, and the access token in a JSON body. The path holds the client id, so the driver
+lists `RevocationOrigins` and leaves `RevocationEndpoints` empty. A driver that lists only
+origins needs the adapter, and the host fails at start without it.
+`RevocationAuthentication` keeps its default because the adapter authenticates itself and
+Tasselli does not read it.
+
+```csharp
+services.AddTasselliExternalProviders(
+    new OidcBffOptions(new Uri("https://app.example.test"), "/api"),
+    new ExternalProviderDriver("github", ExternalLoginProtocol.OAuth2)
+    {
+        AuthorizationOrigins = [new Uri("https://github.com")],
+        AuthorizationEndpoints = [new Uri("https://github.com/login/oauth/authorize")],
+        TokenOrigins = [new Uri("https://github.com")],
+        TokenEndpoints = [new Uri("https://github.com/login/oauth/access_token")],
+        UserInfoOrigins = [new Uri("https://api.github.com")],
+        UserInfoEndpoints = [new Uri("https://api.github.com/user")],
+        DefaultScopes = ["read:user", "user:email"],
+        TokenRetention = ProviderTokenRetention.Revocation,
+        RevocationOrigins = [new Uri("https://api.github.com")],
+    });
+services.AddKeyedSingleton<IProviderTokenRevocationAdapter, GitHubRevocation>("github");
+services.AddScoped<IProviderTokenSink, MyTokenSink>();
+```
+
+```csharp
+public sealed class GitHubRevocation : IProviderTokenRevocationAdapter
+{
+    public async Task<ProviderTokenRevocationResult> RevokeAsync(
+        ProviderTokenRevocationContext context,
+        CancellationToken cancellationToken)
+    {
+        ProviderTokenRevocationRequest request = context.Request;
+        string secret = await context.ClientSecretAsync(cancellationToken);
+        using var message = new HttpRequestMessage(
+            HttpMethod.Delete,
+            new Uri("https://api.github.com/applications/"
+                + Uri.EscapeDataString(request.OAuthClientId) + "/grant"))
+        {
+            Content = JsonContent.Create(new { access_token = request.RevealToken() }),
+        };
+        message.Headers.Authorization = new AuthenticationHeaderValue(
+            "Basic",
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(
+                request.OAuthClientId + ":" + secret)));
+        using HttpResponseMessage response =
+            await context.Client.SendAsync(message, cancellationToken);
+        return (int)response.StatusCode switch
+        {
+            204 => new(ProviderTokenRevocationOutcome.Revoked),
+            429 or >= 500 => new(ProviderTokenRevocationOutcome.Unavailable),
+            // 422 is GitHub's documented validation failure.
+            _ => new(ProviderTokenRevocationOutcome.Rejected),
+        };
+    }
+}
+```
+
+`context.Client` is pinned to `https://api.github.com`, refuses redirects and private
+addresses, and carries a stable Tasselli User-Agent. The secret comes from your
+`IExternalProviderSecretSource` for the current binding. GitHub documents 204 for success
+and 422 for a validation failure. It does not document the answer for a grant that is
+already deleted, so the sample leaves it `Rejected`; if you map such an answer to
+`AlreadyInvalid`, say in a comment that you observed it and did not read it in a
+specification. The adapter result is bounded like a built-in one, and an exception is
+`Unavailable`.
+
+## Network and supported-protocol boundaries
+
+Consumers can reuse the same HTTP protections outside Tasselli
+login through public `ExternalHttpClientPolicy` and
+`ExternalHttpClientFactory.Create(policy)`. Explicit HTTPS `AllowedOrigins` are
+required; optional `PinnedEndpoints` restrict every request to exact URLs.
+The returned client is caller-owned and keeps DNS/socket SSRF checks, redirect,
+proxy and cookie restrictions, TLS validation, and the same response/time budgets.
+Policies belong to trusted host configuration. Host/SNI overrides, HTTP/3 and
+protocol-upgrade policies are rejected so requests cannot bypass the approved
+origin or TCP connection guard. HTTP/1.1 and HTTP/2 remain supported.
+For URLs that tenants or customers choose, with no fixed origin list, use the
+[guarded client](/tasselli-dotnet/0.39.2/en/guarded-http) instead; both share the connect core and the address
+rule.
+Runtime OAuth requests use this same HTTP layer. Initial self-profile selection
+stays pinned in the provider definition; extra API reads from a trusted adapter
+retain their origin policy and may run in the adapter's required order.
+Discovery/JWKS remain bounded by dedicated origin policies because their URLs
+come from discovery. An approved origin alone must not authorize an arbitrary
+public profile path as the initial signing-in identity.
+
+For multiple public frontends, see [the BFF origin and cookie contract](/tasselli-dotnet/0.39.2/en/bff-authentication#serve-several-public-frontends).
+Existing external-link persistence remains product-owned: an explicit adapter can
+retain a reviewed legacy key format without a migration, provided it preserves
+the approved provider/client/issuer separation and never links by email alone.
+
+All destinations require HTTPS and role-specific host allowlists. Redirects and
+automatic proxies are disabled. DNS results are checked and the selected IP is
+used for the actual connection; private destinations require a trusted-host
+`AllowPrivateNetwork` opt-in, with certificate validation retained. Responses are
+bounded to 1 MiB and requests to 15 seconds. Metadata/key caches contain only
+public data, have 128 entries with five-minute sliding/fifteen-minute absolute
+expiry, and are isolated by complete configuration binding. Named authentication
+options are request-local and do not accumulate tenant schemes globally.
+
+Confidential clients support `client_secret_post` and `client_secret_basic`.
+`private_key_jwt`, public clients, OAuth 1.0, device authorization and arbitrary
+client-supplied access-token/native exchanges are outside this additive path.
+The existing native OIDC APIs retain their own explicit audience/nonce policies.
+Normal errors disclose only a safe code. Framework challenge/token-error logging
+is suppressed on these request-local handlers because it can contain state,
+cookies and provider response bodies. Products should log sanitized admission
+outcomes and their own audit without serializing the server-only records.

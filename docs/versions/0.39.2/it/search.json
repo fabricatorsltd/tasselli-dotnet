@@ -1,0 +1,5 @@
+{
+  "title": "Ricerca e memoria d'uso",
+  "summary": "Registra provider e interpreti di ricerca, autorizza e ordina il fan-out, mappa la route di ricerca, conserva per ogni persona una memoria d'uso per frequenza e recenza con un resolver, dimenticala, disattivala, falla scadere e cancellala.",
+  "group": "Contratti applicativi"
+}

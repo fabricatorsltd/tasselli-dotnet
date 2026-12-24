@@ -34,7 +34,7 @@
         "type": "Project",
         "dependencies": {
           "ModelContextProtocol": "[2.4.0, )",
-          "Tasselli.Mcp.Contracts": "[0.39.1, )"
+          "Tasselli.Mcp.Contracts": "[0.39.2, )"
         }
       },
       "tasselli.mcp.contracts": {

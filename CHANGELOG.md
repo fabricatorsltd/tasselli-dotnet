@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.39.2 (unreleased)
+## 0.39.2 (2026-12-24)
 
 An upgrade from 0.39.1 needs no migration. Read the upgrade notes first: a host with
 a mistake in its audit rules, or with `Keys` or `Validator` beside an

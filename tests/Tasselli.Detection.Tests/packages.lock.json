@@ -381,73 +381,73 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.39.1, )"
+          "Tasselli.Kernel": "[0.39.2, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.authentication": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.authentication.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Authentication": "[0.39.1, )",
-          "Tasselli.Kernel.AspNetCore": "[0.39.1, )"
+          "Tasselli.Authentication": "[0.39.2, )",
+          "Tasselli.Kernel.AspNetCore": "[0.39.2, )"
         }
       },
       "tasselli.authentication.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Auditing": "[0.39.1, )",
-          "Tasselli.Authentication": "[0.39.1, )"
+          "Tasselli.Auditing": "[0.39.2, )",
+          "Tasselli.Authentication": "[0.39.2, )"
         }
       },
       "tasselli.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )",
+          "Tasselli.Application": "[0.39.2, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )"
         }
       },
       "tasselli.detection": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )",
-          "Tasselli.Authentication": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Authentication": "[0.39.2, )"
         }
       },
       "tasselli.detection.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Detection": "[0.39.1, )",
-          "Tasselli.Kernel.AspNetCore": "[0.39.1, )"
+          "Tasselli.Detection": "[0.39.2, )",
+          "Tasselli.Kernel.AspNetCore": "[0.39.2, )"
         }
       },
       "tasselli.detection.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Authentication.EntityFrameworkCore": "[0.39.1, )",
-          "Tasselli.Detection": "[0.39.1, )"
+          "Tasselli.Authentication.EntityFrameworkCore": "[0.39.2, )",
+          "Tasselli.Detection": "[0.39.2, )"
         }
       },
       "tasselli.infrastructure": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
-          "Tasselli.Application": "[0.39.1, )",
-          "Tasselli.Caching.FusionCache": "[0.39.1, )",
-          "Tasselli.Kernel": "[0.39.1, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.1, )",
+          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Caching.FusionCache": "[0.39.2, )",
+          "Tasselli.Kernel": "[0.39.2, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )",
           "libsodium": "[1.0.22, )"
         }
@@ -458,7 +458,7 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.39.1, )"
+          "Tasselli.Kernel": "[0.39.2, )"
         }
       },
       "tasselli.tenancy.entityframeworkcore": {

@@ -1,0 +1,5 @@
+{
+  "title": "Inviare webhook ai tuoi tenant",
+  "summary": "Dichiara i tipi di evento, pubblica nella tua transazione e consegna agli endpoint dei tenant webhook firmati, ritentati e registrati, con sottoscrizioni, segreti, recupero, route, cancellazione e operazioni.",
+  "group": "Sicurezza"
+}

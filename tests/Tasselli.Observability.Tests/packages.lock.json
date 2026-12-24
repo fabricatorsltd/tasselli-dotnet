@@ -485,42 +485,42 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.39.1, )"
+          "Tasselli.Kernel": "[0.39.2, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.auditing.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Auditing": "[0.39.1, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.1, )"
+          "Tasselli.Auditing": "[0.39.2, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )"
         }
       },
       "tasselli.authentication": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.authentication.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Authentication": "[0.39.1, )",
-          "Tasselli.Kernel.AspNetCore": "[0.39.1, )"
+          "Tasselli.Authentication": "[0.39.2, )",
+          "Tasselli.Kernel.AspNetCore": "[0.39.2, )"
         }
       },
       "tasselli.authentication.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Auditing": "[0.39.1, )",
-          "Tasselli.Authentication": "[0.39.1, )"
+          "Tasselli.Auditing": "[0.39.2, )",
+          "Tasselli.Authentication": "[0.39.2, )"
         }
       },
       "tasselli.authentication.openidconnect": {
@@ -528,31 +528,31 @@
         "dependencies": {
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.16, )",
           "Microsoft.IdentityModel.Validators": "[8.25.0, )",
-          "Tasselli.Application": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )",
+          "Tasselli.Application": "[0.39.2, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )"
         }
       },
       "tasselli.detection": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )",
-          "Tasselli.Authentication": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Authentication": "[0.39.2, )"
         }
       },
       "tasselli.infrastructure": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
-          "Tasselli.Application": "[0.39.1, )",
-          "Tasselli.Caching.FusionCache": "[0.39.1, )",
-          "Tasselli.Kernel": "[0.39.1, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.1, )",
+          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Caching.FusionCache": "[0.39.2, )",
+          "Tasselli.Kernel": "[0.39.2, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )",
           "libsodium": "[1.0.22, )"
         }
@@ -563,34 +563,34 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.39.1, )"
+          "Tasselli.Kernel": "[0.39.2, )"
         }
       },
       "tasselli.mailing": {
         "type": "Project",
         "dependencies": {
           "MimeKit": "[5.2.0, )",
-          "Tasselli.Application": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.mailing.microsoftgraph": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Mailing": "[0.39.1, )"
+          "Tasselli.Mailing": "[0.39.2, )"
         }
       },
       "tasselli.mcp": {
         "type": "Project",
         "dependencies": {
           "ModelContextProtocol": "[2.4.0, )",
-          "Tasselli.Mcp.Contracts": "[0.39.1, )"
+          "Tasselli.Mcp.Contracts": "[0.39.2, )"
         }
       },
       "tasselli.mcp.aspnetcore": {
         "type": "Project",
         "dependencies": {
           "ModelContextProtocol.AspNetCore": "[2.4.0, )",
-          "Tasselli.Mcp": "[0.39.1, )"
+          "Tasselli.Mcp": "[0.39.2, )"
         }
       },
       "tasselli.mcp.contracts": {
@@ -599,9 +599,9 @@
       "tasselli.notifications.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )",
-          "Tasselli.Kernel.AspNetCore": "[0.39.1, )",
-          "Tasselli.Realtime.SignalR": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Kernel.AspNetCore": "[0.39.2, )",
+          "Tasselli.Realtime.SignalR": "[0.39.2, )"
         }
       },
       "tasselli.observability": {
@@ -620,15 +620,15 @@
         "type": "Project",
         "dependencies": {
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.22.0, )",
-          "Tasselli.Kernel.AspNetCore": "[0.39.1, )",
-          "Tasselli.Observability": "[0.39.1, )"
+          "Tasselli.Kernel.AspNetCore": "[0.39.2, )",
+          "Tasselli.Observability": "[0.39.2, )"
         }
       },
       "tasselli.observability.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Observability": "[0.39.1, )"
+          "Tasselli.Observability": "[0.39.2, )"
         }
       },
       "tasselli.openapi": {
@@ -641,14 +641,14 @@
       "tasselli.realtime.signalr": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.search.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )",
-          "Tasselli.Kernel.AspNetCore": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Kernel.AspNetCore": "[0.39.2, )"
         }
       },
       "tasselli.tenancy.entityframeworkcore": {
@@ -666,16 +666,16 @@
       "tasselli.webhooks": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.1, )"
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.webhooks.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Auditing.EntityFrameworkCore": "[0.39.1, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.1, )",
-          "Tasselli.Webhooks": "[0.39.1, )"
+          "Tasselli.Auditing.EntityFrameworkCore": "[0.39.2, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )",
+          "Tasselli.Webhooks": "[0.39.2, )"
         }
       },
       "libsodium": {

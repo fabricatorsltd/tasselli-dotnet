@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.39.2 (non rilasciata)
+## 0.39.2 (2026-12-24)
 
 L'aggiornamento dalla 0.39.1 non richiede migrazioni. Leggi prima le note di
 aggiornamento: un host con un errore nelle regole dell'audit, o con `Keys` o
