@@ -1834,10 +1834,9 @@ prefixed partitions. The host reads the router's
 list again every minute, so a database you add is sealed from the next
 refresh. Use 24 hours for the checkpoint interval, as "Choose the checkpoint
 interval" explains. `AddTasselliAccessChain` needs a registered checkpoint
-signer, and the tenant sealer registers the default one. No test seals an
-access chain under the tenant sealer yet; the registration check is the only
-part probed, so run your own seal and verify of an `Access` chain before you
-rely on it.
+signer, and the tenant sealer registers the default one. A test on SQLite seals
+the `Access` chain of one company under the tenant sealer, verifies it, and
+checks that the verification fails after a sealed event is changed.
 
 The registrations refuse to start in these cases, for example, each naming the
 fix:

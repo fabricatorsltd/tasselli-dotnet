@@ -11,6 +11,7 @@ using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Tenancy;
 
 namespace Tasselli.Integrations.Tests;
@@ -341,6 +342,98 @@ public sealed class AuditTenantSealerTests
             await context.SaveChangesAsync();
         }
         Assert.True(tenants.IndexQueries > asked);
+    }
+
+    // The documented recipe: records in the tenant databases, the access chain
+    // of a company in the identity database, one sealer for both.
+    [Fact]
+    public async Task AnAccessChainIsSealedAndVerifiedUnderTheTenantSealer()
+    {
+        const string chainId = "Access:s1.c-acme";
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        await using var identity = AccessChainFixture.WithContext(
+            resolver: new CompanyPartitionResolver()
+        );
+        await identity.InitializeAsync();
+        await identity.LoginAsync();
+        await identity.FailAsync();
+        List<AuthenticationAuditRecord> audits = await identity.AuditsAsync();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(identity.Clock);
+        services.AddSingleton<ITenantDatabaseRouter>(tenants.Router);
+        services.AddSingleton<ISecretProtector>(AuditFixture.Protector);
+        services.AddSingleton(identity.StateProtector);
+        services.AddSingleton<IDbContextFactory<AccessChainContext>>(identity);
+        services.AddDbContextFactory<AuditTestContext>(options =>
+            options.UseSqlite(
+                "Data Source=" + tenants.Tenant(1).Path + ";Pooling=False"
+            )
+        );
+        services.AddTasselliAuditTrail<AuditTestContext>();
+        services.AddTasselliAuditTenantSealer<AuditTestContext>(options =>
+        {
+            options.PrefixedPartitionsOnly = true;
+            options.CheckpointEvery = 1;
+            options.Signing.Keys = [new("k1", AuditFixture.Pem())];
+        });
+        int sealerContexts = 0;
+        services.AddTasselliAccessChain<AccessChainContext>(
+            sealerContextFactory: _ => new CountingFactory(identity, () =>
+                sealerContexts++
+            )
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider(
+            validateScopes: true
+        );
+        // The checks that run when the host starts.
+        provider.GetRequiredService<IStartupValidator>().Validate();
+        AuditTenantSealer sealer = Assert.Single(
+            provider.GetServices<IHostedService>().OfType<AuditTenantSealer>()
+        );
+
+        Assert.True(audits.Count >= 2);
+        Assert.Equal(audits.Count, await identity.PendingCountAsync());
+        Assert.Equal(audits.Count, await sealer.SealTargetsAsync());
+        Assert.Equal(0, await identity.PendingCountAsync());
+        Assert.True(sealerContexts > 0);
+
+        IAuditChainSource source = Assert.Single(
+            provider.GetServices<IAuditChainSource>(),
+            item => item.Stream == AuditStream.Access
+        );
+        Task<AuditVerificationReport> VerifyAsync() =>
+            new AuditChainVerifier([]).VerifySourceAsync(
+                source,
+                chainId,
+                provider.GetRequiredService<IAuditCheckpointSigner>().PublicKeys
+            );
+        AuditVerificationReport intact = await VerifyAsync();
+        Assert.True(intact.IsValid);
+        Assert.Empty(intact.Issues);
+        Assert.Equal(audits.Count, intact.EntriesChecked);
+        Assert.True(intact.CheckpointsVerified >= 1);
+
+        Guid changed = audits[0].Id;
+        await using (AccessChainContext context = identity.CreateDbContext())
+        {
+            await context
+                .Set<AuthenticationAuditRecord>()
+                .Where(row => row.Id == changed)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.EventCode, "Forged.Event")
+                );
+        }
+        AuditVerificationReport altered = await VerifyAsync();
+        Assert.False(altered.IsValid);
+        Assert.Contains(altered.Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.ContentAltered
+            && issue.EntryId == changed
+        );
     }
 
     [Fact]
@@ -1249,6 +1342,26 @@ public sealed class AuditTenantSealerTests
     {
         await using AuditTestContext context = fixture.CreateDbContext();
         return await context.Set<AuditSealRecord>().CountAsync();
+    }
+
+    private sealed class CompanyPartitionResolver : IAuditPartitionResolver
+    {
+        public ValueTask<string> ResolveAsync(
+            AuditPartitionRequest request,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult(AuditPartitions.Company(1, "acme"));
+    }
+
+    private sealed class CountingFactory(
+        IDbContextFactory<AccessChainContext> inner,
+        Action created
+    ) : IDbContextFactory<AccessChainContext>
+    {
+        public AccessChainContext CreateDbContext()
+        {
+            created();
+            return inner.CreateDbContext();
+        }
     }
 
     private sealed class RecordingAnchor : IAuditCheckpointAnchor
