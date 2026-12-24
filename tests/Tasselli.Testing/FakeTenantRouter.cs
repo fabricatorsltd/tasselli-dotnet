@@ -28,9 +28,13 @@ internal sealed class FakeTenantRouter : ITenantDatabaseRouter
 
     public int IndexQueries => Volatile.Read(ref _indexQueries);
 
+    // The index of the running tenant, for another router with frames of its own.
+    public Func<short?>? Running { get; init; }
+
     // The index of the open frame; null outside one.
     public short? Current =>
-        _inner is FakeTenantRouter inner ? inner.Current
+        Running is { } running ? running()
+        : _inner is FakeTenantRouter inner ? inner.Current
         : _frame.Value is { Closed: false } frame ? frame.Index
         : null;
 

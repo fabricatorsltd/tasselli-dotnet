@@ -11,6 +11,7 @@ using Tasselli.Infrastructure.Mailing;
 using Tasselli.Mailing;
 using Tasselli.Security.DataProtection;
 using Tasselli.Templating.Scriban;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -37,6 +38,8 @@ internal sealed class MailOutboxContext(
             new MailDeliveryLogConfiguration(customize: log)
         );
         modelBuilder.ApplyConfiguration(new MailPreviewConfiguration());
+        // For the databases of the tenants behind the catalog router.
+        modelBuilder.ApplyTasselliTenantIdentity();
         modelBuilder.Entity<OutboxNote>().ToTable("outbox_notes");
     }
 }

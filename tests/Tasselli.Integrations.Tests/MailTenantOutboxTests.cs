@@ -35,10 +35,14 @@ public sealed class MailTenantOutboxTests
     public Task ServerTwoNodesShareOneTenantDatabaseWithoutDoubleSends() =>
         TwoNodesAsync(true);
 
-    [Fact]
-    public async Task EachTenantIsSentInItsFrameAndASuspendedOneWaits()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EachTenantIsSentInItsFrameAndASuspendedOneWaits(
+        bool catalog
+    )
     {
-        await using var fixture = new MailTenantFixture(3);
+        await using var fixture = new MailTenantFixture(3, catalog: catalog);
         await fixture.InitializeAsync();
         FakeTenantRouter router = fixture.Router;
         var frames = new ConcurrentDictionary<string, short?>();
@@ -68,7 +72,7 @@ public sealed class MailTenantOutboxTests
         async Task PassAsync() =>
             await Task.WhenAll(await dispatcher.Passes.StartDueAsync(default))
                 .WaitAsync(Wait);
-        router.Suspended.Add(1);
+        await fixture.SuspendAsync(1);
         router.Openings.Clear();
 
         await PassAsync();
@@ -85,7 +89,7 @@ public sealed class MailTenantOutboxTests
         );
 
         router.Openings.Clear();
-        router.Suspended.Clear();
+        await fixture.ResumeAsync(1);
         dispatcher.Passes.Hint(1);
         await PassAsync();
         Assert.Equal((short?)1, frames["u1@example.test"]);
@@ -96,10 +100,53 @@ public sealed class MailTenantOutboxTests
         );
     }
 
-    [Fact]
-    public async Task ErasureRunsInTheFrameOfEachDatabaseASuspendedOneIncluded()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATenantThatCannotBeUsedStopsNoOther(bool catalog)
     {
-        await using var fixture = new MailTenantFixture(4);
+        await using var fixture = new MailTenantFixture(3, catalog: catalog);
+        await fixture.InitializeAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        ITenantMailOutbox outbox =
+            provider.GetRequiredService<ITenantMailOutbox>();
+        for (int index = 0; index < 3; index++)
+        {
+            await outbox
+                .For(fixture.Database(index))
+                .EnqueueAndSaveAsync(
+                    MailTenantFixture.Item($"u{index}@example.test")
+                );
+        }
+        MailOutboxTenantDispatcher dispatcher =
+            provider.GetRequiredService<MailOutboxTenantDispatcher>();
+        await fixture.BreakAsync(1);
+
+        await Task.WhenAll(await dispatcher.Passes.StartDueAsync(default))
+            .WaitAsync(Wait);
+
+        Assert.Equal(
+            MailOutboxState.Pending,
+            Assert.Single(await fixture.RowsAsync(1)).State
+        );
+        foreach (int index in new[] { 0, 2 })
+        {
+            Assert.NotEqual(
+                MailOutboxState.Pending,
+                Assert.Single(await fixture.RowsAsync(index)).State
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ErasureRunsInTheFrameOfEachDatabaseASuspendedOneIncluded(
+        bool catalog
+    )
+    {
+        await using var fixture = new MailTenantFixture(4, catalog: catalog);
         await fixture.InitializeAsync();
         FakeTenantRouter router = fixture.Router;
         await using ServiceProvider provider = fixture.Services(
@@ -115,8 +162,8 @@ public sealed class MailTenantOutboxTests
                 .For(fixture.Database(index))
                 .EnqueueAndSaveAsync(MailTenantFixture.Item(subject));
         }
-        router.Suspended.Add(2);
-        router.Unavailable.Add(1);
+        await fixture.SuspendAsync(2);
+        await fixture.BreakAsync(1);
         router.Openings.Clear();
 
         ImmutableArray<SubjectErasureStoreReport> reports = await provider

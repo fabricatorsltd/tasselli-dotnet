@@ -12,7 +12,11 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
     <!-- The EF design package needs a newer Roslyn than the analyzers compile against. -->
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" VersionOverride="5.0.0" PrivateAssets="all" />
+    <PackageReference
+      Include="Microsoft.CodeAnalysis.CSharp"
+      VersionOverride="5.0.0"
+      PrivateAssets="all"
+    />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Using Include="Xunit" />
     <Using Include="Tasselli.Testing.ManualClock" Alias="TestClock" />
@@ -29,24 +33,50 @@
     <ProjectReference Include="../../src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Detection.EntityFrameworkCore/Tasselli.Detection.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Testing/Tasselli.Testing.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Tenancy.Catalog.EntityFrameworkCore/Tasselli.Tenancy.Catalog.EntityFrameworkCore.csproj" />
   </ItemGroup>
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>
+    <Compile Include="../Tasselli.Testing/CatalogTenants.cs" Link="Shared/CatalogTenants.cs" />
     <Compile Include="../Tasselli.Testing/FakeTenantRouter.cs" Link="Shared/FakeTenantRouter.cs" />
-    <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
+    <Compile
+      Include="../Tasselli.Testing/PostgresFactAttribute.cs"
+      Link="Shared/PostgresFactAttribute.cs"
+    />
     <Compile Include="../Tasselli.Testing/RetryingStrategy.cs" Link="Shared/RetryingStrategy.cs" />
     <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
     <Compile Include="../Tasselli.Testing/TestUserIds.cs" Link="Shared/TestUserIds.cs" />
   </ItemGroup>
   <!-- Fixtures of other areas, from files that hold no tests. -->
   <ItemGroup>
-    <Compile Include="../Tasselli.Auditing.Tests/AccessChainFixture.cs" Link="Shared/AccessChainFixture.cs" />
-    <Compile Include="../Tasselli.Authentication.Tests/AuthenticationFixture.cs" Link="Shared/AuthenticationFixture.cs" />
-    <Compile Include="../Tasselli.Authentication.Tests/DecoySeamDoubles.cs" Link="Shared/DecoySeamDoubles.cs" />
-    <Compile Include="../Tasselli.Authentication.Tests/ErasureHarness.cs" Link="Shared/ErasureHarness.cs" />
-    <Compile Include="../Tasselli.Authentication.Tests/PrimitivesFixture.cs" Link="Shared/PrimitivesFixture.cs" />
-    <Compile Include="../Tasselli.Authentication.Tests/SessionFixture.cs" Link="Shared/SessionFixture.cs" />
-    <Compile Include="../Tasselli.Detection.Tests/DetectionTestDoubles.cs" Link="Shared/DetectionTestDoubles.cs" />
+    <Compile
+      Include="../Tasselli.Auditing.Tests/AccessChainFixture.cs"
+      Link="Shared/AccessChainFixture.cs"
+    />
+    <Compile
+      Include="../Tasselli.Authentication.Tests/AuthenticationFixture.cs"
+      Link="Shared/AuthenticationFixture.cs"
+    />
+    <Compile
+      Include="../Tasselli.Authentication.Tests/DecoySeamDoubles.cs"
+      Link="Shared/DecoySeamDoubles.cs"
+    />
+    <Compile
+      Include="../Tasselli.Authentication.Tests/ErasureHarness.cs"
+      Link="Shared/ErasureHarness.cs"
+    />
+    <Compile
+      Include="../Tasselli.Authentication.Tests/PrimitivesFixture.cs"
+      Link="Shared/PrimitivesFixture.cs"
+    />
+    <Compile
+      Include="../Tasselli.Authentication.Tests/SessionFixture.cs"
+      Link="Shared/SessionFixture.cs"
+    />
+    <Compile
+      Include="../Tasselli.Detection.Tests/DetectionTestDoubles.cs"
+      Link="Shared/DetectionTestDoubles.cs"
+    />
     <Compile Include="../Tasselli.Detection.Tests/ScriptedSink.cs" Link="Shared/ScriptedSink.cs" />
   </ItemGroup>
 </Project>

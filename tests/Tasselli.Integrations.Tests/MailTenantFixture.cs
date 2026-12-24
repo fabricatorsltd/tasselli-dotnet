@@ -24,11 +24,14 @@ internal sealed class MailTenantFixture : IAsyncDisposable
     > _options = [];
     private readonly ConditionalWeakTable<DbContext, Tag> _tags = [];
 
+    private readonly bool _cataloged;
+    private CatalogTenants<MailOutboxContext>? _catalog;
+
     public bool Server { get; }
 
     // Answers the index of a context from a tag set on the contexts it opens,
     // which IndexReported can override.
-    public FakeTenantRouter Router { get; }
+    public FakeTenantRouter Router { get; private set; }
 
     public IInterceptor[] Interceptors { get; set; } = [];
 
@@ -39,9 +42,15 @@ internal sealed class MailTenantFixture : IAsyncDisposable
     public IEnumerable<TenantDatabase> Databases =>
         _options.Keys.Order().Select(index => new TenantDatabase(index));
 
-    public MailTenantFixture(int databases, bool server = false)
+    // With catalog, the databases of the tenants sit behind the catalog router.
+    public MailTenantFixture(
+        int databases,
+        bool server = false,
+        bool catalog = false
+    )
     {
         Server = server;
+        _cataloged = catalog;
         for (short index = 0; index < databases; index++)
         {
             var builder = new DbContextOptionsBuilder<MailOutboxContext>();
@@ -91,6 +100,10 @@ internal sealed class MailTenantFixture : IAsyncDisposable
             );
             await context.Database.EnsureCreatedAsync();
         }
+        if (_cataloged)
+        {
+            await UseCatalogAsync();
+        }
         var store = new EfMailTemplateStore<MailOutboxContext>(
             new AccountFactory(Router)
         );
@@ -110,6 +123,43 @@ internal sealed class MailTenantFixture : IAsyncDisposable
             DateTimeOffset.UtcNow,
             default
         );
+    }
+
+    public async Task SuspendAsync(short index)
+    {
+        if (_catalog is { } catalog)
+        {
+            await catalog.SuspendAsync(index);
+        }
+        else
+        {
+            Router.Suspended.Add(index);
+        }
+    }
+
+    public async Task ResumeAsync(short index)
+    {
+        if (_catalog is { } catalog)
+        {
+            await catalog.ResumeAsync(index);
+        }
+        else
+        {
+            Router.Suspended.Clear();
+        }
+    }
+
+    // The tenant of one database cannot be used.
+    public async Task BreakAsync(short index)
+    {
+        if (_catalog is { } catalog)
+        {
+            await catalog.BreakAsync(index);
+        }
+        else
+        {
+            Router.Unavailable.Add(index);
+        }
     }
 
     public ServiceProvider Services(
@@ -156,11 +206,8 @@ internal sealed class MailTenantFixture : IAsyncDisposable
 
     public async Task<MailOutboxRecord[]> RowsAsync(int index)
     {
-        await using DbContext context = await Router.OpenAsync(
-            Database(index),
-            TenantDatabaseAccess.Application,
-            default
-        );
+        // Not through the router, which refuses a broken tenant.
+        await using DbContext context = Open((short)index);
         return await context
             .Set<MailOutboxRecord>()
             .AsNoTracking()
@@ -188,10 +235,41 @@ internal sealed class MailTenantFixture : IAsyncDisposable
                 await context.Database.EnsureDeletedAsync();
             }
         }
+        if (_catalog is { } catalog)
+        {
+            await catalog.DisposeAsync();
+        }
         foreach (string path in _paths.Where(File.Exists))
         {
             File.Delete(path);
         }
+    }
+
+    private async Task UseCatalogAsync()
+    {
+        _catalog = await CatalogTenants<MailOutboxContext>.CreateAsync(
+            Server,
+            _options
+                .Where(pair => pair.Key != 0)
+                .ToDictionary(
+                    pair => pair.Key,
+                    pair => (Func<MailOutboxContext>)(() => new(pair.Value))
+                )
+        );
+        ITenantDatabaseRouter router = _catalog.Router;
+        Router = new FakeTenantRouter(router)
+        {
+            Scope = _ => 0,
+            Running = () => _catalog.Running,
+            IndexOf = context =>
+                _tags.TryGetValue(context, out Tag? tag)
+                    ? new(tag.Index)
+                    : router.IndexOfAsync(context, default),
+            Open = (database, access, cancellationToken) =>
+                database.Index == 0
+                    ? ValueTask.FromResult(Open(0))
+                    : router.OpenAsync(database, access, cancellationToken),
+        };
     }
 
     private DbContext Open(short index)
