@@ -1955,10 +1955,9 @@ minuto la lista del router, quindi un database che aggiungi viene sigillato dal
 refresh successivo. Usa 24 ore per l'intervallo dei checkpoint, come spiega
 "Scegliere l'intervallo dei checkpoint". `AddTasselliAccessChain` richiede un
 signer di checkpoint registrato, e il sealer dei tenant registra quello
-predefinito. Nessun test sigilla ancora una access chain sotto il sealer dei
-tenant; il controllo di registrazione è l'unica parte provata, quindi esegui un
-tuo sigillo e una tua verifica di una chain `Access` prima di farci
-affidamento.
+predefinito. Un test su SQLite sigilla la chain `Access` di un'azienda sotto il
+sealer dei tenant, la verifica e controlla che la verifica fallisca dopo la
+modifica di un evento sigillato.
 
 Le registrazioni rifiutano di avviarsi in questi casi, per esempio, ciascuno
 indicando la correzione:
