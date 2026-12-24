@@ -225,6 +225,16 @@ row, so several dispatchers on several nodes can share the table. For each item
 it renders once, stores the encrypted result, moves the item to `Submitting`
 and submits. Every later attempt sends the same content.
 
+A row that already has a `RenderedPayload` is not rendered, even when it was
+inserted that way, so a check inside a custom `IMailOutboxRenderer`, such as a
+limit per recipient, does not run for it. Both payloads of a row are encrypted
+with the mail protection key and bound to its id, so only code that can use that
+key can produce them. Give a less trusted process that inserts rows no access to
+the key. If it must enqueue mail itself, it needs the key for the model: then
+have the database refuse any insert or update by that process that stores a
+non-null `RenderedPayload`. Do not deny the column itself, because enqueueing
+writes null to it.
+
 Items a stopped node left behind are recovered once their `Lease` ends: a leased
 item is claimed again, and a `Submitting` one becomes an unknown outcome. The
 dispatcher looks for them when it starts and then every 30 seconds, at the first
