@@ -154,11 +154,12 @@ public interface ITenantProvisioning
     /// <summary>
     /// Protects every stored connection again with the current key. That key
     /// can still be under the old certificate: before a certificate is
-    /// replaced, add a key under the new one and wait until every process has
-    /// read it. It goes on after a tenant that fails and throws at the end. A
-    /// call that ends without an exception does not prove that the old
-    /// certificate can go: run it once more in a process that has only the new
-    /// one. Keep the old keys, because other stored values can need them.
+    /// replaced, add a key under the new one and wait until it is current and
+    /// every process has read it. It goes on after a tenant that fails and
+    /// throws at the end. A call that ends without an exception does not prove
+    /// that the old certificate can go: run it once more in a process that has
+    /// only the new one. Keep the old keys, because other stored values can
+    /// need them.
     /// </summary>
     /// <param name="cancellationToken">Stops the run.</param>
     /// <returns>A task that ends when every connection is stored again.</returns>

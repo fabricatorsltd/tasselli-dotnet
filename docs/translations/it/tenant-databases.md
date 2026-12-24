@@ -207,7 +207,7 @@ chiamate al server dietro una tua interfaccia:
 // Your code for the server you run: it holds the administrator credential.
 public interface ITenantServer
 {
-    // Creates what is missing: the database, closed to the logins of other tenants, and its roles.
+    // Creates the database and its roles where they are missing, and closes it to the logins of other tenants.
     Task EnsureDatabaseAsync(string database, CancellationToken cancellationToken);
     // Creates the login in that role, or sets the new password on the one that is there.
     Task SetLoginAsync(string database, string role, string login, string password, CancellationToken cancellationToken);
@@ -274,7 +274,6 @@ Regole per i tre metodi:
   di `db_owner` su SQL Server. SQL Server nasconde una tabella a un login che non
   ha alcun diritto su di essa, quindi a un login più debole il database di un
   altro tenant sembra vuoto e viene migrato.
-- Un'eccezione ferma il tenant. Se ne riporta solo il tipo.
 - I criteri per le password di SQL Server rifiutano una password di sole cifre
   esadecimali, quindi l'esempio usa Base64.
 
@@ -406,12 +405,9 @@ public static class Operations
         provisioning.ReplaceConnectionAsync(
             "team-7", TenantDatabaseAccess.Application, newConnection, cancellationToken);
 
-    // A key under the certificate this process encrypts with, current in two days.
-    public static void AddKey(IServiceProvider services)
-    {
-        DateTimeOffset active = DateTimeOffset.UtcNow.AddDays(2);
+    // A key under the certificate this process encrypts with, current from that time on.
+    public static void AddKey(IServiceProvider services, DateTimeOffset active) =>
         services.GetRequiredService<IKeyManager>().CreateNewKey(active, active.AddDays(90));
-    }
 
     // Only after the tenant was suspended, the wait, the export and the drop
     // of its database: the stored connections are deleted for good.
@@ -428,14 +424,16 @@ prova di chi sia, e `AdoptAsync` accetta anche quello sbagliato.
 
 1. Fai un backup del database.
 2. Fanne quello che il tuo host apre per l'indice. L'host qui sopra apre `tenant_3`
-   per l'indice 3: rinomina il database, oppure tieni nel tuo host una mappa
-   dall'indice ai nomi. L'indice è quello che i dati nominano, se ce n'è uno, come
-   le partizioni dell'audit. Il database e le sue tabelle devono appartenere al login
-   che `OpenAsOwner` usa: nessun altro login può chiuderlo ai login degli altri
-   tenant.
-3. Crea i suoi ruoli e un login con `EnsureDatabaseAsync` e `SetLoginAsync`. La
+   per l'indice 3: rinomina il database, dopo averlo
+   [chiuso](doc:tenant-databases#close-a-database), oppure tieni nel tuo host una
+   mappa dall'indice ai nomi. L'indice è quello che i dati nominano, se ce n'è uno,
+   come le partizioni dell'audit. Il database e le sue tabelle devono appartenere al
+   login che `OpenAsOwner` usa: nessun altro login può chiuderlo ai login degli
+   altri tenant.
+3. Con `OpenAsOwner`, leggi un valore che solo questo tenant ha. Fallo prima del
+   passo successivo, che lascia entrare nel database il login di questo tenant.
+4. Crea i suoi ruoli e un login con `EnsureDatabaseAsync` e `SetLoginAsync`. La
    connessione che passi nomina questo database e questo login.
-4. Con `OpenAsOwner`, leggi un valore che solo questo tenant ha.
 5. Chiama `AdoptAsync`. Il database riceve la tabella di identità dal tuo
    `MigrateAsync`.
 6. Fai un nuovo backup del database. Un backup precedente all'adozione non ha la
@@ -448,11 +446,12 @@ proseguono dopo di esso. Per importare invece dati in un nuovo tenant, crealo co
 `ResumeAsync`.
 
 **Correggere un'adozione del database sbagliato.** Quando il risultato indica il
-passo 4 o uno precedente e `tenancy_identity` in quel database non ha righe,
-correggi i nomi e chiama di nuovo `AdoptAsync`. Dopo il passo 5 `AdoptAsync` non può
-correggerla: risponde `IdentityMissing`, oppure `OtherConnections` quando il tenant è
-pronto. Nemmeno `RetireAsync` è una via d'uscita, perché consuma l'id. Sposta invece
-la riga di identità:
+passo 4 o uno precedente e `tenancy_identity` in quel database manca o non ha righe,
+togli i diritti come nel passo 3 qui sotto, poi adotta il database giusto dal passo
+1 dell'adozione in avanti. Dopo il passo 5 `AdoptAsync` non può correggerla:
+risponde `IdentityMissing`, oppure `OtherConnections` quando il tenant è pronto.
+Nemmeno `RetireAsync` è una via d'uscita, perché consuma l'id. Sposta invece la riga
+di identità:
 
 1. Chiama `SuspendAsync`, attendi più di `MaximumStaleness` più la tua unità di
    lavoro più lunga, e ferma il sigillatore, la conservazione e le cancellazioni.
@@ -464,20 +463,24 @@ la riga di identità:
 3. Nello stesso database, togli i diritti di questo tenant. Su PostgreSQL esegui
    `REVOKE ALL ON DATABASE <name> FROM tenant_3_app, tenant_3_sealer,
    tenant_3_retention;`, su SQL Server esegui `DROP USER` per ogni login del
-   tenant. Senza questo passo quel login apre ancora il database dell'altro tenant,
-   anche dopo che è stato rinominato.
-4. Fai del database giusto quello che il tuo host apre per l'indice, controlla un
-   valore che solo questo tenant ha, crea i suoi ruoli e il suo login, e
+   tenant. Senza questo passo quel login apre ancora il database dell'altro
+   tenant, anche dopo che è stato rinominato, e riceve ogni diritto quando quel
+   tenant lo adotta.
+4. Fai un backup del database giusto, fanne quello che il tuo host apre per l'indice,
+   controlla un valore che solo questo tenant ha, crea i suoi ruoli e il suo login, e
    [scrivi la riga di identità](doc:tenant-databases#repair-an-identity-row) al suo
    interno.
 5. Chiama `MigrateAllAsync`, che concede anche i diritti, poi
-   `ReplaceConnectionAsync` per ogni ruolo, poi `ResumeAsync`. Quando l'adozione non
-   era terminata, chiama soltanto `AdoptAsync` con le connessioni giuste: fa tutto
-   questo.
-6. Avvia i processi fermati.
-7. Il database sbagliato contiene ora ciò che questo tenant vi ha scritto nel
-   frattempo. Rimuovilo, o ripristina il backup precedente all'adozione, prima che
-   il suo vero tenant lo adotti.
+   `ReplaceConnectionAsync` per ogni ruolo. Quando l'adozione non era terminata,
+   chiama soltanto `AdoptAsync` con le connessioni giuste e vai al passo 7: questo
+   tenant non ha ancora scritto nulla.
+6. Il database sbagliato contiene le righe che questo tenant ha scritto dopo l'adozione,
+   accanto ai dati di un altro tenant: non eliminare mai il database. Fanne un backup, e
+   trova quelle righe confrontandolo con il backup precedente all'adozione. Copiale nel
+   database giusto, e solo dopo eliminale in quello sbagliato. Le chain di audit, le cui
+   partizioni lì iniziano con `s3.`, non si possono unire a un'altra chain: elimina
+   anche quelle, e tieni quel backup quanto l'audit trail.
+7. Avvia i processi fermati e chiama `ResumeAsync`.
 
 **Migrare tutti.** Un rilascio che richiede uno schema nuovo va in quest'ordine:
 
@@ -486,7 +489,7 @@ la riga di identità:
    esecuzione.
 2. Leggi i risultati. Un database che fallisce non ferma gli altri, un database
    senza riga di identità non viene migrato e una chiamata annullata non dà
-   risultati. Un database che si blocca occupa un posto di `parallelism`.
+   risultati.
 3. Solo allora distribuisci l'applicazione con il `RequiredSchemaVersion` più
    alto.
 
@@ -494,13 +497,12 @@ la riga di identità:
 entro `MaximumStaleness` mentre il catalogo non si può leggere. Vedi
 [cosa ferma una sospensione](doc:tenant-databases#background-work-and-suspension).
 
-**Ruotare una credenziale.** Usa un secondo login: su PostgreSQL un login ha una
-sola password, e una nuova sul login in uso taglia fuori ogni nodo che ha ancora la
-vecchia connessione.
+**Ruotare una credenziale.** Usa un secondo login: una nuova password sul login in
+uso taglia fuori ogni nodo che ha ancora la vecchia connessione.
 
-1. Crea il login `tenant_7_app_b` nel ruolo di `tenant_7_app_a`. Se esiste già, una
-   rotazione precedente non è terminata: scopri quale dei due usano i nodi prima di
-   cambiare l'uno o l'altro.
+1. Crea il login `tenant_7_app_b` nel ruolo di `tenant_7_app_a`. Se esiste già,
+   una rotazione precedente non è terminata: usa un terzo nome, ed elimina
+   entrambi i login più vecchi nel passo 4.
 2. Chiama `ReplaceConnectionAsync`. Controlla che la nuova connessione raggiunga il
    database del tenant prima di memorizzarla.
 3. Attendi più di `MaximumStaleness` più la tua unità di lavoro più lunga.
@@ -508,64 +510,80 @@ vecchia connessione.
    `DROP USER tenant_7_app_a; DROP LOGIN tenant_7_app_a;` su SQL Server, che rifiuta
    la seconda istruzione finché il login ha una sessione.
 
-Entrambi i login hanno i diritti del ruolo, quindi una migrazione tra questi passi
-vale per tutti e due.
-
 **Una credenziale trapelata.** L'ordine conta: un login che vieti conserva le
 sessioni che ha aperte, e uno di cui chiudi prima le sessioni si connette di nuovo.
 
 1. Vieta il login: `ALTER ROLE tenant_7_app_a NOLOGIN;` su PostgreSQL,
    `ALTER LOGIN tenant_7_app_a DISABLE;` su SQL Server. Da qui in poi non ottiene
    nuove sessioni, e il tenant diventa non disponibile.
-2. Chiudi le sue sessioni, come amministratore del server, perché `tenancy_admin`
-   non ha il diritto di farlo. Su PostgreSQL esegui
-   `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'tenant_7_app_a';`.
-   Su SQL Server leggi `session_id` da `sys.dm_exec_sessions` dove `login_name` è
-   il login, ed esegui `KILL` per ciascuna. Rileggi finché non ne resta nessuna.
+2. Chiudi le sue sessioni, come amministratore del server. Su PostgreSQL esegui
+   `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename =
+   'tenant_7_app_a';`. Su SQL Server leggi `session_id` da `sys.dm_exec_sessions`
+   dove `login_name` è il login, ed esegui `KILL` per ciascuna. Rileggi finché non
+   ne resta nessuna.
 3. Crea il secondo login e chiama `ReplaceConnectionAsync`. Il tenant risponde di
    nuovo quando i nodi lo hanno letto, entro `RefreshInterval`.
 4. Elimina il vecchio login.
 
-Chi ha sia il database degli account sia il certificato del key ring conosce la
-connessione di ogni tenant: fai allora tutto questo per ciascuno, e cambia il
-certificato.
+**Un key ring trapelato.** Chi ha il database degli account e il certificato
+conosce ogni connessione memorizzata, e anche ogni nuova finché la chiave e i
+login degli account restano gli stessi. Per questo i tenant vengono per ultimi:
+
+1. Ferma ogni processo. Vieta ogni login del database degli account e ogni login
+   di ogni tenant, compresi quelli del sigillatore e della conservazione, e chiudi
+   le loro sessioni, con i passi 1 e 2 qui sopra.
+2. Crea nuovi login nei ruoli del database degli account, e imposta una nuova password
+   su `tenancy_admin` e chiudi le sue sessioni se l'intruso ha raggiunto il processo
+   di provisioning. Dai a ogni processo il suo nuovo login, un nuovo certificato in
+   `KeyEncryptionCertificate` e il vecchio in `DecryptionCertificates`.
+3. Avvia il solo processo di provisioning e chiama `Operations.AddKey` con
+   `DateTimeOffset.UtcNow`: nessun altro processo è in esecuzione, quindi a nessuno
+   può mancare la chiave. Se `GetAllKeys` di `IKeyManager` ha una chiave che diventa
+   attiva più tardi, chiamalo di nuovo con un momento appena successivo a quella:
+   l'intruso ha quella chiave, e prenderebbe il posto della tua. Poi riavvia il
+   processo, perché può usare ancora la vecchia chiave.
+4. Per ogni tenant crea un nuovo login per ogni ruolo che ha una connessione,
+   chiama `ReplaceConnectionAsync`, ed elimina il vecchio login.
+5. Esegui il passo 4 della procedura successiva, poi avvia gli altri processi.
+6. Sostituisci gli altri segreti sigillati con le vecchie chiavi, come i segreti
+   dei webhook e le concessioni dei provider: sono noti anche quelli.
 
 **Cambiare il certificato di Data Protection.** `ResealAsync` protegge le
 connessioni memorizzate con la chiave corrente, e quella chiave può essere ancora
 sotto il vecchio certificato: allora la chiamata termina senza eccezioni e non
-cambia nulla. Se a quel punto rimuovi il vecchio certificato, nessun processo può
-più aprire un tenant, e le password non sono memorizzate altrove.
+cambia nulla. Se poi rimuovi il vecchio certificato, nessun processo può più
+aprire un tenant, e le password non sono memorizzate altrove.
 
 1. Distribuisci ogni processo, anche quelli che sigillano e conservano, con il nuovo
    certificato in `KeyEncryptionCertificate` e il vecchio in
    `DecryptionCertificates`.
 2. Quando nessuno gira più con le vecchie impostazioni, chiama `Operations.AddKey`
-   nel processo di provisioning. La nuova chiave è sotto il nuovo certificato e
-   diventa corrente dopo due giorni. Data Protection rilegge il key ring almeno una
-   volta al giorno, quindi per allora ogni processo conosce la chiave. Non renderla
-   corrente subito: un processo in esecuzione non la conosce, e dopo la chiamata
-   perde ogni tenant finché non viene riavviato.
+   nel processo di provisioning con `DateTimeOffset.UtcNow.AddDays(2)`. Data
+   Protection rilegge il key ring almeno una volta al giorno, quindi ogni processo
+   conosce la chiave quando diventa corrente. Non renderla corrente subito: un
+   processo in esecuzione non la conosce, e dopo la chiamata a `ResealAsync` perde
+   ogni tenant finché non viene riavviato.
 3. Passati i due giorni riavvia il processo di provisioning e chiama `ResealAsync`.
    Continua dopo un tenant che fallisce e lancia alla fine: ripetilo finché non
    termina senza eccezioni.
-4. Provalo. Avvia il processo di provisioning con il solo nuovo certificato, e con
+4. Verificalo. Avvia il processo di provisioning con il solo nuovo certificato, e con
    `builder.Services.AddDataProtection().DisableAutomaticKeyGeneration()`, e chiama
    ancora una volta `ResealAsync`. Deve aprire ogni connessione memorizzata, quindi
    `ResealIncomplete` significa che una ha ancora bisogno del vecchio certificato:
    torna al passo 3. Senza quell'impostazione, un processo che non può aprire alcuna
    chiave ne aggiunge una propria, che gli altri non conoscono.
 5. Solo allora il catalogo può fare a meno del vecchio certificato. Tutto il resto
-   che è stato sigillato con una chiave più vecchia non può, come la posta in coda, i
-   segreti dei webhook, le concessioni dei provider e i valori protetti dell'audit:
-   tieni il vecchio certificato in `DecryptionCertificates` finché conservi quei
-   dati, e nel tuo vault finché conservi un backup.
-
-Non eliminare mai una riga del key ring.
+   che è stato sigillato con una chiave più vecchia non può, come la posta in coda,
+   i segreti dei webhook, le concessioni dei provider e i valori protetti
+   dell'audit: tieni il vecchio certificato in `DecryptionCertificates` finché
+   conservi quei dati, e nel tuo vault finché conservi un backup. Non eliminare mai
+   una riga del key ring.
 
 **Ritirare.** Sospendi, attendi più di `MaximumStaleness` più l'unità di lavoro
-più lunga, sigilla ed esporta l'audit trail, elimina il database, i suoi login e i
-suoi ruoli, poi chiama `RetireAsync`. Cancella per sempre le connessioni memorizzate
-e conserva la riga: l'id e l'indice non vengono mai più usati.
+più lunga, sigilla ed esporta l'audit trail,
+[chiudi il database](doc:tenant-databases#close-a-database), eliminalo con i suoi
+login e i suoi ruoli, poi chiama `RetireAsync`. Cancella per sempre le connessioni
+memorizzate e conserva la riga: l'id e l'indice non vengono mai più usati.
 
 ### Ripristinare il database di un tenant
 
@@ -575,26 +593,28 @@ due copie. Non eseguirle mai entrambe sotto un solo catalogo.
 1. Chiama `SuspendAsync` e attendi più di `MaximumStaleness` più l'unità di lavoro
    più lunga.
 2. Ferma il sigillatore e la conservazione, e non avviare cancellazioni né
-   provisioning: una sospensione non li ferma, e scriverebbero in un database che
-   stai sostituendo. Anche l'health check continua a connettersi.
-3. Ripristina sull'originale, con lo stesso nome.
+   provisioning: una sospensione non li ferma.
+3. [Chiudi il database](doc:tenant-databases#close-a-database), poi ripristina
+   sull'originale, con lo stesso nome.
 4. Restituisci il database a `tenancy_admin`, perché un ripristino può lasciarlo
-   all'amministratore che lo ha eseguito:
-   `ALTER DATABASE tenant_7 OWNER TO tenancy_admin;` su PostgreSQL,
-   `ALTER AUTHORIZATION ON DATABASE::tenant_7 TO tenancy_admin;` su SQL Server. Senza
-   questo passo `MigrateAllAsync` fallisce per il tenant, e su PostgreSQL i login di
-   tutti gli altri tenant possono aprire il database.
-5. Su SQL Server, esegui le istruzioni di `SetLoginAsync` che seguono `CREATE LOGIN`
-   per ogni login che il catalogo contiene. Un backup precedente a una rotazione non
-   ha un utente per il nuovo login, e uno precedente a un login creato di nuovo ha
-   un utente che nessun login raggiunge.
-6. Chiama `MigrateAllAsync` e leggi i risultati. Controlla la riga di identità,
-   migra e concede di nuovo i diritti. Prima di allora, un database PostgreSQL creato
-   da capo lascia connettere ogni login del server. `IdentityMissing` o `Identity`
-   significa che il backup è più vecchio dell'ultima adozione:
+   all'amministratore che lo ha eseguito: `ALTER DATABASE tenant_7 OWNER TO
+   tenancy_admin;` su PostgreSQL, `ALTER AUTHORIZATION ON DATABASE::tenant_7 TO
+   tenancy_admin;` su SQL Server. Poi esegui `EnsureDatabaseAsync`, che lo chiude
+   ai login degli altri tenant e crea i ruoli che il backup non ha.
+5. Su SQL Server, esegui le istruzioni di `SetLoginAsync` per l'utente e per il ruolo,
+   per ogni login del tenant, ciascuno con il proprio ruolo: al backup può mancare
+   l'utente di un login più recente. `SELECT name FROM sys.server_principals WHERE
+   name LIKE 'tenant[_]7[_]%';` li elenca.
+6. Chiama `MigrateAllAsync` e leggi i risultati. Controlla la riga di identità, migra
+   e concede di nuovo i diritti. `IdentityMissing` o `Identity` significa che il
+   backup è più vecchio dell'ultima adozione:
    [ripara la riga](doc:tenant-databases#repair-an-identity-row) e chiamalo di nuovo.
-7. Dentro `RunMaintenanceAsync`, leggi un valore che solo questo tenant ha. Poi prova
-   ad aprire il database con il login di un altro tenant: deve essere rifiutato.
+7. Dentro `RunMaintenanceAsync`, leggi un valore che solo questo tenant ha. Poi
+   controlla, come amministratore, che nessun altro tenant possa aprire il database. Su
+   PostgreSQL `SELECT rolname FROM pg_roles WHERE rolcanlogin AND
+   has_database_privilege(rolname, 'tenant_7', 'CONNECT');` elenca solo i login di
+   questo tenant, `tenancy_admin` e i superuser. Su SQL Server `EXECUTE AS LOGIN =
+   'tenant_8_app_a'; SELECT HAS_DBACCESS('tenant_7'); REVERT;` risponde 0.
 8. Togli ciò che non deve partire due volte: posta, notifiche e webhook in attesa al
    momento del backup sono di nuovo in attesa, anche se nel frattempo erano partiti.
 9. Riesegui le cancellazioni avvenute dopo il backup, avvia i processi fermati e
@@ -608,26 +628,28 @@ che manca, e quel tenant non potrà più riaverlo.
 
 1. Ferma ogni processo, anche l'applicazione.
 2. Quando il database danneggiato si può ancora leggere, salva le righe di
+   `authentication_audit`, che dicono cosa è cambiato dopo il backup, e quelle di
    `DataProtectionKeys`. Ciò che è stato sigillato con una chiave successiva al
-   backup, come la posta in coda in un database di tenant, è perso con quella chiave.
-   Data Protection aggiunge una chiave ogni 90 giorni circa: fai ogni volta un backup
-   della tabella.
-3. Ripristina, e inserisci le chiavi salvate il cui `FriendlyName` manca, prima che
-   parta qualsiasi processo.
+   backup, come la posta in coda in un database di tenant, è perso con quella
+   chiave. Data Protection aggiunge una chiave ogni 90 giorni circa: fai ogni volta
+   un backup della tabella.
+3. Ripristina. Prima che parta qualsiasi processo, inserisci `FriendlyName` e `Xml`
+   delle chiavi salvate il cui `FriendlyName` manca, e lascia che sia il server a
+   dare l'`Id`: uno salvato può essere già preso. Se il certificato è cambiato dopo
+   il backup, rimetti quello vecchio in `DecryptionCertificates` di ogni processo.
 4. Su PostgreSQL, esegui di nuovo le istruzioni per il database degli account, come
    suo proprietario o come superuser: un database creato da capo lascia connettere
-   ogni login del server, e da qualsiasi altro login danno solo un avviso. Su SQL Server,
-   esegui `ALTER USER <name> WITH LOGIN = <name>;` per ogni login creato di nuovo
-   dopo il backup.
+   ogni login del server, e da qualsiasi altro login danno solo un avviso. Su SQL
+   Server, esegui `CREATE USER` e `ALTER ROLE` per ogni login del database degli
+   account che lì non ha un utente, e `ALTER USER <name> WITH LOGIN = <name>;` per
+   gli altri.
 5. Avvia il solo processo di provisioning. Confronta `tenancy_databases` con i
    database sul server, e riporta ogni tenant creato o adottato dopo il backup:
    1. Il suo database dice ancora di chi è, con un hash dell'id e con l'indice.
       Prendi l'id dai tuoi registri e
       [togli la riga di identità](doc:tenant-databases#repair-an-identity-row) con
-      quell'id e quell'indice. Quando nessuna riga viene tolta, il database è di un
-      altro tenant: fermati. Una riga eliminata senza quella condizione non lascia
-      nulla che provi di chi è il database, e `AdoptAsync` dà allora a un tenant i
-      dati di un altro.
+      quell'id e quell'indice. Quando nessuna riga viene tolta, il database è di
+      un altro tenant: fermati.
    2. Le sue password esistevano solo nella riga di catalogo perduta: impostane una
       nuova per ogni login con `SetLoginAsync`.
    3. Chiama `AdoptAsync` con lo stesso id, lo stesso indice e le nuove connessioni,
@@ -638,20 +660,51 @@ che manca, e quel tenant non potrà più riaverlo.
 7. Chiama `MigrateAllAsync` e leggi i risultati. `Identity` su un database con hash e
    indice giusti significa che il tenant è stato adottato di nuovo dopo questo
    backup: ripara la sua riga.
-8. Sessioni, password e appartenenze sono quelle del backup, quindi una sessione
-   chiusa nel frattempo può essere di nuovo valida. Chiama `InvalidateSubjectAsync`
-   di `InteractiveSessionService` per ogni soggetto, disabilita di nuovo gli account
-   che erano stati disabilitati, revoca di nuovo le API key e le concessioni dei
-   provider che erano state revocate, applica di nuovo le modifiche alle policy di
-   accesso, e riesegui le cancellazioni avvenute dopo il backup.
+8. Gli account sono quelli del backup: una sessione che era stata chiusa è di nuovo
+   valida, e una password rubata e poi cambiata funziona di nuovo. Correggili da un
+   programma che ha le registrazioni dell'applicazione, costruisce il suo host e non
+   lo avvia mai, così non risponde a richieste e non invia nulla:
+   1. Chiama `InvalidateSubjectAsync` di `InteractiveSessionService` per ogni soggetto.
+   2. Per ogni persona che nel frattempo ha cambiato la password, chiama
+      `SetPasswordAsync` di `PasswordCredentialService` con una password casuale: un
+      link di reimpostazione da solo lascia valida quella vecchia. Per ognuna che ha
+      cambiato un fattore o i codici di recupero, chiama `ResetFactorsAsync` di
+      `StrongAuthenticationService`. Quando non puoi sapere chi sono, fai entrambe le
+      cose per tutti, la password solo dove `HasPasswordAsync` è true. Proseguono con
+      la reimpostazione della password: controlla prima il loro indirizzo, che è
+      tornato indietro anch'esso.
+   3. Disabilita di nuovo gli account che erano stati disabilitati, revoca di nuovo le
+      API key e le concessioni dei provider, applica di nuovo le modifiche alle
+      appartenenze e alle policy di accesso, e riesegui le cancellazioni avvenute dopo
+      il backup.
+   4. Togli la posta e le notifiche che erano in attesa al momento del backup:
+      partirebbero di nuovo.
 9. Avvia l'applicazione e gli altri processi, e fai un nuovo backup.
+
+### Chiudere un database
+
+Un server rifiuta di rinominare, eliminare o sostituire un database che ha una
+sessione, e i pool e l'health check ne tengono aperta qualcuna. Come
+amministratore del server, connesso a un altro database, non lasciarne entrare di
+nuove e chiudi le altre:
+
+```sql
+-- PostgreSQL. After a rename, or before a restore into the same database,
+-- open it again: ALTER DATABASE <name> ALLOW_CONNECTIONS true;
+ALTER DATABASE tenant_7 ALLOW_CONNECTIONS false;
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'tenant_7';
+```
+
+```sql
+-- SQL Server. After a rename: ALTER DATABASE <name> SET MULTI_USER;
+ALTER DATABASE tenant_7 SET RESTRICTED_USER WITH ROLLBACK IMMEDIATE;
+```
 
 ### Riparare una riga di identità
 
-Serve solo in due casi: un'adozione del database sbagliato, e un ripristino più
-vecchio dell'ultima adozione. La riga è ciò che impedisce ai dati di un tenant di
-raggiungerne un altro, quindi la prima istruzione confronta prima di eliminare, e la
-seconda prende i suoi valori dal catalogo.
+La riga è ciò che impedisce ai dati di un tenant di raggiungerne un altro. Solo le
+procedure qui sopra che nominano questa sezione hanno bisogno di cambiarla. Quando
+ogni tabella è in un solo schema, scrivi `public` o `dbo` al posto di `tenancy`.
 
 Togli una riga con l'id e l'indice del tenant che dovrebbe nominare:
 
@@ -773,15 +826,10 @@ Che cosa cederebbe un diritto più ampio:
   e di EF Core: copre la tabella di identità, quelle dell'audit e la cronologia delle
   migrazioni.
 
-Un processo che sigilla ha bisogno di `AccountSealerContextFactory`, e uno che esegue
-la conservazione di `AccountRetentionContextFactory`: senza non si avvia, e nessuno
-dei due ruoli ripiega sull'applicazione.
-
 L'applicazione ha bisogno anche dei tuoi soliti diritti sulle tue tabelle nel
 database degli account, e di quelli della
 [guida dell'audit](doc:audit-trail#grant-database-permissions) per la chain di
-accesso. Ogni login può elencare i nomi dei database del suo server, su entrambi i
-prodotti.
+accesso.
 
 ### Istruzioni per PostgreSQL
 
@@ -830,7 +878,7 @@ COMMIT;
 ```
 
 ```sql
--- PostgreSQL, EnsureDatabaseAsync, as tenancy_admin: only what is missing.
+-- PostgreSQL, EnsureDatabaseAsync, as tenancy_admin, one command each: what is missing, and the REVOKE always.
 CREATE DATABASE tenant_1;
 REVOKE ALL ON DATABASE tenant_1 FROM PUBLIC;
 CREATE ROLE tenant_1_app NOLOGIN;
@@ -841,6 +889,8 @@ CREATE ROLE tenant_1_retention NOLOGIN;
 ```sql
 -- PostgreSQL, SetLoginAsync, on the server, as tenancy_admin.
 CREATE ROLE tenant_1_app_a LOGIN PASSWORD '<password>' IN ROLE tenant_1_app;
+-- Or, when the login is there already:
+ALTER ROLE tenant_1_app_a PASSWORD '<password>';
 ```
 
 ```sql
@@ -883,9 +933,8 @@ GRANT UPDATE ("ExternalReceipt") ON audit.audit_retirements TO tenant_1_retentio
 COMMIT;
 ```
 
-Ogni blocco di `GrantAsync` gira in una sola transazione, quindi nessuna sessione vede
-una tabella con metà dei suoi diritti, e il primo fallisce quando il database resta
-aperto a ogni login.
+Tieni ogni blocco di `GrantAsync` in una sola transazione: così nessuna sessione
+vede una tabella con metà dei suoi diritti.
 
 Custodisci `tenancy_admin` come un amministratore del server. Prima di PostgreSQL 16
 `CREATEROLE` può impostare la password di ogni login che non è superuser, ed entrare
@@ -942,7 +991,7 @@ GRANT SELECT, INSERT ON OBJECT::audit.audit_pending TO account_provisioning;
 ```
 
 ```sql
--- SQL Server, EnsureDatabaseAsync, as tenancy_admin: only what is missing.
+-- SQL Server, EnsureDatabaseAsync, as tenancy_admin, one command each: only what is missing.
 CREATE DATABASE tenant_1;
 USE tenant_1;
 CREATE ROLE tenant_app;
@@ -952,7 +1001,10 @@ CREATE ROLE tenant_retention;
 
 ```sql
 -- SQL Server, SetLoginAsync, in the tenant database, as tenancy_admin.
-CREATE LOGIN tenant_1_app_a WITH PASSWORD = '<password>';
+IF SUSER_ID('tenant_1_app_a') IS NULL
+    CREATE LOGIN tenant_1_app_a WITH PASSWORD = '<password>';
+ELSE
+    ALTER LOGIN tenant_1_app_a WITH PASSWORD = '<password>';
 IF DATABASE_PRINCIPAL_ID('tenant_1_app_a') IS NULL
     CREATE USER tenant_1_app_a FOR LOGIN tenant_1_app_a;
 ELSE
@@ -1048,10 +1100,6 @@ DENY INSERT, UPDATE, DELETE ON OBJECT::dbo.audit_checkpoints TO tenant_app;
 DENY INSERT, UPDATE, DELETE ON OBJECT::dbo.audit_retirements TO tenant_app;
 COMMIT;
 ```
-
-Su PostgreSQL l'intero blocco è una sola transazione perché concede prima di
-togliere: fuori da una transazione l'applicazione potrebbe nel frattempo scrivere la
-riga di identità, dopo ogni migrazione.
 
 ### Pool di connessioni
 

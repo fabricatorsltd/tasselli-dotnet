@@ -203,7 +203,7 @@ behind an interface of your own:
 // Your code for the server you run: it holds the administrator credential.
 public interface ITenantServer
 {
-    // Creates what is missing: the database, closed to the logins of other tenants, and its roles.
+    // Creates the database and its roles where they are missing, and closes it to the logins of other tenants.
     Task EnsureDatabaseAsync(string database, CancellationToken cancellationToken);
     // Creates the login in that role, or sets the new password on the one that is there.
     Task SetLoginAsync(string database, string role, string login, string password, CancellationToken cancellationToken);
@@ -269,7 +269,6 @@ Rules for the three methods:
   role that owns the tables on PostgreSQL, `dbo` or a member of `db_owner` on SQL
   Server. SQL Server hides a table from a login without a right on it, so to a
   weaker login the database of another tenant looks empty and gets migrated.
-- An exception stops the tenant. Only its type is reported.
 - The password policy of SQL Server refuses a password of hex digits only, so the
   sample uses Base64.
 
@@ -400,12 +399,9 @@ public static class Operations
         provisioning.ReplaceConnectionAsync(
             "team-7", TenantDatabaseAccess.Application, newConnection, cancellationToken);
 
-    // A key under the certificate this process encrypts with, current in two days.
-    public static void AddKey(IServiceProvider services)
-    {
-        DateTimeOffset active = DateTimeOffset.UtcNow.AddDays(2);
+    // A key under the certificate this process encrypts with, current from that time on.
+    public static void AddKey(IServiceProvider services, DateTimeOffset active) =>
         services.GetRequiredService<IKeyManager>().CreateNewKey(active, active.AddDays(90));
-    }
 
     // Only after the tenant was suspended, the wait, the export and the drop
     // of its database: the stored connections are deleted for good.
@@ -422,13 +418,15 @@ proves whose it is, and `AdoptAsync` accepts the wrong one.
 
 1. Back up the database.
 2. Make it the one that your host opens for the index. The host above opens
-   `tenant_3` for index 3: rename the database, or keep in your host a map from
-   index to names. The index is the one that the data names, if any, such as audit
-   partitions. The database and its tables must belong to the login that
+   `tenant_3` for index 3: rename the database, after you
+   [closed it](doc:tenant-databases#close-a-database), or keep in your host a map
+   from index to names. The index is the one that the data names, if any, such as
+   audit partitions. The database and its tables must belong to the login that
    `OpenAsOwner` uses: no other login can close it to the logins of other tenants.
-3. Create its roles and a login with `EnsureDatabaseAsync` and `SetLoginAsync`.
+3. Through `OpenAsOwner`, read a value that only this tenant has. Do it before the
+   next step, which lets the login of this tenant into the database.
+4. Create its roles and a login with `EnsureDatabaseAsync` and `SetLoginAsync`.
    The connection that you pass names this database and this login.
-4. Through `OpenAsOwner`, read a value that only this tenant has.
 5. Call `AdoptAsync`. It gets the identity table from your `MigrateAsync`.
 6. Back up the database again. A backup from before the adoption has no identity
    row, and a restore of it needs a repair by hand.
@@ -438,11 +436,12 @@ high index leaves fewer for later creations, which continue after it. To import
 data into a new tenant instead, create it with `TenantStart.Suspended`, write
 inside `RunMaintenanceAsync` and then call `ResumeAsync`.
 
-**Correct an adoption of the wrong database.** When the result says step 4 or
-less and `tenancy_identity` in that database has no row, correct the names and
-call `AdoptAsync` again. After step 5 `AdoptAsync` cannot correct it: it answers
-`IdentityMissing`, or `OtherConnections` once the tenant is ready. `RetireAsync`
-is no way out either, because it uses up the id. Move the identity row instead:
+**Correct an adoption of the wrong database.** When the result says step 4 or less
+and `tenancy_identity` in that database is missing or has no row, take the rights
+away as in step 3 below, then adopt the right database from step 1 of the adoption
+on. After step 5 `AdoptAsync` cannot correct it: it answers `IdentityMissing`, or
+`OtherConnections` once the tenant is ready. `RetireAsync` is no way out either,
+because it uses up the id. Move the identity row instead:
 
 1. Call `SuspendAsync`, wait longer than `MaximumStaleness` plus your longest unit
    of work, and stop the sealer, the retention and the erasures. When the adoption
@@ -454,38 +453,40 @@ is no way out either, because it uses up the id. Move the identity row instead:
    `REVOKE ALL ON DATABASE <name> FROM tenant_3_app, tenant_3_sealer,
    tenant_3_retention;`, on SQL Server run `DROP USER` for each login of the
    tenant. Without this step that login still opens the database of the other
-   tenant, also after a rename.
-4. Make the right database the one your host opens for the index, check a value
-   that only this tenant has, create its roles and login, and
+   tenant, also after a rename, and gets every right when that tenant adopts it.
+4. Back up the right database, make it the one your host opens for the index, check a
+   value that only this tenant has, create its roles and login, and
    [write the identity row](doc:tenant-databases#repair-an-identity-row) in it.
 5. Call `MigrateAllAsync`, which also gives the rights, then
-   `ReplaceConnectionAsync` for each role, then `ResumeAsync`. When the adoption had
-   not ended, call only `AdoptAsync` with the right connections: it does all of this.
-6. Start the stopped processes.
-7. The wrong database now holds what this tenant wrote in the meantime. Remove it,
-   or restore the backup from before the adoption, before its own tenant adopts
-   it.
+   `ReplaceConnectionAsync` for each role. When the adoption had not ended, call only
+   `AdoptAsync` with the right connections and go to step 7: this tenant wrote
+   nothing yet.
+6. The wrong database holds the rows that this tenant wrote since the adoption, next to
+   the data of another tenant: never drop it. Back it up, and find those rows by
+   comparing it with the backup from before the adoption. Copy them to the right
+   database, and only then delete them in the wrong one. Audit chains, whose partitions
+   begin with `s3.` there, cannot be joined to another chain: delete them too, and keep
+   that backup as long as the trail.
+7. Start the stopped processes and call `ResumeAsync`.
 
 **Migrate all.** A release that needs a new schema goes in this order:
 
 1. Deploy the provisioning process with the new migrations and run
    `MigrateAllAsync`. The migrations must work with the code still running.
-2. Read the results. One database that fails does not stop the others, a
-   database without its identity row is not migrated, and a cancelled call gives
-   no results. A database that hangs holds one place of `parallelism`.
+2. Read the results. One database that fails does not stop the others, a database
+   without its identity row is not migrated, and a cancelled call gives no results.
 3. Only then deploy the application with the higher `RequiredSchemaVersion`.
 
 **Suspend and resume.** Every node knows it within `RefreshInterval`, or
 `MaximumStaleness` while the catalog cannot be read. See
 [what a suspension stops](doc:tenant-databases#background-work-and-suspension).
 
-**Rotate a credential.** Use a second login: on PostgreSQL a login has one
-password, and a new one on the login in use cuts off every node that still has the
-old connection.
+**Rotate a credential.** Use a second login: a new password on the login in use
+cuts off every node that still has the old connection.
 
 1. Create the login `tenant_7_app_b` in the role of `tenant_7_app_a`. If it exists
-   already, an earlier rotation did not end: find out which of the two the nodes
-   use before you change either.
+   already, an earlier rotation did not end: use a third name, and drop both older
+   logins in step 4.
 2. Call `ReplaceConnectionAsync`. It checks that the new connection reaches the
    database of the tenant before it stores it.
 3. Wait longer than `MaximumStaleness` plus your longest unit of work.
@@ -493,43 +494,56 @@ old connection.
    `DROP USER tenant_7_app_a; DROP LOGIN tenant_7_app_a;` on SQL Server, which
    refuses the second one while the login has a session.
 
-Both logins have the rights of the role, so a migration between these steps
-reaches both.
-
 **A leaked credential.** The order matters: a login that you forbid keeps the
 sessions it has open, and one whose sessions you end first connects again.
 
 1. Forbid the login: `ALTER ROLE tenant_7_app_a NOLOGIN;` on PostgreSQL,
    `ALTER LOGIN tenant_7_app_a DISABLE;` on SQL Server. It gets no new session from
    here on, and the tenant becomes unavailable.
-2. End its sessions, as an administrator of the server, since `tenancy_admin` has
-   no right to do it. On PostgreSQL run `SELECT pg_terminate_backend(pid) FROM
-   pg_stat_activity WHERE usename = 'tenant_7_app_a';`. On SQL Server read
-   `session_id` from `sys.dm_exec_sessions` where `login_name` is the login, and
-   run `KILL` for each. Read again until none is left.
+2. End its sessions, as an administrator of the server. On PostgreSQL run `SELECT
+   pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'tenant_7_app_a';`.
+   On SQL Server read `session_id` from `sys.dm_exec_sessions` where `login_name` is
+   the login, and run `KILL` for each. Read again until none is left.
 3. Create the second login and call `ReplaceConnectionAsync`. The tenant answers
    again when the nodes have read it, within `RefreshInterval`.
 4. Drop the old login.
 
-A person who has both the account database and the certificate of the key ring
-knows the connection of every tenant: then do this for all of them, and change the
-certificate.
+**A leaked key ring.** A person who has the account database and the certificate
+knows every stored connection, and each new one while the key and the account
+logins stay the same. So the tenants come last:
+
+1. Stop every process. Forbid each login of the account database and each login of
+   every tenant, sealer and retention included, and end their sessions, with steps 1
+   and 2 above.
+2. Create new logins in the roles of the account database, and set a new password on
+   `tenancy_admin` and end its sessions if the intruder reached the provisioning
+   process. Give each process its new login, a new certificate in
+   `KeyEncryptionCertificate` and the old one in `DecryptionCertificates`.
+3. Start the provisioning process alone and call `Operations.AddKey` with
+   `DateTimeOffset.UtcNow`: no other process runs, so none can miss the key. If
+   `GetAllKeys` of `IKeyManager` has a key that becomes active later, call it again
+   with a time just after that one: the intruder has that key, and it would take the
+   place of yours. Then start the process again, because it can still use the old one.
+4. For each tenant create a new login for each role that has a connection, call
+   `ReplaceConnectionAsync`, and drop the old login.
+5. Do step 4 of the next procedure, then start the other processes.
+6. Replace the other secrets sealed with the old keys, such as webhook secrets and
+   provider grants: they are known as well.
 
 **Change the Data Protection certificate.** `ResealAsync` protects the stored
 connections with the current key, and that key can still be under the old
 certificate: then a reseal ends without an exception and changes nothing. If you
-remove the old certificate at that point, no process can open a tenant any more,
-and the passwords are stored nowhere else.
+then remove the old certificate, no process can open a tenant any more, and the
+passwords are stored nowhere else.
 
 1. Deploy every process, also the ones that seal and retain, with the new
    certificate in `KeyEncryptionCertificate` and the old one in
    `DecryptionCertificates`.
 2. When none runs with the old settings any more, call `Operations.AddKey` in the
-   provisioning process. The new key is under the new certificate and becomes
-   current after two days. Data Protection reads the key ring again at least once a
-   day, so every process knows the key by then. Do not make it current at once: a
-   running process does not know it, and after the reseal it loses every tenant
-   until it is started again.
+   provisioning process with `DateTimeOffset.UtcNow.AddDays(2)`. Data Protection
+   reads the key ring again at least once a day, so every process knows the key when
+   it becomes current. Do not make it current at once: a running process does not
+   know it, and after the reseal it loses every tenant until it is started again.
 3. After the two days start the provisioning process again and call `ResealAsync`.
    It goes on after a tenant that fails and throws at the end: repeat it until it
    ends without an exception.
@@ -543,14 +557,13 @@ and the passwords are stored nowhere else.
    was sealed with an older key cannot, such as queued mail, webhook secrets,
    provider grants and protected audit values: keep the old certificate in
    `DecryptionCertificates` as long as you keep such data, and in your vault as
-   long as you keep a backup.
-
-Never delete a row of the key ring.
+   long as you keep a backup. Never delete a row of the key ring.
 
 **Retire.** Suspend, wait longer than `MaximumStaleness` plus the longest unit of
-work, seal and export the audit trail, drop the database, its logins and its
-roles, then call `RetireAsync`. It deletes the stored connections for good and
-keeps the row: the id and the index are never used again.
+work, seal and export the audit trail,
+[close the database](doc:tenant-databases#close-a-database), drop it, its logins
+and its roles, then call `RetireAsync`. It deletes the stored connections for good
+and keeps the row: the id and the index are never used again.
 
 ### Restore a tenant database
 
@@ -560,25 +573,27 @@ apart. Never run both under one catalog.
 1. Call `SuspendAsync` and wait longer than `MaximumStaleness` plus the longest
    unit of work.
 2. Stop the sealer and the retention, and start no erasure and no provisioning: a
-   suspension does not stop them, and they would write into a database that is
-   being replaced. The health check still connects too.
-3. Restore over the original, under the same name.
-4. Give the database back to `tenancy_admin`, because a restore can leave it with the
-   administrator who ran it: `ALTER DATABASE tenant_7 OWNER TO tenancy_admin;` on
-   PostgreSQL, `ALTER AUTHORIZATION ON DATABASE::tenant_7 TO tenancy_admin;` on SQL
-   Server. Without this step `MigrateAllAsync` fails for the tenant, and on
-   PostgreSQL the logins of all the other tenants can open the database.
-5. On SQL Server, run the statements of `SetLoginAsync` after `CREATE LOGIN` for
-   each login that the catalog holds. A backup from before a rotation has no user
-   for the new login, and one from before a login was made again has a user that no
-   login reaches.
-6. Call `MigrateAllAsync` and read the results. It checks the identity row,
-   migrates, and gives the rights again. Before that, a PostgreSQL database that
-   was created anew lets every login of the server connect. `IdentityMissing` or
-   `Identity` means that the backup is older than the last adoption:
+   suspension does not stop them.
+3. [Close the database](doc:tenant-databases#close-a-database), then restore over the
+   original, under the same name.
+4. Give the database back to `tenancy_admin`, because a restore can leave it with
+   the administrator who ran it: `ALTER DATABASE tenant_7 OWNER TO tenancy_admin;`
+   on PostgreSQL, `ALTER AUTHORIZATION ON DATABASE::tenant_7 TO tenancy_admin;` on
+   SQL Server. Then run `EnsureDatabaseAsync`, which closes it to the logins of
+   other tenants and creates the roles that the backup does not have.
+5. On SQL Server, run the user and role statements of `SetLoginAsync` for each login of
+   the tenant, with its own role: the backup can have no user for a newer one. `SELECT
+   name FROM sys.server_principals WHERE name LIKE 'tenant[_]7[_]%';` lists them.
+6. Call `MigrateAllAsync` and read the results. It checks the identity row, migrates,
+   and gives the rights again. `IdentityMissing` or `Identity` means that the backup
+   is older than the last adoption:
    [repair the row](doc:tenant-databases#repair-an-identity-row) and call it again.
-7. Inside `RunMaintenanceAsync`, read a value that only this tenant has. Then try to
-   open the database with the login of another tenant: it must be refused.
+7. Inside `RunMaintenanceAsync`, read a value that only this tenant has. Then check, as
+   an administrator, that no other tenant can open the database. On PostgreSQL `SELECT
+   rolname FROM pg_roles WHERE rolcanlogin AND has_database_privilege(rolname,
+   'tenant_7', 'CONNECT');` lists only the logins of this tenant, `tenancy_admin` and
+   the superusers. On SQL Server `EXECUTE AS LOGIN = 'tenant_8_app_a'; SELECT
+   HAS_DBACCESS('tenant_7'); REVERT;` answers 0.
 8. Remove what must not go out twice: mail, notifications and webhooks that were
    waiting when the backup was made wait again, also when they were sent since.
 9. Run again the erasures that happened after the backup, start the stopped
@@ -592,16 +607,19 @@ tenant that is missing, and that tenant can never have it back.
 
 1. Stop every process, the application too.
 2. When the damaged database can still be read, save the rows of
+   `authentication_audit`, which tell what changed since the backup, and of
    `DataProtectionKeys`. What was sealed with a key from after the backup, such as
    mail queued in a tenant database, is lost with that key. Data Protection adds a
    key about every 90 days: back up the table each time.
-3. Restore, and insert the saved keys whose `FriendlyName` is missing, before any
-   process starts.
+3. Restore. Before any process starts, insert `FriendlyName` and `Xml` of the
+   saved keys whose `FriendlyName` is missing, and let the server give the `Id`: a
+   saved one can be taken. If the certificate changed after the backup, put the
+   old one back in `DecryptionCertificates` of every process.
 4. On PostgreSQL, run the statements for the account database again, as its owner or
    a superuser: a database that was created anew lets every login of the server
    connect, and from any other login they only give a warning. On SQL Server, run
-   `ALTER USER <name> WITH LOGIN = <name>;` for each login that was made again
-   after the backup.
+   `CREATE USER` and `ALTER ROLE` for each login of the account database that has no
+   user there, and `ALTER USER <name> WITH LOGIN = <name>;` for the others.
 5. Start the provisioning process alone. Compare `tenancy_databases` with the
    databases on the server, and bring back each tenant that was created or adopted
    after the backup:
@@ -609,9 +627,7 @@ tenant that is missing, and that tenant can never have it back.
       the id from your own records and
       [take the identity row away](doc:tenant-databases#repair-an-identity-row)
       with that id and that index. When no row is taken, the database belongs to
-      another tenant: stop. A row that is deleted without that condition leaves
-      nothing that proves whose database it is, and `AdoptAsync` then gives one
-      tenant the data of another.
+      another tenant: stop.
    2. Its passwords existed only in the lost catalog row: set a new one for each
       login with `SetLoginAsync`.
    3. Call `AdoptAsync` with the same id, the same index and the new connections,
@@ -622,20 +638,48 @@ tenant that is missing, and that tenant can never have it back.
 7. Call `MigrateAllAsync` and read the results. `Identity` on a database whose hash
    and index are right means that the tenant was adopted again after this backup:
    repair its row.
-8. Sessions, passwords and memberships are the ones of the backup, so a session
-   that was ended since can be live again. Call `InvalidateSubjectAsync` of
-   `InteractiveSessionService` for every subject, disable again the accounts that
-   were disabled, revoke again the API keys and the provider grants that were
-   revoked, apply again the changes of access policies, and run again the erasures
-   that happened after the backup.
+8. The accounts are the ones of the backup: a session that was ended is live again,
+   and a stolen password that was changed since works again. Correct them from a
+   program that has the registrations of the application, builds its host and never
+   runs it, so that it answers no request and sends nothing:
+   1. Call `InvalidateSubjectAsync` of `InteractiveSessionService` for every subject.
+   2. For each person who changed the password since, call `SetPasswordAsync` of
+      `PasswordCredentialService` with a random one: a reset link alone leaves the old
+      one valid. For each who changed a factor or the recovery codes, call
+      `ResetFactorsAsync` of `StrongAuthenticationService`. When you cannot tell who
+      they are, do both for everyone, the password only where `HasPasswordAsync` is
+      true. They go on with a password reset: check their address first, which went back
+      too.
+   3. Disable again the accounts that were disabled, revoke again the API keys and the
+      provider grants, apply again the changes of memberships and access policies, and
+      run again the erasures that happened after the backup.
+   4. Remove the mail and the notifications that were waiting when the backup was
+      made: they would go out again.
 9. Start the application and the other processes, and make a new backup.
+
+### Close a database
+
+A server refuses to rename, drop or replace a database that has a session, and the
+pools and the health check keep some open. As an administrator of the server,
+connected to another database, let no new one in and end the others:
+
+```sql
+-- PostgreSQL. After a rename, or before a restore into the same database,
+-- open it again: ALTER DATABASE <name> ALLOW_CONNECTIONS true;
+ALTER DATABASE tenant_7 ALLOW_CONNECTIONS false;
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'tenant_7';
+```
+
+```sql
+-- SQL Server. After a rename: ALTER DATABASE <name> SET MULTI_USER;
+ALTER DATABASE tenant_7 SET RESTRICTED_USER WITH ROLLBACK IMMEDIATE;
+```
 
 ### Repair an identity row
 
-Only two procedures need this: an adoption of the wrong database, and a restore
-older than the last adoption. The row is what stops the data of one tenant from
-reaching another, so the first statement compares before it deletes, and the second
-one takes its values from the catalog.
+The row is what stops the data of one tenant from reaching another. Only the
+procedures above that name this section need to change it. When every table is in
+one schema, write `public` or `dbo` in place of `tenancy`.
 
 Take a row away with the id and the index of the tenant that it should name:
 
@@ -754,14 +798,9 @@ What a wider right would give away:
 - A right on all tables of a schema that also holds the tables of Tasselli and EF
   Core: it covers the identity table, the audit tables and the migration history.
 
-A process that seals needs `AccountSealerContextFactory`, and one that runs
-retention needs `AccountRetentionContextFactory`: it does not start without them,
-and neither role falls back to the application.
-
 The application also needs your usual rights on your own tables in the account
 database, and the ones of
 [the audit guide](doc:audit-trail#grant-database-permissions) for the access chain.
-Any login can list the names of the databases on its server, on both products.
 
 ### Statements for PostgreSQL
 
@@ -810,7 +849,7 @@ COMMIT;
 ```
 
 ```sql
--- PostgreSQL, EnsureDatabaseAsync, as tenancy_admin: only what is missing.
+-- PostgreSQL, EnsureDatabaseAsync, as tenancy_admin, one command each: what is missing, and the REVOKE always.
 CREATE DATABASE tenant_1;
 REVOKE ALL ON DATABASE tenant_1 FROM PUBLIC;
 CREATE ROLE tenant_1_app NOLOGIN;
@@ -821,6 +860,8 @@ CREATE ROLE tenant_1_retention NOLOGIN;
 ```sql
 -- PostgreSQL, SetLoginAsync, on the server, as tenancy_admin.
 CREATE ROLE tenant_1_app_a LOGIN PASSWORD '<password>' IN ROLE tenant_1_app;
+-- Or, when the login is there already:
+ALTER ROLE tenant_1_app_a PASSWORD '<password>';
 ```
 
 ```sql
@@ -863,9 +904,8 @@ GRANT UPDATE ("ExternalReceipt") ON audit.audit_retirements TO tenant_1_retentio
 COMMIT;
 ```
 
-Each block of `GrantAsync` runs in one transaction, so no session sees a table with
-half of its rights, and the first one fails when the database stays open to every
-login.
+Keep each block of `GrantAsync` in one transaction: no session then sees a table
+with half of its rights.
 
 Guard `tenancy_admin` like an administrator of the server. Before PostgreSQL 16
 `CREATEROLE` can set the password of every login that is not a superuser, and join
@@ -921,7 +961,7 @@ GRANT SELECT, INSERT ON OBJECT::audit.audit_pending TO account_provisioning;
 ```
 
 ```sql
--- SQL Server, EnsureDatabaseAsync, as tenancy_admin: only what is missing.
+-- SQL Server, EnsureDatabaseAsync, as tenancy_admin, one command each: only what is missing.
 CREATE DATABASE tenant_1;
 USE tenant_1;
 CREATE ROLE tenant_app;
@@ -931,7 +971,10 @@ CREATE ROLE tenant_retention;
 
 ```sql
 -- SQL Server, SetLoginAsync, in the tenant database, as tenancy_admin.
-CREATE LOGIN tenant_1_app_a WITH PASSWORD = '<password>';
+IF SUSER_ID('tenant_1_app_a') IS NULL
+    CREATE LOGIN tenant_1_app_a WITH PASSWORD = '<password>';
+ELSE
+    ALTER LOGIN tenant_1_app_a WITH PASSWORD = '<password>';
 IF DATABASE_PRINCIPAL_ID('tenant_1_app_a') IS NULL
     CREATE USER tenant_1_app_a FOR LOGIN tenant_1_app_a;
 ELSE
@@ -1027,10 +1070,6 @@ DENY INSERT, UPDATE, DELETE ON OBJECT::dbo.audit_checkpoints TO tenant_app;
 DENY INSERT, UPDATE, DELETE ON OBJECT::dbo.audit_retirements TO tenant_app;
 COMMIT;
 ```
-
-On PostgreSQL the whole block is one transaction because it gives before it takes
-away: outside one, the application could write the identity row in between, after
-every migration.
 
 ### Connection pools
 

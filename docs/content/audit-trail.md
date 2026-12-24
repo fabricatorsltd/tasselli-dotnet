@@ -1840,7 +1840,7 @@ opens the stored connections.
 public sealed class TenantDbContext(DbContextOptions<TenantDbContext> options) : DbContext(options)
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-        modelBuilder.ApplyTasselliTenantIdentity()
+        modelBuilder.ApplyTasselliTenantIdentity("tenancy")
             .ApplyTasselliAuditTables("audit")
             .ApplyTasselliAuditRetirements("audit");
 }
@@ -1850,11 +1850,12 @@ services.AddTasselliTenantDatabases<IdentityDbContext, TenantDbContext>(
     (options, connectionString) => options.UseNpgsql(connectionString));
 ```
 
-`IdentityDbContext` also maps `ApplyTasselliTenantCatalog()`. The contexts that
-the catalog opens apply every `ConfigureDbContext<TenantDbContext>`, so they
-carry the audit interceptor and the work hint without any call of yours. The
-provisioning process registers the same catalog and writes its own entries, one
-for each change of a tenant.
+`IdentityDbContext` also maps `ApplyTasselliTenantCatalog("tenancy")`: in the
+default schema, a right on all your tables would cover the sealer and retention
+connections too. The contexts that the catalog opens apply every
+`ConfigureDbContext<TenantDbContext>`, so they carry the audit interceptor and
+the work hint without any call of yours. The provisioning process registers the
+same catalog and writes its own entries, one for each change of a tenant.
 
 ### Step 2: Map the tables and migrate every database
 
@@ -1904,11 +1905,10 @@ services.AddTasselliTenantDatabases<IdentityDbContext, TenantDbContext>(
     });
 ```
 
-This host also reads the sealer connections of the tenants. Without
-`CatalogContextFactory` it reads them with the registered factory, the one of the
-application, and does not start, because the application has no right on them. Do
-not give it that right: the application shares the key ring, so it could decrypt
-the sealer logins and write seals. Then:
+This host also reads the sealer connections of the tenants, and does not start
+without `CatalogContextFactory`. Do not give the application a right on them
+instead: see
+[Logins and connections](doc:tenant-databases#logins-and-connections). Then:
 
 ```csharp
 services.AddTasselliAuditTrail<TenantDbContext>();

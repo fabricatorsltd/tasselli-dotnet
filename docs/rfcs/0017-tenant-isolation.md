@@ -822,7 +822,8 @@ one. New connections fail and trigger the extra catalog read, so nodes normally
 recover before the next `RefreshInterval`.
 
 `ResealAsync` protects every connection again with the current Data Protection
-key. Run it before an old key or its certificate is removed.
+key. Before an old certificate is removed, make a key under the new one current,
+then run it. Old keys stay: other values can need them.
 
 ### Failures
 

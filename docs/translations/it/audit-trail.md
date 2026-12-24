@@ -1969,7 +1969,7 @@ le connessioni memorizzate.
 public sealed class TenantDbContext(DbContextOptions<TenantDbContext> options) : DbContext(options)
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-        modelBuilder.ApplyTasselliTenantIdentity()
+        modelBuilder.ApplyTasselliTenantIdentity("tenancy")
             .ApplyTasselliAuditTables("audit")
             .ApplyTasselliAuditRetirements("audit");
 }
@@ -1979,11 +1979,13 @@ services.AddTasselliTenantDatabases<IdentityDbContext, TenantDbContext>(
     (options, connectionString) => options.UseNpgsql(connectionString));
 ```
 
-`IdentityDbContext` mappa anche `ApplyTasselliTenantCatalog()`. I contesti che il
-catalogo apre applicano ogni `ConfigureDbContext<TenantDbContext>`, quindi
-portano l'interceptor dell'audit e il suggerimento di lavoro senza alcuna tua
-chiamata. Il processo di provisioning registra lo stesso catalogo e scrive le
-proprie voci, una per ogni modifica di un tenant.
+`IdentityDbContext` mappa anche `ApplyTasselliTenantCatalog("tenancy")`: nello
+schema predefinito, un diritto su tutte le tue tabelle comprenderebbe anche le
+connessioni del sealer e della retention. I contesti che il catalogo apre
+applicano ogni `ConfigureDbContext<TenantDbContext>`, quindi portano
+l'interceptor dell'audit e il suggerimento di lavoro senza alcuna tua chiamata.
+Il processo di provisioning registra lo stesso catalogo e scrive le proprie
+voci, una per ogni modifica di un tenant.
 
 ### Passo 2: mappare le tabelle e migrare ogni database
 
@@ -2035,11 +2037,10 @@ services.AddTasselliTenantDatabases<IdentityDbContext, TenantDbContext>(
     });
 ```
 
-Questo host legge anche le connessioni del sealer dei tenant. Senza
-`CatalogContextFactory` le legge con la factory registrata, quella
-dell'applicazione, e non si avvia, perché l'applicazione non ha alcun diritto su di
-esse. Non darle quel diritto: l'applicazione condivide il key ring, quindi potrebbe
-decifrare i login del sealer e scrivere sigilli. Poi:
+Questo host legge anche le connessioni del sealer dei tenant, e non si avvia
+senza `CatalogContextFactory`. Non dare invece all'applicazione un diritto su di
+esse: vedi [Login e connessioni](doc:tenant-databases#logins-and-connections).
+Poi:
 
 ```csharp
 services.AddTasselliAuditTrail<TenantDbContext>();
