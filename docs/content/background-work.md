@@ -747,8 +747,8 @@ are deleted and the mail is lost.
 A host with one database per tenant writes the outbox
 row inside the tenant transaction, because `IMailOutboxWriter.EnqueueAsync`
 works on any context. `AddTasselliTenantMailOutboxDispatcher<TContext>` sends
-those rows: it passes every database of your
-[`ITenantDatabaseRouter`](doc:tenant-databases#a-database-per-tenant) with
+those rows: it passes every database of the
+[tenant catalog](doc:tenant-databases#a-database-per-tenant) with
 `TenantDatabasePasses`, as the notification dispatcher does. Apply
 `MailOutboxConfiguration` and the marker mapping to the tenant context that the
 dispatcher opens.
@@ -812,6 +812,8 @@ with the number of databases; see
   to the renderer, the locale resolver, the classifier and the observer, and
   `MailDispatchContext.DatabaseIndex` holds it for code that opens the database
   itself.
+- **Suspended tenants.** Their mail, and the maintenance of their database,
+  wait until they are resumed, under the age limits of the items.
 - **Several nodes.** Every state change is a conditional statement, so dispatchers
   on several nodes can share a tenant database without sending twice.
 - **Enqueue from outside the tenant request.** `ITenantMailOutbox.For(TenantDatabase)`

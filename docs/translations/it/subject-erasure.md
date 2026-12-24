@@ -70,8 +70,8 @@ per ogni pacchetto Tasselli che conserva dati nel tuo host.
 
 Con un database per tenant, registra `AddTasselliTenantMailErasure()` al posto di
 `AddTasselliMailErasure<TContext>()`. Esegue i passi sulla posta su
-ogni database del tuo `ITenantDatabaseRouter` e riporta una voce per indice di
-database, come `mail:3`, sotto il partecipante `tasselli.mail`, così il report ha la
+ogni database del [catalogo dei tenant](doc:tenant-databases#a-database-per-tenant),
+tenant sospesi compresi, e riporta una voce per indice di database, come `mail:3`, sotto il partecipante `tasselli.mail`, così il report ha la
 stessa forma per ogni soggetto. Un database che fallisce viene riportato `Failed`
 con `Erasure.ParticipantFailed` e il successivo viene eseguito comunque; riesegui
 con lo stesso `ErasureId`. L'avvio fallisce quando sono presenti entrambe le
@@ -494,8 +494,8 @@ ha come chiave il tuo id utente):
   restituisce `Completed`, così l'evento finisce nella catena del tenant del
   soggetto;
 - con un database per tenant, registra `AddTasselliTenantMailErasure()` per la
-  posta e un partecipante di prodotto per ogni contesto di tenant, oppure uno che
-  scorre i tuoi tenant;
+  posta e raggiungi ogni database di tenant dal tuo partecipante, come mostrato
+  sotto;
 - oscura le colonne shadow che hai aggiunto all'outbox o al log delle
   consegne.
 
@@ -526,6 +526,28 @@ public sealed class UserErasure(AppDbContext db) : ISubjectErasureParticipant
     }
 }
 ```
+
+Un partecipante gira una volta per ogni cancellazione, non una volta per ogni
+database. Con un database per tenant apre ogni tenant tramite il router, che
+include quelli sospesi; `ITenantScope.RunAsync` li rifiuta e lascerebbe indietro
+dati personali:
+
+```csharp
+await foreach (TenantDatabase database in router.AllAsync(cancellationToken))
+{
+    // The account database is index 0.
+    if (database.Index == router.AccountDatabase.Index)
+    {
+        continue;
+    }
+    await using var tenant = (TenantDb)await router.OpenAsync(
+        database, TenantDatabaseAccess.Application, cancellationToken);
+    await EraseInTenantAsync(tenant, context, cancellationToken);
+}
+```
+
+Con [un solo database per tutti i tenant](doc:tenant-isolation#work-across-tenants)
+gira dentro `ITenantRows.RunAcrossTenantsAsync` e nomina il filtro che ignora.
 
 Il [partecipante di scrittura della password](doc:passwords) non viene
 chiamato: eliminare la password non è una scrittura della password. Chiudi i

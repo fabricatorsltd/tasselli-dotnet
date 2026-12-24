@@ -146,7 +146,8 @@ Un membro di un gruppo vede le notifiche create a partire dall'istante in cui
 `AddTasselliNotifications<TContext>()` registra il writer, `IInboxPublisher`,
 `INotificationInbox`, il registro dei tipi con il suo controllo all'avvio
 (anche senza tipi registrati) e, a meno che l'host non registri un proprio
-router, `AddTasselliSingleTenantDatabase<TContext>()`. L'host mappa le undici
+router, come quello di `AddTasselliTenantDatabases`,
+`AddTasselliSingleTenantDatabase<TContext>()`. L'host mappa le undici
 tabelle in ogni database che contiene notifiche e genera le migrazioni, come
 per l'outbox delle mail:
 
@@ -1121,23 +1122,22 @@ non inviano posta.
 
 ## Database per tenant
 
-Un host con un database per tenant registra il proprio `ITenantDatabaseRouter`
-prima di `AddTasselliNotifications`, una sola volta per notifiche e audit.
+Un host con un database per tenant chiama
+[`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant)
+prima di `AddTasselliNotifications`, una sola volta per tutte le funzionalità.
 Ogni database elencato dal router mappa le undici tabelle, compreso il
 database dell'account; il database dell'account può usare un tipo di
 `DbContext` diverso da quello dei database dei tenant, perché il router
 restituisce semplici istanze di `DbContext`.
 
-- `ForScopeAsync` associa uno scope del prodotto a un solo database, quindi le
-  stringhe di scope devono essere uniche tra i tenant. Una risposta null è
-  `Notifications.NotFound` nelle letture.
-- `IndexOfAsync` indica su quale database si trova il contesto del chiamante,
-  in base alla risoluzione del tenant del prodotto (per esempio un tag che
-  imposta sui contesti che apre). Lo scrittore rifiuta con
-  `Notifications.WrongStore`, prima di aggiungere qualsiasi cosa, un contesto
-  che il router non sa collocare (null), un contesto su un database diverso da
-  quello dello scope e una pubblicazione `tasselli:account` su un database
-  diverso da `AccountDatabase`.
+- Uno scope del prodotto appartiene al tenant con lo stesso id;
+  `TenantCatalogOptions.TenantOfScope` dice a quale tenant quando i tuoi sono
+  diversi. Uno scope sconosciuto è `Notifications.NotFound` nelle letture.
+- Il router conosce il database del contesto degli account e di ogni contesto di
+  tenant che ha aperto. Lo scrittore rifiuta con `Notifications.WrongStore`,
+  prima di aggiungere qualsiasi cosa, un contesto di tenant che hai costruito tu,
+  un contesto su un database diverso da quello dello scope e una pubblicazione
+  `tasselli:account` su un database diverso da quello degli account.
 - Le letture aprono il database dello scope e quello dell'account con
   `TenantDatabaseAccess.Application`, solo dopo aver risolto il lettore.
   L'elenco li unisce dalla più recente; a parità di istante di creazione viene
@@ -1151,12 +1151,11 @@ restituisce semplici istanze di `DbContext`.
 Un database dell'account con un altro tipo di contesto riceve il segnale di
 lavoro del dispatcher tramite `AddTasselliNotificationWorkHint<TOtherContext>()`
 (vedi [Consegna](doc:notifications#dispatch)).
-Anche i contesti del router hanno bisogno del segnale: un contesto che il
-router costruisce in `OpenAsync` aggiunge alle sue opzioni il
-`NotificationWorkHintForwarder` registrato, altrimenti le pubblicazioni tramite
-`IInboxPublisher.PublishAndSaveAsync` e il publisher di sicurezza di Tasselli,
-che aprono il loro contesto tramite il router, attendono il prossimo polling
-del database (fino a 30 secondi).
+I contesti di tenant che il catalogo apre applicano ogni
+`ConfigureDbContext<TenantDb>`, quindi chiama
+`AddTasselliNotificationWorkHint<TenantDb>()` quando il dispatcher è stato
+registrato per un altro tipo, altrimenti le pubblicazioni in un tenant attendono
+il polling successivo del database (fino a 30 secondi).
 
 Un database il cui passaggio fallisce viene saltato per 30 secondi, un ritardo
 fisso e non un'opzione; un segnale di lavoro non lo accorcia, e gli altri
@@ -1226,7 +1225,7 @@ Controlla ogni punto prima che la prima notifica raggiunga una persona.
   database dell'account compreso, e la tua migrazione è stata eseguita prima che
   qualsiasi nodo pubblichi.
 - Il dispatcher gira su ogni nodo che deve consegnare. Un contesto di un altro
-  tipo, e un contesto che un router costruisce, hanno il segnale di lavoro
+  tipo ha il segnale di lavoro
   ([Database per tenant](doc:notifications#per-tenant-databases)).
 - Con più nodi, l'hub ha il backplane SignalR del prodotto ed è registrato un
   `ISessionEndChannel` distribuito

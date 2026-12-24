@@ -800,7 +800,7 @@ Un host con un database per tenant scrive la riga
 della outbox dentro la transazione del tenant, perché
 `IMailOutboxWriter.EnqueueAsync` funziona su qualsiasi contesto.
 `AddTasselliTenantMailOutboxDispatcher<TContext>` invia quelle righe: passa ogni
-database del tuo [`ITenantDatabaseRouter`](doc:tenant-databases#a-database-per-tenant)
+database del [catalogo dei tenant](doc:tenant-databases#a-database-per-tenant)
 con `TenantDatabasePasses`, come fa il dispatcher delle notifiche. Applica
 `MailOutboxConfiguration` e la mappatura dei marcatori al contesto di tenant
 che il dispatcher apre.
@@ -867,6 +867,8 @@ di database; vedi [le passate su ogni database](doc:tenant-databases#passes-over
   al renderer, al resolver della lingua, al classificatore e all'observer, e
   `MailDispatchContext.DatabaseIndex` lo conserva per il codice che apre il
   database da sé.
+- **Tenant sospesi.** La loro posta, e la manutenzione del loro database,
+  attendono la ripresa, con i limiti di età degli elementi.
 - **Più nodi.** Ogni cambio di stato è un'istruzione condizionale, quindi
   dispatcher su più nodi possono condividere un database di tenant senza inviare
   due volte.

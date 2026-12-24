@@ -232,7 +232,7 @@ anything besides its options.
 | --- | --- |
 | Sessions, passwords and the other authentication stores, [audited](doc:audit-trail) records, webhooks, mail outbox, notifications, search, presence, detection and database tracing | Yes |
 | Context with a tenant or user field, for example for a query filter | No |
-| Contexts that an `ITenantDatabaseRouter` opens for [a database per tenant](doc:tenant-databases#a-database-per-tenant) | No: the connection and the tenant tag belong to one tenant |
+| Contexts that the router opens for [a database per tenant](doc:tenant-databases#a-database-per-tenant) | Tasselli builds them: do not register the tenant context yourself |
 
 ## Command timeouts and retries
 

@@ -140,8 +140,8 @@ joined the group.
 
 `AddTasselliNotifications<TContext>()` registers the writer, `IInboxPublisher`,
 `INotificationInbox`, the type registry and its start check (also when no type
-is registered) and, unless the host registered its own router,
-`AddTasselliSingleTenantDatabase<TContext>()`. The host maps the eleven tables
+is registered) and, unless a router is registered already, such as the one of
+`AddTasselliTenantDatabases`, `AddTasselliSingleTenantDatabase<TContext>()`. The host maps the eleven tables
 in every database that holds notifications and generates the migrations, as
 for the mail outbox:
 
@@ -1047,21 +1047,21 @@ no mail.
 
 ## Per-tenant databases
 
-A host with a database per tenant registers its own `ITenantDatabaseRouter`
-before `AddTasselliNotifications`, once for notifications and audit. Every
+A host with a database per tenant calls
+[`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant)
+before `AddTasselliNotifications`, once for all features. Every
 database the router lists maps the eleven tables, the account database
 included; the account database may use another `DbContext` type than the
 tenant databases, since the router hands out plain `DbContext` instances.
 
-- `ForScopeAsync` maps a product scope to exactly one database, so scope
-  strings must be unique across tenants. A null answer is
-  `Notifications.NotFound` on reads.
-- `IndexOfAsync` answers which database a caller's context is on, from the
-  product's own tenant resolution (for example a tag it sets on the contexts it
-  opens). The writer refuses with `Notifications.WrongStore`, before adding
-  anything, a context the router cannot place (null), a context on another
-  database than the scope's, and a `tasselli:account` publication on any
-  database but `AccountDatabase`.
+- A product scope belongs to the tenant with the same id;
+  `TenantCatalogOptions.TenantOfScope` says which tenant when yours differ. An
+  unknown scope is `Notifications.NotFound` on reads.
+- The router knows the database of the account context and of every tenant
+  context that it opened. The writer refuses with `Notifications.WrongStore`,
+  before adding anything, a tenant context that you built yourself, a context on
+  another database than the scope's, and a `tasselli:account` publication on any
+  database but the account one.
 - Reads open the scope's database and the account database with
   `TenantDatabaseAccess.Application`, only after the reader resolved. The list
   merges both newest first; on an equal creation instant the scope's row comes
@@ -1074,11 +1074,11 @@ tenant databases, since the router hands out plain `DbContext` instances.
 An account database of another context type gets the dispatcher's work hint
 through `AddTasselliNotificationWorkHint<TOtherContext>()` (see
 [Dispatch](doc:notifications#dispatch)).
-The router's own contexts need the hint too: a context the router builds in
-`OpenAsync` adds the registered `NotificationWorkHintForwarder` to its
-options, or publications through `IInboxPublisher.PublishAndSaveAsync` and the
-Tasselli security publisher, which open their context through the router,
-wait for the database's next poll (up to 30 seconds).
+The tenant contexts that the catalog opens apply every
+`ConfigureDbContext<TenantDb>`, so call
+`AddTasselliNotificationWorkHint<TenantDb>()` when the dispatcher was registered
+for another type, or publications into a tenant wait for the database's next poll
+(up to 30 seconds).
 
 A database whose pass fails is skipped for 30 seconds, a fixed delay and not
 an option; a work hint does not shorten it, and the other databases keep their
@@ -1140,7 +1140,7 @@ Check each item before the first notification reaches a person.
 - The eleven tables are mapped in every database that holds notifications, the
   account database included, and your migration ran before any node publishes.
 - The dispatcher runs on every node that should deliver. A context of another
-  type, and a context a router builds, have the work hint
+  type has the work hint
   ([Per-tenant databases](doc:notifications#per-tenant-databases)).
 - With several nodes, the hub has the product's SignalR backplane and a
   distributed `ISessionEndChannel` is registered

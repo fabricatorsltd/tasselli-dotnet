@@ -273,7 +273,9 @@ because its other values are still the ones you attached. A pooled context
 starts each lease knowing nothing. `DisconnectedUpdates` decides: `Reload` (the
 default) reads the row once and takes the old values of the properties being
 saved from it, complex type properties included, so the unchanged properties of a stub are not written; it needs
-a concurrency token on the entity, which startup checks. `Refuse` fails with
+a concurrency token on the entity, which startup checks. The tenant column of
+[`IsTenantOwned`](doc:tenant-isolation#what-the-rows-enforce) does not count,
+because no save changes it. `Refuse` fails with
 `Audit.DisconnectedUpdate`. Entities loaded and changed in the same context,
 the normal path, cost no extra read.
 
@@ -399,8 +401,8 @@ public sealed class TenantPartitions : IAuditPartitionResolver
 
 ### Database per tenant: the database prefix
 
-In a host with a database per tenant, the host implements
-`ITenantDatabaseRouter` (see [tenant databases](doc:tenant-databases)), and
+A host with a database per tenant registers
+[`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant), and
 every audit partition names its database:
 `s{Index}.c-{companyKey}` or `s{Index}.c-{companyKey}.{retentionClass}`, built
 with `AuditPartitions.Company(index, companyKey, retentionClass)`.
@@ -424,7 +426,7 @@ A host without a registered `ITenantDatabaseRouter`, or with
 prefix, keeps its unprefixed partitions and runs no database guard, with two
 exceptions that fail with `Audit.InvalidPartition`. A partition of the company
 grammar naming an index other than 0 (`s1.c-acme`) fails, so a host with a
-database per tenant that forgot to register its router fails on its first
+database per tenant that forgot to register its catalog fails on its first
 write. A partition that starts with the prefix but breaks the company grammar
 (`s1.archive`, `s0.legacy`) fails too: it names a database without naming a
 company, and retention cannot place it. Rename such a partition to an
@@ -433,12 +435,18 @@ readable and verifiable, and retention logs a warning for them on every pass.
 
 ### Seal a database per tenant
 
-A host with a database per tenant implements `ITenantDatabaseRouter` (see
-[tenant databases](doc:tenant-databases)) and registers the tenant sealer
-instead of `AddTasselliAuditSealer`.
+A host with a database per tenant registers its
+[catalog](doc:tenant-databases#a-database-per-tenant) and the tenant sealer
+instead of `AddTasselliAuditSealer`. The sealer opens each database with its
+sealer login: the one of a tenant comes from the catalog, the one of the account
+database from `AccountSealerContextFactory`, and neither falls back to the
+application. It also needs the application login of each tenant, to check that
+the database is the right one.
 
 ```csharp
-services.AddSingleton<ITenantDatabaseRouter, AppTenantRouter>();
+services.AddTasselliTenantDatabases<AccountDb, TenantDbContext>(
+    (options, connectionString) => options.UseNpgsql(connectionString),
+    catalog => catalog.AccountSealerContextFactory = provider => accountSealerFactory);
 services.AddTasselliAuditTrail<TenantDbContext>();
 services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
 {
@@ -458,7 +466,8 @@ without the prefix as a legacy chain and closes it. The host refuses to start
 while it is false. Set it in the same deploy that moves every writer to
 prefixed partitions, never on a host that still writes `default`.
 
-`AuditTenantSealer` passes every database the router lists, at most
+`AuditTenantSealer` passes every database the router lists, suspended tenants
+included, at most
 `Parallelism` at a time, and opens each one with `OpenAsync(database,
 TenantDatabaseAccess.Sealer)`. In each pass it:
 
@@ -488,7 +497,8 @@ database whose model maps no audit tables is skipped with a warning.
 The registration also attaches a work hint to `TContext`'s options: when
 entries commit, the writing node seals that database at once instead of
 waiting for `IdleInterval`. Call it after `AddTasselliAuditTrail`. Other nodes
-find the entries by polling. Contexts of other types, or built by hand, add
+find the entries by polling. The tenant contexts that the catalog opens have the
+hint already. Contexts of other types, or built by hand, add
 `TenantDatabaseWorkHintInterceptor<AuditPendingRecord>` from the service
 provider themselves, at the first save rather than while their options are
 built: resolving it needs the router, which may need those options.
@@ -498,7 +508,7 @@ lease, so two drivers never seal a chain twice. The sealer also seals the
 registered sealing targets, such as the access chain of
 `AddTasselliAccessChain`. The host refuses to start when
 `AddTasselliAuditSealer` is also registered. One database uses
-`AddTasselliAuditSealer`; with a router of your own registered it refuses to
+`AddTasselliAuditSealer`; with `AddTasselliTenantDatabases` it refuses to
 start too and names `AddTasselliAuditTenantSealer`, which is the one to use.
 
 To drive it from your own scheduler, resolve `AuditTenantSealer` and call
@@ -587,7 +597,7 @@ everything is captured.
 The recommended policy keeps the switch in the chain itself:
 
 ```csharp
-services.AddTasselliSingleTenantDatabase<AppDbContext>(); // or your own router
+services.AddTasselliSingleTenantDatabase<AppDbContext>(); // or AddTasselliTenantDatabases
 services.AddTasselliAuditTrail<AppDbContext>();
 services.AddTasselliChainCapturePolicy(options => options.CacheDuration = TimeSpan.FromSeconds(30));
 
@@ -1252,9 +1262,9 @@ app.UseRateLimiter();
 
 ### Databases per tenant
 
-With a database per tenant, register your `ITenantDatabaseRouter` (see
-[Route work to tenant databases](doc:tenant-databases)) and state that every
-partition is prefixed:
+With a database per tenant, register
+[`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant) and
+state that every partition is prefixed:
 
 ```csharp
 builder.Services.Configure<AuditPartitionOptions>(options =>
@@ -1265,7 +1275,7 @@ builder.Services.Configure<AuditPartitionOptions>(options =>
 `AuditTenantSealerOptions.PrefixedPartitionsOnly` sets the same opt-in on a
 node that seals, so export and the tenant sealer always agree; a node that only
 exports or writes sets it as above. The writer, the capture policy and export
-follow one rule: partitions name databases under a router of your own, with or
+follow one rule: partitions name databases with a database per tenant, with or
 without the opt-in (its writer already refuses unprefixed partitions), and
 under the built-in single database router once the opt-in is set, which makes
 that host prefixed-only too. There, `AddTasselliAuditExport` finds each Records
@@ -1285,8 +1295,8 @@ Where partitions name databases, a prefixed partition that does not follow the
 company grammar (for example `s1.legacy`) names a
 database prefix but no company: `ForChainAsync` answers null, and the
 `database` parameter refuses it because it is prefixed. Such a chain is not
-reachable for export or verify; export it before moving to a router of your
-own or setting the opt-in.
+reachable for export or verify; export it before moving to a database per
+tenant or setting the opt-in.
 
 A prefixed partition of a database the router does not know answers 404, while
 one it knows answers normally, even when that chain is empty. Anyone with the
@@ -1297,7 +1307,7 @@ caller's own databases there if the index list is not public.
 Authorize the whole partition in the permission binder, `s{Index}.` included,
 never the company key alone. Company keys may be unique only within one tenant
 database, so `s1.c-acme` and `s2.c-acme` can be two different companies, and
-under a router of your own every database's chains are reachable without the
+with a database per tenant every database's chains are reachable without the
 opt-in; a binder that checks only `acme` would let a caller read another
 tenant's chain.
 
@@ -1428,7 +1438,7 @@ app.MapTasselliAuditEntries(options =>
   `newLabel` when written, and `storeGenerated`. An item whose stored payload
   does not parse carries `fieldsError: "invalid"` instead of `fields`.
 - With a database per tenant the reader follows the same rule as the writer
-  and export (a router of your own, or `PrefixedPartitionsOnly`): the
+  and export (a database per tenant, or `PrefixedPartitionsOnly`): the
   partition's `s{Index}.` prefix names the database, opened as the application
   principal; an unprefixed partition or an unknown index answers 404. Every
   query filters on
@@ -1790,9 +1800,12 @@ order and what refuses to start when you skip a step.
 
 | Host | Registers | Connects as |
 | --- | --- | --- |
-| Application nodes | The router, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditSessionActor`, and where they read or export `AddTasselliAuditEntryReader<TContext>`, `AddTasselliAuditExport` and the routes | `Application` in each tenant database; the identity database as its application principal |
-| Sealer host | The router, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditTenantSealer<TContext>`, `AddTasselliAccessChain<IdentityDbContext>` | `Sealer` in each tenant database; the identity database as its sealer principal. Holds the checkpoint key |
-| Retention host | The router, `AddTasselliAccessChainRecorder<IdentityDbContext>`, `AddTasselliAuditRetention` | `Retention` in each tenant database; the identity database as its application principal. Holds the retention key, never the checkpoint key |
+| Application nodes | The catalog, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditSessionActor`, and where they read or export `AddTasselliAuditEntryReader<TContext>`, `AddTasselliAuditExport` and the routes | `Application` in each tenant database; the identity database as its application principal |
+| Sealer host | The catalog, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditTenantSealer<TContext>`, `AddTasselliAccessChain<IdentityDbContext>` | `Sealer` and `Application` in each tenant database; the identity database as its sealer principal. Holds the checkpoint key |
+| Retention host | The catalog, `AddTasselliAccessChainRecorder<IdentityDbContext>`, `AddTasselliAuditRetention` | `Retention` and `Application` in each tenant database; the identity database as its application principal. Holds the retention key, never the checkpoint key |
+
+The catalog is
+`AddTasselliTenantDatabases`, and the identity database is its account database.
 
 An application node can also run the sealer. The retention host stays a
 container of its own: it refuses to start next to any sealer or checkpoint
@@ -1802,94 +1815,44 @@ signer.
 
 The writer, the capture policy, the change-log reader and export and verify
 follow one rule, stated under "Database per tenant: the database prefix" and
-"Databases per tenant": partitions name databases under a router of your own,
+"Databases per tenant": partitions name databases with a database per tenant,
 or under the built-in router once `AuditPartitionOptions.PrefixedPartitionsOnly`
 is set. A tenant sealer sets the option on its own node. In this recipe, set it
 the same way on every node, as in Step 5.
 
-### Step 1: Implement the router
+### Step 1: Register the catalog
 
-Implement `ITenantDatabaseRouter` once for audit and notifications (see
-[tenant databases](doc:tenant-databases) for the full contract). Three duties
-matter for audit: an index never changes or moves to another tenant, because
-partitions carry it for good; `IndexOfAsync` answers from your own tenant
-resolution, here a property of the context; and `OpenAsync` connects `Sealer`
-and `Retention` as their own principals.
+Register the [catalog](doc:tenant-databases#a-database-per-tenant) on every
+node, with the identity context as the account context. It implements the
+router, so an index never changes or moves to another tenant, a context that it
+opens names its database, and `Sealer` and `Retention` connect as their own
+logins.
 
 ```csharp
-public sealed class TenantDbContext(DbContextOptions<TenantDbContext> options, short databaseIndex)
-    : DbContext(options)
+public sealed class TenantDbContext(DbContextOptions<TenantDbContext> options) : DbContext(options)
 {
-    public short DatabaseIndex { get; } = databaseIndex;
-
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-        modelBuilder.ApplyTasselliAuditTables("audit").ApplyTasselliAuditRetirements("audit");
+        modelBuilder.ApplyTasselliTenantIdentity()
+            .ApplyTasselliAuditTables("audit")
+            .ApplyTasselliAuditRetirements("audit");
 }
 
-public sealed class AppTenantRouter(TenantCatalog catalog, IServiceProvider services) : ITenantDatabaseRouter
-{
-    // The account database must be listed by AllAsync: catalog.Indexes has to contain 0.
-    public TenantDatabase AccountDatabase { get; } = new(0);
-
-    public ValueTask<TenantDatabase?> ForScopeAsync(string scope, CancellationToken cancellationToken) =>
-        ValueTask.FromResult<TenantDatabase?>(
-            catalog.IndexOfScope(scope) is { } index ? new TenantDatabase(index) : null);
-
-    public ValueTask<TenantDatabase?> ForIndexAsync(short index, CancellationToken cancellationToken) =>
-        ValueTask.FromResult<TenantDatabase?>(catalog.Contains(index) ? new TenantDatabase(index) : null);
-
-    public async IAsyncEnumerable<TenantDatabase> AllAsync([EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        await Task.CompletedTask;
-        foreach (short index in catalog.Indexes)
-        {
-            yield return new TenantDatabase(index);
-        }
-    }
-
-    public ValueTask<short?> IndexOfAsync(DbContext context, CancellationToken cancellationToken) =>
-        ValueTask.FromResult<short?>(context is TenantDbContext tenant ? tenant.DatabaseIndex : null);
-
-    public ValueTask<DbContext> OpenAsync(
-        TenantDatabase database, TenantDatabaseAccess access, CancellationToken cancellationToken)
-    {
-        // One connection string per role. Retention has none unless you configured one.
-        string connectionString = catalog.ConnectionString(database.Index, access)
-            ?? throw new InvalidOperationException($"No {access} principal for database {database.Index}.");
-        DbContextOptionsBuilder<TenantDbContext> options = new DbContextOptionsBuilder<TenantDbContext>()
-            .UseNpgsql(connectionString);
-        if (access == TenantDatabaseAccess.Application
-            && services.GetService<TasselliAuditSaveChangesInterceptor>() is not null)
-        {
-            // Contexts built by hand carry the audit interceptor only through this call.
-            options.UseTasselliAuditTrail(services);
-        }
-        return ValueTask.FromResult<DbContext>(new TenantDbContext(options.Options, database.Index));
-    }
-}
+services.AddDbContextFactory<IdentityDbContext>(options => options.UseNpgsql(identityApplicationConnection));
+services.AddTasselliTenantDatabases<IdentityDbContext, TenantDbContext>(
+    (options, connectionString) => options.UseNpgsql(connectionString));
 ```
 
-`TenantCatalog` stands for your own tenant directory. A context that
-`AddDbContext` or a context factory builds gets the interceptor from
-`AddTasselliAuditTrail`; one the router builds with `new` does not, and its
-saves write no entries, so the router adds it with `UseTasselliAuditTrail`,
-which needs `AddTasselliAuditTrail` in the container. The check above leaves
-the retention host, which does not register it, with a plain context: it
-still opens one `Application` context at start, only to read the model, so its
-router must be able to build one. A context that does not write needs no
-interceptor: the `Sealer` and `Retention` contexts get none. A hand-built
-context also gets no work hint, so on a node that seals add
-`TenantDatabaseWorkHintInterceptor<AuditPendingRecord>` as "Seal a database per
-tenant" describes; other nodes find the entries by polling. Tasselli cannot see
-which principal a returned context uses and checks it only for the built-in
-router: the router refuses `Retention` without a principal, as above, and never
-falls back to the application one.
+`IdentityDbContext` also maps `ApplyTasselliTenantCatalog()`. The contexts that
+the catalog opens apply every `ConfigureDbContext<TenantDbContext>`, so they
+carry the audit interceptor and the work hint without any call of yours. The
+provisioning process registers the same catalog and writes its own entries, one
+for each change of a tenant.
 
 ### Step 2: Map the tables and migrate every database
 
 Map the audit tables in the tenant context, as above, and generate your
-migration. Apply it to every tenant database, the new ones included, before the
-router lists them. Map the access chain tables and
+migration. Your `ITenantDatabaseHost.MigrateAsync` applies it to every tenant
+database before the tenant is active. Map the access chain tables and
 `AuthenticationAuditInspectionConfiguration` in the identity context (see "Chain
 the access events"): `Access:<partition>` lives there for every tenant. Add the
 grants of "Grants with a database per tenant" in the same step.
@@ -1897,7 +1860,8 @@ grants of "Grants with a database per tenant" in the same step.
 ### Step 3: Send every flow to its company's partition
 
 Open the partition after your own tenant and company check, with the database
-index your router knows for that tenant:
+index of that tenant, which `ITenantDatabaseRouter.ForScopeAsync(tenantId)`
+answers:
 
 ```csharp
 string partition = AuditPartitions.Company(database.Index, company.Key);
@@ -1919,6 +1883,10 @@ partitions: see "Erasure and the audit trail".
 
 ### Step 4: Seal with one tenant sealer
 
+The sealer host registers the catalog of Step 1 with
+`catalog.AccountSealerContextFactory = provider => identitySealerFactory`, and
+then:
+
 ```csharp
 services.AddTasselliAuditTrail<TenantDbContext>();
 services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
@@ -1927,7 +1895,6 @@ services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
     options.Signing.Keys = [new("audit-2026", checkpointPem)];
     options.CheckpointInterval = TimeSpan.FromHours(24);
 });
-services.AddDbContextFactory<IdentityDbContext>(options => options.UseNpgsql(identityApplicationConnection));
 services.AddTasselliAccessChain<IdentityDbContext>(
     options => options.ChainRefreshEvents = true,
     sealerContextFactory: provider => identitySealerFactory);
@@ -1950,9 +1917,10 @@ fix:
 | --- | --- |
 | `AddTasselliAuditTrail` | A mark, a rule or a declared field of a record is refused (see "What the host checks when it starts") |
 | `AddTasselliAuditTenantSealer` | `PrefixedPartitionsOnly` is false, or `AddTasselliAuditSealer` is also registered |
-| `AddTasselliAuditSealer` | The host registers its own `ITenantDatabaseRouter`; it seals one database, and partitions name databases there |
+| `AddTasselliAuditSealer` | The host registers `AddTasselliTenantDatabases`; it seals one database, and partitions name databases there |
+| `AddTasselliTenantDatabases` | A sealer is registered without `AccountSealerContextFactory` |
 | `AuditPartitionOptions.PrefixedPartitionsOnly` | No `ITenantDatabaseRouter` is registered |
-| `AddTasselliAuditRetention` | There is no retention key valid now, or no retention principal with the built-in router, a sealer or a checkpoint signer is in the same container, a retention key shares a key id or public key with a checkpoint key, or the access chain source and recorder are missing |
+| `AddTasselliAuditRetention` | There is no retention key valid now, or no retention principal (`retentionContextFactory`, or `AccountRetentionContextFactory` with a database per tenant), a sealer or a checkpoint signer is in the same container, a retention key shares a key id or public key with a checkpoint key, or the access chain source and recorder are missing |
 
 ### Step 5: Export, read and verify
 
@@ -1972,8 +1940,11 @@ Nodes that verify chains with retired positions also set `RetentionKeys` and
 
 ### Step 6: Retire with a host of its own
 
+The retention host registers the catalog of Step 1 with
+`catalog.AccountRetentionContextFactory`, a factory that connects to the identity
+database as its application principal, and then:
+
 ```csharp
-services.AddDbContextFactory<IdentityDbContext>(options => options.UseNpgsql(identityApplicationConnection));
 services.AddTasselliAccessChainRecorder<IdentityDbContext>();
 services.AddTasselliAuditRetention(options =>
 {
@@ -1985,7 +1956,7 @@ services.AddTasselliAuditRetention(options =>
 });
 ```
 
-Register the same router. The host opens every database as `Retention`, and
+The host opens every database as `Retention`, the account database included, and
 that principal needs only the retention rights of "Grant database permissions".
 Read "Retire old entries" and "Keys and who holds them" before the first run.
 
@@ -2413,17 +2384,19 @@ run the `CREATE ROLE` statements once per server and the `GRANT` statements once
 per database. SQL Server users and roles belong to a database, so create them in
 each one.
 
-Add a new tenant database to this procedure before the router lists it. The
+Run these grants for a new tenant in your `ITenantDatabaseHost`, after its
+migrations, so that they hold before the tenant is active. The
 tenant sealer opens every listed database as the sealer principal, so expect
 the pass of a database without the grants to fail.
 
-The router chooses which principal each access role connects as. Tasselli
-cannot see it for a router of your own: a router that opens `Sealer` or
-`Retention` as the application principal removes the separation these tables
-describe, and Tasselli does not detect it (see
-[tenant databases](doc:tenant-databases)). Only the built-in router refuses a
-missing retention principal at start. Test the roles yourself: open each one
-and try an `UPDATE` of `audit_entries`, which every principal must be refused.
+With a database per tenant, each access role connects with the connection that
+the catalog holds for it, and the account database with the factory you give for
+it. Tasselli cannot see which principal a connection string names: one that
+names the application principal for `Sealer` or `Retention` removes the
+separation these tables describe, and Tasselli does not detect it (see
+[tenant databases](doc:tenant-databases#logins-and-connections)). Test the roles
+yourself: open each one and try an `UPDATE` of `audit_entries`, which every
+principal must be refused.
 
 ### Row-level security
 
@@ -2444,8 +2417,8 @@ tenants:
 Give each of the three a factory of its own, and set
 `RequireSealerContextFactory`, so nothing falls back to the application
 principal. The sealer and maintenance factories go to `AddTasselliAuditSealer`;
-the retention factory goes to `AddTasselliSingleTenantDatabase` (or your own
-router's `Retention` access), as "Retire old entries" describes:
+the retention factory goes to `AddTasselliSingleTenantDatabase` (with a database
+per tenant, to `AccountRetentionContextFactory`), as "Retire old entries" describes:
 
 ```csharp
 builder.Services.AddTasselliSingleTenantDatabase<AppDbContext>(
@@ -2677,7 +2650,7 @@ index. It leaves out foreign and closed chains, which have their counters, and a
 source of your own. A sealer that found nothing waiting and then makes no pass
 for 5 minutes, or for three times `IdleInterval` when that is longer, reports no
 value rather than an old 0, and so does a host whose sealer does not run. An entry
-that waits in a tenant database you take away from the router is reported until the
+that waits in a tenant database that is retired is reported until the
 host restarts.
 
 Next: [the access context](doc:access-context) and

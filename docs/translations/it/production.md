@@ -244,7 +244,7 @@ pool un contesto il cui costruttore riceve altro oltre alle sue opzioni.
 | --- | --- |
 | Sessioni, password e gli altri store di autenticazione, record con [audit](doc:audit-trail), webhook, outbox della posta, notifiche, ricerca, presenza, rilevamento e tracciamento del database | Sì |
 | Contesto con un campo tenant o utente, per esempio per un filtro delle query | No |
-| Contesti che un `ITenantDatabaseRouter` apre per [un database per tenant](doc:tenant-databases#a-database-per-tenant) | No: la connessione e l'etichetta del tenant appartengono a un solo tenant |
+| Contesti che il router apre per [un database per tenant](doc:tenant-databases#a-database-per-tenant) | Li costruisce Tasselli: non registrare tu il contesto del tenant |
 
 ## Timeout dei comandi e nuovi tentativi
 

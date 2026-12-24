@@ -70,7 +70,8 @@ every Tasselli package that stores data in your host.
 
 With a database per tenant, register `AddTasselliTenantMailErasure()` in place of
 `AddTasselliMailErasure<TContext>()`. It runs the mail steps on
-each database of your `ITenantDatabaseRouter` and reports one entry per database
+each database of the [tenant catalog](doc:tenant-databases#a-database-per-tenant),
+suspended tenants included, and reports one entry per database
 index, such as `mail:3`, under the participant `tasselli.mail`, so the report has
 the same shape for every subject. A database that fails is reported `Failed` with
 `Erasure.ParticipantFailed` and the next one still runs; run again with the same
@@ -465,8 +466,7 @@ table, your own mail, product attempt limits, anything keyed by your user id):
   your data, keep that mapping until `EraseAsync` returns `Completed`, so the
   event lands in the subject's tenant chain;
 - with a database per tenant, register `AddTasselliTenantMailErasure()` for the
-  mail and one product participant per tenant context, or one that iterates your
-  tenants;
+  mail and reach every tenant database from your participant, as shown below;
 - redact any shadow columns you added to the outbox or the delivery log.
 
 ```csharp
@@ -496,6 +496,28 @@ public sealed class UserErasure(AppDbContext db) : ISubjectErasureParticipant
     }
 }
 ```
+
+A participant runs once for each erasure, not once for each database. With a
+database per tenant it opens every tenant through the router, which includes the
+suspended ones; `ITenantScope.RunAsync` refuses those and would leave personal
+data behind:
+
+```csharp
+await foreach (TenantDatabase database in router.AllAsync(cancellationToken))
+{
+    // The account database is index 0.
+    if (database.Index == router.AccountDatabase.Index)
+    {
+        continue;
+    }
+    await using var tenant = (TenantDb)await router.OpenAsync(
+        database, TenantDatabaseAccess.Application, cancellationToken);
+    await EraseInTenantAsync(tenant, context, cancellationToken);
+}
+```
+
+With [one database for all tenants](doc:tenant-isolation#work-across-tenants) it
+runs inside `ITenantRows.RunAcrossTenantsAsync` and names the filter it ignores.
 
 The [password write participant](doc:passwords) is not called: deleting the
 password is not a password write. End personal API tokens in your erasure
