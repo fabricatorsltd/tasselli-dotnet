@@ -48,6 +48,7 @@ internal sealed partial class TenantDatabases<TTenant>
     private readonly IServiceProvider _services;
     private readonly ILogger _logger;
     private readonly TenantInterceptor _interceptor;
+    private readonly TenantCommandInterceptor _commands;
 
     /// <summary>How long one check may take, the opening of the connection included.</summary>
     internal TimeSpan CheckLimit { get; init; } = TimeSpan.FromSeconds(10);
@@ -64,6 +65,7 @@ internal sealed partial class TenantDatabases<TTenant>
         _services = services;
         _logger = logger;
         _interceptor = new(this);
+        _commands = new(this);
     }
 
     /// <summary>The index of the database a context was opened on; null for a context of somebody else.</summary>
@@ -447,7 +449,7 @@ internal sealed partial class TenantDatabases<TTenant>
             configuration.Configure(_services, builder);
         }
         _configure(builder, connection);
-        builder.AddInterceptors(_interceptor);
+        builder.AddInterceptors(_interceptor, _commands);
         return new(credential.Version, stored, builder.Options);
     }
 
@@ -493,29 +495,54 @@ internal sealed partial class TenantDatabases<TTenant>
     )]
     private static partial void LogUnmapped(ILogger logger, string context);
 
-    // Sees the connections and the commands of the tenant contexts.
-    private sealed class TenantInterceptor(TenantDatabases<TTenant> databases)
-        : DbConnectionInterceptor,
-            IDbCommandInterceptor
+    // A scoped context lives as long as the request, which can enter a
+    // second tenant: it must not carry the first database into it.
+    private void RequireOwnTenant(DbContext? context)
     {
-        // A transaction keeps the connection open, so its opening alone would
-        // miss the commands that follow in another tenant.
-        public InterceptionResult<DbCommand> CommandCreating(
-            CommandCorrelatedEventData eventData,
-            InterceptionResult<DbCommand> result
+        if (
+            context is not null
+            && TenantFrame.Current is { } frame
+            && _opened.TryGetValue(context, out TenantDatabaseHandle? handle)
+            && !string.Equals(
+                handle.TenantId,
+                frame.TenantId,
+                StringComparison.Ordinal
+            )
         )
         {
-            RequireOwnTenant(eventData.Context);
+            throw new InvalidOperationException(
+                "A context of one tenant is used inside another. Create a new context inside each tenant, from IDbContextFactory."
+            );
+        }
+    }
+
+    // A transaction keeps the connection open, so its opening alone would
+    // miss the commands that follow in another tenant.
+    private sealed class TenantCommandInterceptor(
+        TenantDatabases<TTenant> databases
+    ) : DbCommandInterceptor
+    {
+        public override DbCommand CommandInitialized(
+            CommandEndEventData eventData,
+            DbCommand result
+        )
+        {
+            databases.RequireOwnTenant(eventData.Context);
             return result;
         }
+    }
 
+    // Sees the connections of the tenant contexts.
+    private sealed class TenantInterceptor(TenantDatabases<TTenant> databases)
+        : DbConnectionInterceptor
+    {
         public override InterceptionResult ConnectionOpening(
             DbConnection connection,
             ConnectionEventData eventData,
             InterceptionResult result
         )
         {
-            RequireOwnTenant(eventData.Context);
+            databases.RequireOwnTenant(eventData.Context);
             return result;
         }
 
@@ -526,7 +553,7 @@ internal sealed partial class TenantDatabases<TTenant>
             CancellationToken cancellationToken = default
         )
         {
-            RequireOwnTenant(eventData.Context);
+            databases.RequireOwnTenant(eventData.Context);
             return ValueTask.FromResult(result);
         }
 
@@ -545,30 +572,6 @@ internal sealed partial class TenantDatabases<TTenant>
         {
             databases._catalog.ReadSoon();
             return Task.CompletedTask;
-        }
-
-        // A scoped context lives as long as the request, which can enter a
-        // second tenant: it must not carry the first database into it.
-        private void RequireOwnTenant(DbContext? context)
-        {
-            if (
-                context is not null
-                && TenantFrame.Current is { } frame
-                && databases._opened.TryGetValue(
-                    context,
-                    out TenantDatabaseHandle? handle
-                )
-                && !string.Equals(
-                    handle.TenantId,
-                    frame.TenantId,
-                    StringComparison.Ordinal
-                )
-            )
-            {
-                throw new InvalidOperationException(
-                    "A context of one tenant is used inside another. Create a new context inside each tenant, from IDbContextFactory."
-                );
-            }
         }
     }
 }
