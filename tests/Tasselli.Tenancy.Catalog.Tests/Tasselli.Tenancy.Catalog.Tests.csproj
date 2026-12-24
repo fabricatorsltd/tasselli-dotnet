@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <!-- The namespace of the shared test server. -->
+    <RootNamespace>Tasselli.Integrations.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <!-- The EF design package needs a newer Roslyn than the analyzers compile against. -->
+    <PackageReference
+      Include="Microsoft.CodeAnalysis.CSharp"
+      VersionOverride="5.0.0"
+      PrivateAssets="all"
+    />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Tasselli.Tenancy.Catalog.EntityFrameworkCore/Tasselli.Tenancy.Catalog.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Security.DataProtection/Tasselli.Security.DataProtection.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Testing/Tasselli.Testing.csproj" />
+  </ItemGroup>
+  <!-- Helpers that need no Tasselli project, shared as source. -->
+  <ItemGroup>
+    <Compile
+      Include="../Tasselli.Testing/PostgresFactAttribute.cs"
+      Link="Shared/PostgresFactAttribute.cs"
+    />
+    <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
+  </ItemGroup>
+</Project>

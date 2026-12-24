@@ -3808,5 +3808,15 @@
   "Maps the four tables of the tenant catalog. No filter, check constraint, SQL default or foreign key; generate the migration with EF tooling.",
   "Maps tenancy_databases, tenancy_connections, tenancy_sealer_connections and tenancy_retention_connections under one schema, in the account context. Each access role has a table of its own because a database grants work per table: every process needs SELECT on the first two, and only the audit sealer or the retention on the table of its role.",
   "Maps the row that says which tenant a database belongs to.",
-  "Maps tenancy_identity in the context of the tenant databases. Its one row holds a hash of the tenant id, the index, a random instance id and the schema version. Only the process that creates and migrates the databases writes it, as their owner: give every other login SELECT and nothing else on the table. Put it in the first migration."
+  "Maps tenancy_identity in the context of the tenant databases. Its one row holds a hash of the tenant id, the index, a random instance id and the schema version. Only the process that creates and migrates the databases writes it, as their owner: give every other login SELECT and nothing else on the table. Put it in the first migration.",
+  "Settings of AddTasselliTenantDatabases, checked when the host starts.",
+  "The context of the account database, which maps the catalog.",
+  "The lowest schema version this code works with, 0 by default. Raise it with a migration the code needs: a tenant database below it is unavailable, one above it is accepted.",
+  "How often the catalog is read again, 30 seconds by default; 1 second to 5 minutes. A suspension or a new credential reaches every node in this time.",
+  "How long the tenants keep working while the catalog cannot be read, 5 minutes by default; RefreshInterval to 1 hour. A suspension can take this long to reach a node.",
+  "How long the check of a tenant database is valid, 5 minutes by default; 10 seconds to 1 hour. Entering a tenant and CreateDbContextAsync renew one older than half of it. CreateDbContext accepts one up to the whole interval and then throws TenantUnavailableException.",
+  "The tenant id of a product scope, such as the one of a notification, a mail or a webhook; null when the scope belongs to no tenant. By default the scope is the tenant id.",
+  "Reads the catalog with a login of its own. By default the registered IDbContextFactory of TAccount reads it.",
+  "Opens the account database as the audit sealer. A process that seals does not start without it: the sealer never uses the application login.",
+  "Opens the account database as the audit retention. A process that runs the retention does not start without it."
 ]

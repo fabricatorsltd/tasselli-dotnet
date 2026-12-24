@@ -66,6 +66,7 @@
     <Project Path="tests/Tasselli.Presence.Tests/Tasselli.Presence.Tests.csproj" />
     <Project Path="tests/Tasselli.Realtime.Tests/Tasselli.Realtime.Tests.csproj" />
     <Project Path="tests/Tasselli.Search.Tests/Tasselli.Search.Tests.csproj" />
+    <Project Path="tests/Tasselli.Tenancy.Catalog.Tests/Tasselli.Tenancy.Catalog.Tests.csproj" />
     <Project Path="tests/Tasselli.Tenancy.Rows.Tests/Tasselli.Tenancy.Rows.Tests.csproj" />
     <Project Path="tests/Tasselli.Testing.Tests/Tasselli.Testing.Tests.csproj" />
     <Project Path="tests/Tasselli.Tests/Tasselli.Tests.csproj" />
