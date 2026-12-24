@@ -117,6 +117,15 @@ public sealed class RealtimeReviewTests
             session,
             HttpTransportType.WebSockets
         );
+        // The handshake can answer before the registry has the connection.
+        for (int index = 0; index < 1000; index++)
+        {
+            if (host.Registry.Snapshot().Length > 0)
+            {
+                break;
+            }
+            await Task.Delay(10);
+        }
         RealtimeConnection connection = Assert.Single(host.Registry.Snapshot());
 
         Assert.Equal(
