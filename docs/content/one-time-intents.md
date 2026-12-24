@@ -299,7 +299,7 @@ challenge id all answer `Invalid` without spending an attempt.
 | Status | Meaning |
 | --- | --- |
 | `Confirmed` | This call consumed the confirmation; `Subject` and `Address` are set |
-| `Invalid` | Malformed input, unknown, revoked or burned challenge, another subject or purpose |
+| `Invalid` | Malformed input, unknown, revoked or burned challenge, another subject or purpose, or credentials changed since the request |
 | `WrongCode` | The challenge matched and the code did not; one attempt was spent |
 | `Expired` | The challenge matched but it expired |
 | `AlreadyUsed` | The challenge matched but it was consumed before |
@@ -383,6 +383,15 @@ challenge id or link answers `Invalid`. Requests sent at the same time run one
 after the other and leave one confirmation outstanding, the one of the request
 that ran last; every request still sends its mail. `RevokeAsync(subject)`
 revokes without sending, for example when the address changes.
+
+A confirmation is bound to the credential version of its account, as reset and
+email login links are. A password set, change or reset, or a factor change,
+between the request and the redemption makes the code or the link answer
+`Invalid`, also for `ConfirmLinkAsync(token)` without a subject, and the user
+asks for a new one. In a sign-up, send the confirmation after the password and
+the first factor are set. The version comes from the registered
+`IStrongAuthenticationStore`; without that store the confirmation is bound to no
+version.
 
 A full account or address key ends the request silently and is counted on
 `tasselli.email_confirmation.limited`. Each challenge allows `MaxAttempts`

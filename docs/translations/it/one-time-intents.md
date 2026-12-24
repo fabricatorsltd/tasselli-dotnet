@@ -311,7 +311,7 @@ contraffatto o sconosciuto rispondono tutti `Invalid` senza consumare tentativi.
 | Stato | Significato |
 | --- | --- |
 | `Confirmed` | Questa chiamata ha consumato la conferma; `Subject` e `Address` sono valorizzati |
-| `Invalid` | Input malformato, sfida sconosciuta, revocata o bruciata, altro soggetto o scopo |
+| `Invalid` | Input malformato, sfida sconosciuta, revocata o bruciata, altro soggetto o scopo, oppure credenziali cambiate dopo la richiesta |
 | `WrongCode` | La sfida corrisponde e il codice no; è stato consumato un tentativo |
 | `Expired` | La sfida corrisponde ma è scaduta |
 | `AlreadyUsed` | La sfida corrisponde ma era già stata consumata |
@@ -400,6 +400,15 @@ inviate nello stesso momento vengono eseguite una dopo l'altra e lasciano aperta
 una sola conferma, quella della richiesta eseguita per ultima; ogni richiesta
 invia comunque la propria email. `RevokeAsync(subject)` revoca senza inviare,
 per esempio quando l'indirizzo cambia.
+
+Una conferma è legata alla versione delle credenziali del suo account, come i link
+di reimpostazione e di accesso via email. Una password impostata, cambiata o
+reimpostata, o una modifica dei fattori, tra la richiesta e il riscatto fa
+rispondere `Invalid` al codice o al link, anche per `ConfirmLinkAsync(token)` senza
+un soggetto, e l'utente ne chiede uno nuovo. In una registrazione, invia la
+conferma dopo aver impostato la password e il primo fattore. La versione viene
+dall'`IStrongAuthenticationStore` registrato; senza quello store la conferma non è
+legata a nessuna versione.
 
 Una chiave di account o di indirizzo piena chiude la richiesta in silenzio e
 viene contata su `tasselli.email_confirmation.limited`. Ogni sfida consente
