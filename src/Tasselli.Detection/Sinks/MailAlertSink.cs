@@ -86,15 +86,16 @@ internal sealed record MailSinkSettings(
 }
 
 // Sends alerts through the host's IMailTransport, never through the mail
-// outbox. Up to MaxMailsPerHour mails go out per UTC hour and node. Past it,
-// an alert is held in memory and the delivery is retried after the hour ends,
-// so its outbox row stays Pending and durable. One digest of the held alerts
-// is sent when the hour ends (timer) or when the first alert of a later hour
-// arrives; the keys it covered are then remembered for the hour, so their
-// retries report Delivered without a second mail. After a restart that memory
-// is empty and a retried row takes the normal path: at-least-once, at worst
-// one duplicate. Drill alerts are sent at once and never count against the
-// limit.
+// outbox. Up to MaxMailsPerHour mails go out per UTC hour and node, and up to
+// as many again for Critical alerts: the two counts are apart, so lower alerts
+// never hold back a Critical one. Past its count an alert is held in memory
+// and the delivery is retried after the hour ends, so its outbox row stays
+// Pending and durable. One digest of the held alerts is sent when the hour
+// ends (timer) or when the first alert of a later hour arrives; the keys it
+// covered are then remembered for the hour, so their retries report Delivered
+// without a second mail. After a restart that memory is empty and a retried
+// row takes the normal path: at-least-once, at worst one duplicate. Drill
+// alerts are sent at once and never count against a limit.
 internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
 {
     private const int MaxDigestEntries = 100;
@@ -115,6 +116,7 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
     private long _window = long.MinValue;
     private long _heldSince;
     private int _sent;
+    private int _sentCritical;
     private bool _armed;
     private ITimer? _timer;
     private bool _disposed;
@@ -160,7 +162,7 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
         }
         catch
         {
-            Release(window);
+            Release(alert, window);
             throw;
         }
     }
@@ -273,6 +275,7 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
             {
                 _window = window;
                 _sent = 0;
+                _sentCritical = 0;
                 foreach (
                     string stale in _digested
                         .Where(entry => entry.Value < current - 1)
@@ -292,9 +295,10 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
             {
                 return Admission.Held;
             }
-            if (_sent < _settings.MaxMailsPerHour)
+            ref int sent = ref Sent(alert);
+            if (sent < _settings.MaxMailsPerHour)
             {
-                _sent++;
+                sent++;
                 return Admission.Send;
             }
             // Past the bound nothing more is held; the retry takes the normal
@@ -313,15 +317,26 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
         }
     }
 
-    private void Release(long window)
+    private void Release(SecurityAlert alert, long window)
     {
         lock (_gate)
         {
-            if (_window == window && _sent > 0)
+            ref int sent = ref Sent(alert);
+            if (_window == window && sent > 0)
             {
-                _sent--;
+                sent--;
             }
         }
+    }
+
+    // The hour's count the alert belongs to. Caller holds the gate.
+    private ref int Sent(SecurityAlert alert)
+    {
+        if (alert.Severity == SecuritySeverity.Critical)
+        {
+            return ref _sentCritical;
+        }
+        return ref _sent;
     }
 
     // Held alerts of an hour that has ended are sent before the next alert.

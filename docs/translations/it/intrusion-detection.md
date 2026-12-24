@@ -273,13 +273,22 @@ un ladro può scaricare con un dump.
 | --- | --- | --- |
 | `Recipients` | nessuno | Almeno una casella semplice |
 | `Sender` | nessuno | Una casella semplice; il dominio ha al massimo 180 caratteri |
-| `MaxMailsPerHour` | 10 | Email all'ora **e per nodo**, poi un solo digest all'ora |
+| `MaxMailsPerHour` | 10 | Email all'ora **e per nodo**, poi un solo digest all'ora; gli avvisi Critical hanno un conteggio proprio con lo stesso limite |
 | `IncludeSourceAddress` | `false` | Inserisce l'indirizzo del client nell'email |
 | `Culture` | `en` | Il template incluso, `en` o `it` |
 
-Il conteggio orario vive in memoria su ogni nodo, quindi una flotta di N nodi
-invia fino a N volte `MaxMailsPerHour` prima del digest. Gli avvisi
-dell'esercitazione portano il prefisso `[DRILL]` nell'oggetto.
+Gli avvisi meno gravi non consumano mai il conteggio di quelli Critical: un avviso
+Critical parte subito anche quando gli altri hanno esaurito l'ora. Oltre
+`MaxMailsPerHour` avvisi Critical in un'ora, i successivi attendono il digest, che
+li elenca per primi. Il segreto di un solo decoy usato da molte reti ne genera fino a
+`MaxSourcesPerDecoyPerHour`, 10 per impostazione predefinita come `MaxMailsPerHour`:
+imposta il limite delle email più alto, così l'avviso di un altro decoy parte ancora
+subito.
+
+I conteggi orari vivono in memoria su ogni nodo, quindi un nodo invia fino a due
+volte `MaxMailsPerHour` prima del digest e una flotta di N nodi N volte tanto. Gli
+avvisi dell'esercitazione portano il prefisso `[DRILL]` nell'oggetto e non vengono
+contati.
 
 ### Instradamento
 
@@ -1290,7 +1299,7 @@ questa guida segnala dove compaiono.
 | T-5 | Scansione di Internet | Aggregati honeypot (Low) e i limiti di rete | Non è un avviso |
 | T-6 | Compromissione dell'host dell'applicazione: memoria, ambiente, secret store | Non tramite inganno. Gli avvisi già consegnati sopravvivono | Rischio residuo dichiarato |
 | T-7 | Correlazione tramite dump delle righe del rilevamento con `authentication_audit`, e accesso in lettura attivo che osserva le scritture | Orari esatti solo sigillati, bucket orari in chiaro, tag per bucket, id casuali, un database separato | Un dump mostra il numero di segnali di un bucket e gli altri conteggi elencati tra le debolezze residue; su un database condiviso una riga che compare è visibile in diretta |
-| T-8 | Inondazione di avvisi | Code per gravità, limiti per origine, placement, decoy e gravità, riepiloghi esenti, il digest delle email | Un insieme distribuito di origini può riempire solo il limite Low |
+| T-8 | Inondazione di avvisi | Code per gravità, limiti per origine, placement, decoy e gravità, riepiloghi esenti, il digest delle email con un conteggio proprio per gli avvisi Critical | Un insieme distribuito di origini può riempire solo il limite Low |
 | T-9 | Soppressione cancellando le righe in sospeso | Consegna entro pochi secondi; lo sweep ricrea i segnali del percorso della password | La finestra prima della consegna |
 | T-10 | Un webhook contraffatto | Firme, una finestra di timestamp, memoria degli id | Furto del segreto (T-6) |
 | T-11 | Fingerprinting dei decoy | Stesse risposte, tempi e limiti degli account reali; il tuo formato di id; password conformi alla policy; righe `PasswordSet` sotto la chiave del tuo attore di sistema; creazione distribuita nel tempo | Gli indizi residui qui sotto |

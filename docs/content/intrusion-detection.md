@@ -265,13 +265,20 @@ mail would otherwise sit next to the data a thief can dump.
 | --- | --- | --- |
 | `Recipients` | none | At least one bare mailbox |
 | `Sender` | none | A bare mailbox; its domain is at most 180 characters |
-| `MaxMailsPerHour` | 10 | Mails per hour **and node**, then one digest per hour |
+| `MaxMailsPerHour` | 10 | Mails per hour **and node**, then one digest per hour; Critical alerts have a count of their own with the same limit |
 | `IncludeSourceAddress` | `false` | Puts the client address in the mail |
 | `Culture` | `en` | The packaged template, `en` or `it` |
 
-The hourly count lives in memory on each node, so a fleet of N nodes sends up to
-N times `MaxMailsPerHour` before the digest. Drill alerts carry a `[DRILL]`
-subject prefix.
+Lower alerts never spend the count of the Critical ones: a Critical alert is
+mailed at once even when the others have used up the hour. Past
+`MaxMailsPerHour` Critical alerts in one hour, the next ones wait for the digest,
+which lists them first. One planted secret used from many networks raises up to
+`MaxSourcesPerDecoyPerHour` of them, 10 by default like `MaxMailsPerHour`: set the
+mail limit higher, so that the alert of another decoy is still mailed at once.
+
+The hourly counts live in memory on each node, so a node sends up to twice
+`MaxMailsPerHour` before the digest and a fleet of N nodes N times as many. Drill
+alerts carry a `[DRILL]` subject prefix and are not counted.
 
 ### Routing
 
@@ -1213,7 +1220,7 @@ this guide notes where they appear.
 | T-5 | Internet scanning | Honeypot aggregates (Low) and the network limits | Not an alert |
 | T-6 | Compromise of the application host: memory, environment, secret store | Not by deception. Alerts already delivered survive | Stated residual risk |
 | T-7 | Dump correlation of detection rows with `authentication_audit`, and live read access watching for writes | Exact times only sealed, hour buckets in clear, per-bucket tags, random ids, a separate database | A dump shows the signal count of a bucket and the other counts listed under the residual weaknesses; on a shared database a row appearing is visible live |
-| T-8 | Alert flooding | Per-severity queues, caps per source, placement, decoy and severity, exempt summaries, the mail digest | A distributed source set can fill the Low cap only |
+| T-8 | Alert flooding | Per-severity queues, caps per source, placement, decoy and severity, exempt summaries, the mail digest with a count of its own for Critical alerts | A distributed source set can fill the Low cap only |
 | T-9 | Suppression by deleting pending rows | Delivery within seconds; the sweep re-creates password-path signals | The window before delivery |
 | T-10 | A forged webhook | Signatures, a timestamp window, id memory | Theft of the secret (T-6) |
 | T-11 | Fingerprinting decoys | Same answers, timing and limits as real accounts; your id format; policy-compliant passwords; `PasswordSet` rows under your system actor key; spread creation | The residual tells below |

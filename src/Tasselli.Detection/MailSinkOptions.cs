@@ -15,8 +15,10 @@ public sealed class MailSinkOptions
     public string Sender { get; set; } = "";
 
     /// <summary>
-    /// Mails per hour and node; past it, one digest per hour. The limit is
-    /// kept in memory on each node, so N nodes send up to N times the limit.
+    /// Mails per hour and node; past it, one digest per hour. Critical alerts
+    /// have a count of their own with the same limit, so lower ones never hold
+    /// them back. The counts are kept in memory on each node, so N nodes send
+    /// up to N times the limit of each.
     /// </summary>
     public int MaxMailsPerHour { get; set; } = 10;
 

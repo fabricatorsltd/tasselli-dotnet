@@ -402,6 +402,14 @@ public sealed class MailSinkTests
     {
         using Harness harness = Build(options => options.MaxMailsPerHour = 1);
         await harness.Sink.DeliverAsync(Alert(1), default);
+        // Critical alerts have a count of their own; this one uses it up.
+        await harness.Sink.DeliverAsync(
+            Alert(300) with
+            {
+                Severity = SecuritySeverity.Critical,
+            },
+            default
+        );
         for (int i = 2; i <= 101; i++)
         {
             await Hold(
