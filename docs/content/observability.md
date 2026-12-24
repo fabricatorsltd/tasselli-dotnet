@@ -584,9 +584,11 @@ These metric series add to what a host already exports.
 Check the cost of your metrics backend before you roll out.
 
 Counters have no unit unless the guide says so. Two instruments to alert on:
-`tasselli.audit.seal_lag` (histogram, `s`) is the time from an audit entry
-being recorded to its seal, and `tasselli.audit.verification_failures` counts
-verification issues. Notification failures are
+`tasselli.audit.oldest_pending_age` (gauge, `s`) is how long the oldest audit
+entry has waited for its seal, so it grows when the sealer stands still, and
+`tasselli.audit.verification_failures` counts verification issues.
+`tasselli.audit.seal_lag` (histogram, `s`) is the time from an entry being
+recorded to its seal; it is recorded only when an entry is sealed. Notification failures are
 `tasselli.notifications.realtime.failed`, `mail.failed`, `mail.errors`,
 `security.failed`, `digest.failed` and `digest.errors`, tagged with the error
 type only.

@@ -19,7 +19,7 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 /// </summary>
 public sealed class EfAccessChainSource<TContext>(
     IDbContextFactory<TContext> factory
-) : IAuditChainSource, IAuditHashSource, IAccessChainProbe
+) : IAuditChainSource, IAuditHashSource, IAuditPendingSource, IAccessChainProbe
     where TContext : DbContext
 {
     private const int PageSize = 500;
@@ -43,39 +43,18 @@ public sealed class EfAccessChainSource<TContext>(
     public async Task<IReadOnlyList<string>> ListPendingChainsAsync(
         int limit,
         CancellationToken cancellationToken
-    )
-    {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
-        IQueryable<AuthenticationAuditChainRecord> chains =
-            context.Set<AuthenticationAuditChainRecord>();
-        IQueryable<AuthenticationAuditRecord> audits =
-            context.Set<AuthenticationAuditRecord>();
-        IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
-        // Oldest backlog first, so busy partitions cannot starve the rest;
-        // rows that ReadPendingAsync never returns take no place.
-        return await context
-            .Set<AccessPendingRecord>()
-            .Where(row =>
-                chains.Any(chain =>
-                    chain.AuditId == row.AuditId && chain.ChainId == row.ChainId
-                )
-                && audits.Any(audit => audit.Id == row.AuditId)
-                && !seals.Any(seal => seal.AuditId == row.AuditId)
-            )
-            .GroupBy(row => row.ChainId)
-            .Select(group => new
-            {
-                ChainId = group.Key,
-                Oldest = group.Min(row => row.OccurredUtcTicks),
-            })
-            .OrderBy(row => row.Oldest)
-            .ThenBy(row => row.ChainId)
-            .Select(row => row.ChainId)
-            .Take(limit)
-            .ToListAsync(cancellationToken);
-    }
+    ) =>
+        [
+            .. (await ListPendingAsync(limit, [], cancellationToken)).Select(
+                chain => chain.ChainId
+            ),
+        ];
+
+    Task<IReadOnlyList<AuditPendingChain>> IAuditPendingSource.ListPendingAsync(
+        int limit,
+        IReadOnlyCollection<string> excluded,
+        CancellationToken cancellationToken
+    ) => ListPendingAsync(limit, excluded, cancellationToken);
 
     public async Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(
         int limit,
@@ -683,6 +662,46 @@ public sealed class EfAccessChainSource<TContext>(
         {
             return new string('0', 64);
         }
+    }
+
+    private async Task<IReadOnlyList<AuditPendingChain>> ListPendingAsync(
+        int limit,
+        IReadOnlyCollection<string> excluded,
+        CancellationToken cancellationToken
+    )
+    {
+        string[] skip = [.. excluded];
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IQueryable<AuthenticationAuditChainRecord> chains =
+            context.Set<AuthenticationAuditChainRecord>();
+        IQueryable<AuthenticationAuditRecord> audits =
+            context.Set<AuthenticationAuditRecord>();
+        IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
+        // Oldest backlog first, so busy partitions cannot starve the rest;
+        // rows that ReadPendingAsync never returns take no place.
+        return await context
+            .Set<AccessPendingRecord>()
+            .Where(row =>
+                chains.Any(chain =>
+                    chain.AuditId == row.AuditId && chain.ChainId == row.ChainId
+                )
+                && audits.Any(audit => audit.Id == row.AuditId)
+                && !seals.Any(seal => seal.AuditId == row.AuditId)
+                && !skip.Contains(row.ChainId)
+            )
+            .GroupBy(row => row.ChainId)
+            .Select(group => new
+            {
+                ChainId = group.Key,
+                Oldest = group.Min(row => row.OccurredUtcTicks),
+            })
+            .OrderBy(row => row.Oldest)
+            .ThenBy(row => row.ChainId)
+            .Take(limit)
+            .Select(row => new AuditPendingChain(row.ChainId, row.Oldest))
+            .ToListAsync(cancellationToken);
     }
 
     // Without content, for the walks that compare hashes only.

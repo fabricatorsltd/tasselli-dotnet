@@ -2619,6 +2619,7 @@ validation errors; the others are configuration problems and stay unexpected.
 
 The meter `Tasselli.Auditing` publishes `tasselli.audit.entries`,
 `tasselli.audit.seal_lag` (seconds, histogram),
+`tasselli.audit.oldest_pending_age` (seconds, gauge),
 `tasselli.audit.orphan_entries`, `tasselli.audit.pending_rejected`,
 `tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`,
 `tasselli.audit.observer_failures`, `tasselli.audit.capture_skipped` and
@@ -2628,8 +2629,21 @@ tenant sealer adds `tasselli.audit.foreign_chains`,
 `tasselli.audit.closed_chain_pending` and `tasselli.audit.chains_closed`,
 tagged `tasselli.database` with the index.
 Alert on a non-zero `retirements_refused`, `content_mismatches`, `orphan_entries`,
-`verification_failures`, `foreign_chains` or `closed_chain_pending`, and on a
-growing `seal_lag`.
+`verification_failures`, `foreign_chains` or `closed_chain_pending`, and on
+`oldest_pending_age` when it is above a few minutes or absent.
+
+`oldest_pending_age` is how long the oldest entry has waited for its seal, and 0
+when none waits. Every pass of a sealer measures it, whether it seals or not, and
+it goes on growing while a chain, or the whole pass, keeps failing. `seal_lag` is
+recorded only when an entry is sealed, so it says how fast the sealer is and
+stays silent when it stands still. The gauge is tagged `tasselli.audit.stream`
+(`Records` or `Access`) and, for a tenant database, `tasselli.database` with the
+index. It leaves out foreign and closed chains, which have their counters, and a
+source of your own. A sealer that found nothing waiting and then makes no pass
+for 5 minutes, or for three times `IdleInterval` when that is longer, reports no
+value rather than an old 0, and so does a host whose sealer does not run. An entry
+that waits in a tenant database you take away from the router is reported until the
+host restarts.
 
 Next: [the access context](doc:access-context) and
 [strong authentication](doc:strong-authentication).

@@ -15,6 +15,7 @@ namespace Tasselli.Auditing.EntityFrameworkCore;
 public sealed class EfRecordsChainSource<TContext>
     : IAuditChainSource,
         IAuditHashSource,
+        IAuditPendingSource,
         IAuditRetirementMapping
     where TContext : DbContext
 {
@@ -44,10 +45,21 @@ public sealed class EfRecordsChainSource<TContext>
         _open = open;
     }
 
-    public Task<IReadOnlyList<string>> ListPendingChainsAsync(
+    public async Task<IReadOnlyList<string>> ListPendingChainsAsync(
         int limit,
         CancellationToken cancellationToken
-    ) => ListPendingChainsAsync(limit, [], cancellationToken);
+    ) =>
+        [
+            .. (await ListPendingAsync(limit, [], cancellationToken)).Select(
+                chain => chain.ChainId
+            ),
+        ];
+
+    Task<IReadOnlyList<AuditPendingChain>> IAuditPendingSource.ListPendingAsync(
+        int limit,
+        IReadOnlyCollection<string> excluded,
+        CancellationToken cancellationToken
+    ) => ListPendingAsync(limit, excluded, cancellationToken);
 
     public async Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(
         int limit,
@@ -624,7 +636,7 @@ public sealed class EfRecordsChainSource<TContext>
     // Pending chains oldest first, without the excluded ones: foreign and
     // closed chains never drain, so they must not take the pass's slots, and
     // neither must pending rows that ReadPendingAsync never returns.
-    internal async Task<IReadOnlyList<string>> ListPendingChainsAsync(
+    internal async Task<IReadOnlyList<AuditPendingChain>> ListPendingAsync(
         int limit,
         IReadOnlyCollection<string> excluded,
         CancellationToken cancellationToken
@@ -655,8 +667,8 @@ public sealed class EfRecordsChainSource<TContext>
             })
             .OrderBy(row => row.Oldest)
             .ThenBy(row => row.ChainId)
-            .Select(row => row.ChainId)
             .Take(limit)
+            .Select(row => new AuditPendingChain(row.ChainId, row.Oldest))
             .ToListAsync(cancellationToken);
     }
 

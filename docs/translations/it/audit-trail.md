@@ -2778,6 +2778,7 @@ configurazione e restano inattesi.
 
 Il meter `Tasselli.Auditing` pubblica `tasselli.audit.entries`,
 `tasselli.audit.seal_lag` (secondi, istogramma),
+`tasselli.audit.oldest_pending_age` (secondi, gauge),
 `tasselli.audit.orphan_entries`, `tasselli.audit.pending_rejected`,
 `tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`,
 `tasselli.audit.observer_failures`, `tasselli.audit.capture_skipped` e
@@ -2788,7 +2789,20 @@ sealer dei tenant aggiunge `tasselli.audit.foreign_chains`,
 tag `tasselli.database` che porta l'indice. Imposta avvisi su
 `retirements_refused`, `content_mismatches`, `orphan_entries`,
 `verification_failures`, `foreign_chains` o `closed_chain_pending` diversi da
-zero, e su un `seal_lag` in crescita.
+zero, e su `oldest_pending_age` quando supera qualche minuto o è assente.
+
+`oldest_pending_age` è da quanto tempo la voce più vecchia attende il suo sigillo,
+e 0 quando nessuna attende. Ogni passata di un sealer la misura, che sigilli o
+no, e continua a crescere finché una chain, o l'intera passata, continua a
+fallire. `seal_lag` viene registrato solo quando una voce è sigillata, quindi dice
+quanto è veloce il sealer e tace quando è fermo. Il gauge porta il tag
+`tasselli.audit.stream` (`Records` o `Access`) e, per un database tenant,
+`tasselli.database` con l'indice. Lascia fuori le chain estranee e quelle chiuse,
+che hanno i loro contatori, e una sorgente tua. Un sealer che non ha trovato nulla
+in attesa e poi non fa passate per 5 minuti, o per tre volte `IdleInterval` quando
+è più lungo, non riporta alcun valore invece di un vecchio 0, e così un host il
+cui sealer non è in esecuzione. Una voce in attesa in un database tenant che togli
+dal router viene riportata finché l'host non riparte.
 
 Avanti: l'[access context](doc:access-context) e l'[autenticazione
 forte](doc:strong-authentication).

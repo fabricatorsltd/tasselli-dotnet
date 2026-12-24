@@ -148,6 +148,9 @@ public sealed class AuditSealer(
         + ":"
         + Guid.NewGuid().ToString("N");
 
+    internal OldestPendingAge Ages { get; } =
+        new(clock, options.Value.IdleInterval);
+
     /// <summary>Seals every chain with pending entries in every target; returns entries sealed.</summary>
     public async Task<long> SealPendingAsync(
         CancellationToken cancellationToken = default
@@ -186,6 +189,7 @@ public sealed class AuditSealer(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         AuditSealerOptions settings = options.Value;
+        using OldestPendingAge ages = Ages;
         CheckpointScanGate[] scans =
         [
             .. _targets.Select(_ => new CheckpointScanGate()),
@@ -213,6 +217,7 @@ public sealed class AuditSealer(
             Owner,
             options.Value.ChainsPerPass,
             _turns,
+            Ages,
             scans,
             options.Value.PollInterval,
             options.Value.CheckpointScanInterval,
@@ -692,21 +697,39 @@ internal static class SealingTargets
 
     // Seals the listed chains, those late from an earlier pass after the
     // others and beside their places. A chain that fails does not stop the
-    // rest, unless the database no longer answers.
+    // rest, unless the database no longer answers. The age of what waits is
+    // set before the first chain, for a pass that takes long, and after the
+    // last one.
     public static async Task<PendingPass> SealAsync(
         IAuditChainSource source,
         ChainTurns turns,
+        OldestPendingAge ages,
         int database,
         int chainsPerPass,
-        Func<int, Task<(IReadOnlyList<string> Chains, bool Complete)>> list,
+        Func<
+            int,
+            Task<(IReadOnlyList<AuditPendingChain> Chains, bool Complete)>
+        > list,
         Func<string, Task<long>> seal,
         ChainFailureLog failures,
         CancellationToken cancellationToken
     )
     {
         int limit = chainsPerPass + Math.Min(turns.Count, MostSkipped);
-        (IReadOnlyList<string> listed, bool complete) = await list(limit);
-        (List<string> due, List<string> late) = turns.Split(listed, complete);
+        (IReadOnlyList<AuditPendingChain> listed, bool complete) = await list(
+            limit
+        );
+        (List<string> due, List<string> late) = turns.Split(
+            [.. listed.Select(chain => chain.ChainId)],
+            complete
+        );
+        // A source of the host may list a chain twice.
+        var waiting = new Dictionary<string, long?>(StringComparer.Ordinal);
+        foreach (AuditPendingChain chain in listed)
+        {
+            waiting.TryAdd(chain.ChainId, chain.OldestUtcTicks);
+        }
+        SetAge();
         long total = 0;
         ExceptionDispatchInfo? failure = null;
         foreach (
@@ -719,6 +742,10 @@ internal static class SealingTargets
                 long count = await seal(chain);
                 total += count;
                 turns.Set(chain, late: count == 0);
+                if (count > 0)
+                {
+                    waiting.Remove(chain);
+                }
             }
             catch (Exception error)
                 when (!cancellationToken.IsCancellationRequested)
@@ -732,7 +759,22 @@ internal static class SealingTargets
                 failures.Add(turns, database, chain, error);
             }
         }
+        SetAge();
         return new(total, listed.Count > 0, true, failure);
+
+        // A chain beyond a full list waits no longer than the last one on it.
+        void SetAge()
+        {
+            if (source is IAuditPendingSource && (complete || listed.Count > 0))
+            {
+                long? unlisted = complete ? null : listed[^1].OldestUtcTicks;
+                ages.Set(
+                    database,
+                    source.Stream,
+                    waiting.Values.Append(unlisted).Min()
+                );
+            }
+        }
     }
 
     // Seals the pending chains of every target, then scans it for idle chains
@@ -746,6 +788,7 @@ internal static class SealingTargets
         string owner,
         int chainsPerPass,
         SealingTurns[] turns,
+        OldestPendingAge ages,
         CheckpointScanGate[]? scans,
         TimeSpan pollInterval,
         TimeSpan scanInterval,
@@ -766,12 +809,13 @@ internal static class SealingTargets
                 PendingPass pending = await SealAsync(
                     source,
                     turns[position].Pending,
+                    ages,
                     database,
                     chainsPerPass,
                     async limit =>
                     {
-                        IReadOnlyList<string> chains =
-                            await source.ListPendingChainsAsync(
+                        IReadOnlyList<AuditPendingChain> chains =
+                            await source.ListPendingAsync(
                                 limit,
                                 cancellationToken
                             );
