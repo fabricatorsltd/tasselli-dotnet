@@ -876,13 +876,8 @@ public sealed class WebhookDeliveryTests
             using IHost node = fixture.BuildHost(extra: Protect);
             var worker = new WebhookWorker(
                 node.Services.GetRequiredService<WebhookRuntime>(),
-                async cancellationToken =>
-                    await fixture.Router.OpenAsync(
-                        new TenantDatabase(0),
-                        TenantDatabaseAccess.Application,
-                        cancellationToken
-                    ),
-                0
+                fixture.Router,
+                new(0)
             );
             Assert.Equal(1, await worker.DispatchOnceAsync(default));
         }
@@ -1429,16 +1424,7 @@ public sealed class WebhookDeliveryTests
         {
             await fixture.PublishAsync();
         }
-        WebhookWorker second = new(
-            fixture.Runtime,
-            async cancellationToken =>
-                await fixture.Router.OpenAsync(
-                    new(0),
-                    Tasselli.Tenancy.TenantDatabaseAccess.Application,
-                    cancellationToken
-                ),
-            0
-        );
+        WebhookWorker second = new(fixture.Runtime, fixture.Router, new(0));
         await fixture.Worker().FanOutAsync(default);
         static async Task Drain(WebhookWorker worker)
         {

@@ -42,6 +42,12 @@
   controllo ripetuto scrive nel log solo ciò che è cambiato. Senza la chiamata e
   senza `Interval` il controllo funziona come prima, a parte la correzione
   seguente.
+- Breaking: un host non può più implementare `ITenantDatabaseRouter`, nemmeno nei
+  suoi test. Ha membri interni, così il lavoro in background, la cancellazione, il
+  sealing e la retention possono girare dentro il tenant del loro database. Un host
+  con un solo database registra `AddTasselliSingleTenantDatabase` e non vede nessun
+  cambiamento. Il router per un database per tenant arriva con l'isolamento dei
+  tenant (RFC 0017).
 - Corretti i nomi dei server nel controllo del limite di connessioni. Due elenchi di
   host scritti con un alias di `Host`, come `Server=a,b`, contavano come un solo
   server e potevano dare un avviso falso, e un server scritto con maiuscole e

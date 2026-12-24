@@ -86,9 +86,10 @@ internal sealed class TenantDatabaseHealthCheck(
             {
                 return HealthCheckResult.Healthy();
             }
-            await foreach (
-                TenantDatabase database in router.AllAsync(deadline.Token)
-            )
+            TenantDatabaseSnapshot snapshot = await router.SnapshotAsync(
+                deadline.Token
+            );
+            foreach (TenantDatabase database in snapshot.Databases)
             {
                 if (database.Index != account.Index)
                 {

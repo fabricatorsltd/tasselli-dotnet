@@ -227,7 +227,7 @@ public sealed class AuditTenantSealerScanTests
         var log = new WarningLogger<AuditTenantSealer>();
         using AuditTenantSealer sealer = Sealer(
             tenants,
-            router: new UnreadableHead(tenants.Router, broken),
+            router: new UnreadableHead(broken).Router(tenants.Router),
             logger: log
         );
 
@@ -415,59 +415,20 @@ public sealed class AuditTenantSealerScanTests
 
     // Opens contexts on which every statement about the head of one chain
     // fails.
-    private sealed class UnreadableHead(
-        ITenantDatabaseRouter inner,
-        string chainId
-    ) : DbCommandInterceptor, ITenantDatabaseRouter
+    private sealed class UnreadableHead(string chainId) : DbCommandInterceptor
     {
-        public TenantDatabase AccountDatabase => inner.AccountDatabase;
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => inner.ForScopeAsync(scope, cancellationToken);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => inner.ForIndexAsync(index, cancellationToken);
-
-        public IAsyncEnumerable<TenantDatabase> AllAsync(
-            CancellationToken cancellationToken
-        ) => inner.AllAsync(cancellationToken);
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => inner.IndexOfAsync(context, cancellationToken);
-
-        public async ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        )
-        {
-            DbContext context = await inner.OpenAsync(
-                database,
-                access,
-                cancellationToken
-            );
-            if (context is not AuditTestContext)
+        public FakeTenantRouter Router(FakeTenantRouter inner) =>
+            new(inner)
             {
-                return context;
-            }
-            await using (context)
-            {
-                var options =
-                    (DbContextOptions<AuditTestContext>)
-                        context.GetService<IDbContextOptions>();
-                return new AuditTestContext(
-                    new DbContextOptionsBuilder<AuditTestContext>(options)
-                        .AddInterceptors(this)
-                        .Options
-                );
-            }
-        }
+                Open = async (database, access, cancellationToken) =>
+                    await WithThisAsync(
+                        await inner.OpenAsync(
+                            database,
+                            access,
+                            cancellationToken
+                        )
+                    ),
+            };
 
         public override ValueTask<
             InterceptionResult<DbDataReader>
@@ -493,6 +454,25 @@ public sealed class AuditTenantSealerScanTests
         {
             Check(command);
             return ValueTask.FromResult(result);
+        }
+
+        private async Task<DbContext> WithThisAsync(DbContext context)
+        {
+            if (context is not AuditTestContext)
+            {
+                return context;
+            }
+            await using (context)
+            {
+                var options =
+                    (DbContextOptions<AuditTestContext>)
+                        context.GetService<IDbContextOptions>();
+                return new AuditTestContext(
+                    new DbContextOptionsBuilder<AuditTestContext>(options)
+                        .AddInterceptors(this)
+                        .Options
+                );
+            }
         }
 
         private void Check(DbCommand command)

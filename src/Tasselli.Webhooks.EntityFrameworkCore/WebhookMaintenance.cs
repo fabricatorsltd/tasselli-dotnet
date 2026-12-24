@@ -98,7 +98,7 @@ internal sealed partial class WebhookWorker
                 && row.GoneLastUtcTicks != null
                 && row.GoneLastUtcTicks - row.GoneSinceUtcTicks >= span;
         }
-        await using (DbContext context = await open(cancellationToken))
+        await using (DbContext context = await OpenAsync(cancellationToken))
         {
             context.Database.AutoSavepointsEnabled = false;
             bool disabled = await WebhookStrategy.RunAsync(context, async () =>
@@ -237,7 +237,7 @@ internal sealed partial class WebhookWorker
         {
             runtime.Logger.LogError(
                 "Webhook maintenance of database {Index} failed with {ErrorType}.",
-                databaseIndex,
+                database.Index,
                 error.GetType().Name
             );
         }
@@ -324,7 +324,7 @@ internal sealed partial class WebhookWorker
         foreach (Guid id in found)
         {
             int claimed;
-            await using (DbContext context = await open(cancellationToken))
+            await using (DbContext context = await OpenAsync(cancellationToken))
             {
                 claimed = await context
                     .Set<WebhookSubscriptionRecord>()
@@ -362,7 +362,7 @@ internal sealed partial class WebhookWorker
         CancellationToken cancellationToken
     )
     {
-        await using DbContext context = await open(cancellationToken);
+        await using DbContext context = await OpenAsync(cancellationToken);
         var subscription = await context
             .Set<WebhookSubscriptionRecord>()
             .AsNoTracking()
@@ -500,7 +500,7 @@ internal sealed partial class WebhookWorker
         for (int page = 0; page < StepPages; page++)
         {
             long now = Now();
-            await using DbContext context = await open(cancellationToken);
+            await using DbContext context = await OpenAsync(cancellationToken);
             Guid[] ids = await rows(context)
                 .OrderBy(row => row.DueUtcTicks)
                 .Take(StepPage)
@@ -567,7 +567,7 @@ internal sealed partial class WebhookWorker
     private async Task DeleteSecretsAsync(CancellationToken cancellationToken)
     {
         long now = Now();
-        await using DbContext context = await open(cancellationToken);
+        await using DbContext context = await OpenAsync(cancellationToken);
         await context
             .Set<WebhookSecretRecord>()
             .Where(row =>
@@ -583,7 +583,7 @@ internal sealed partial class WebhookWorker
         long before = Now() - Settings.Retention.Ticks;
         for (int page = 0; page < StepPages; page++)
         {
-            await using DbContext context = await open(cancellationToken);
+            await using DbContext context = await OpenAsync(cancellationToken);
             string[] ids = await context
                 .Set<WebhookMessageRecord>()
                 .AsNoTracking()
@@ -621,7 +621,7 @@ internal sealed partial class WebhookWorker
         CancellationToken cancellationToken
     )
     {
-        await using DbContext context = await open(cancellationToken);
+        await using DbContext context = await OpenAsync(cancellationToken);
         return await read(context);
     }
 }

@@ -12,6 +12,7 @@ using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Kernel.Net;
 using Tasselli.Kernel.Webhooks;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Webhooks.EntityFrameworkCore;
 
@@ -144,8 +145,8 @@ internal sealed class WebhookRuntime(
 // once: a lease that expires while a POST runs lets another node send again.
 internal sealed partial class WebhookWorker(
     WebhookRuntime runtime,
-    Func<CancellationToken, ValueTask<DbContext>> open,
-    short databaseIndex
+    ITenantDatabaseRouter router,
+    TenantDatabase database
 )
 {
     internal const int FanOutBatch = 200;
@@ -187,7 +188,7 @@ internal sealed partial class WebhookWorker(
         long now = Now();
         Candidate[] candidates;
         ILookup<string, Subscriber> subscribers;
-        await using (DbContext context = await open(cancellationToken))
+        await using (DbContext context = await OpenAsync(cancellationToken))
         {
             candidates = await context
                 .Set<WebhookMessageRecord>()
@@ -267,7 +268,7 @@ internal sealed partial class WebhookWorker(
                 runtime.Logger.LogError(
                     "Webhook message {MessageId} on database {Index} failed to fan out with {ErrorType}.",
                     candidate.Id,
-                    databaseIndex,
+                    database.Index,
                     error.GetType().Name
                 );
             }
@@ -303,7 +304,7 @@ internal sealed partial class WebhookWorker(
         {
             return 0;
         }
-        int free = runtime.TakeSlots(wanted, databaseIndex, ended);
+        int free = runtime.TakeSlots(wanted, database.Index, ended);
         if (free <= 0)
         {
             return 0;
@@ -357,7 +358,7 @@ internal sealed partial class WebhookWorker(
     )
     {
         long now = Now();
-        await using DbContext context = await open(cancellationToken);
+        await using DbContext context = await OpenAsync(cancellationToken);
         List<Guid> chosen = await ChooseAsync(
             context,
             now,
@@ -489,7 +490,7 @@ internal sealed partial class WebhookWorker(
             body = runtime.Payloads.Unprotect(
                 WebhookProtection.Message(
                     Settings.ProtectionAuthority,
-                    databaseIndex,
+                    database.Index,
                     row.MessageId
                 ),
                 loaded.Sealed,
@@ -502,7 +503,7 @@ internal sealed partial class WebhookWorker(
             runtime.Logger.LogError(
                 "Webhook delivery {DeliveryId} of database {Index} did not open.",
                 row.Id,
-                databaseIndex
+                database.Index
             );
             await EndAsync(row, token, WebhookDeliveryEndReason.Unreadable);
             return;
@@ -520,7 +521,7 @@ internal sealed partial class WebhookWorker(
                     text = runtime.Secrets.Unprotect(
                         WebhookProtection.Secret(
                             Settings.ProtectionAuthority,
-                            databaseIndex,
+                            database.Index,
                             row.SubscriptionId,
                             secret.Id
                         ),
@@ -534,7 +535,7 @@ internal sealed partial class WebhookWorker(
                         "Webhook secret {SecretId} of subscription {SubscriptionId} on database {Index} did not open.",
                         secret.Id,
                         row.SubscriptionId,
-                        databaseIndex
+                        database.Index
                     );
                     continue;
                 }
@@ -598,7 +599,7 @@ internal sealed partial class WebhookWorker(
                 "Webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index}, attempt {Attempt}: {Class}.",
                 row.Id,
                 row.SubscriptionId,
-                databaseIndex,
+                database.Index,
                 row.Attempts,
                 outcome.Class
             );
@@ -633,6 +634,15 @@ internal sealed partial class WebhookWorker(
 
     private long Now() => runtime.Clock.GetUtcNow().UtcTicks;
 
+    private ValueTask<DbContext> OpenAsync(
+        CancellationToken cancellationToken
+    ) =>
+        router.OpenAsync(
+            database,
+            TenantDatabaseAccess.Application,
+            cancellationToken
+        );
+
     private async Task SendGuardedAsync(
         WebhookDeliveryRecord row,
         Action? ended
@@ -640,7 +650,17 @@ internal sealed partial class WebhookWorker(
     {
         try
         {
-            await ProcessAsync(row);
+            // The pass that started this send can end first, and its frame
+            // with it.
+            await router.RunAsync(
+                database,
+                async (_, _) =>
+                {
+                    await ProcessAsync(row);
+                    return true;
+                },
+                CancellationToken.None
+            );
         }
         catch (Exception error)
         {
@@ -651,7 +671,7 @@ internal sealed partial class WebhookWorker(
                 "Webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} failed with {ErrorType}.",
                 row.Id,
                 row.SubscriptionId,
-                databaseIndex,
+                database.Index,
                 error.GetType().Name
             );
         }
@@ -681,7 +701,7 @@ internal sealed partial class WebhookWorker(
     {
         long now = Now();
         long until = now + FanOutLease.Ticks;
-        await using DbContext context = await open(cancellationToken);
+        await using DbContext context = await OpenAsync(cancellationToken);
         int claimed = await context
             .Set<WebhookMessageRecord>()
             .Where(row =>
@@ -720,7 +740,7 @@ internal sealed partial class WebhookWorker(
     )
     {
         string id = message.Id;
-        await using DbContext context = await open(cancellationToken);
+        await using DbContext context = await OpenAsync(cancellationToken);
         // A failed save rolls the attempt back, so no savepoint is needed.
         context.Database.AutoSavepointsEnabled = false;
         return await WebhookStrategy.RunAsync(context, async () =>
@@ -1139,7 +1159,7 @@ internal sealed partial class WebhookWorker(
             MarkTimeout,
             runtime.Clock
         );
-        await using DbContext context = await open(budget.Token);
+        await using DbContext context = await OpenAsync(budget.Token);
         // One read for the subscription and the message, whose payload is
         // read once; the secrets stay a query of their own, or the payload
         // would repeat for each of them.
@@ -1299,7 +1319,7 @@ internal sealed partial class WebhookWorker(
             "The gate check of webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} failed with {ErrorType}.",
             row.Id,
             row.SubscriptionId,
-            databaseIndex,
+            database.Index,
             failure
         );
         return null;
@@ -1563,7 +1583,7 @@ internal sealed partial class WebhookWorker(
             excerpt = runtime.Payloads.Protect(
                 WebhookProtection.Excerpt(
                     Settings.ProtectionAuthority,
-                    databaseIndex,
+                    database.Index,
                     row.Id,
                     row.Attempts
                 ),
@@ -1609,7 +1629,7 @@ internal sealed partial class WebhookWorker(
                 "The marks of webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} failed with their audit entry, with {ErrorType}; they run again without the disable or the verification.",
                 row.Id,
                 row.SubscriptionId,
-                databaseIndex,
+                database.Index,
                 failure
             );
             final = null;
@@ -1877,7 +1897,7 @@ internal sealed partial class WebhookWorker(
                 "DisableOnStatus failed for webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} with {ErrorType}.",
                 row.Id,
                 row.SubscriptionId,
-                databaseIndex,
+                database.Index,
                 error.GetType().Name
             );
             return null;
@@ -2011,7 +2031,7 @@ internal sealed partial class WebhookWorker(
                     MarkTimeout,
                     runtime.Clock
                 );
-                await using DbContext context = await open(timeout.Token);
+                await using DbContext context = await OpenAsync(timeout.Token);
                 context.Database.AutoSavepointsEnabled = false;
                 return await mark(context, timeout.Token);
             }

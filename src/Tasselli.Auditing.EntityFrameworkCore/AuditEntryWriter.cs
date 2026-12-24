@@ -300,8 +300,8 @@ internal sealed class AuditEntryWriter(
     }
 
     // The one rule the writer, the capture policy and the export sources
-    // follow: partitions name databases (prefixed only) under a host router,
-    // or under any router once the host opts in.
+    // follow: partitions name databases (prefixed only) under a router of
+    // several, or under any router once the host opts in.
     public static bool IsMultiDatabase(
         ITenantDatabaseRouter? router,
         IOptions<AuditPartitionOptions> partitions

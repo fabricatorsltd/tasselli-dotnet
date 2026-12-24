@@ -75,6 +75,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 Parallelism = _options.Parallelism,
                 MinimumInterval = _options.PollInterval,
                 IdleInterval = _options.IdleInterval,
+                DispatchOnly = true,
             },
             PassAsync,
             logger,

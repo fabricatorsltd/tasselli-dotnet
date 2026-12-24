@@ -28,11 +28,11 @@ public static class MailOutboxTenantRegistration
 {
     /// <summary>
     /// Registers the hosted tenant dispatcher on top of AddTasselliMailOutbox:
-    /// it passes every database of the ITenantDatabaseRouter with
-    /// TenantDatabasePasses, one bounded batch per pass, and the work hint
-    /// that passes a database at once after a TContext save commits outbox
-    /// rows. It also registers ITenantMailOutbox and requires
-    /// MailOutboxOptions.DefaultFrom. Start fails when
+    /// it passes every database of the ITenantDatabaseRouter, except those of
+    /// a suspended tenant, with TenantDatabasePasses, one bounded batch per
+    /// pass, and the work hint that passes a database at once after a TContext
+    /// save commits outbox rows. It also registers ITenantMailOutbox and
+    /// requires MailOutboxOptions.DefaultFrom. Start fails when
     /// AddTasselliMailOutboxDispatcher is registered as well, since the router
     /// lists the account database too.
     /// </summary>

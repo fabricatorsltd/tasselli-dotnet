@@ -104,21 +104,26 @@ internal sealed class EfNotificationErasure(
                 + database.Index.ToString(CultureInfo.InvariantCulture);
             try
             {
-                Counts counts = await DatabaseAsync(
+                Counts counts = await router.RunAsync(
                     database,
-                    scope.Probe,
-                    key,
-                    actors,
-                    texts,
-                    [
-                        .. scope.MailAddresses.Where(address =>
-                            !string.Equals(
-                                address.Trim(),
-                                Placeholder,
-                                StringComparison.OrdinalIgnoreCase
-                            )
+                    (item, token) =>
+                        DatabaseAsync(
+                            item,
+                            scope.Probe,
+                            key,
+                            actors,
+                            texts,
+                            [
+                                .. scope.MailAddresses.Where(address =>
+                                    !string.Equals(
+                                        address.Trim(),
+                                        Placeholder,
+                                        StringComparison.OrdinalIgnoreCase
+                                    )
+                                ),
+                            ],
+                            token
                         ),
-                    ],
                     cancellationToken
                 );
                 reports.Add(
@@ -210,7 +215,7 @@ internal sealed class EfNotificationErasure(
             TimeSpan.FromSeconds(1)
         );
 
-    private async Task<Counts> DatabaseAsync(
+    private async ValueTask<Counts> DatabaseAsync(
         TenantDatabase database,
         bool probe,
         string key,

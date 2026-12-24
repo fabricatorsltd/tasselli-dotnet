@@ -85,6 +85,7 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
                 Parallelism = tenantOptions.Value.DatabaseParallelism,
                 MinimumInterval = options.Value.PollInterval,
                 IdleInterval = tenantOptions.Value.IdleInterval,
+                DispatchOnly = true,
             },
             PassAsync,
             logger,

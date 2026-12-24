@@ -345,16 +345,7 @@ public sealed class WebhookRoundTripTests
     }
 
     private static WebhookWorker Second(WebhookStoreFixture fixture) =>
-        new(
-            fixture.Runtime,
-            async cancellationToken =>
-                await fixture.Router.OpenAsync(
-                    new(0),
-                    Tasselli.Tenancy.TenantDatabaseAccess.Application,
-                    cancellationToken
-                ),
-            0
-        );
+        new(fixture.Runtime, fixture.Router, new(0));
 
     private static Task<WebhookMessageRecord> MessageAsync(
         WebhookStoreFixture fixture

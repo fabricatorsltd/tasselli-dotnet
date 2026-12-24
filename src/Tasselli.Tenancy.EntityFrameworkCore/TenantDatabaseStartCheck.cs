@@ -17,7 +17,7 @@ internal sealed class TenantDatabaseStartCheck(IServiceProvider services)
         ITenantDatabaseRouter router =
             services.GetService<ITenantDatabaseRouter>()
             ?? throw new InvalidOperationException(
-                "No ITenantDatabaseRouter is registered; register one or call AddTasselliSingleTenantDatabase."
+                "No ITenantDatabaseRouter is registered; call AddTasselliSingleTenantDatabase."
             );
         await CheckAsync(router, cancellationToken);
         foreach (
@@ -27,12 +27,9 @@ internal sealed class TenantDatabaseStartCheck(IServiceProvider services)
                 .Distinct()
         )
         {
-            // A host router chooses its own credentials and is not visible
-            // here; its docs require it to refuse Retention without a principal.
             if (
                 access == TenantDatabaseAccess.Retention
-                && router is ISingleTenantDatabaseRouter single
-                && !single.HasPrincipal(access)
+                && !router.HasPrincipal(access)
             )
             {
                 throw new InvalidOperationException(

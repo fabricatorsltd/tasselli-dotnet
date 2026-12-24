@@ -48,10 +48,15 @@ internal sealed class EfWebhookErasure(
                 + database.Index.ToString(CultureInfo.InvariantCulture);
             try
             {
-                (int deleted, int redacted) = await DatabaseAsync(
+                (int deleted, int redacted) = await router.RunAsync(
                     database,
-                    scope.Probe,
-                    scope.AccountKey,
+                    (item, token) =>
+                        DatabaseAsync(
+                            item,
+                            scope.Probe,
+                            scope.AccountKey,
+                            token
+                        ),
                     cancellationToken
                 );
                 reports.Add(
@@ -86,7 +91,7 @@ internal sealed class EfWebhookErasure(
 
     public override string ToString() => "[webhook erasure]";
 
-    private async Task<(int Deleted, int Redacted)> DatabaseAsync(
+    private async ValueTask<(int Deleted, int Redacted)> DatabaseAsync(
         TenantDatabase database,
         bool probe,
         string key,

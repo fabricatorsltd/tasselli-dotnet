@@ -44,6 +44,7 @@ internal sealed class WebhookDispatcher : BackgroundService
                 Parallelism = runtime.Store.DatabaseParallelism,
                 MinimumInterval = runtime.Store.PollInterval,
                 IdleInterval = runtime.Store.IdleInterval,
+                DispatchOnly = true,
             },
             PassAsync,
             logger,
@@ -127,16 +128,7 @@ internal sealed class WebhookDispatcher : BackgroundService
                 !_workers.TryGetValue(database.Index, out WebhookWorker? worker)
             )
             {
-                worker = new WebhookWorker(
-                    _runtime,
-                    async cancellationToken =>
-                        await _router.OpenAsync(
-                            database,
-                            TenantDatabaseAccess.Application,
-                            cancellationToken
-                        ),
-                    database.Index
-                );
+                worker = new WebhookWorker(_runtime, _router, database);
                 _workers[database.Index] = worker;
             }
             return worker;

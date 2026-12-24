@@ -190,7 +190,11 @@ public sealed class AuditTenantSealer : BackgroundService
     {
         ArgumentNullException.ThrowIfNull(database);
         (long count, _, ExceptionDispatchInfo? failure) =
-            await SealAndScanAsync(database, cancellationToken);
+            await _router.RunAsync(
+                database,
+                SealAndScanAsync,
+                cancellationToken
+            );
         failure?.Throw();
         return count;
     }
@@ -206,17 +210,7 @@ public sealed class AuditTenantSealer : BackgroundService
     )
     {
         ArgumentNullException.ThrowIfNull(database);
-        if (
-            await MapsTablesAsync(
-                database,
-                State(database),
-                Source(database, TenantDatabaseAccess.Sealer),
-                cancellationToken
-            )
-        )
-        {
-            await Maintenance(database).MaintainAsync(cancellationToken);
-        }
+        await _router.RunAsync(database, MaintainAsync, cancellationToken);
     }
 
     /// <summary>Re-inserts pending rows for the orphaned entries of a database as Application; returns how many.</summary>
@@ -226,8 +220,12 @@ public sealed class AuditTenantSealer : BackgroundService
     )
     {
         ArgumentNullException.ThrowIfNull(database);
-        return await Maintenance(database)
-            .RequeueOrphansAsync(cancellationToken);
+        return await _router.RunAsync(
+            database,
+            async (item, token) =>
+                await Maintenance(item).RequeueOrphansAsync(token),
+            cancellationToken
+        );
     }
 
     /// <summary>Seals every chain with pending entries of the registered sealing targets, such as the access chain; returns entries sealed.</summary>
@@ -248,7 +246,7 @@ public sealed class AuditTenantSealer : BackgroundService
     // More: another page of the checkpoint scan follows. Failure: the first
     // one of a chain or of the scan, for the caller to throw; a database that
     // does not answer throws at once.
-    private async Task<(
+    private async ValueTask<(
         long Sealed,
         bool More,
         ExceptionDispatchInfo? Failure
@@ -440,6 +438,25 @@ public sealed class AuditTenantSealer : BackgroundService
         return more;
     }
 
+    // False when the database maps no audit tables.
+    private async ValueTask<bool> MaintainAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    )
+    {
+        bool maps = await MapsTablesAsync(
+            database,
+            State(database),
+            Source(database, TenantDatabaseAccess.Sealer),
+            cancellationToken
+        );
+        if (maps)
+        {
+            await Maintenance(database).MaintainAsync(cancellationToken);
+        }
+        return maps;
+    }
+
     private Task<(long Sealed, bool Work)> SealTargetsPassAsync(
         CheckpointScanGate[]? scans,
         CancellationToken cancellationToken
@@ -477,7 +494,7 @@ public sealed class AuditTenantSealer : BackgroundService
         {
             try
             {
-                await MaintainDatabaseAsync(database, cancellationToken);
+                await MaintainAsync(database, cancellationToken);
             }
             catch (Exception error)
                 when (error is not OperationCanceledException
@@ -876,7 +893,7 @@ internal static class AuditChainClosing
 }
 
 // Attached to TContext's options, it resolves the work hint interceptor at
-// the first save: a host router that needs IDbContextFactory of TContext
+// the first save: a router that needs IDbContextFactory of TContext
 // would otherwise be resolved while its own context options are built.
 internal sealed class AuditWorkHintForwarder(IServiceProvider services)
     : SaveChangesInterceptor,

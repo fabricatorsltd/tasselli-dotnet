@@ -57,7 +57,7 @@ internal sealed partial class WebhookWorker
             return await Task.Run(
                     async () =>
                     {
-                        await using DbContext context = await open(cancel);
+                        await using DbContext context = await OpenAsync(cancel);
                         return await Waiting(
                                 context,
                                 row.Scope,
@@ -77,7 +77,7 @@ internal sealed partial class WebhookWorker
                 "The read of the deliveries that webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} can collapse failed with {ErrorType}.",
                 row.Id,
                 row.SubscriptionId,
-                databaseIndex,
+                database.Index,
                 error.GetType().Name
             );
             return [];
@@ -114,7 +114,7 @@ internal sealed partial class WebhookWorker
                 "Collapsing the deliveries that waited behind webhook delivery {DeliveryId} of subscription {SubscriptionId} on database {Index} failed with {ErrorType}.",
                 row.Id,
                 row.SubscriptionId,
-                databaseIndex,
+                database.Index,
                 error.GetType().Name
             );
         }
@@ -135,7 +135,7 @@ internal sealed partial class WebhookWorker
             runtime.Clock
         );
         CancellationToken cancel = timeout.Token;
-        await using DbContext context = await open(cancel);
+        await using DbContext context = await OpenAsync(cancel);
         context.Database.AutoSavepointsEnabled = false;
         return await WebhookStrategy.RunAsync<int?>(context, async () =>
         {

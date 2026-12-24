@@ -39,6 +39,11 @@
   check for tenants added while the host runs, and a repeated check logs only what
   changed. Without the call and without `Interval` the check works as before, apart
   from the next fix.
+- Breaking: a host can no longer implement `ITenantDatabaseRouter`, also in its
+  tests. It has internal members, so that background work, erasure, sealing and
+  retention can run inside the tenant of their database. A host with one database
+  registers `AddTasselliSingleTenantDatabase` and sees no change. The router for a
+  database per tenant comes with tenant isolation (RFC 0017).
 - Fix the server names of the connection limit check. Two host lists written with
   an alias of `Host`, such as `Server=a,b`, counted as one server and could give a
   false warning, and one server written in two letter cases counted as two.

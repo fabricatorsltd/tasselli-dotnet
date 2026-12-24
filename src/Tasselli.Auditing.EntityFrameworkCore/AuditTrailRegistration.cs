@@ -158,9 +158,9 @@ public static class AuditTrailRegistration
     /// IAuditCheckpointSigner. sealerContextFactory should connect as the
     /// sealer database principal; without it the application factory is used
     /// and a warning is logged at start, or start fails with
-    /// AuditSealerOptions.RequireSealerContextFactory. A host with its own
-    /// ITenantDatabaseRouter refuses to start with it: its partitions name
-    /// databases, which AddTasselliAuditTenantSealer seals.
+    /// AuditSealerOptions.RequireSealerContextFactory. With any router but the
+    /// built-in single database one the host refuses to start: partitions then
+    /// name databases, which AddTasselliAuditTenantSealer seals.
     /// </summary>
     public static IServiceCollection AddTasselliAuditSealer<TContext>(
         this IServiceCollection services,
@@ -285,12 +285,12 @@ public static class AuditTrailRegistration
     /// <summary>
     /// Registers IAuditExporter, AuditChainVerifier and IAuditChainSources
     /// over every registered IAuditChainSource. Where partitions name
-    /// databases (a router of the host's own, or any router with
-    /// AuditPartitionOptions.PrefixedPartitionsOnly), Records chains are read
-    /// from the database their s{Index}. prefix names through the registered
-    /// ITenantDatabaseRouter, opened as the application principal, so no
-    /// IDbContextFactory is needed. Export records Audit.Exported through
-    /// every IAuditInspectionRecorder before it streams.
+    /// databases (any router but the built-in single database one, or that
+    /// one with AuditPartitionOptions.PrefixedPartitionsOnly), Records chains
+    /// are read from the database their s{Index}. prefix names through the
+    /// registered ITenantDatabaseRouter, opened as the application principal,
+    /// so no IDbContextFactory is needed. Export records Audit.Exported
+    /// through every IAuditInspectionRecorder before it streams.
     /// </summary>
     public static IServiceCollection AddTasselliAuditExport(
         this IServiceCollection services,
@@ -435,14 +435,14 @@ public static class AuditTrailRegistration
                     ),
                 "No audit checkpoint signing key is valid now."
             )
-            // One database's sealer under a router of the host's own would
-            // seal chains its prefixes place in other databases.
+            // One database's sealer under a router of several would seal
+            // chains its prefixes place in other databases.
             .Validate<IServiceProvider>(
                 (_, provider) =>
                     provider.GetService<ITenantDatabaseRouter>()
                         is null
                             or ISingleTenantDatabaseRouter,
-                "AddTasselliAuditSealer seals one database; with a host ITenantDatabaseRouter use AddTasselliAuditTenantSealer."
+                "AddTasselliAuditSealer seals one database; with a router of several use AddTasselliAuditTenantSealer."
             )
             .Validate<IServiceProvider>(
                 (options, provider) =>
@@ -534,11 +534,11 @@ public sealed class AuditPartitionOptions
     /// The host states that every partition carries the s{Index}. prefix of
     /// its tenant database and no node writes unprefixed partitions any
     /// more; an ITenantDatabaseRouter must be registered or the host refuses
-    /// to start. A router of the host's own already implies it for the
-    /// writer, the capture policy and export; setting it also makes a host
-    /// on the built-in single database router prefixed-only, and the tenant
-    /// sealer requires it (AuditTenantSealerOptions.PrefixedPartitionsOnly
-    /// sets it as well). Export and verify then read a Records chain from the
+    /// to start. Any router but the built-in single database one already
+    /// implies it for the writer, the capture policy and export; setting it
+    /// also makes a host on that one prefixed-only, and the tenant sealer
+    /// requires it (AuditTenantSealerOptions.PrefixedPartitionsOnly sets it
+    /// as well). Export and verify then read a Records chain from the
     /// database its prefix names and reach an unprefixed legacy chain only by
     /// naming the database.
     /// </summary>

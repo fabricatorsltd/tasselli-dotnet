@@ -1391,23 +1391,13 @@ internal sealed class TenantMailErasure(
                 "mail:" + database.Index.ToString(CultureInfo.InvariantCulture);
             try
             {
-                var core = new MailErasureCore(
-                    token =>
-                        router.OpenAsync(
-                            database,
-                            TenantDatabaseAccess.Application,
-                            token
-                        ),
-                    options,
-                    protector,
-                    clock
-                );
-                reports.Add(
-                    Combine(
-                        store,
-                        await core.EraseAsync(scope, cancellationToken)
-                    )
-                );
+                ImmutableArray<SubjectErasureStoreReport> parts =
+                    await router.RunAsync(
+                        database,
+                        (item, token) => DatabaseAsync(item, scope, token),
+                        cancellationToken
+                    );
+                reports.Add(Combine(store, parts));
             }
             catch (Exception error)
                 when (error is not OperationCanceledException
@@ -1435,6 +1425,28 @@ internal sealed class TenantMailErasure(
     }
 
     public override string ToString() => "[tenant mail erasure]";
+
+    private async ValueTask<
+        ImmutableArray<SubjectErasureStoreReport>
+    > DatabaseAsync(
+        TenantDatabase database,
+        SubjectErasureScope scope,
+        CancellationToken cancellationToken
+    )
+    {
+        var core = new MailErasureCore(
+            token =>
+                router.OpenAsync(
+                    database,
+                    TenantDatabaseAccess.Application,
+                    token
+                ),
+            options,
+            protector,
+            clock
+        );
+        return await core.EraseAsync(scope, cancellationToken);
+    }
 
     // Skipped only when the database maps none of the mail tables.
     private static SubjectErasureStoreReport Combine(

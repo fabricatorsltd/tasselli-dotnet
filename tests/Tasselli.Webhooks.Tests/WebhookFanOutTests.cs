@@ -194,16 +194,7 @@ public sealed class WebhookFanOutTests
         {
             await fixture.PublishAsync();
         }
-        WebhookWorker second = new(
-            fixture.Runtime,
-            async cancellationToken =>
-                await fixture.Router.OpenAsync(
-                    new(0),
-                    Tasselli.Tenancy.TenantDatabaseAccess.Application,
-                    cancellationToken
-                ),
-            0
-        );
+        WebhookWorker second = new(fixture.Runtime, fixture.Router, new(0));
         int[] fanned = await Task.WhenAll(
             Task.Run(() => fixture.Worker().FanOutAsync(default)),
             Task.Run(() => second.FanOutAsync(default))

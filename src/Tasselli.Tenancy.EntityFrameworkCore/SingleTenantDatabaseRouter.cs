@@ -16,6 +16,10 @@ internal sealed class SingleTenantDatabaseRouter<TContext>(
     where TContext : DbContext
 {
     private static readonly TenantDatabase Database = new(0);
+    private static readonly TenantDatabaseSnapshot Listed = new(
+        [Database],
+        TimeSpan.Zero
+    );
     private int _sealerWarned;
 
     public TenantDatabase AccountDatabase => Database;
@@ -87,6 +91,18 @@ internal sealed class SingleTenantDatabaseRouter<TContext>(
         return await factory.CreateDbContextAsync(cancellationToken);
     }
 
+    public ValueTask<TResult> RunAsync<TResult>(
+        TenantDatabase database,
+        Func<TenantDatabase, CancellationToken, ValueTask<TResult>> work,
+        CancellationToken cancellationToken
+    ) => work(database, cancellationToken);
+
+    public bool AcceptsDispatch(TenantDatabase database) => true;
+
+    public ValueTask<TenantDatabaseSnapshot> SnapshotAsync(
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult(Listed);
+
     private IDbContextFactory<TContext> SharedSealer()
     {
         if (Interlocked.Exchange(ref _sealerWarned, 1) == 0)
@@ -99,7 +115,5 @@ internal sealed class SingleTenantDatabaseRouter<TContext>(
     }
 }
 
-internal interface ISingleTenantDatabaseRouter
-{
-    bool HasPrincipal(TenantDatabaseAccess access);
-}
+// Marks the built-in router of one database.
+internal interface ISingleTenantDatabaseRouter;

@@ -162,16 +162,7 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
     {
         if (!_workers.TryGetValue(index, out WebhookWorker? worker))
         {
-            worker = new WebhookWorker(
-                Runtime,
-                async cancellationToken =>
-                    await Router.OpenAsync(
-                        new TenantDatabase(index),
-                        TenantDatabaseAccess.Application,
-                        cancellationToken
-                    ),
-                index
-            );
+            worker = new WebhookWorker(Runtime, Router, new(index));
             _workers[index] = worker;
         }
         return worker;

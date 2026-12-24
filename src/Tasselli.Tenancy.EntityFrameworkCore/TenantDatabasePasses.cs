@@ -23,6 +23,9 @@ public sealed class TenantDatabasePassesOptions
     /// <summary>How often the router's database list is read again; default 1 minute, at most one day.</summary>
     public TimeSpan RefreshInterval { get; set; } = TimeSpan.FromMinutes(1);
 
+    // Leaves out a database while it accepts no dispatch.
+    internal bool DispatchOnly { get; init; }
+
     internal void Validate()
     {
         if (
@@ -225,7 +228,17 @@ public sealed class TenantDatabasePasses
         bool failed = false;
         try
         {
-            found = await _pass(slot.Database, cancellationToken);
+            // A database left out is idle: a later pass finds it back.
+            if (
+                !_options.DispatchOnly || _router.AcceptsDispatch(slot.Database)
+            )
+            {
+                found = await _router.RunAsync(
+                    slot.Database,
+                    _pass,
+                    cancellationToken
+                );
+            }
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)

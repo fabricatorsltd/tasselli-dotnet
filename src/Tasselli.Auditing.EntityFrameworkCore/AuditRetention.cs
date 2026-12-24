@@ -259,71 +259,11 @@ public sealed class AuditRetention : IDisposable
     )
     {
         ArgumentNullException.ThrowIfNull(database);
-        var source = new EfRecordsChainSource<DbContext>(token =>
-            _router.OpenAsync(database, TenantDatabaseAccess.Retention, token)
+        return await _router.RunAsync(
+            database,
+            DatabaseAsync,
+            cancellationToken
         );
-        if (!await source.MapsTablesAsync(cancellationToken))
-        {
-            return new(0, 0, 0);
-        }
-        int retired = 0;
-        int refused = 0;
-        long entries = 0;
-        string after = "";
-        while (true)
-        {
-            IReadOnlyList<string> chains = await source.ListSealedChainsAsync(
-                after,
-                ChainPage,
-                cancellationToken
-            );
-            foreach (string chainId in chains)
-            {
-                if (!BelongsTo(chainId, database))
-                {
-                    if (
-                        !AuditChains.TryParse(
-                            chainId,
-                            out AuditStream kind,
-                            out _
-                        )
-                        || kind != AuditStream.Records
-                    )
-                    {
-                        continue;
-                    }
-                    // Sealed here, yet its prefix names no retention class or
-                    // another database (written before 0.32 refused both in
-                    // a single-database host): it is never retired, so it
-                    // must not be kept silently.
-                    _logger.LogWarning(
-                        "Audit retention cannot retire chain {ChainId} in database {DatabaseIndex}: its partition prefix names no retention class or another database.",
-                        chainId,
-                        database.Index
-                    );
-                    continue;
-                }
-                (AuditRetirement? done, bool wasRefused) = await RetireAsync(
-                    source,
-                    chainId,
-                    cancellationToken
-                );
-                if (done is not null)
-                {
-                    retired++;
-                    entries += done.EntriesRetired;
-                }
-                if (wasRefused)
-                {
-                    refused++;
-                }
-            }
-            if (chains.Count < ChainPage)
-            {
-                return new(retired, refused, entries);
-            }
-            after = chains[^1];
-        }
     }
 
     /// <summary>
@@ -342,10 +282,12 @@ public sealed class AuditRetention : IDisposable
         {
             throw new AuditException(AuditErrorCodes.InvalidPartition);
         }
-        var source = new EfRecordsChainSource<DbContext>(token =>
-            _router.OpenAsync(database, TenantDatabaseAccess.Retention, token)
+        return await _router.RunAsync(
+            database,
+            async (item, token) =>
+                (await RetireAsync(Source(item), chainId, token)).Retired,
+            cancellationToken
         );
-        return (await RetireAsync(source, chainId, cancellationToken)).Retired;
     }
 
     public void Dispose() => _signer.Dispose();
@@ -599,6 +541,85 @@ public sealed class AuditRetention : IDisposable
         AuditMetrics.EntriesRetired.Add(stored.EntriesRetired);
         return (stored, false);
     }
+
+    private async ValueTask<AuditRetentionResult> DatabaseAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    )
+    {
+        EfRecordsChainSource<DbContext> source = Source(database);
+        if (!await source.MapsTablesAsync(cancellationToken))
+        {
+            return new(0, 0, 0);
+        }
+        int retired = 0;
+        int refused = 0;
+        long entries = 0;
+        string after = "";
+        while (true)
+        {
+            IReadOnlyList<string> chains = await source.ListSealedChainsAsync(
+                after,
+                ChainPage,
+                cancellationToken
+            );
+            foreach (string chainId in chains)
+            {
+                if (!BelongsTo(chainId, database))
+                {
+                    if (
+                        !AuditChains.TryParse(
+                            chainId,
+                            out AuditStream kind,
+                            out _
+                        )
+                        || kind != AuditStream.Records
+                    )
+                    {
+                        continue;
+                    }
+                    // Sealed here, yet its prefix names no retention class or
+                    // another database (written before 0.32 refused both in
+                    // a single-database host): it is never retired, so it
+                    // must not be kept silently.
+                    _logger.LogWarning(
+                        "Audit retention cannot retire chain {ChainId} in database {DatabaseIndex}: its partition prefix names no retention class or another database.",
+                        chainId,
+                        database.Index
+                    );
+                    continue;
+                }
+                (AuditRetirement? done, bool wasRefused) = await RetireAsync(
+                    source,
+                    chainId,
+                    cancellationToken
+                );
+                if (done is not null)
+                {
+                    retired++;
+                    entries += done.EntriesRetired;
+                }
+                if (wasRefused)
+                {
+                    refused++;
+                }
+            }
+            if (chains.Count < ChainPage)
+            {
+                return new(retired, refused, entries);
+            }
+            after = chains[^1];
+        }
+    }
+
+    private EfRecordsChainSource<DbContext> Source(TenantDatabase database) =>
+        new(cancellationToken =>
+            _router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Retention,
+                cancellationToken
+            )
+        );
 
     // Seals, entries and pending rows up to the retirement, then the
     // checkpoints below it.

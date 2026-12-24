@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -370,21 +369,26 @@ public sealed class AuditStartCheckTests
                 services.AddScoped(_ => Create());
                 break;
             default:
+                // The account database, listed first, has a model of its own.
                 services.AddSingleton<ITenantDatabaseRouter>(
-                    new RuleRouter(index =>
-                        index switch
-                        {
-                            0 => new PlainAccountContext(
-                                new DbContextOptionsBuilder<PlainAccountContext>()
-                                    .UseSqlite("Data Source=:memory:")
-                                    .Options
+                    new FakeTenantRouter(0, 1, 2)
+                    {
+                        Open = (database, _, _) =>
+                            ValueTask.FromResult<DbContext>(
+                                database.Index switch
+                                {
+                                    0 => new PlainAccountContext(
+                                        new DbContextOptionsBuilder<PlainAccountContext>()
+                                            .UseSqlite("Data Source=:memory:")
+                                            .Options
+                                    ),
+                                    1 => Create(),
+                                    _ => throw new InvalidOperationException(
+                                        "One is enough."
+                                    ),
+                                }
                             ),
-                            1 => Create(),
-                            _ => throw new InvalidOperationException(
-                                "One is enough."
-                            ),
-                        }
-                    )
+                    }
                 );
                 break;
         }
@@ -433,43 +437,5 @@ public sealed class AuditStartCheckTests
             answer is null
                 ? new TaskCompletionSource<RuleContext>().Task
                 : Task.FromResult(CreateDbContext());
-    }
-
-    // The account database, listed first, has a model of its own.
-    private sealed class RuleRouter(Func<short, DbContext> open)
-        : ITenantDatabaseRouter
-    {
-        public TenantDatabase AccountDatabase { get; } = new(0);
-
-        public ValueTask<TenantDatabase?> ForScopeAsync(
-            string scope,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(null);
-
-        public ValueTask<TenantDatabase?> ForIndexAsync(
-            short index,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<TenantDatabase?>(new TenantDatabase(index));
-
-        public async IAsyncEnumerable<TenantDatabase> AllAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken
-        )
-        {
-            await Task.CompletedTask;
-            yield return AccountDatabase;
-            yield return new TenantDatabase(1);
-            yield return new TenantDatabase(2);
-        }
-
-        public ValueTask<short?> IndexOfAsync(
-            DbContext context,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult<short?>(null);
-
-        public ValueTask<DbContext> OpenAsync(
-            TenantDatabase database,
-            TenantDatabaseAccess access,
-            CancellationToken cancellationToken
-        ) => ValueTask.FromResult(open(database.Index));
     }
 }
