@@ -46,8 +46,8 @@ non ha alcun tenant e riceve `TenantRequiredException`.
 `AddTasselliTenantRows` e `AddTasselliTenantDatabases`, quindi a un worker non
 serve altra chiamata.
 
-Un id di tenant ha da 1 a 128 caratteri, non è vuoto, non ha caratteri di
-controllo ed è confrontato in modo esatto. Rientrare nello stesso tenant è
+Un id di tenant ha da 1 a 128 caratteri, non è composto solo da spazi, non ha
+caratteri di controllo ed è confrontato in modo esatto. Rientrare nello stesso tenant è
 permesso. Entrare in un altro dall'interno di un tenant lancia
 `InvalidOperationException`: chiudi il primo prima di entrare nel successivo.
 
@@ -56,9 +56,9 @@ permesso. Entrare in un altro dall'interno di un tenant lancia
 Chiama `UseTasselliTenant` dopo `UseAuthentication` e `UseAuthorization`, e
 marca gli endpoint con `RequireTasselliTenant`, come fa l'esempio. Servono
 [`AddTasselliIdentity`](doc:identity-http) e la tua `ISessionClaimsSource`, che
-dice chi può usare un tenant. L'avvio fallisce se mancano, se un endpoint
-marcato non ha dietro `UseTasselliTenant`, su un hub SignalR e quando
-l'endpoint nomina un tenant proprio in `RequireTasselliAssurance`.
+dice chi può usare un tenant. L'avvio fallisce se mancano, se un endpoint è
+marcato e `UseTasselliTenant` non viene mai chiamato, se è marcato un hub SignalR,
+e se un endpoint marcato nomina un tenant proprio in `RequireTasselliAssurance`.
 
 Il tenant è il contesto selezionato sulla sessione, con
 `POST /session-context`. Un header, un valore di rotta o il corpo non lo
@@ -152,8 +152,8 @@ Prerequisiti: un host con [`AddTasselliIdentity`](doc:identity-http), le sue
 rotte e la tua `ISessionClaimsSource`, e un contesto EF Core di cui possiedi le
 migrazioni.
 
-Dichiara ogni entità come di un tenant o condivisa fra tutti. Metti il tenant
-nella chiave, così nessuna riga può puntare a una riga di un altro tenant:
+Dichiara ogni entità come di un tenant o condivisa fra tutti, e metti il tenant
+nella chiave di ognuna che è di un tenant:
 
 ```csharp
 using Microsoft.EntityFrameworkCore;
@@ -192,6 +192,34 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     }
 }
 ```
+
+Quando una riga di un tenant si riferisce a un'altra, metti il tenant anche nella
+chiave esterna:
+
+```csharp
+public sealed class InvoiceLine
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string TenantId { get; set; } = "";
+    public Guid InvoiceId { get; set; }
+    public Invoice? Invoice { get; set; }
+}
+
+modelBuilder.Entity<InvoiceLine>(line =>
+{
+    line.IsTenantOwned(this, row => row.TenantId);
+    line.HasKey(row => new { row.TenantId, row.Id });
+    line.HasOne(row => row.Invoice)
+        .WithMany()
+        .HasForeignKey(row => new { row.TenantId, row.InvoiceId });
+});
+```
+
+Il database rifiuta allora una riga di un tenant sulla fattura di un altro. Non
+omettere `HasForeignKey`: EF Core aggiunge altrimenti una propria colonna
+`InvoiceTenantId` per la navigazione, e una riga di `team-7` si può salvare su una
+fattura di `team-8`. La sola chiave non lo impedisce, e nemmeno il controllo del
+salvataggio, che guarda soltanto il tenant della riga.
 
 Registra il contesto, lo scope e le righe:
 
@@ -333,9 +361,10 @@ tenant lanciano un'eccezione quando arrivano al database.
   comandi, quindi non si controlla nulla.
 - Una query compilata conserva il tenant del momento in cui viene chiamata, anche
   quando le righe sono lette dopo.
-- Una chiave esterna di una sola colonna può puntare a una riga di un altro
-  tenant, e una cascata la segue. Metti il tenant nella chiave e nella chiave
-  esterna.
+- Una chiave esterna può puntare a una riga di un altro tenant, e una cascata la
+  segue, a meno che la sua colonna del tenant sia quella della riga stessa. Nomina
+  quella colonna in `HasForeignKey`, e controlla le chiavi esterne nella tua
+  migrazione.
 - Con una chiave esterna facoltativa che contiene il tenant, imposta la proprietà
   dell'id, non la navigazione.
 - Un'entità condivisa con una navigazione obbligatoria verso una di un tenant

@@ -55,8 +55,8 @@ Call `UseTasselliTenant` after `UseAuthentication` and `UseAuthorization`, and
 mark the endpoints with `RequireTasselliTenant`, as the worked example does. It
 needs [`AddTasselliIdentity`](doc:identity-http) and your
 `ISessionClaimsSource`, which says who may use a tenant. The start fails without
-them, when a marked endpoint has no `UseTasselliTenant` behind it, on a SignalR
-hub, and when the endpoint names a tenant of its own in
+them, when an endpoint is marked and `UseTasselliTenant` is never called, when a
+SignalR hub is marked, and when a marked endpoint names a tenant of its own in
 `RequireTasselliAssurance`.
 
 The tenant is the context selected on the session, with `POST /session-context`.
@@ -148,8 +148,8 @@ Prerequisites: a host with [`AddTasselliIdentity`](doc:identity-http), its
 routes and your `ISessionClaimsSource`, and an EF Core context whose migrations
 you own.
 
-Declare every entity as owned by a tenant or shared by all. Put the tenant in
-the key, so that no row can point at a row of another tenant:
+Declare every entity as owned by a tenant or shared by all, and put the tenant in
+the key of each owned one:
 
 ```csharp
 using Microsoft.EntityFrameworkCore;
@@ -188,6 +188,33 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     }
 }
 ```
+
+When an owned row refers to another one, put the tenant in the foreign key too:
+
+```csharp
+public sealed class InvoiceLine
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string TenantId { get; set; } = "";
+    public Guid InvoiceId { get; set; }
+    public Invoice? Invoice { get; set; }
+}
+
+modelBuilder.Entity<InvoiceLine>(line =>
+{
+    line.IsTenantOwned(this, row => row.TenantId);
+    line.HasKey(row => new { row.TenantId, row.Id });
+    line.HasOne(row => row.Invoice)
+        .WithMany()
+        .HasForeignKey(row => new { row.TenantId, row.InvoiceId });
+});
+```
+
+The database then refuses a line of one tenant on the invoice of another. Do not
+leave out `HasForeignKey`: EF Core then adds a column `InvoiceTenantId` of its own
+for the navigation, and a line of `team-7` can be saved on an invoice of
+`team-8`. The key alone does not stop that, and neither does the check of the
+save, which looks at the tenant of the line only.
 
 Register the context, the scope and the rows:
 
@@ -324,8 +351,9 @@ reach the database.
   so nothing is checked.
 - A compiled query keeps the tenant of the moment it is called, also when its
   rows are read later.
-- A foreign key of one column can point at a row of another tenant, and a
-  cascade follows it. Put the tenant in the key and in the foreign key.
+- A foreign key can point at a row of another tenant, and a cascade follows it,
+  unless its tenant column is the one of the row itself. Name that column in
+  `HasForeignKey`, and check the foreign keys in your migration.
 - With an optional foreign key that holds the tenant, set the id property, not
   the navigation.
 - A shared entity with a required navigation to an owned one loses rows when the
