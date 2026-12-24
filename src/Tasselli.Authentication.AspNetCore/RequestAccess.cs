@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Net;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -60,7 +61,8 @@ internal static class RequestAccess
         // row per request. A block or a country counts for its hourly row.
         AccessTelemetry.Decision(AccessTelemetry.RequestPoint, decision);
         gate?.RefuseRequest(decision);
-        return decision.Unavailable
+        (string Code, int Status)? refusal =
+            decision.Unavailable
                 ? (
                     AccessPolicyUnavailableError.DefaultCode,
                     StatusCodes.Status503ServiceUnavailable
@@ -71,6 +73,18 @@ internal static class RequestAccess
                     StatusCodes.Status403Forbidden
                 )
             : null;
+        if (refusal is { } refused && state.Refusals is { } reporter)
+        {
+            await ReportAsync(
+                reporter,
+                state,
+                http,
+                identity,
+                decision,
+                refused
+            );
+        }
+        return refusal;
     }
 
     // What the options and the address say of a remembered session, without a
@@ -97,6 +111,37 @@ internal static class RequestAccess
             && !snapshot.RelaxationZoneContains(zone, address)
                 ? RememberedFactorRejection.OutsideZone
             : RememberedFactorRejection.None;
+    }
+
+    // The endpoint by its name and pattern: the path of the request can hold
+    // personal data, and one session would make a new key of every path.
+    private static Task ReportAsync(
+        RequestRefusalReporter reporter,
+        AccessGateState state,
+        HttpContext http,
+        SessionIdentity identity,
+        AccessDecision decision,
+        (string Code, int Status) refused
+    )
+    {
+        Endpoint? endpoint = http.GetEndpoint();
+        return reporter.ReportAsync(
+            new RequestRefusal(
+                identity.Session.Authentication.Subject,
+                identity.Session.Id,
+                decision,
+                refused.Code,
+                refused.Status,
+                state.Time.GetUtcNow()
+            )
+            {
+                Actor = identity.Session.Actor?.Subject,
+                Endpoint = endpoint?.DisplayName,
+                RoutePattern = (endpoint as RouteEndpoint)
+                    ?.RoutePattern
+                    .RawText,
+            }
+        );
     }
 
     private static async Task<AccessDecision> DecideAsync(

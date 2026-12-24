@@ -11,6 +11,11 @@
 - Clear the plaintext copy that `DataProtectionSecretProtector` makes to protect
   binary secrets, also when the protection fails, and a decrypted binary secret
   that it refuses because it is over the caller's bound.
+- Add `IRequestRefusalObserver`, which tells a host about the requests of a valid
+  session that `EvaluateEveryRequest` refuses: the subject, the session, the
+  endpoint, the decision and whether the answer is 403 or 503. It is called at most
+  once per session, endpoint, code and reason in an hour on each node, with a count,
+  and never changes the answer. A host that does not register one sees no change.
 
 ## 0.39.1 (2026-12-23)
 

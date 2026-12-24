@@ -45,6 +45,10 @@ public sealed class AccessTelemetryTests
             "Hourly refusal counts that were not kept, by reason (keys, pending, attempts).",
             metrics.Description("tasselli.access.refusals.dropped")
         );
+        Assert.Equal(
+            "Refused requests that an observer was not told about or did not take, by reason (failed, timeout, keys, busy).",
+            metrics.Description("tasselli.access.refusal_observer.errors")
+        );
     }
 
     [Fact]

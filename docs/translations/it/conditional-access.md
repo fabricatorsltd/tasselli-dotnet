@@ -1239,6 +1239,69 @@ regola viene solo contato, su `tasselli.access.decisions` con `point` `request`,
 finché un refresh dallo stesso indirizzo non scrive la sua riga
 `Authentication.AccessEvaluated`.
 
+**Reagire a una richiesta rifiutata**
+
+Registra un `IRequestRefusalObserver` per emettere un tuo evento di sicurezza, per
+esempio quando una sessione viene usata da fuori della rete dell'ufficio:
+
+```csharp
+public sealed class SessionOutsideOffice(SecurityAlerts alerts) : IRequestRefusalObserver
+{
+    public async Task OnRequestRefusedAsync(RequestRefusal refusal, CancellationToken cancellationToken)
+    {
+        // 503 significa che la policy non si è potuta leggere, non che ha rifiutato.
+        if (refusal is { Status: 403, Decision.Reason: AccessReason.OutsideZone })
+        {
+            await alerts.SessionOutsideAsync(refusal.Subject, refusal.SessionId,
+                refusal.RoutePattern, refusal.Count, cancellationToken);
+        }
+    }
+}
+
+builder.Services.AddSingleton<IRequestRefusalObserver, SessionOutsideOffice>();
+```
+
+`RequestRefusal` porta il `Subject` e il `SessionId`, il membro dello staff come
+`Actor` in una sessione di impersonificazione, la `Decision`, il `Code` e lo `Status`
+del rifiuto, e il nome `Endpoint` e il `RoutePattern` della route corrispondente.
+Entrambi sono null quando nessuna route corrisponde, o quando l'autenticazione viene
+eseguita prima del routing. Non porta mai un token, un cookie, il percorso o
+l'indirizzo. Un observer che ha bisogno dell'indirizzo legge
+`IAccessContextAccessor.Current`, se lo acquisisci nell'[access
+context](doc:access-context) e `UseTasselliAccessContext` viene eseguito prima
+dell'autenticazione.
+
+- **Non viene chiamato a ogni rifiuto.** Su ogni nodo, il primo rifiuto di una
+  sessione, un endpoint, un codice e un motivo in un'ora di orologio (UTC) chiama
+  subito l'observer, e gli altri vengono trattenuti, così una pagina che interroga il
+  server di continuo non lo sommerge. `Count` dice quanti rifiuti rappresenta una
+  chiamata: la prima chiamata nell'ora seguente aggiunge quelli trattenuti. Quando le
+  richieste si fermano, l'ultimo conteggio non viene consegnato:
+  `tasselli.access.decisions` ha ogni rifiuto.
+- **Un secondo indirizzo non lo chiama di nuovo.** Quando un altro indirizzo usa la
+  stessa sessione sullo stesso endpoint nella stessa ora, cresce solo il `Count` della
+  chiamata successiva. Un observer che legge l'indirizzo vede solo quello del primo
+  rifiuto.
+- **Non cambia mai la risposta.** La richiesta attende gli observer, eseguiti fianco a
+  fianco, per al massimo 2 secondi, e solo quando uno viene chiamato. Un client che si
+  disconnette non annulla la chiamata.
+- **È best effort.** Un'eccezione o un timeout viene scritto nel log con i nomi
+  dell'observer e del tipo di eccezione, contato su
+  `tasselli.access.refusal_observer.errors`, e non ritentato in quell'ora. Per un
+  avviso durevole, fai scrivere all'observer una tua coda o una tua tabella.
+- **Non bloccare il thread.** Attendi chiamate asincrone e passa loro il token, che
+  viene annullato dopo 2 secondi. Su ogni nodo sono in corso al massimo 64 chiamate di
+  un observer alla volta, e una che ignora il token tiene il suo posto finché non
+  finisce. Un rifiuto oltre queste non viene segnalato e non è in `Count`: viene
+  contato come `busy` sulla stessa metrica, e il successivo riprova. Ogni observer ha
+  le sue 64.
+- **Registralo come singleton**, altrimenti l'avvio fallisce. Apri uno scope con
+  `IServiceScopeFactory` per i servizi scoped come un `DbContext`. Senza
+  `EvaluateEveryRequest` non viene mai chiamato.
+- **Un rifiuto non è la prova di un furto.** Una persona che lascia il Wi-Fi
+  dell'ufficio è indistinguibile da un ladro. Anche un endpoint che ammette chiamanti
+  anonimi segnala la sessione rifiutata, sebbene risponda comunque.
+
 Una sessione di impersonificazione viene giudicata con i ruoli dell'utente e del
 membro dello staff, come al refresh. `ZoneStepUp` non cambia: confronta già
 l'indirizzo di ogni richiesta.
@@ -1667,11 +1730,13 @@ Il meter `Tasselli.Authentication` aggiunge:
 | `tasselli.access.relaxations` | `relaxation`, `result` | Usi di un'attenuazione: `relaxation` è `remembered_factor` o `zone_step_up`, `result` è `issued`, `used`, `rejected` o `revoked`. Uno `zone_step_up` è sempre e solo `used` |
 | `tasselli.access.audit.errors` | `operation` | Scritture di audit degli accessi fallite: `refused_hours`, `sources`, `standing_snapshot`, `references`, `purge`, `prune`, `permanent` e `purge_remembered` per il lavoro ospitato, `access_evaluated` per i punti refresh, elevate e verifica rafforzata, `remembered_issue` e `remembered_rejected` per una concessione o una riga di rifiuto che il login non ha potuto scrivere (il login prosegue e l'errore viene scritto nel log), e `remembered_rejected` per la riga di una sessione ricordata che il refresh ha terminato |
 | `tasselli.access.refusals.dropped` | `reason` | Conteggi orari di rifiuti non conservati: `keys` (il limite di chiavi del nodo), `pending` (righe chiuse tenute per un nuovo tentativo oltre il loro limite) e `attempts` (una riga che ha fallito tre svuotamenti) |
+| `tasselli.access.refusal_observer.errors` | `reason` | Richieste rifiutate che un `IRequestRefusalObserver` non ha ricevuto o non ha accettato: `failed` (ha lanciato un'eccezione), `timeout` (ha impiegato più di 2 secondi), `busy` (64 chiamate dell'observer erano ancora in corso sul nodo) e `keys` (più di 100.000 combinazioni di sessione, endpoint, codice e motivo sul nodo in un'ora, o 10.000 di quelle con un 503) |
 
 Nessun tag porta un soggetto, un indirizzo, una rete o il testo di una regola.
-Imposta un alert su un `tasselli.access.audit.errors` o un
-`tasselli.access.refusals.dropped` in crescita: un rifiuto che non si riesce a
-sottoporre ad audit è la lacuna che un attaccante sfrutterebbe. Vedi anche
+Imposta un alert su un `tasselli.access.audit.errors`, un
+`tasselli.access.refusals.dropped` o un `tasselli.access.refusal_observer.errors` in
+crescita: un rifiuto che non si riesce a sottoporre ad audit o a segnalare è la lacuna
+che un attaccante sfrutterebbe. Vedi anche
 [segnali e metriche della conferma delle azioni](doc:action-confirmation#signals-and-metrics)
 e [rilevamento](doc:intrusion-detection).
 
@@ -1700,6 +1765,7 @@ e [rilevamento](doc:intrusion-detection).
   mappa `AuthenticationAuditAccessConfiguration`.
 - Una regola dell'host nel punto `Login` nomina `SubjectRoles` senza
   `AddTasselliIdentity`.
+- Un `IRequestRefusalObserver` non è registrato come singleton.
 - `AllowTenantRelaxation` è attivo senza `AllowTenantZones`.
 - `RememberedFactor` è impostato senza `AcknowledgeWeakerLogin`; non ha né zone né
   `AnyNetwork`; imposta `AnyNetwork` senza `AcknowledgeAnyNetworkLogin`; ha un

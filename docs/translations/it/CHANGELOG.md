@@ -11,6 +11,12 @@
 - Azzera la copia in chiaro che `DataProtectionSecretProtector` crea per proteggere i
   segreti binari, anche quando la protezione fallisce, e un segreto binario decifrato
   che rifiuta perché supera il limite del chiamante.
+- Aggiunge `IRequestRefusalObserver`, che informa un host delle richieste di una
+  sessione valida che `EvaluateEveryRequest` rifiuta: il soggetto, la sessione,
+  l'endpoint, la decisione e se la risposta è 403 o 503. Viene chiamato al massimo una
+  volta per sessione, endpoint, codice e motivo in un'ora su ogni nodo, con un
+  conteggio, e non cambia mai la risposta. Un host che non ne registra uno non vede
+  nessun cambiamento.
 
 ## 0.39.1 (2026-12-23)
 

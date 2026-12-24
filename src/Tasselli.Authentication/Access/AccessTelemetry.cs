@@ -62,6 +62,12 @@ internal static class AccessTelemetry
             description: "Hourly refusal counts that were not kept, by reason (keys, pending, attempts)."
         );
 
+    private static readonly Counter<long> RefusalObserverErrors =
+        Telemetry.CreateCounter<long>(
+            "tasselli.access.refusal_observer.errors",
+            description: "Refused requests that an observer was not told about or did not take, by reason (failed, timeout, keys, busy)."
+        );
+
     private static readonly Counter<long> Relaxations =
         Telemetry.CreateCounter<long>(
             "tasselli.access.relaxations",
@@ -160,6 +166,12 @@ internal static class AccessTelemetry
     internal static void RefusalDropped(string reason, long count) =>
         RefusalsDropped.Add(
             count,
+            new KeyValuePair<string, object?>("reason", reason)
+        );
+
+    internal static void RefusalObserverError(string reason) =>
+        RefusalObserverErrors.Add(
+            1,
             new KeyValuePair<string, object?>("reason", reason)
         );
 

@@ -1156,6 +1156,65 @@ write one per call. A block or a country counts in
 on `tasselli.access.decisions` with `point` `request`, until a refresh from the same
 address writes its `Authentication.AccessEvaluated` row.
 
+**React to a refused request**
+
+Register an `IRequestRefusalObserver` to raise a security event of your own, for
+example when a session is used from outside the office network:
+
+```csharp
+public sealed class SessionOutsideOffice(SecurityAlerts alerts) : IRequestRefusalObserver
+{
+    public async Task OnRequestRefusedAsync(RequestRefusal refusal, CancellationToken cancellationToken)
+    {
+        // 503 means that the policy could not be read, not that it refused.
+        if (refusal is { Status: 403, Decision.Reason: AccessReason.OutsideZone })
+        {
+            await alerts.SessionOutsideAsync(refusal.Subject, refusal.SessionId,
+                refusal.RoutePattern, refusal.Count, cancellationToken);
+        }
+    }
+}
+
+builder.Services.AddSingleton<IRequestRefusalObserver, SessionOutsideOffice>();
+```
+
+`RequestRefusal` carries the `Subject` and the `SessionId`, the staff member as
+`Actor` in an impersonation session, the `Decision`, the `Code` and `Status` of the
+refusal, and the `Endpoint` name and `RoutePattern` of the matched route. Both are
+null when no route matched, or when authentication runs before routing. It never
+carries a token, a cookie, the path or the address. An observer that needs the
+address reads `IAccessContextAccessor.Current`, if you capture it in the
+[access context](doc:access-context) and `UseTasselliAccessContext` runs before
+authentication.
+
+- **It is not called for every refusal.** On each node, the first refusal of a
+  session, endpoint, code and reason in a clock hour (UTC) calls the observer at
+  once, and the others are held back, so a page that polls does not flood it. `Count`
+  says how many refusals a call stands for: the first call in the following hour adds
+  the ones held back. When the requests stop, the last count is not delivered:
+  `tasselli.access.decisions` has every refusal.
+- **A second address does not call it again.** When another address uses the same
+  session on the same endpoint in the same hour, only the `Count` of the next call
+  rises. An observer that reads the address sees the one of the first refusal only.
+- **It never changes the answer.** The request waits for the observers, which run side
+  by side, for at most 2 seconds, and only when one is called. A client that
+  disconnects does not cancel the call.
+- **It is best effort.** An exception or a timeout is logged with the names of the
+  observer and of the exception type, counted on
+  `tasselli.access.refusal_observer.errors`, and not tried again in that hour. For a
+  durable alert, let the observer write to your own queue or table.
+- **Do not block the thread.** Await asynchronous calls and pass them the token, which
+  is cancelled after 2 seconds. On each node at most 64 calls of an observer run at
+  once, and one that ignores the token keeps its place until it ends. A refusal past
+  them is not reported and not in `Count`: it is counted as `busy` on the same metric,
+  and the next one tries again. Each observer has its own 64.
+- **Register it as a singleton**, or the start fails. Open a scope with
+  `IServiceScopeFactory` for scoped services such as a `DbContext`. Without
+  `EvaluateEveryRequest` it is never called.
+- **A refusal is not proof of a theft.** A person who leaves the office Wi-Fi looks the
+  same as a thief. An endpoint that allows anonymous callers also reports the refused
+  session, although it still answers.
+
 An impersonation session is judged with the roles of the user and of the staff
 member, as at refresh. `ZoneStepUp` does not change: it already compares the address
 of each request.
@@ -1542,10 +1601,12 @@ The `Tasselli.Authentication` meter adds:
 | `tasselli.access.relaxations` | `relaxation`, `result` | Uses of a relaxation: `relaxation` is `remembered_factor` or `zone_step_up`, `result` is `issued`, `used`, `rejected` or `revoked`. A `zone_step_up` is only ever `used` |
 | `tasselli.access.audit.errors` | `operation` | Failed access audit writes: `refused_hours`, `sources`, `standing_snapshot`, `references`, `purge`, `prune`, `permanent` and `purge_remembered` for the hosted work, `access_evaluated` for the refresh, elevate and step-up points, `remembered_issue` and `remembered_rejected` for a grant or a refusal row the login could not write (the login goes on and the failure is logged), and `remembered_rejected` for the row of a remembered session that refresh ended |
 | `tasselli.access.refusals.dropped` | `reason` | Hourly refusal counts that were not kept: `keys` (the node's key bound), `pending` (closed rows kept for a retry beyond their bound) and `attempts` (a row that failed three flushes) |
+| `tasselli.access.refusal_observer.errors` | `reason` | Refused requests that an `IRequestRefusalObserver` was not told about or did not take: `failed` (it threw), `timeout` (it took more than 2 seconds), `busy` (64 calls of the observer were still running on the node) and `keys` (more than 100,000 combinations of session, endpoint, code and reason on the node in an hour, or 10,000 of those with a 503) |
 
 No tag carries a subject, an address, a network or rule text. Alert on a rising
-`tasselli.access.audit.errors` or `tasselli.access.refusals.dropped`: a refusal
-that cannot be audited is the gap an attacker would use. See also
+`tasselli.access.audit.errors`, `tasselli.access.refusals.dropped` or
+`tasselli.access.refusal_observer.errors`: a refusal that cannot be audited or
+reported is the gap an attacker would use. See also
 [signals and metrics of action confirmation](doc:action-confirmation#signals-and-metrics)
 and [detection](doc:intrusion-detection).
 
@@ -1573,6 +1634,7 @@ and [detection](doc:intrusion-detection).
   `AuthenticationAuditAccessConfiguration`.
 - A host rule at the `Login` point names `SubjectRoles` without
   `AddTasselliIdentity`.
+- An `IRequestRefusalObserver` is not registered as a singleton.
 - `AllowTenantRelaxation` is on without `AllowTenantZones`.
 - `RememberedFactor` is set without `AcknowledgeWeakerLogin`; has no zone and no
   `AnyNetwork`; sets `AnyNetwork` without `AcknowledgeAnyNetworkLogin`; has a

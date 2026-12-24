@@ -50,9 +50,10 @@ public static class TasselliAccess
     /// IRequestCorrelationStartupFilter is registered after this call, when
     /// a registered CredentialService holds no coverage, when the registered
     /// IStrongAuthenticationStore writes the access audit through a context
-    /// that does not map AuthenticationAuditAccessConfiguration and when a
+    /// that does not map AuthenticationAuditAccessConfiguration, when a
     /// host rule at the Login point names SubjectRoles without
-    /// AddTasselliIdentity.
+    /// AddTasselliIdentity and when an IRequestRefusalObserver is not
+    /// registered as a singleton.
     /// </summary>
     public static IServiceCollection AddTasselliAccess(
         this IServiceCollection services,
@@ -96,14 +97,23 @@ public static class TasselliAccess
         services.TryAddSingleton(provider => new AccessCountryCache(
             provider.GetService<TimeProvider>() ?? TimeProvider.System
         ));
-        services.TryAddSingleton(provider => new AccessGateState(
-            provider
+        services.TryAddSingleton(provider =>
+        {
+            TasselliAccessOptions options = provider
                 .GetRequiredService<IOptions<TasselliAccessOptions>>()
-                .Value,
-            provider.GetRequiredService<AccessPolicySnapshot>(),
-            provider.GetService<TimeProvider>() ?? TimeProvider.System,
-            AccessWiring.OriginalForHeaders(provider)
-        ));
+                .Value;
+            return new AccessGateState(
+                options,
+                provider.GetRequiredService<AccessPolicySnapshot>(),
+                provider.GetService<TimeProvider>() ?? TimeProvider.System,
+                AccessWiring.OriginalForHeaders(provider)
+            )
+            {
+                Refusals = options.EvaluateEveryRequest
+                    ? AccessWiring.RefusalReporter(provider)
+                    : null,
+            };
+        });
         // Scoped, so an IAccessTenantSnapshots of any lifetime resolves.
         services.TryAddScoped(provider =>
         {
@@ -147,6 +157,13 @@ public static class TasselliAccess
             .Validate<IServiceProvider>(
                 (_, provider) => LoginAccessChecks.RolesKnown(provider),
                 LoginAccessChecks.RolesFailure
+            )
+            .ValidateOnStart();
+        services
+            .AddOptions<RefusalObserverCheck>()
+            .Validate(
+                _ => RefusalObserverCheck.Singletons(services),
+                RefusalObserverCheck.Failure
             )
             .ValidateOnStart();
         // The session /login judges its proof whether or not the identity
@@ -331,6 +348,32 @@ internal static partial class AccessWiring
         }
     }
 
+    // What tells the host about the refusals of the check of each request;
+    // null when the host registered no observer.
+    internal static RequestRefusalReporter? RefusalReporter(
+        IServiceProvider services
+    )
+    {
+        IRequestRefusalObserver[] observers =
+        [
+            .. services.GetServices<IRequestRefusalObserver>(),
+        ];
+        if (observers.Length == 0)
+        {
+            return null;
+        }
+        ILogger? logger = services
+            .GetService<ILoggerFactory>()
+            ?.CreateLogger("Tasselli.Authentication.Access");
+        return new RequestRefusalReporter(
+            observers,
+            logger is null
+                ? null
+                : (observer, error) =>
+                    LogRefusalObserver(logger, observer, error.GetType().Name)
+        );
+    }
+
     // The BFF options of the gate: the explicit ones, or the Network section.
     internal static BffClientIpOptions EffectiveBffOptions(
         TasselliAccessOptions options,
@@ -410,6 +453,16 @@ internal static partial class AccessWiring
             ? [ForwardedHeadersDefaults.XOriginalForHeaderName]
             : [ForwardedHeadersDefaults.XOriginalForHeaderName, configured];
     }
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "The request refusal observer {Observer} failed ({ErrorType}); the request was refused as without it."
+    )]
+    private static partial void LogRefusalObserver(
+        ILogger logger,
+        string observer,
+        string errorType
+    );
 
     [LoggerMessage(
         Level = LogLevel.Information,
@@ -783,6 +836,22 @@ internal sealed class CredentialCoverageCheck
             .ServiceProvider.GetRequiredService<CredentialService>()
             .HasAccessCoverage;
     }
+}
+
+// The start check of the IRequestRefusalObserver registrations. The gate state
+// keeps the observers for the life of the host, so a scoped or transient one
+// would hold its first DbContext for ever.
+internal sealed class RefusalObserverCheck
+{
+    internal const string Failure =
+        "Register every IRequestRefusalObserver as a singleton: it lives as long as the host. Open a scope with IServiceScopeFactory for scoped services.";
+
+    internal static bool Singletons(IServiceCollection services) =>
+        services.All(item =>
+            item.ServiceType != typeof(IRequestRefusalObserver)
+            || item.IsKeyedService
+            || item.Lifetime == ServiceLifetime.Singleton
+        );
 }
 
 // The start checks of the Login point, in an options type of their own for

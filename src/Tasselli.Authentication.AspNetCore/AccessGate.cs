@@ -445,6 +445,9 @@ internal sealed class AccessGateState
     // EvaluateEveryRequest.
     internal bool EveryRequest { get; }
 
+    // Null without an IRequestRefusalObserver or without EveryRequest.
+    internal RequestRefusalReporter? Refusals { get; init; }
+
     internal TimeProvider Time { get; }
 
     internal AccessNetworkSet Infrastructure { get; }
