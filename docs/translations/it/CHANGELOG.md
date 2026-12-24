@@ -1,5 +1,126 @@
 # Changelog
 
+## 0.39.2 (non rilasciata)
+
+L'aggiornamento dalla 0.39.1 non richiede migrazioni. Leggi prima le note di
+aggiornamento: un host con un errore nelle regole dell'audit, o con `Keys` o
+`Validator` accanto a un `IApiKeyResolver`, non si avvia più.
+
+- Sicurezza: `Protect` ed `Exclude` nell'audit trail valgono per tutto ciò che una voce
+  salva sotto la loro proprietà: i campi di un tipo owned o complesso e gli elementi di
+  una collezione owned, che venivano salvati in chiaro. Le regole di un tipo base
+  valgono per i tipi derivati, e fra due regole vince la più severa. Le voci già scritte
+  mantengono i loro valori: cerca in `audit_entries.Payload` i campi il cui nome inizia
+  con il percorso di una regola più `.` o `[` e che non hanno `capture`.
+- Note di aggiornamento per le regole dell'audit: `AddTasselliAuditTrail` ora controlla
+  il modello all'avvio dell'host, e un errore che solo il primo salvataggio mostrava
+  ferma l'avvio. Una regola che non copre nessun campo salvato, o che copre una chiave
+  fatta di un testo, una data o un enum, è rifiutata. Una regola `Protect` senza un
+  `ISecretProtector` è un avviso. Un host che sigilla soltanto ha bisogno dello stesso
+  `DisconnectedUpdates` degli host che salvano. Il controllo gira quando i servizi
+  ospitati sono partiti e costruisce il modello, quindi l'avvio può durare fino a 10
+  secondi in più, e le voci con più campi cifrati sono più grandi.
+  `AuditModelSnapshot.Describe` mostra una regola rifiutata in un test, prima del
+  deploy.
+- Sicurezza: limita i codici TOTP di uno step-up, di una conferma di azione e di una
+  modifica dell'account per sessione e per soggetto, con i valori di
+  `SecondFactorPairLimit` e `SecondFactorSubjectLimits`. Oltre il limite la risposta è
+  429 `Authentication.AttemptsExceeded` con `Retry-After`. Un host senza un
+  `IAuthenticationAttemptLimiter` non ha limiti e scrive un avviso nel log all'avvio.
+- Sicurezza: una conferma dell'email non vale più quando cambiano le credenziali del suo
+  account, come un link di reset. Una inviata prima dell'aggiornamento risponde
+  `Invalid` per un account che ha impostato una password o cambiato un fattore: l'utente
+  ne chiede una nuova. In una registrazione, inviala dopo aver impostato la password.
+- Sicurezza: limita gli accessi con password per account oltre che per login, con i
+  valori di `LoginNameLimits`, così più login dello stesso account non si sommano più.
+  Mentre l'account è al limite, la sua password corretta riceve la risposta di una
+  sbagliata.
+- Sicurezza: il login esterno a runtime rifiuta una risposta il cui `iss` non è
+  esattamente l'issuer del provider, barra finale compresa, o che non ne ha uno quando
+  il documento di discovery lo annuncia. Un proxy che toglie `iss` dal callback
+  interrompe l'accesso con questi provider, tra cui Google.
+- Sicurezza: uno schema di chiavi API che imposta `Keys` o `Validator` accanto a un
+  `IApiKeyResolver` registrato li ignorava e accettava ogni chiave del registro. Ora
+  l'host non si avvia: rimuovili dallo schema indicato dal messaggio e richiedi uno
+  scope o un ruolo sui suoi endpoint.
+- Corretto il sealer dell'audit quando una chain fallisce: prosegue con le altre chain
+  ed esegue la manutenzione, e il log nomina la chain. Le righe in attesa che non
+  corrispondono a nessuna voce sono eliminate qualunque sia la loro data, quindi la
+  prima esecuzione può far crescere `tasselli.audit.pending_rejected`. Una chain che ha
+  sigilli o checkpoint e ha perso la riga della testa fallisce finché la riga non è
+  ripristinata: il sealer non la crea più di nuovo.
+- Aggiunge il gauge `tasselli.audit.oldest_pending_age`, da quanto tempo la voce di
+  audit più vecchia attende il suo sigillo. Sposta su di esso un allarme basato su
+  `tasselli.audit.seal_lag`, che non registra nulla mentre il sealer è fermo.
+- La verifica di una chain di audit senza voci risponde `Unauthenticated` invece di
+  valida. Un controllo di `IsValid` su una partizione ancora vuota ora fallisce.
+- La verifica di un file di audit esportato segnala `ContentAltered` per righe, membri e
+  valori rivelati che nessun hash e nessuna firma coprono. Un file modificato a mano
+  dopo l'esportazione ora fallisce.
+- I contratti e le guide dicono che un link di accesso va all'indirizzo salvato per
+  `Subject`, mai al `Login` digitato, e che `PostLoginContext.EmailLinkLogin` è quel
+  testo digitato e non prova nessun indirizzo. Controlla il tuo mailer, il tuo resolver
+  e un hook dopo l'accesso che segna un indirizzo come verificato.
+- Corrette le mail degli avvisi critici, che altri avvisi potevano trattenere: hanno un
+  conteggio orario proprio. Un nodo invia fino al doppio di `MaxMailsPerHour`. Un solo
+  decoy può generare dieci avvisi critici in un'ora, quindi imposta un limite più alto.
+- Salva un solo segnale per rete del client e ora per una credenziale decoy e per
+  l'header di azione atteso, così una richiesta ripetuta non riempie più la coda. Il
+  conteggio di questi avvisi non cresce più con le ripetizioni.
+- Corretta la cancellazione della posta di un soggetto: svuota anche l'oggetto
+  renderizzato nel registro degli invii, e `CorrelationKey`, `Context`, `SupersedeKey` e
+  `DeduplicationKey` della posta che conserva, nelle colonne che l'host mappa. Le righe
+  cancellate da una versione precedente li mantengono fino alla retention: trovale con
+  il destinatario `erased@erased.invalid`.
+- Corretta una mail che falliva per un carattere di controllo o invisibile in un valore
+  del suo oggetto: il carattere diventa uno spazio.
+- Le guide dicono che cosa controllare prima di connettersi al server di posta di un
+  cliente, chi può modificare un template di mail e come mostrarne un'anteprima con un
+  limite di tempo.
+- Corretto il nuovo tentativo di un webhook quando un endpoint risponde `Retry-After`,
+  che poteva accorciare l'attesa: vale la più lunga delle due, fino a un'ora. La pausa
+  di una sottoscrizione cresce con i suoi fallimenti di fila, e dopo una pausa partono
+  prima le consegne con meno tentativi, così un endpoint che rifiuta alcuni eventi
+  riceve comunque gli altri.
+- Note di aggiornamento per i tentativi dei webhook: un fallimento non riscrive più la
+  scadenza delle consegne che attendono, quindi `oldest_age` può salire di colpo quando
+  un endpoint torna a rispondere dopo un lungo guasto. Un endpoint che rifiuta alcuni
+  eventi ne riceve più tentativi. I tentativi in corso insieme contano come un solo
+  fallimento, quindi con un `DisableAfter` breve una sottoscrizione può essere
+  disabilitata più tardi, mai prima.
+- Corretto `IBatchUpserter` per una chiave di più colonne, che non si poteva tradurre in
+  SQL. Una tabella condivisa fra tenant ha bisogno del tenant in `KeySelectorExpr`:
+  `scope` limita le righe lette per prime, non le righe che una chiave può trovare,
+  quindi una chiave senza il tenant aggiorna ancora la riga di un altro tenant. Una
+  chiave confrontata per riferimento, cioè un array o una classe che non ridefinisce
+  `Equals`, come un id tipizzato che ne è privo, è rifiutata prima di ogni scrittura,
+  anche come parte della chiave. Un'importazione con una chiave simile finora inseriva
+  soltanto righe.
+- Interrompe il rendering di una mail in coda dopo 30 secondi, e un'espressione regolare
+  di un template dopo uno: l'elemento termina `Failed` con `RenderFailed`. Un errore di
+  database, di timeout o di I/O del renderer viene ancora ritentato. La posta con la
+  stessa variante lenta, o con lo stesso `Context` quando il renderer non indica una
+  variante, resta `Pending` senza consumare un tentativo per un minuto, poi per il
+  doppio ogni volta, fino a un'ora. Dopo un rendering di oltre cinque secondi attende un
+  minuto. Ogni altro testo non attende mai.
+- Note di aggiornamento per il renderer della posta: la outbox prosegue senza un
+  renderer che ignora il suo token, e quattro testi così fermano il rendering del loro
+  mittente, sedici quello del nodo. Un renderer che impiega sempre più di cinque secondi
+  scende a circa `Parallelism` mail al minuto per ogni variante o `Context`. Un renderer
+  può essere chiamato di nuovo per un elemento che ha atteso. Il renderer e il locale
+  resolver hanno uno scope dei servizi tutto loro, non più condiviso con il trasporto.
+  Le ricerche in un template non seguono più la cultura; `array.sort` la segue ancora.
+  Nessun rendering inizia dopo l'arresto dell'host.
+- I mittenti della posta si alternano in un batch, e un mittente i cui invii scadono tre
+  volte di fila è messo in pausa, così il server di un cliente non ritarda più gli
+  altri. L'ordine all'interno di un batch cambia.
+- Ogni scope dei webhook con consegne dovute ha il suo turno entro un giro, e un
+  controllo di consegna che fallisce ritarda solo il proprio scope, per al massimo 10
+  minuti.
+- Azzera la copia in chiaro che `DataProtectionSecretProtector` crea per proteggere i
+  segreti binari, anche quando la protezione fallisce, e un segreto binario decifrato
+  che rifiuta perché supera il limite del chiamante.
+
 ## 0.39.1 (2026-12-23)
 
 L'aggiornamento dalla 0.39.0 non richiede modifiche nell'host né migrazioni.
