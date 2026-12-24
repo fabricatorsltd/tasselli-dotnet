@@ -3772,5 +3772,19 @@
   "Registers IAuditExporter, AuditChainVerifier and IAuditChainSources over every registered IAuditChainSource. Where partitions name databases (any router but the built-in single database one, or that one with AuditPartitionOptions.PrefixedPartitionsOnly), Records chains are read from the database their s{Index}. prefix names through the registered ITenantDatabaseRouter, opened as the application principal, so no IDbContextFactory is needed. Export records Audit.Exported through every IAuditInspectionRecorder before it streams.",
   "Maps scopes, indexes and contexts to the databases of a host. Tasselli implements it and a host cannot: a host with one database registers it with AddTasselliSingleTenantDatabase, also in its tests.",
   "The index of the database a context is connected to; null when unknown, and writers then refuse.",
-  "A new context on the database, connected as the principal of the access role. Throws for Retention when it has no principal of its own."
+  "A new context on the database, connected as the principal of the access role. Throws for Retention when it has no principal of its own.",
+  "The tenant of the running operation. It follows the async flow into singleton services and child service scopes, and ends with the work it was opened for: anything started inside and still running afterwards has no tenant, not the last one. AddTasselliTenantScope registers it as a singleton.",
+  "The tenant of the running operation; null outside one.",
+  "Runs work inside a tenant. Trusted: the caller has authorized it, so in a request call HttpContext.RunInTasselliTenantAsync, which asks whether the person may use the tenant. Await it: the tenant ends with work and not with the request, so a call that a handler starts and does not await keeps its tenant after the answer. A tenant id has 1 to 128 characters, is not blank and has no control characters, and is compared exactly. Entering the same tenant again is allowed; entering another one from inside a tenant throws InvalidOperationException, and so does a call while the flow of the execution context is suppressed, because the work would lose the tenant.",
+  "A tenant that is missing or cannot be used. UseTasselliExceptionHandler answers TenantUnknownException with 403 Authentication.AccessDenied, TenantSuspendedException with 403 Tenancy.Suspended and TenantUnavailableException with 503 Tenancy.Unavailable and Retry-After. TenantRequiredException is a mistake in the code and stays a 500.",
+  "The error to return to the caller; null when the exception is a mistake in the code.",
+  "Set by TenantUnavailableException only.",
+  "Work that needs a tenant ran outside one: it never entered a tenant, or it was still running after its tenant ended. There is no default tenant to fall back to.",
+  "The exception of work that has no tenant.",
+  "The tenant does not exist or was retired. The answer is the 403 of a person who is not a member, so a caller that tries ids learns nothing.",
+  "The exception of a tenant that does not exist or was retired.",
+  "The tenant is suspended. In a request only its members learn it.",
+  "The exception of a suspended tenant.",
+  "The tenant cannot be used now, for example because a source of the host did not answer whether the person may use it. The caller may retry.",
+  "The exception of a tenant that cannot be used now."
 ]

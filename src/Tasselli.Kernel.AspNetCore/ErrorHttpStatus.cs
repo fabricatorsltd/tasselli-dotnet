@@ -38,6 +38,8 @@ public static class ErrorHttpStatus
     private static int Default(Error error) => error switch
     {
         ValidationError => StatusCodes.Status422UnprocessableEntity,
+        // TenantUnavailableException: an outage to retry, not a limit.
+        RetryAfterError { Code: "Tenancy.Unavailable" } => StatusCodes.Status503ServiceUnavailable,
         RetryAfterError => StatusCodes.Status429TooManyRequests,
         AccessPolicyUnavailableError => StatusCodes.Status503ServiceUnavailable,
         PresenceUnavailableError => StatusCodes.Status503ServiceUnavailable,
