@@ -876,6 +876,89 @@ public sealed class AuditRetentionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATenantThatCannotBeUsedDoesNotStopTheRetentionPass(
+        bool catalog
+    )
+    {
+        // Database 1 is listed first and cannot be used.
+        await using var broken = new AuditRetentionFixture();
+        await broken.InitializeAsync();
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        await using CatalogTenants<RetentionContext>? tenants = catalog
+            ? await CatalogTenants<RetentionContext>.CreateAsync(
+                server: false,
+                new Dictionary<short, Func<RetentionContext>>
+                {
+                    [1] = broken.CreateDbContext,
+                    [2] = f.CreateDbContext,
+                },
+                roles: TenantDatabaseAccess.Retention
+            )
+            : null;
+        FakeTenantRouter router = tenants is null
+            ? new FakeTenantRouter(1, 2)
+            {
+                AccountDatabase = new(0),
+                Open = (_, _, _) => new(f.CreateDbContext()),
+            }
+            : new FakeTenantRouter(tenants.Router)
+            {
+                Running = () => tenants.Running,
+                // The account database keeps no audit tables here.
+                Open = (database, access, cancellationToken) =>
+                    database.Index == 0
+                        ? new(
+                            new DbContext(
+                                new DbContextOptionsBuilder()
+                                    .UseSqlite("Data Source=:memory:")
+                                    .Options
+                            )
+                        )
+                        : tenants.Router.OpenAsync(
+                            database,
+                            access,
+                            cancellationToken
+                        ),
+            };
+        if (tenants is null)
+        {
+            router.Unavailable.Add(1);
+        }
+        else
+        {
+            await tenants.BreakAsync(1);
+        }
+        using AuditRetention retention = f.Retention(router: router);
+        using var service = new AuditRetentionService(
+            retention,
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditRetentionOptions
+                {
+                    PassInterval = TimeSpan.FromHours(1),
+                }
+            ),
+            f.Clock,
+            NullLogger<AuditRetentionService>.Instance
+        );
+
+        await service.StartAsync(CancellationToken.None);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using RetentionContext db = f.CreateDbContext();
+        while (!await db.Set<AuditRetirementRecord>().AnyAsync(guard.Token))
+        {
+            await Task.Delay(20, guard.Token);
+        }
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.Equal<short>(catalog ? [0, 1, 2] : [1, 2], router.Runs.Order());
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]

@@ -542,6 +542,38 @@ public sealed class AuditRetention : IDisposable
         return (stored, false);
     }
 
+    // The pass of the hosted service: a tenant database that fails is logged
+    // and the next one still runs. Error types only, never a message.
+    internal async Task RetireEachAsync(
+        ILogger logger,
+        CancellationToken cancellationToken
+    )
+    {
+        await foreach (
+            TenantDatabase database in _router.AllAsync(cancellationToken)
+        )
+        {
+            try
+            {
+                await RetireDatabaseAsync(database, cancellationToken);
+            }
+            catch (Exception error)
+                when (database.Index != 0
+                    && (
+                        error is not OperationCanceledException
+                        || !cancellationToken.IsCancellationRequested
+                    )
+                )
+            {
+                logger.LogError(
+                    "The audit retention pass of tenant database {Index} failed with {ErrorType}.",
+                    database.Index,
+                    error.GetType().Name
+                );
+            }
+        }
+    }
+
     private async ValueTask<AuditRetentionResult> DatabaseAsync(
         TenantDatabase database,
         CancellationToken cancellationToken
@@ -806,7 +838,7 @@ internal sealed class AuditRetentionService(
         {
             try
             {
-                await retention.RetireAsync(stoppingToken);
+                await retention.RetireEachAsync(logger, stoppingToken);
             }
             catch (Exception error)
                 when (error is not OperationCanceledException

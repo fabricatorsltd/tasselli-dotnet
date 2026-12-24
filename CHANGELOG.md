@@ -8,6 +8,9 @@
   `accountOnly`, and names each database with unreachable, timeout, identity,
   schema or credential. For every host, a database the run has no time for counts
   as not checked instead of unreachable.
+- The pass of `AuditRetentionService` goes on with the next tenant when the
+  retention of one fails, and logs its index and the error type. `RetireAsync`
+  still stops at the first database that fails.
 - A read of the packaged notification texts, which several publications share,
   no longer runs in the tenant of the first one.
 - The packages carry their XML documentation, so an editor or a coding assistant
