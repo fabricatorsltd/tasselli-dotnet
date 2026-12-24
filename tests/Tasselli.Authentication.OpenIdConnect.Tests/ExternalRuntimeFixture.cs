@@ -78,6 +78,9 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
     }
     public bool DiscoveryIssuerMismatch { get; set; }
     public bool DiscoveryTokenOriginMismatch { get; set; }
+
+    /// <summary>The metadata says that every authorization response names its issuer.</summary>
+    public bool DiscoveryResponseIssuer { get; set; }
     public IReadOnlyCollection<string> Logs => LogProvider.Messages;
 
     private RuntimeProviderSource SourceStore { get; } = new();
@@ -145,6 +148,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
                 response_types_supported = CodeResponses,
                 subject_types_supported = PublicSubjects,
                 id_token_signing_alg_values_supported = RsaAlgorithms,
+                authorization_response_iss_parameter_supported = DiscoveryResponseIssuer,
             });
         _issuer.MapGet("/keys", () =>
             new

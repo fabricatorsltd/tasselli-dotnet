@@ -89,6 +89,30 @@ correlazione del protocollo sia il cookie di binding del browser. Un provider
 modificato o disabilitato durante il flusso viene rifiutato; la rotazione richiede
 un nuovo tentativo, senza fallback implicito al vecchio secret.
 
+Tutti i provider runtime rispondono sulla stessa callback. Una risposta di
+autorizzazione può indicare il proprio emittente nel parametro `iss`
+([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), e il bridge lo confronta con
+la definizione del provider prima di usare il codice:
+
+- Per OIDC, `iss` deve essere uguale all'`Issuer` della definizione, carattere per
+  carattere. Una risposta che non lo contiene viene rifiutata quando il documento
+  di discovery dichiara `authorization_response_iss_parameter_supported`,
+  altrimenti prosegue.
+- Per OAuth, nessun metadato dimostra l'`Issuer` della definizione. Un `iss` deve
+  essere uguale a quel valore, oppure essere un indirizzo HTTPS sull'origine
+  dell'`AuthorizationEndpoint` della definizione. Una risposta senza `iss`
+  prosegue, perché niente dice se il provider lo invia. In una definizione nuova
+  imposta `Issuer` sull'emittente pubblicato dal provider, per GitHub
+  `https://github.com/login/oauth`. In una esistente mantieni il valore: i
+  collegamenti degli account lo usano come chiave.
+
+Un `iss` vuoto, ripetuto o diverso risponde `Authentication.ExternalRejected`,
+come ogni altro rifiuto, senza chiamare il token endpoint.
+
+Una risposta che prosegue senza `iss` non viene controllata, e niente dimostra la
+definizione stessa. Prima di salvare una definizione fornita da altri, accertati che
+il suo `Issuer` appartenga a quel provider.
+
 `IExternalLoginIntentStore` deve consumare atomicamente una sola volta un intento
 con binding completo, hash del browser e scadenze UTC corretti. Il prodotto deve
 fornire storage condiviso durevole, pulizia delle scadenze e quote dei tentativi
