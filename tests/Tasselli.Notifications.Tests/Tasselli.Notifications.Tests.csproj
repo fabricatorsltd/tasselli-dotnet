@@ -23,9 +23,11 @@
     <ProjectReference Include="../../src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Testing/Tasselli.Testing.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Tenancy.Catalog.EntityFrameworkCore/Tasselli.Tenancy.Catalog.EntityFrameworkCore.csproj" />
   </ItemGroup>
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>
+    <Compile Include="../Tasselli.Testing/CatalogTenants.cs" Link="Shared/CatalogTenants.cs" />
     <Compile Include="../Tasselli.Testing/FakeTenantRouter.cs" Link="Shared/FakeTenantRouter.cs" />
     <Compile Include="../Tasselli.Testing/LoadFactAttribute.cs" Link="Shared/LoadFactAttribute.cs" />
     <Compile Include="../Tasselli.Testing/FlowSpans.cs" Link="Shared/FlowSpans.cs" />

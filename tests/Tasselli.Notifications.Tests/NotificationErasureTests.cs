@@ -27,28 +27,41 @@ public sealed class NotificationErasureTests
     private const string Scope = "a/1";
     private const string OtherScope = "b/1";
 
-    [Fact]
-    public Task AFailingDatabaseLeavesTheRunIncompleteAndARerunFinishesItOnSqlite() =>
-        FailingAsync(server: false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task AFailingDatabaseLeavesTheRunIncompleteAndARerunFinishesItOnSqlite(
+        bool catalog
+    ) => FailingAsync(server: false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task AFailingDatabaseLeavesTheRunIncompleteAndARerunFinishesItOnTheTestServer() =>
         FailingAsync(server: true);
 
-    [Fact]
-    public Task WrittenAndMentioningNotificationsAreRedactedAndKeptOnSqlite() =>
-        RedactionAsync(server: false);
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task AFailingDatabaseOfTheCatalogLeavesTheRunIncompleteOnTheTestServer() =>
+        FailingAsync(server: true, catalog: true);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task WrittenAndMentioningNotificationsAreRedactedAndKeptOnSqlite(
+        bool catalog
+    ) => RedactionAsync(server: false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task WrittenAndMentioningNotificationsAreRedactedAndKeptOnTheTestServer() =>
         RedactionAsync(server: true);
 
-    [Fact]
-    public async Task ARerunWithTheSameErasureIdChangesNothingMore()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARerunWithTheSameErasureIdChangesNothingMore(bool catalog)
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         await h.SeedAsync();
         await SeedAsync(fixture, h.A, h.B);
@@ -73,22 +86,25 @@ public sealed class NotificationErasureTests
         Assert.Equal(after, await SnapshotAsync(fixture));
     }
 
-    [Fact]
-    public async Task ADecoyRunReadsEveryDatabaseAndWritesNothing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADecoyRunReadsEveryDatabaseAndWritesNothing(bool catalog)
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         await h.SeedAsync();
         await SeedAsync(fixture, h.A, h.B);
-        var catalog = new FakeDecoyCatalog();
-        catalog.AddAccount(h.A, "decoy-a@example.invalid");
+        var decoys = new FakeDecoyCatalog();
+        decoys.AddAccount(h.A, "decoy-a@example.invalid");
         var router = new FakeTenantRouter(fixture.Router);
         string before = await SnapshotAsync(fixture);
 
         SubjectErasureReport decoy = await h.Eraser(
-                catalog: catalog,
+                catalog: decoys,
                 signals: new RecordingSignalWriter(),
                 stores: [Store(router)]
             )
@@ -107,7 +123,7 @@ public sealed class NotificationErasureTests
         Assert.Equal(new short[] { 0, 1, 2, 0, 1, 2 }, router.Opened);
         var empty = new AuthenticationSubject("cloud", TestUserIds.Of("empty"));
         SubjectErasureReport real = await h.Eraser(
-                catalog: catalog,
+                catalog: decoys,
                 signals: new RecordingSignalWriter(),
                 stores: [Store(fixture.Router)]
             )
@@ -124,9 +140,12 @@ public sealed class NotificationErasureTests
         );
     }
 
-    [Fact]
-    public Task ErasingTheStaffAndTheTargetOfImpersonationNoticesOnSqlite() =>
-        ImpersonationAsync(server: false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ErasingTheStaffAndTheTargetOfImpersonationNoticesOnSqlite(
+        bool catalog
+    ) => ImpersonationAsync(server: false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task ErasingTheStaffAndTheTargetOfImpersonationNoticesOnTheTestServer() =>
@@ -152,12 +171,17 @@ public sealed class NotificationErasureTests
     // A product participant (stage 400) publishes to the subject during the
     // run: the second notification pass after the identity stage removes
     // it, and its count joins the first pass's entry.
-    [Fact]
-    public async Task TheSecondPassRemovesNotificationsWrittenByALaterStage()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheSecondPassRemovesNotificationsWrittenByALaterStage(
+        bool catalog
+    )
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         await h.SeedAsync();
         await SeedAsync(fixture, h.A, h.B);
@@ -185,12 +209,17 @@ public sealed class NotificationErasureTests
     // The redaction save of a batch fails (a SQLite trigger refuses the
     // text update): the author and the mention stay, so the rerun finds
     // the rows and finishes them.
-    [Fact]
-    public async Task AFailedRedactionSaveKeepsTheHandlesForTheRerun()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedRedactionSaveKeepsTheHandlesForTheRerun(
+        bool catalog
+    )
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         await h.SeedAsync();
         Seeded seeded = await SeedAsync(fixture, h.A, h.B);
@@ -287,18 +316,23 @@ public sealed class NotificationErasureTests
         );
     }
 
-    [Fact]
-    public async Task EachDatabaseIsErasedInItsFrameASuspendedOneIncluded()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EachDatabaseIsErasedInItsFrameASuspendedOneIncluded(
+        bool catalog
+    )
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         await h.SeedAsync();
         await SeedAsync(fixture, h.A, h.B);
         FakeTenantRouter router = fixture.Router;
-        router.Suspended.Add(2);
-        router.Unavailable.Add(1);
+        await fixture.SuspendAsync(2);
+        await fixture.BreakAsync(1);
         router.Openings.Clear();
 
         SubjectErasureReport report = await h.Eraser(stores: [Store(router)])
@@ -324,12 +358,48 @@ public sealed class NotificationErasureTests
         Assert.Equal(0, await AddressedAsync(fixture, 2, key));
     }
 
-    private static async Task FailingAsync(bool server)
+    [Fact]
+    public async Task AnErasureDuringACatalogOutageFailsAndARerunFinishesIt()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: true,
+            catalog: true
+        );
+        await h.SeedAsync();
+        await SeedAsync(fixture, h.A, h.B);
+        var id = Guid.NewGuid();
+        string key = AuthenticationRules.SubjectKey(h.A);
+        fixture.Tenancy!.Unreachable = true;
+
+        SubjectErasureReport first = await h.Eraser(
+                stores: [Store(fixture.Router)]
+            )
+            .EraseAsync(Request(h) with { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, first.Status);
+        Assert.Equal(1, await AddressedAsync(fixture, 1, key));
+
+        fixture.Tenancy.Unreachable = false;
+        SubjectErasureReport retry = await h.Eraser(
+                stores: [Store(fixture.Router)]
+            )
+            .EraseAsync(Request(h) with { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, retry.Status);
+        foreach (short index in new short[] { 0, 1, 2 })
+        {
+            Assert.Equal(0, await AddressedAsync(fixture, index, key));
+        }
+    }
+
+    private static async Task FailingAsync(bool server, bool catalog = false)
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(server);
         await using NotificationStoreFixture fixture = await CreateAsync(
             server,
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         await h.SeedAsync();
         await SeedAsync(fixture, h.A, h.B);
@@ -377,12 +447,13 @@ public sealed class NotificationErasureTests
         Assert.True(await OwnRowsAsync(fixture, 1, other) > 0);
     }
 
-    private static async Task RedactionAsync(bool server)
+    private static async Task RedactionAsync(bool server, bool catalog = false)
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(server);
         await using NotificationStoreFixture fixture = await CreateAsync(
             server,
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         await h.SeedAsync();
         Seeded seeded = await SeedAsync(fixture, h.A, h.B);
@@ -574,12 +645,16 @@ public sealed class NotificationErasureTests
     // subject as staff, with a mail snapshot of the subject's address.
     // Erasing the staff member rewrites the staff part of the other
     // subject's source keys; erasing the target deletes its notices.
-    private static async Task ImpersonationAsync(bool server)
+    private static async Task ImpersonationAsync(
+        bool server,
+        bool catalog = false
+    )
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(server);
         await using NotificationStoreFixture fixture = await CreateAsync(
             server,
             tenants: true,
+            catalog: catalog,
             extra: services =>
                 services.AddTasselliSecurityNotifications(options =>
                     options.ImpersonationNotices = true

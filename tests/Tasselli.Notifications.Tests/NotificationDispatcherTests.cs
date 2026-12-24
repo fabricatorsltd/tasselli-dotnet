@@ -108,11 +108,14 @@ public sealed class NotificationDispatcherTests
         Assert.Equal(2, fixture.Outbox.Keys.Count);
     }
 
-    [Fact]
-    public async Task AnotherContextTypeHintsItsDatabase()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnotherContextTypeHintsItsDatabase(bool catalog)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         string account = fixture.Open(0).Database.GetConnectionString()!;
         using IHost host = fixture.Build(extra: services =>

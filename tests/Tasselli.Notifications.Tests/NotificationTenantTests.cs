@@ -24,11 +24,16 @@ public sealed class NotificationTenantTests
     private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
 
-    [Fact]
-    public async Task EachTenantIsDispatchedInItsFrameAndASuspendedOneWaits()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EachTenantIsDispatchedInItsFrameAndASuspendedOneWaits(
+        bool catalog
+    )
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         FakeTenantRouter router = fixture.Router;
         var frames = new ConcurrentQueue<(string Scope, short? Frame)>();
@@ -38,14 +43,14 @@ public sealed class NotificationTenantTests
             fixture.Services.GetRequiredService<NotificationDispatcher>();
         await fixture.PublishAsync(Publication("a/1", "p-1"));
         await fixture.PublishAsync(Publication("b/1", "p-1"));
-        router.Suspended.Add(1);
+        await fixture.SuspendAsync(1);
         router.Openings.Clear();
 
         Assert.Equal(3, await StartAsync(dispatcher));
         Assert.Equal([("b/1", (short?)2)], frames);
         Assert.DoesNotContain((short)1, router.Opened);
 
-        router.Suspended.Clear();
+        await fixture.ResumeAsync(1);
         dispatcher.Passes.Hint(1);
         await StartAsync(dispatcher);
         Assert.Equal([("b/1", (short?)2), ("a/1", (short?)1)], frames);
@@ -55,11 +60,63 @@ public sealed class NotificationTenantTests
         );
     }
 
-    [Fact]
-    public async Task TheStoreGuardRefusesAnUnplacedContextAndTheAccountScopeOnATenantDatabase()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATenantThatCannotBeUsedStopsNoOther(bool catalog)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
+        );
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+        await fixture.PublishAsync(Publication("a/1", "p-1"));
+        await fixture.PublishAsync(Publication("b/1", "p-1"));
+        await fixture.BreakAsync(1);
+
+        Assert.Equal(3, await StartAsync(dispatcher));
+
+        Assert.Equal("b/1", Assert.Single(fixture.Channel.Notices).Scope);
+    }
+
+    [Fact]
+    public async Task ACatalogOutageKeepsTheListOfThePasses()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: true,
+            catalog: true
+        );
+        CatalogTenants<TenantStoreContext> tenancy = fixture.Tenancy!;
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+        Assert.Equal(3, await StartAsync(dispatcher));
+
+        tenancy.Unreachable = true;
+        // The passes read the list again, which fails.
+        fixture.Clock.Advance(2 * Minute);
+        await fixture.PublishAsync(Publication("a/1", "p-1"));
+        await fixture.PublishAsync(Publication("b/1", "p-1"));
+
+        Assert.Equal(3, await StartAsync(dispatcher));
+
+        Assert.True(tenancy.Refused > 0);
+        Assert.Equal(
+            ["a/1", "b/1"],
+            fixture.Channel.Notices.Select(notice => notice.Scope).Order()
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheStoreGuardRefusesAnUnplacedContextAndTheAccountScopeOnATenantDatabase(
+        bool catalog
+    )
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: true,
+            catalog: catalog
         );
         string path = Path.Combine(
             Path.GetTempPath(),
@@ -129,35 +186,53 @@ public sealed class NotificationTenantTests
         }
     }
 
-    [Fact]
-    public Task TheMergedCursorKeepsTiesAndOutlivesAnExhaustedStoreOnSqlite() =>
-        TiesAsync(server: false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TheMergedCursorKeepsTiesAndOutlivesAnExhaustedStoreOnSqlite(
+        bool catalog
+    ) => TiesAsync(server: false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task TheMergedCursorKeepsTiesAndOutlivesAnExhaustedStoreOnTheTestServer() =>
         TiesAsync(server: true);
 
-    [Fact]
-    public Task TheWorkHintPassesOnlyThePublishingDatabaseOnSqlite() =>
-        HintAsync(server: false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TheWorkHintPassesOnlyThePublishingDatabaseOnSqlite(
+        bool catalog
+    ) => HintAsync(server: false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task TheWorkHintPassesOnlyThePublishingDatabaseOnTheTestServer() =>
         HintAsync(server: true);
 
-    [Fact]
-    public Task AFailingDatabaseIsSkippedForThirtySecondsOnSqlite() =>
-        FailingAsync(server: false);
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task TheWorkHintPassesOnlyThePublishingDatabaseOfTheCatalogOnTheTestServer() =>
+        HintAsync(server: true, catalog: true);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task AFailingDatabaseIsSkippedForThirtySecondsOnSqlite(
+        bool catalog
+    ) => FailingAsync(server: false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task AFailingDatabaseIsSkippedForThirtySecondsOnTheTestServer() =>
         FailingAsync(server: true);
 
-    [Fact]
-    public async Task AnIdleDatabaseBacksOffToTheIdleIntervalAndAHintResetsIt()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnIdleDatabaseBacksOffToTheIdleIntervalAndAHintResetsIt(
+        bool catalog
+    )
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         using IHost host = fixture.Build();
         NotificationDispatcher dispatcher =
@@ -261,11 +336,12 @@ public sealed class NotificationTenantTests
             Params = default,
         };
 
-    private static async Task TiesAsync(bool server)
+    private static async Task TiesAsync(bool server, bool catalog = false)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
             server,
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         ITasselliInboxPublisher tasselli =
             fixture.Services.GetRequiredService<ITasselliInboxPublisher>();
@@ -325,11 +401,12 @@ public sealed class NotificationTenantTests
         );
     }
 
-    private static async Task HintAsync(bool server)
+    private static async Task HintAsync(bool server, bool catalog = false)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
             server,
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         string account = Connection(fixture, 0);
         using IHost host = fixture.Build(extra: services =>
@@ -377,11 +454,12 @@ public sealed class NotificationTenantTests
         );
     }
 
-    private static async Task FailingAsync(bool server)
+    private static async Task FailingAsync(bool server, bool catalog = false)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
             server,
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         var router = new FakeTenantRouter(fixture.Router);
         using IHost host = fixture.Build(extra: services =>

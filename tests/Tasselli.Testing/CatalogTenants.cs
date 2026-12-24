@@ -23,8 +23,8 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
         "tasselli-catalog-" + Guid.NewGuid().ToString("N") + ".db"
     );
     private readonly ServiceProvider _services;
-
     private readonly Outage _outage = new();
+    private readonly ShiftedClock _clock = new();
 
     // While set, the catalog cannot be read.
     public bool Unreachable
@@ -48,6 +48,7 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<TimeProvider>(_clock);
         services.AddSingleton<ISecretProtector>(
             new DataProtectionSecretProtector(
                 new EphemeralDataProtectionProvider()
@@ -135,6 +136,9 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
         return tenants;
     }
 
+    // Moves the clock of the catalog on, past the limit of one read a second.
+    public void Advance(TimeSpan by) => _clock.Advance(by);
+
     public Task SuspendAsync(short index) =>
         ChangeAsync(index, row => row.State = TenantState.Suspended);
 
@@ -180,6 +184,25 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
             modelBuilder.ApplyTasselliTenantCatalog();
+    }
+
+    // The system clock, ahead by what a test added.
+    private sealed class ShiftedClock : TimeProvider
+    {
+        private long _shift;
+
+        public void Advance(TimeSpan by) =>
+            Interlocked.Add(ref _shift, by.Ticks);
+
+        public override DateTimeOffset GetUtcNow() =>
+            base.GetUtcNow().AddTicks(Interlocked.Read(ref _shift));
+
+        public override long GetTimestamp() =>
+            base.GetTimestamp()
+            + (long)(
+                TimeSpan.FromTicks(Interlocked.Read(ref _shift)).TotalSeconds
+                * TimestampFrequency
+            );
     }
 
     private sealed class Outage : DbConnectionInterceptor

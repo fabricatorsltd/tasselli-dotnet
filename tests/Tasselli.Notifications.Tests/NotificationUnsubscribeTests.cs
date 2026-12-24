@@ -868,9 +868,11 @@ public sealed partial class NotificationUnsubscribeTests
         );
     }
 
-    [Fact]
-    public Task ATokenNamesItsTenantDatabaseOnSqlite() =>
-        TenantAsync(server: false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ATokenNamesItsTenantDatabaseOnSqlite(bool catalog) =>
+        TenantAsync(server: false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task ATokenNamesItsTenantDatabaseOnTheTestServer() =>
@@ -1079,11 +1081,12 @@ public sealed partial class NotificationUnsubscribeTests
         );
     }
 
-    private static async Task TenantAsync(bool server)
+    private static async Task TenantAsync(bool server, bool catalog = false)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
             server,
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
         await fixture.PublishAsync(Publication("b/1", "s-1"));
@@ -1107,7 +1110,9 @@ public sealed partial class NotificationUnsubscribeTests
         INotificationUnsubscriber unsubscriber = Unsubscriber(fixture);
         long now = fixture.Clock.Now.ToUnixTimeSeconds();
 
-        // The same target named in another store, or in no store.
+        // The same target named in another store, or in no store. The catalog
+        // reads for an unknown index at most once a second.
+        fixture.Tenancy?.Advance(TimeSpan.FromSeconds(2));
         foreach (short index in new short[] { 0, 1, 7 })
         {
             Assert.Equal(

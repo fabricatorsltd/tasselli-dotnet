@@ -236,11 +236,16 @@ public sealed class NotificationWriterTests
         Assert.Equal(0, await fixture.CountAsync<NotificationRecord>());
     }
 
-    [Fact]
-    public async Task TheStoreGuardRefusesAContextOnAnotherDatabase()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheStoreGuardRefusesAContextOnAnotherDatabase(
+        bool catalog
+    )
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         // Context on database 1 (scope a/...), publication for scope b/...
         // which lives in database 2.

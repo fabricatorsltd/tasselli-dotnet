@@ -465,9 +465,11 @@ public sealed class SecurityNotificationTests
         Assert.False(new SecurityNotificationOptions().ImpersonationNotices);
     }
 
-    [Fact]
-    public Task ImpersonationTypesAreSentWhenEnabledAndMutable() =>
-        ImpersonationAsync(server: false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ImpersonationTypesAreSentWhenEnabledAndMutable(bool catalog) =>
+        ImpersonationAsync(server: false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task ImpersonationTypesAreSentWhenEnabledAndMutableOnTheTestServer() =>
@@ -865,12 +867,16 @@ public sealed class SecurityNotificationTests
         Assert.Null(delivery.SnapshotAddress);
     }
 
-    private static async Task ImpersonationAsync(bool server)
+    private static async Task ImpersonationAsync(
+        bool server,
+        bool catalog = false
+    )
     {
         await using NotificationStoreFixture fixture = await SecureAsync(
             options => options.ImpersonationNotices = true,
             server: server,
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         ClaimsPrincipal reader = fixture.Access.Reader(
             "ada",
@@ -990,12 +996,19 @@ public sealed class SecurityNotificationTests
         Action<SecurityNotificationOptions>? configure = null,
         Action<IServiceCollection>? extra = null,
         bool server = false,
-        bool tenants = false
-    ) => CreateAsync(server, tenants, extra: services =>
-        {
-            services.AddTasselliSecurityNotifications(configure);
-            extra?.Invoke(services);
-        });
+        bool tenants = false,
+        bool catalog = false
+    ) =>
+        CreateAsync(
+            server,
+            tenants,
+            extra: services =>
+            {
+                services.AddTasselliSecurityNotifications(configure);
+                extra?.Invoke(services);
+            },
+            catalog: catalog
+        );
 
     private static IPostLoginHook Hook(NotificationStoreFixture fixture) =>
         Assert.Single(fixture.Services.GetServices<IPostLoginHook>());

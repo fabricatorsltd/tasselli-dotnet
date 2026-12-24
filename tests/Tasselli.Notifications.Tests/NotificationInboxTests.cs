@@ -31,17 +31,23 @@ public sealed class NotificationInboxTests
     public Task TheKeysetPagesEveryRowOnceNewestFirstOnTheTestServer() =>
         KeysetAsync(server: true);
 
-    [Fact]
-    public Task TheAccountStoreIsMergedWithOnePositionPerStoreOnSqlite() =>
-        MergedAsync(server: false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TheAccountStoreIsMergedWithOnePositionPerStoreOnSqlite(
+        bool catalog
+    ) => MergedAsync(server: false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task TheAccountStoreIsMergedWithOnePositionPerStoreOnTheTestServer() =>
         MergedAsync(server: true);
 
-    [Fact]
-    public Task MarkReadAndReadAllWriteInTheStoreThatHoldsTheRowOnSqlite() =>
-        ReadsAsync(server: false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task MarkReadAndReadAllWriteInTheStoreThatHoldsTheRowOnSqlite(
+        bool catalog
+    ) => ReadsAsync(server: false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task MarkReadAndReadAllWriteInTheStoreThatHoldsTheRowOnTheTestServer() =>
@@ -71,11 +77,14 @@ public sealed class NotificationInboxTests
     public Task PreferencesAndDigestSettingsAreStoredPerScopeOnTheTestServer() =>
         PreferencesAsync(server: true);
 
-    [Fact]
-    public async Task TheReaderIsResolvedBeforeAnyStoreOpens()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheReaderIsResolvedBeforeAnyStoreOpens(bool catalog)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         var stranger = new ClaimsPrincipal(new ClaimsIdentity());
 
@@ -414,11 +423,12 @@ public sealed class NotificationInboxTests
         );
     }
 
-    private static async Task MergedAsync(bool server)
+    private static async Task MergedAsync(bool server, bool catalog = false)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
             server,
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         ITasselliInboxPublisher tasselli =
             fixture.Services.GetRequiredService<ITasselliInboxPublisher>();
@@ -472,11 +482,12 @@ public sealed class NotificationInboxTests
         Assert.Equal(1, await fixture.CountAsync<NotificationRecord>(2));
     }
 
-    private static async Task ReadsAsync(bool server)
+    private static async Task ReadsAsync(bool server, bool catalog = false)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
             server,
-            tenants: true
+            tenants: true,
+            catalog: catalog
         );
         ITasselliInboxPublisher tasselli =
             fixture.Services.GetRequiredService<ITasselliInboxPublisher>();

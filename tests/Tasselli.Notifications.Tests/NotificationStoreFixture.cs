@@ -55,6 +55,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
     public FakeCatalog Catalog { get; } = new();
 
+    // Set when the databases of the tenants sit behind the catalog router.
+    public CatalogTenants<TenantStoreContext>? Tenancy { get; private set; }
+
     public FakeAccess Access { get; } = new();
 
     public FakeDirectory Directory { get; } = new();
@@ -103,7 +106,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         Action<NotificationDispatcherOptions>? dispatch = null,
         bool realOutbox = false,
         Action<IServiceCollection>? extra = null,
-        string prefix = "notify"
+        string prefix = "notify",
+        bool catalog = false
     )
     {
         var fixture = new NotificationStoreFixture(server, prefix)
@@ -135,11 +139,52 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             await context.Database.EnsureCreatedAsync();
         }
         fixture.Router = fixture.CreateRouter();
+        if (catalog)
+        {
+            await fixture.UseCatalogAsync();
+        }
         fixture.RealOutbox = realOutbox;
         fixture._host = fixture.Build(configure, limiter, dispatch, extra);
         fixture._scope = fixture._host.Services.CreateScope();
         fixture.Services = fixture._scope.ServiceProvider;
         return fixture;
+    }
+
+    public async Task SuspendAsync(short index)
+    {
+        if (Tenancy is { } tenancy)
+        {
+            await tenancy.SuspendAsync(index);
+        }
+        else
+        {
+            Router.Suspended.Add(index);
+        }
+    }
+
+    public async Task ResumeAsync(short index)
+    {
+        if (Tenancy is { } tenancy)
+        {
+            await tenancy.ResumeAsync(index);
+        }
+        else
+        {
+            Router.Suspended.Clear();
+        }
+    }
+
+    // The tenant of one database cannot be used.
+    public async Task BreakAsync(short index)
+    {
+        if (Tenancy is { } tenancy)
+        {
+            await tenancy.BreakAsync(index);
+        }
+        else
+        {
+            Router.Unavailable.Add(index);
+        }
     }
 
     public IHost Build(
@@ -311,6 +356,10 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     {
         _scope?.Dispose();
         _host?.Dispose();
+        if (Tenancy is { } tenancy)
+        {
+            await tenancy.DisposeAsync();
+        }
         if (_server)
         {
             foreach (Func<DbContext> open in _openers.Values)
@@ -350,6 +399,49 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
                 opened.Add(context, database.Index);
                 return ValueTask.FromResult(context);
             },
+        };
+    }
+
+    // Database 0 stays the one of the fixture, in the place of the account
+    // database; databases 1 and 2 are those of the tenants of their scopes.
+    private async Task UseCatalogAsync()
+    {
+        Tenancy = await CatalogTenants<TenantStoreContext>.CreateAsync(
+            _server,
+            _openers
+                .Where(pair => pair.Key != 0)
+                .ToDictionary(
+                    pair => pair.Key,
+                    pair =>
+                        (Func<TenantStoreContext>)(
+                            () => (TenantStoreContext)pair.Value()
+                        )
+                ),
+            scope =>
+                scope.StartsWith("missing/", StringComparison.Ordinal) ? null
+                : scope.StartsWith("b/", StringComparison.Ordinal) ? "t2"
+                : "t1"
+        );
+        ITenantDatabaseRouter router = Tenancy.Router;
+        Func<DbContext, ValueTask<short?>> tagged = Router.IndexOf!;
+        Router = new FakeTenantRouter(router)
+        {
+            Scope = scope =>
+                router
+                    .ForScopeAsync(scope, default)
+                    .AsTask()
+                    .GetAwaiter()
+                    .GetResult()
+                    ?.Index,
+            Running = () => Tenancy.Running,
+            // A context the catalog opened, or one of the fixture.
+            IndexOf = async context =>
+                await router.IndexOfAsync(context, default)
+                ?? await tagged(context),
+            Open = (database, access, cancellationToken) =>
+                database.Index == 0
+                    ? ValueTask.FromResult(Open(0))
+                    : router.OpenAsync(database, access, cancellationToken),
         };
     }
 
@@ -404,6 +496,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.ApplyTasselliNotifications();
+            // For the databases of the tenants behind the catalog router.
+            modelBuilder.ApplyTasselliTenantIdentity();
             modelBuilder.ApplyConfiguration(new MailOutboxConfiguration());
             modelBuilder.ApplyConfiguration(
                 new MailOutboxMarkerConfiguration()
