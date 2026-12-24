@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -17,7 +18,8 @@ public static class TenantDatabaseHealthRegistration
     /// take the instance out of rotation. A database that has not answered
     /// after four fifths of the timeout counts as unreachable. The data names the unreachable
     /// indexes. A database is not started when less than a quarter of that time
-    /// is left, and counts as not checked. accountOnly connects to the account
+    /// is left, and counts as not checked; the next run begins with it.
+    /// accountOnly connects to the account
     /// database alone, for a host with many databases. With
     /// AddTasselliTenantDatabases the list is the last one read from the
     /// catalog, and the result is also Degraded while the catalog cannot be
@@ -36,12 +38,15 @@ public static class TenantDatabaseHealthRegistration
     )
     {
         ArgumentNullException.ThrowIfNull(builder);
+        // Each run has a check of its own; the registration outlives them.
+        var next = new StrongBox<int>();
         return builder.Add(
             new HealthCheckRegistration(
                 name,
                 services => new TenantDatabaseHealthCheck(
                     services.GetRequiredService<ITenantDatabaseRouter>(),
-                    accountOnly
+                    accountOnly,
+                    next
                 ),
                 failureStatus,
                 tags ?? ["ready"],
@@ -54,7 +59,8 @@ public static class TenantDatabaseHealthRegistration
 // Reports error types only: exception messages can carry connection details.
 internal sealed class TenantDatabaseHealthCheck(
     ITenantDatabaseRouter router,
-    bool accountOnly
+    bool accountOnly,
+    StrongBox<int> next
 ) : IHealthCheck
 {
     private const int Parallelism = 4;
@@ -126,8 +132,14 @@ internal sealed class TenantDatabaseHealthCheck(
         }
         var unreachable = new ConcurrentDictionary<string, object>();
         int notChecked = 0;
+        // A run goes on after the databases that the last one started, so with
+        // too many of them each one gets its turn.
+        int first =
+            tenants.Count == 0
+                ? 0
+                : Volatile.Read(ref next.Value) % tenants.Count;
         await Parallel.ForEachAsync(
-            tenants,
+            tenants.Skip(first).Concat(tenants.Take(first)),
             new ParallelOptions { MaxDegreeOfParallelism = Parallelism },
             async (database, _) =>
             {
@@ -146,6 +158,8 @@ internal sealed class TenantDatabaseHealthCheck(
                 }
             }
         );
+        // Not added to what is there: runs at the same time began at one place.
+        Volatile.Write(ref next.Value, first + tenants.Count - notChecked);
         return Result(list, unreachable, notChecked);
     }
 

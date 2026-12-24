@@ -293,6 +293,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   that has not answered after four fifths of it counts as down, with the reason
   `timeout`. A database is not started when less than a quarter of that time is
   left: the data counts those as `not-checked`, which alone does not degrade.
+  The next run begins with them, so with many databases a few runs reach all.
 - With `AddTasselliTenantDatabases` a probe takes the list of tenants that was
   read last from the catalog. It causes a new read only when that list is older
   than `MaximumStaleness` or a tenant database refuses the connection, at most

@@ -201,7 +201,11 @@ public sealed class CatalogHealthCheckTests
         TimeSpan? timeout = null
     )
     {
-        var check = new TenantDatabaseHealthCheck(host.Router(), accountOnly);
+        var check = new TenantDatabaseHealthCheck(
+            host.Router(),
+            accountOnly,
+            new()
+        );
         var context = new HealthCheckContext
         {
             Registration = new(

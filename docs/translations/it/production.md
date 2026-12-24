@@ -306,7 +306,8 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   database che non ha risposto dopo quattro quinti del limite conta come fermo,
   con il motivo `timeout`. Un database non viene avviato quando resta meno di un
   quarto di quel tempo: i dati lo contano in `not-checked`, che da solo non
-  porta a Degraded.
+  porta a Degraded. L'esecuzione successiva comincia da quelli, quindi con molti
+  database poche esecuzioni li raggiungono tutti.
 - Con `AddTasselliTenantDatabases` una sonda prende l'elenco dei tenant letto per
   ultimo dal catalogo. Provoca una nuova lettura solo quando quell'elenco è più
   vecchio di `MaximumStaleness` o un database di tenant rifiuta la connessione,

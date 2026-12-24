@@ -881,7 +881,7 @@ catalog it follows these rules:
 - The full check belongs on an endpoint for monitoring, called less often. Each
   run opens a connection to every tenant database and can keep its pool from
   emptying. Databases the run had no time to reach are counted as not checked,
-  not as unreachable.
+  not as unreachable, and the next run begins with them.
 - The data names the index and one reason: unreachable, timeout, identity,
   schema or credential. It never holds a tenant id or a connection.
 - Suspended tenants are checked, because erasure and sealing need them. Tenants

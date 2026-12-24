@@ -176,6 +176,72 @@ public sealed class TenantDatabaseHealthCheckTests
         Assert.InRange((int)entry.Data["not-checked"], 1, 199);
     }
 
+    [Fact]
+    public async Task Each_run_goes_on_after_the_databases_of_the_last_one()
+    {
+        await CheckAsync(Router());
+        FakeTenantRouter router = Fleet(10, Timeout.InfiniteTimeSpan);
+        await using ServiceProvider provider = Services(
+            router,
+            timeout: TimeSpan.FromSeconds(3)
+        );
+        HealthCheckService checks =
+            provider.GetRequiredService<HealthCheckService>();
+
+        // Four databases hang until the end of each run.
+        var runs = new List<short[]>();
+        for (int run = 0; run < 3; run++)
+        {
+            int before = router.Openings.Count;
+            HealthReport report = await checks
+                .CheckHealthAsync()
+                .WaitAsync(TimeSpan.FromMinutes(2));
+            Assert.Equal(
+                6,
+                report.Entries["tasselli-databases"].Data["not-checked"]
+            );
+            runs.Add([
+                .. router
+                    .Opened.Skip(before)
+                    .Where(index => index != 0)
+                    .Order(),
+            ]);
+        }
+
+        Assert.Equal<short>([1, 2, 3, 4], runs[0]);
+        Assert.Equal<short>([5, 6, 7, 8], runs[1]);
+        Assert.Equal<short>([1, 2, 9, 10], runs[2]);
+    }
+
+    // Two probes at once start the same databases, and the next one goes on
+    // after them, not after twice as many.
+    [Fact]
+    public async Task Runs_at_the_same_time_skip_no_database()
+    {
+        await CheckAsync(Router());
+        FakeTenantRouter router = Fleet(8, Timeout.InfiniteTimeSpan);
+        await using ServiceProvider provider = Services(
+            router,
+            timeout: TimeSpan.FromSeconds(3)
+        );
+        HealthCheckService checks =
+            provider.GetRequiredService<HealthCheckService>();
+
+        await Task.WhenAll(checks.CheckHealthAsync(), checks.CheckHealthAsync())
+            .WaitAsync(TimeSpan.FromMinutes(2));
+        int before = router.Openings.Count;
+        await checks.CheckHealthAsync().WaitAsync(TimeSpan.FromMinutes(2));
+
+        Assert.Equal<short>(
+            [1, 1, 2, 2, 3, 3, 4, 4],
+            router.Opened.Take(before).Where(index => index != 0).Order()
+        );
+        Assert.Equal<short>(
+            [5, 6, 7, 8],
+            router.Opened.Skip(before).Where(index => index != 0).Order()
+        );
+    }
+
     // The account database and so many tenants, each one slow to open.
     private static FakeTenantRouter Fleet(int tenants, TimeSpan delay) =>
         new([.. Enumerable.Range(0, tenants + 1).Select(index => (short)index)])
@@ -225,6 +291,28 @@ public sealed class TenantDatabaseHealthCheckTests
         List<string>? tags = null
     )
     {
+        await using ServiceProvider provider = Services(
+            router,
+            accountOnly,
+            failureStatus,
+            timeout
+        );
+        HealthReport report = await provider
+            .GetRequiredService<HealthCheckService>()
+            .CheckHealthAsync()
+            .WaitAsync(TimeSpan.FromMinutes(2));
+        HealthReportEntry entry = report.Entries["tasselli-databases"];
+        tags?.AddRange(entry.Tags);
+        return entry;
+    }
+
+    private static ServiceProvider Services(
+        FakeTenantRouter router,
+        bool accountOnly = false,
+        HealthStatus? failureStatus = null,
+        TimeSpan? timeout = null
+    )
+    {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<ITenantDatabaseRouter>(router);
@@ -235,16 +323,7 @@ public sealed class TenantDatabaseHealthCheckTests
                 failureStatus: failureStatus,
                 timeout: timeout ?? TimeSpan.FromMinutes(1)
             );
-        await using ServiceProvider provider = services.BuildServiceProvider(
-            validateScopes: true
-        );
-        HealthReport report = await provider
-            .GetRequiredService<HealthCheckService>()
-            .CheckHealthAsync()
-            .WaitAsync(TimeSpan.FromMinutes(2));
-        HealthReportEntry entry = report.Entries["tasselli-databases"];
-        tags?.AddRange(entry.Tags);
-        return entry;
+        return services.BuildServiceProvider(validateScopes: true);
     }
 
     private sealed class EmptyContext(DbContextOptions<EmptyContext> options)
