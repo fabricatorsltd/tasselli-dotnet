@@ -147,45 +147,26 @@ internal sealed class TenantCatalogStore<TAccount>(
     /// Changes the row of a run that still holds its tenant, and renews or
     /// releases the lease. Returns the row as it was written.
     /// </summary>
-    public Task<TenantDatabaseRecord> WriteAsync(
+    public async Task<TenantDatabaseRecord> WriteAsync(
         TenantDatabaseRecord held,
         Func<TAccount, TenantDatabaseRecord, CancellationToken, Task>? change,
         bool release,
         CancellationToken cancellationToken
     )
     {
-        short index = held.Index;
-        return CallAsync(
-            async (context, token) =>
+        // A renewal that took too long is given up and can still commit between
+        // the read and the save. Each round follows such a write, and ends the
+        // run when another one holds the tenant.
+        while (true)
+        {
+            if (
+                await TryWriteAsync(held, change, release, cancellationToken) is
+                { } written
+            )
             {
-                TenantDatabaseRecord row = await context
-                    .Set<TenantDatabaseRecord>()
-                    .AsTracking()
-                    .SingleAsync(row => row.Index == index, token);
-                DateTimeOffset now = Time.GetUtcNow();
-                if (
-                    row.LeaseOwner != held.LeaseOwner
-                    || row.LeaseExpiresUtcTicks is not { } expires
-                    || expires <= now.UtcTicks
-                )
-                {
-                    throw Lost();
-                }
-                if (change is not null)
-                {
-                    await change(context, row, token);
-                    row.UpdatedUtcTicks = now.UtcTicks;
-                }
-                row.LeaseExpiresUtcTicks = release
-                    ? null
-                    : (now + Times.Length).UtcTicks;
-                row.Version++;
-                return await SaveAsync(context, row, token)
-                    ? row
-                    : throw Lost();
-            },
-            cancellationToken
-        );
+                return written;
+            }
+        }
     }
 
     /// <summary>Stores the connection of a role as its next version, in the transaction of the row.</summary>
@@ -352,8 +333,48 @@ internal sealed class TenantCatalogStore<TAccount>(
             cancellationToken
         );
 
-    // Whether the change is in the database; false when another run changed the
-    // row first.
+    // Null when the row was changed after it was read.
+    private Task<TenantDatabaseRecord?> TryWriteAsync(
+        TenantDatabaseRecord held,
+        Func<TAccount, TenantDatabaseRecord, CancellationToken, Task>? change,
+        bool release,
+        CancellationToken cancellationToken
+    )
+    {
+        short index = held.Index;
+        return CallAsync<TenantDatabaseRecord?>(
+            async (context, token) =>
+            {
+                TenantDatabaseRecord row = await context
+                    .Set<TenantDatabaseRecord>()
+                    .AsTracking()
+                    .SingleAsync(row => row.Index == index, token);
+                DateTimeOffset now = Time.GetUtcNow();
+                if (
+                    row.LeaseOwner != held.LeaseOwner
+                    || row.LeaseExpiresUtcTicks is not { } expires
+                    || expires <= now.UtcTicks
+                )
+                {
+                    throw Lost();
+                }
+                if (change is not null)
+                {
+                    await change(context, row, token);
+                    row.UpdatedUtcTicks = now.UtcTicks;
+                }
+                row.LeaseExpiresUtcTicks = release
+                    ? null
+                    : (now + Times.Length).UtcTicks;
+                row.Version++;
+                return await SaveAsync(context, row, token) ? row : null;
+            },
+            cancellationToken
+        );
+    }
+
+    // Whether the change is in the database; false when another write changed
+    // the row first.
     private async Task<bool> SaveAsync(
         TAccount context,
         TenantDatabaseRecord row,
@@ -385,7 +406,8 @@ internal sealed class TenantCatalogStore<TAccount>(
 
     // A commit can succeed while its answer is lost: the caller sees an error,
     // or the execution strategy repeats the write and finds its own change. Only
-    // the run that holds the row writes under its owner.
+    // the run that holds the row writes under its owner, and two of its writes
+    // that reach the same Version end the lease at different times.
     private async Task<bool> IsWrittenAsync(
         TenantDatabaseRecord row,
         CancellationToken cancellationToken
@@ -394,6 +416,7 @@ internal sealed class TenantCatalogStore<TAccount>(
         short index = row.Index;
         Guid? owner = row.LeaseOwner;
         long version = row.Version;
+        long? expires = row.LeaseExpiresUtcTicks;
         try
         {
             await using TAccount context = await OpenAsync(cancellationToken);
@@ -403,7 +426,8 @@ internal sealed class TenantCatalogStore<TAccount>(
                     stored =>
                         stored.Index == index
                         && stored.LeaseOwner == owner
-                        && stored.Version == version,
+                        && stored.Version == version
+                        && stored.LeaseExpiresUtcTicks == expires,
                     cancellationToken
                 );
         }

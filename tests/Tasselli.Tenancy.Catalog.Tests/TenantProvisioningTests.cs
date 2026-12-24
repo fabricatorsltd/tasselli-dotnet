@@ -114,6 +114,37 @@ public sealed class TenantProvisioningTests
         Assert.Equal(0, second.Databases.Count("create:a"));
     }
 
+    // Both find the lease of a dead process ended before one of them writes.
+    [Fact]
+    public async Task One_of_two_runs_that_find_a_lease_ended_goes_on()
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        ProvisioningProcess dead = fixture.Process();
+        dead.Gate.DieBefore(TenantProvisioningStep.Connected);
+        Assert.Equal(1, (await dead.CreateAsync("a")).LastStep);
+        fixture.Catalog.Clock.Advance(AfterLease);
+        var block = new Block("create");
+        ProvisioningProcess second = fixture.Process(databases =>
+            databases.Before = block.RunAsync
+        );
+        ProvisioningProcess first = fixture.Process();
+        Task<TenantProvisioningResult>? running = null;
+        first.Gate.Writing = async _ =>
+        {
+            running ??= second.CreateAsync("a");
+            await block.Entered.WaitAsync(Guard);
+        };
+
+        TenantProvisioningResult refused = await first.CreateAsync("a");
+        block.Release();
+
+        Assert.Equal(new("a", 1, "Busy"), refused);
+        Assert.Equal(new("a", 7, null), await running!.WaitAsync(Guard));
+        Assert.Equal(0, first.Databases.Count("create:a"));
+        Assert.Equal(1, second.Databases.Count("create:a"));
+    }
+
     [Fact]
     public Task Tenants_created_at_once_get_their_own_index() =>
         AtOnceAsync(server: false);
@@ -585,6 +616,49 @@ public sealed class TenantProvisioningTests
                     .SingleAsync()
             ).CredentialVersion
         );
+    }
+
+    // A renewal that took too long is given up and commits later, between the
+    // read and the write of a step. It leaves the Version that the step wanted
+    // to write, under the same owner.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(7)]
+    public async Task A_late_renewal_does_not_pass_for_the_write_of_a_step(
+        int step
+    )
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        ProvisioningProcess process = fixture.Process(times: NoRenewal);
+        TenantCatalogStore<AccountDb> store =
+            process.Host.Services.GetRequiredService<
+                TenantCatalogStore<AccountDb>
+            >();
+        int late = 0;
+        process.Gate.Writing = async row =>
+        {
+            if ((int)row.Step == step && Interlocked.Exchange(ref late, 1) == 0)
+            {
+                fixture.Catalog.Clock.Advance(TimeSpan.FromSeconds(20));
+                _ = await store.WriteAsync(
+                    row,
+                    null,
+                    release: false,
+                    CancellationToken.None
+                );
+            }
+        };
+
+        Assert.Equal(new("a", 7, null), await process.CreateAsync("a"));
+
+        Assert.Equal(1, late);
+        Assert.Equal(TenantState.Active, (await fixture.RowAsync("a")).State);
+        Assert.Equal(
+            1,
+            await fixture.CountAsync<TenantApplicationConnectionRecord>()
+        );
+        Assert.Equal(1, process.Databases.Count("create:a"));
     }
 
     // The host reads with its account context: it neither tracks nor looks for
