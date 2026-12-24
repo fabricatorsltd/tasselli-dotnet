@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Auditing;
@@ -104,6 +105,52 @@ public sealed class AuditUpgradeFixtureTests
         Assert.Equal(2, report.CheckpointsVerified);
     }
 
+    // Exports the named release wrote, with what its own verifier answered;
+    // entries with revealed values, an object replaced whole, access events
+    // with their details and chains that start after a retirement.
+    [Theory]
+    [InlineData("exports-0.31.0.json")]
+    [InlineData("exports-0.39.1.json")]
+    public async Task AnExportOfAnEarlierReleaseVerifiesAsItDidThere(
+        string file
+    )
+    {
+        ReleasedExport[] exports = JsonSerializer.Deserialize<ReleasedExport[]>(
+            await File.ReadAllTextAsync(FixturePath(file)),
+            JsonSerializerOptions.Web
+        )!;
+        Assert.NotEmpty(exports);
+        foreach (ReleasedExport export in exports)
+        {
+            using var bundle = new MemoryStream(
+                Encoding.UTF8.GetBytes(string.Join('\n', export.Lines))
+            );
+            AuditVerificationReport report = await new AuditChainVerifier(
+                [],
+                new TestClock(new DateTimeOffset(export.ReadUtcTicks, default))
+            ).VerifyBundleAsync(
+                bundle,
+                export.Keys,
+                [],
+                new AuditVerificationOptions
+                {
+                    RetentionKeys = export.RetentionKeys,
+                    MinimumRetention =
+                        export.MinimumRetentionTicks.ToImmutableDictionary(
+                            item => item.Key,
+                            item => TimeSpan.FromTicks(item.Value)
+                        ),
+                }
+            );
+
+            Assert.Equal(
+                export.Issues,
+                report.Issues.Select(issue => issue.Kind + " " + issue.Sequence)
+            );
+            Assert.Equal(export.Entries, report.EntriesChecked);
+        }
+    }
+
     // After a key rotation: k2 signs, the 0.31.0 key k1 stays published as retired.
     internal static AuditFixture Open() =>
         new(
@@ -123,4 +170,15 @@ public sealed class AuditUpgradeFixtureTests
             "Records:default",
             f.Signer.PublicKeys
         );
+
+    private sealed record ReleasedExport(
+        string Name,
+        long ReadUtcTicks,
+        ImmutableArray<AuditPublicKey> Keys,
+        ImmutableArray<AuditPublicKey> RetentionKeys,
+        Dictionary<string, long> MinimumRetentionTicks,
+        long Entries,
+        string[] Issues,
+        string[] Lines
+    );
 }

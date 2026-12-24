@@ -1118,6 +1118,23 @@ checkpoints up to the end of the exported range when the export covers part
 of the chain. Export up to a checkpoint (`to`) to hand over a fully signed
 copy.
 
+Anything in the file that neither a hash nor a signature covers, and that the
+exporter does not write, is reported as `ContentAltered`: an entry line without
+its seal, a line of another type, a member nobody writes or one written twice, a
+checkpoint of another chain or range. The chain does not prove four things about an
+exported file:
+
+- `revealed`, the decrypted values of an export made with
+  `IncludeProtectedValues`. The chain covers their ciphertext. The verifier
+  reports a revealed value that stands for no `Protect` field of its entry, but it
+  has no key to compare the value itself. To rely on one, decrypt the ciphertext in
+  `payload` with the system that holds the key.
+- That nobody took away a `revealed` member, or the `contentHash` inside the
+  `content` of an entry: the verifier does not notice that one is missing. It does
+  report a `contentHash` that was changed.
+- The manifest: its range is checked against the entries, the rest of it is a label.
+- `sealedUtcTicks` of a seal, `id` and `externalReceipt` of a checkpoint.
+
 ## Export for inspection
 
 ```csharp
@@ -1534,7 +1551,9 @@ is consistent, but no trusted key signed a checkpoint over its last entry, so
 its origin is unproven. This happens when you give no `--keys` (the keys inside
 the file prove nothing, and the output says so) or when entries follow the last
 checkpoint. `broken` means an issue other than `Unauthenticated`: an altered
-entry, a gap, a broken link, a bad signature or a removed tail. `retired` is
+entry, a gap, a broken link, a bad signature, a removed tail or content that
+nothing covers (`ContentAltered`). When the export shows revealed values, the text
+output says that they are not proven, whatever the result. `retired` is
 not tampering either: the export's range ends before the retirement it starts
 after (`RangeRetired`), so no entry was checked.
 

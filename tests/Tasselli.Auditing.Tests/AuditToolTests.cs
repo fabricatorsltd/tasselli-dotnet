@@ -103,6 +103,52 @@ public sealed partial class AuditToolTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RevealedValuesAreNamedAsNotProven()
+    {
+        await using AuditFixture fixture = new();
+        await fixture.InitializeAsync();
+        using (fixture.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = fixture.CreateDbContext();
+            db.Add(new AuditBatch { Name = "a", Note = "note-1" });
+            await db.SaveChangesAsync();
+        }
+        await fixture.AddBatchesAsync("b", "c");
+        BundleData shown = await ExportedAsync(fixture, reveal: true);
+        BundleData plain = await ExportedAsync(fixture);
+        const string Notice = "Revealed values: present, not proven";
+
+        ToolResult result = await VerifyAsync(shown.Bundle);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains(Notice, result.Output);
+        Assert.DoesNotContain(
+            Notice,
+            (await VerifyAsync(plain.Bundle)).Output,
+            StringComparison.Ordinal
+        );
+
+        // A value for a field that holds no protected one.
+        ToolResult altered = await VerifyAsync(
+            shown.Bundle.Replace(
+                "\"revealed\":{\"Note\"",
+                "\"revealed\":{\"Name\"",
+                StringComparison.Ordinal
+            )
+        );
+        Assert.Equal(1, altered.ExitCode);
+        Assert.Contains("Issue: ContentAltered sequence=1", altered.Output);
+        Assert.Contains("Result: BROKEN", altered.Output);
+
+        Task<ToolResult> VerifyAsync(string bundle) =>
+            RunToolAsync(
+                "verify",
+                Write("bundle.jsonl", bundle),
+                "--keys",
+                shown.KeysFile
+            );
+    }
+
+    [Fact]
     [Trait("Platform", "true")]
     public async Task AFormat2BundleVerifiesWithTheTool()
     {
@@ -582,7 +628,10 @@ public sealed partial class AuditToolTests : IAsyncLifetime
         return await ExportedAsync(fixture);
     }
 
-    private async Task<BundleData> ExportedAsync(AuditFixture fixture)
+    private async Task<BundleData> ExportedAsync(
+        AuditFixture fixture,
+        bool reveal = false
+    )
     {
         // The sealer signs at every third entry, so the head is covered.
         await fixture.SealAsync();
@@ -591,14 +640,18 @@ public sealed partial class AuditToolTests : IAsyncLifetime
             [fixture.Source],
             [],
             fixture.Clock,
-            fixture.Signer
+            fixture.Signer,
+            protector: AuditFixture.Protector
         ).ExportAsync(
             output,
             AuditExportRequest.For(
                 AuditStream.Records,
                 "default",
                 AuditExportFormat.JsonLines
-            ),
+            ) with
+            {
+                IncludeProtectedValues = reveal,
+            },
             default
         );
         AuditPublicKey key = fixture.Signer.PublicKeys[0];

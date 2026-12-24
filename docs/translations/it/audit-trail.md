@@ -1200,6 +1200,23 @@ nulla. Passa solo i checkpoint fidati fino alla fine dell'intervallo esportato
 quando l'export copre una parte della chain. Esporta fino a un checkpoint
 (`to`) per consegnare una copia interamente firmata.
 
+Tutto ciò che nel file non è coperto né da un hash né da una firma, e che
+l'exporter non scrive, viene segnalato come `ContentAltered`: una riga di voce senza
+il suo sigillo, una riga di un altro tipo, un membro che nessuno scrive o uno scritto
+due volte, un checkpoint di un'altra chain o di un altro intervallo. Di un file
+esportato la chain non dimostra quattro cose:
+
+- `revealed`, i valori decifrati di un export fatto con `IncludeProtectedValues`. La
+  chain copre il loro testo cifrato. Il verificatore segnala un valore rivelato che
+  non corrisponde a nessun campo `Protect` della sua voce, ma non ha una chiave per
+  confrontare il valore stesso. Per farvi affidamento, decifra il testo cifrato in
+  `payload` con il sistema che possiede la chiave.
+- Che nessuno abbia tolto un membro `revealed`, o il `contentHash` dentro il
+  `content` di una voce: il verificatore non si accorge che ne manca uno. Segnala
+  invece un `contentHash` modificato.
+- Il manifest: il suo intervallo è confrontato con le voci, il resto è un'etichetta.
+- `sealedUtcTicks` di un sigillo, `id` ed `externalReceipt` di un checkpoint.
+
 ## Esportare per l'ispezione
 
 ```csharp
@@ -1642,7 +1659,9 @@ checkpoint sulla sua ultima voce, quindi la sua origine non è dimostrata. Succe
 quando non passi `--keys` (le chiavi dentro il file non provano nulla, e
 l'output lo dice) oppure quando ci sono voci dopo l'ultimo checkpoint. `broken`
 indica un problema diverso da `Unauthenticated`: una voce alterata, un buco,
-un legame rotto, una firma errata o una coda rimossa. Nemmeno `retired` è una
+un legame rotto, una firma errata, una coda rimossa o un contenuto che nulla copre
+(`ContentAltered`). Quando l'export mostra valori rivelati, l'output di testo dice
+che non sono dimostrati, qualunque sia il risultato. Nemmeno `retired` è una
 manomissione: l'intervallo dell'export finisce prima del ritiro dopo il quale
 parte (`RangeRetired`), quindi non è stata controllata alcuna voce.
 
