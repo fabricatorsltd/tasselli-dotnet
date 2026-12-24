@@ -11,8 +11,20 @@ public interface IEfUpsertMap<TDbContext, TEntity, TKey>
 {
     Func<TDbContext, DbSet<TEntity>> DbSet { get; }
 
+    /// <summary>
+    /// The property that tells rows apart, or a new expression over several
+    /// properties, such as row =&gt; new InvoiceKey(row.TenantId, row.Number).
+    /// Where rows belong to tenants, it must contain the tenant: otherwise an
+    /// incoming row updates the row of another tenant with the same number.
+    /// Keys are compared by value: use a record, a tuple or an anonymous type.
+    /// A class that does not override Equals is refused at the first batch.
+    /// </summary>
     Expression<Func<TEntity, TKey>> KeySelectorExpr { get; }
 
+    /// <summary>
+    /// Runs after the incoming values are copied to a stored row, for example to
+    /// keep a column as it was.
+    /// </summary>
     Action<EntityEntry<TEntity>, TEntity>? OnUpdate { get; }
 }
 
