@@ -416,20 +416,23 @@ Per database, one pass through `TenantDatabasePasses`:
    expired lease, whose subscription is `Enabled` and not paused (a ping's
    delivery is claimed whatever the subscription's state, but waits out its
    pause).
-   - Read the scopes that have claimable rows: a `GroupBy` on scope with
-     the earliest due time, ordered by it, at most `BatchSize` scopes.
+   - Read the scopes that have claimable rows and room under both caps
+     below, counted from the live leases: at most `BatchSize` scopes, by
+     name from the one after the furthest scope the last claim read, and
+     around. The place is kept in memory, one for each database and process.
    - For each of those scopes, read its own earliest claimable rows, at
      most `PerScopeInFlight` (4) minus the rows of that scope already
      `Leased` with a live lease, and at most `PerSubscriptionInFlight` (2)
      per subscription, counted the same way.
    - Take the rows round-robin across scopes, one per scope per turn, the
-     scopes with the fewest rows in flight first and the starting scope
-     rotating between passes among equals, until as many rows as the free
-     sending slots allow are chosen: those of the node for that database
-     (`Parallelism` minus the sends still running), within the node's
-     slots across every database (`DatabaseParallelism` times
-     `Parallelism`, minus the sends still running), and never more than
-     `BatchSize`.
+     scopes with the fewest rows in flight first and then in the order they
+     were read, until as many rows as the free sending slots allow are
+     chosen. A scope passed over has rows in flight, so one with none gets
+     its turn within one round. The free slots are those of the node for
+     that database (`Parallelism` minus the sends still running), within the
+     node's slots across every database (`DatabaseParallelism` times
+     `Parallelism`, minus the sends still running). A claim never takes more
+     than `BatchSize` rows.
    - Claim each with one conditional `ExecuteUpdate`, as
      `SecurityAlertDispatcher` does
      (`src/Tasselli.Detection.EntityFrameworkCore/SecurityAlertDispatcher.cs:104-135`).
@@ -969,6 +972,8 @@ migration. No existing package changes.
     of each, and the busy scope never holds more than 4 rows `Leased`;
   - a scope whose rows are all due later than another scope's 1,000 rows
     is still read, because scopes are read before rows;
+  - more scopes than a claim reads are all served within one round, and 50
+    scopes at a cap, their own or that of a subscription, take no place;
   - two dispatchers never send a delivery twice within a lease
     (PostgreSQL and SQL Server); one batch per database per pass over
     several SQLite databases;

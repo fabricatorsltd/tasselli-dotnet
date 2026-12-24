@@ -169,9 +169,12 @@ manutenzione.
   lento non occupa mai tutti gli slot di invio. `BatchSize` (50) limita gli
   scope che una presa legge e le righe che prende; gli slot liberi, al massimo
   `Parallelism`, di solito ne prendono meno, e la presa smette di leggere scope
-  quando altrettanti hanno righe. Gli scope esclusi vengono per primi in una
-  passata successiva, perché la partenza si sposta di uno scope e quelli scelti
-  hanno consegne in corso. Il mittente tiene fino a 256
+  quando altrettanti hanno righe. Ogni presa prosegue per nome di scope
+  dall'ultimo letto dalla precedente, e dopo l'ultimo nome ricomincia. Uno scope o
+  una sottoscrizione al proprio limite non occupa nessun posto, e l'età delle
+  righe non conta. Quindi uno scope con consegne in scadenza e nessuna in corso
+  aspetta al massimo un giro: 25 prese con 200 scope così e 8 slot liberi. Il
+  mittente tiene fino a 256
   connessioni per host, quindi i tenant i cui endpoint condividono un host non
   si mettono in coda dietro le richieste lente degli altri. I limiti sono letti
   dal database prima di ogni presa, quindi nodi che passano lo stesso database
@@ -210,14 +213,21 @@ internal sealed class TenantWebhookGate(ITenantDirectory tenants) : IWebhookDeli
 | `Send` | Prosegue | Invariata |
 | `Skip` | Finisce `Failed` con `Refused`, nessun tentativo contato | Invariata: nessuna pausa, nessun fallimento |
 | `Disable` | Finisce `Failed` con `Refused`, nessun tentativo contato | Disabilitata con il motivo `Host` |
-| Un'eccezione, nessuna risposta in 5 secondi o un valore non definito | Non parte nulla; si chiede di nuovo dopo il suo lease, fino a `MaximumAge` | Invariata |
+| Un'eccezione, nessuna risposta in 5 secondi o un valore non definito | Non parte nulla; si chiede di nuovo dopo un'attesa che cresce fino a 10 minuti, fino a `MaximumAge` | Invariata |
 
 - **Rispondi `Skip` per ciò che non si risolverà e lancia un'eccezione solo per
   un errore passeggero.** Una consegna il cui controllo fallisce tiene il suo
-  lease, `Timeout` più 30 secondi, e intanto conta nei limiti delle consegne in
-  corso, poi va dietro alle altre della sua sottoscrizione e del suo scope. Un
-  gate che continua a fallire per un tipo di evento rallenta il resto di quel
-  tenant, anche di ore dietro un lungo arretrato di quel tipo.
+  lease e intanto conta nei limiti delle consegne in corso, poi va dietro alle
+  altre della sua sottoscrizione e del suo scope. Un gate che continua a fallire
+  per un tipo di evento rallenta il resto di quel tenant, anche di ore dietro un
+  lungo arretrato di quel tipo.
+- **L'attesa dopo un controllo fallito è dello scope.** All'inizio è `Timeout` più
+  30 secondi e raddoppia ogni volta che, dopo l'attesa, un controllo di quello
+  scope fallisce di nuovo, fino a 10 minuti. Una risposta qualsiasi per lo scope
+  ferma la crescita, e gli altri scope non aspettano. Dopo un'interruzione di ciò
+  che il gate interroga, le consegne di un tenant possono quindi impiegare fino a
+  10 minuti a riprendere. Un riavvio fa ripartire la crescita ma non accorcia
+  un'attesa già iniziata.
 - **Rispondi in fretta.** Il gate gira per ogni tentativo, compresi nuovi
   tentativi, riconsegne, messaggi di prova e challenge, e occupa uno slot di
   invio. Rispondi dalla memoria o con una sola lettura indicizzata, e usa una

@@ -18,6 +18,7 @@ internal sealed partial class WebhookWorker
 
     public async Task MaintainAsync(CancellationToken cancellationToken)
     {
+        ForgetGateWaits();
         await StepAsync(
             () => DisableAsync(cancellationToken),
             cancellationToken
