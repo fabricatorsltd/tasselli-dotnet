@@ -34,6 +34,18 @@ public sealed partial class AuditChainTests
     }
 
     [Fact]
+    public async Task AChainListedTwiceIsSealedWithTheOthers()
+    {
+        await using AuditFixture f = await WaitingAsync(2);
+        var source = new ScanCountingSource(f.Source) { ListsTwice = true };
+        using AuditSealer sealer = Manual(f, source);
+
+        Assert.Equal(2, await sealer.SealPendingAsync());
+
+        Assert.Empty(await WaitingIdsAsync(f));
+    }
+
+    [Fact]
     public async Task AFailedChainIsNamedInTheLogOncePerScanInterval()
     {
         await using AuditFixture f = await WaitingAsync(3);

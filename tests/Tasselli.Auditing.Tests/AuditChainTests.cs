@@ -3657,6 +3657,9 @@ public sealed partial class AuditChainTests
         // What a broken chain says besides its id.
         public string Reason { get; set; } = "";
 
+        // Every pending chain is listed a second time.
+        public bool ListsTwice { get; set; }
+
         public int Leases { get; private set; }
 
         public bool RefusesCheckpoints
@@ -3693,12 +3696,13 @@ public sealed partial class AuditChainTests
             Passes++;
             try
             {
-                return _fails
+                IReadOnlyList<string> chains = _fails
                     ? throw new InvalidOperationException("down")
                     : await inner.ListPendingChainsAsync(
                         limit,
                         cancellationToken
                     );
+                return ListsTwice ? [.. chains, .. chains] : chains;
             }
             finally
             {

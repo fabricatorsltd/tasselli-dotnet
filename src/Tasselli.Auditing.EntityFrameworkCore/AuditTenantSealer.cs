@@ -115,6 +115,8 @@ public sealed class AuditTenantSealer : BackgroundService
 
     internal TenantDatabasePasses Passes { get; }
 
+    internal OldestPendingAge Ages { get; }
+
     public AuditTenantSealer(
         ITenantDatabaseRouter router,
         IEnumerable<AuditSealingTarget> targets,
@@ -160,6 +162,7 @@ public sealed class AuditTenantSealer : BackgroundService
             _options.CheckpointScanInterval
         );
         _started = clock.GetUtcNow().UtcTicks;
+        Ages = new OldestPendingAge(clock, _options.IdleInterval);
         Passes = new TenantDatabasePasses(
             router,
             new TenantDatabasePassesOptions
@@ -234,6 +237,7 @@ public sealed class AuditTenantSealer : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        using OldestPendingAge ages = Ages;
         Task targets =
             _targets.Length == 0 && _maintenance.Length == 0
                 ? Task.CompletedTask
@@ -266,6 +270,7 @@ public sealed class AuditTenantSealer : BackgroundService
         PendingPass pending = await SealingTargets.SealAsync(
             source,
             state.Turns.Pending,
+            Ages,
             index,
             _options.ChainsPerPass,
             limit =>
@@ -324,7 +329,7 @@ public sealed class AuditTenantSealer : BackgroundService
     // The pending chains to seal in this database. The foreign and the closed
     // ones are counted once per scan interval and left out.
     private async Task<(
-        IReadOnlyList<string> Chains,
+        IReadOnlyList<AuditPendingChain> Chains,
         bool Complete
     )> ListPendingAsync(
         DatabaseState state,
@@ -334,14 +339,15 @@ public sealed class AuditTenantSealer : BackgroundService
         CancellationToken cancellationToken
     )
     {
-        IReadOnlyList<string> listed = await source.ListPendingChainsAsync(
+        IReadOnlyList<AuditPendingChain> listed = await source.ListPendingAsync(
             limit,
             state.Excluded(Now(), _options.CheckpointScanInterval.Ticks),
             cancellationToken
         );
-        var chains = new List<string>(listed.Count);
-        foreach (string chain in listed)
+        var chains = new List<AuditPendingChain>(listed.Count);
+        foreach (AuditPendingChain item in listed)
         {
+            string chain = item.ChainId;
             ChainPlace place = AuditChainClosing.Classify(chain, index);
             if (place == ChainPlace.Foreign)
             {
@@ -368,7 +374,7 @@ public sealed class AuditTenantSealer : BackgroundService
             }
             else
             {
-                chains.Add(chain);
+                chains.Add(item);
             }
         }
         return (chains, listed.Count < limit);
@@ -444,6 +450,7 @@ public sealed class AuditTenantSealer : BackgroundService
             Owner,
             _options.ChainsPerPass,
             _turns,
+            Ages,
             scans,
             _options.PollInterval,
             _options.CheckpointScanInterval,

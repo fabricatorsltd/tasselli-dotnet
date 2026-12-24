@@ -635,9 +635,12 @@ Questi flussi di metriche si aggiungono a quelli che un host già esporta. Valut
 rilascio.
 
 I contatori non hanno unità, salvo dove indicato. Due strumenti su cui
-creare allarmi: `tasselli.audit.seal_lag` (istogramma, `s`) è il tempo che
-passa da quando una voce di audit viene registrata a quando viene sigillata, e
-`tasselli.audit.verification_failures` conta i problemi di verifica. I
+creare allarmi: `tasselli.audit.oldest_pending_age` (gauge, `s`) è da quanto
+tempo la voce di audit più vecchia attende il suo sigillo, quindi cresce quando
+il sealer è fermo, e `tasselli.audit.verification_failures` conta i problemi di
+verifica. `tasselli.audit.seal_lag` (istogramma, `s`) è il tempo che passa da
+quando una voce viene registrata a quando viene sigillata; viene registrato solo
+quando una voce è sigillata. I
 fallimenti delle notifiche sono `tasselli.notifications.realtime.failed`,
 `mail.failed`, `mail.errors`, `security.failed`, `digest.failed` e
 `digest.errors`, con il solo tipo di errore come tag.
