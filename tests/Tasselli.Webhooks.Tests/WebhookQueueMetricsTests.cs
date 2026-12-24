@@ -288,26 +288,7 @@ public sealed class WebhookQueueMetricsTests
             (string text, (string Name, object? Value)[] parameters) in commands
         )
         {
-            await using DbCommand explain = context
-                .Database.GetDbConnection()
-                .CreateCommand();
-#pragma warning disable CA2100 // The text EF Core sent a moment ago.
-            explain.CommandText = "EXPLAIN QUERY PLAN " + text;
-#pragma warning restore CA2100
-            foreach ((string name, object? value) in parameters)
-            {
-                DbParameter parameter = explain.CreateParameter();
-                parameter.ParameterName = name;
-                parameter.Value = value;
-                explain.Parameters.Add(parameter);
-            }
-            var plan = new List<string>();
-            await using DbDataReader reader =
-                await explain.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-            {
-                plan.Add(reader.GetString(3));
-            }
+            List<string> plan = await ExplainAsync(context, text, parameters);
             string all = text + "\n" + string.Join('\n', plan);
             if (text.Contains("GROUP BY", StringComparison.Ordinal))
             {
@@ -343,6 +324,47 @@ public sealed class WebhookQueueMetricsTests
                 );
             }
         }
+    }
+
+    // The due rows and the live leases that fill the caps are ranges of the
+    // state index, and the full scopes and subscriptions are read once, not for
+    // each due row.
+    [Fact]
+    public async Task TheScopesOfAClaimAreReadThroughTheStateIndexes()
+    {
+        var log = new CommandLog();
+        await using WebhookStoreFixture fixture = await CreateAsync(
+            interceptors: [log]
+        );
+        Guid subscription = await fixture.SubscribeAsync();
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        await AddAsync(fixture, Row(subscription, now));
+        log.Commands.Clear();
+        Assert.Single(await fixture.Worker().ClaimAsync(default));
+        (string text, (string Name, object? Value)[] parameters) =
+            log.Commands.First();
+        await using WebhookStoreFixture.WebhookContext context = fixture.Open();
+        await context.Database.OpenConnectionAsync();
+
+        List<string> plan = await ExplainAsync(context, text, parameters);
+
+        string all = text + "\n" + string.Join('\n', plan);
+        // Pending and expired rows, then the leases of the two sets.
+        Assert.True(
+            plan.Count(line =>
+                line.Contains(
+                    "INDEX IX_webhook_deliveries_State_DueUtcTicks (State=?",
+                    StringComparison.Ordinal
+                )
+            ) == 4,
+            all
+        );
+        Assert.Equal(
+            2,
+            plan.Count(line =>
+                line.StartsWith("LIST SUBQUERY", StringComparison.Ordinal)
+            )
+        );
     }
 
     // What the servers would be sent, without one: every query translates and
@@ -395,7 +417,7 @@ public sealed class WebhookQueueMetricsTests
                     1 => new DataTable(),
                     // The scopes, the deliveries in flight, the subscriptions
                     // of the scope and the rows of its subscription.
-                    2 => Table("tenant", 1L),
+                    2 => Table("tenant"),
                     3 => new DataTable(),
                     4 => Table(Guid.NewGuid(), 1L, 0L),
                     5 => Table(Guid.NewGuid()),
@@ -810,6 +832,35 @@ public sealed class WebhookQueueMetricsTests
         );
 
     // Another process over the same database, with its own router.
+    // The plan of a command the context sent, on its open connection.
+    private static async Task<List<string>> ExplainAsync(
+        DbContext context,
+        string text,
+        (string Name, object? Value)[] parameters
+    )
+    {
+        await using DbCommand explain = context
+            .Database.GetDbConnection()
+            .CreateCommand();
+#pragma warning disable CA2100 // The text EF Core sent a moment ago.
+        explain.CommandText = "EXPLAIN QUERY PLAN " + text;
+#pragma warning restore CA2100
+        foreach ((string name, object? value) in parameters)
+        {
+            DbParameter parameter = explain.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = value;
+            explain.Parameters.Add(parameter);
+        }
+        var plan = new List<string>();
+        await using DbDataReader reader = await explain.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            plan.Add(reader.GetString(3));
+        }
+        return plan;
+    }
+
     private static IHost Build(
         WebhookStoreFixture fixture,
         ITenantDatabaseRouter router

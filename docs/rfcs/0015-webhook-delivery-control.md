@@ -206,12 +206,15 @@ The dispatcher confirms a challenge whatever its own `VerifyEndpoints` says.
 | `Send` | Goes on | Unchanged |
 | `Skip` | `Failed`, `Refused`, no attempt counted | Unchanged: no pause, no failure |
 | `Disable` | `Failed`, `Refused`, no attempt counted | `Disabled`, reason `Host` |
-| Exception, timeout or an undefined value | Keeps its lease with `Due = now` and is claimed again after the lease; ends `Expired` at `MaximumAge` | Unchanged |
+| Exception, timeout or an undefined value | Keeps a lease that lasts for the wait of its scope, with `Due = now`, and is claimed again after it; ends `Expired` at `MaximumAge` | Unchanged |
 
 - The last row needs no new state and limits itself: a row under a live lease
   counts against `PerSubscriptionInFlight` and `PerScopeInFlight`, so an
-  outage costs a scope at most `PerScopeInFlight` checks per lease (`Timeout`
-  plus 30 seconds). Moving `Due`, under the lease token, puts the row behind
+  outage costs a scope at most `PerScopeInFlight` checks per wait. The wait
+  starts at a lease (`Timeout` plus 30 seconds) and doubles each time a check of
+  the scope fails after it, up to 10 minutes; the checks that fail before its end
+  share it, and any answer ends the growth. The growth is in the memory of the
+  worker, the wait itself in the lease, so other nodes respect it. Moving `Due`, under the lease token, puts the row behind
   the others of its subscription and scope: a gate that fails for one type
   slows the rest of the tenant but does not stop it. The delay can be hours
   behind a long backlog of the failing type, two rows per lease by default, so
@@ -437,7 +440,8 @@ extended enums needs the new values.
 ### Test plan
 
 - **Gate:** each decision; exception, timeout and an undefined value send
-  nothing and are asked again after the lease; a gate that fails for one type
+  nothing and are asked again after a wait that grows for that scope only; a
+  scope is served while the checks of others fail; a gate that fails for one type
   lets the other types of the subscription leave; a gate that ignores its
   token; a test ends at once; no attempt counted on `Skip`;
   `Disable` racing an enable by a person; asked for tests and challenges; a

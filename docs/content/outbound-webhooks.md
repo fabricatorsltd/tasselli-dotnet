@@ -167,8 +167,11 @@ maintenance.
   endpoint never holds every sending slot. `BatchSize` (50) caps the scopes a
   claim reads and the rows it takes; the free slots, at most `Parallelism`,
   usually take fewer, and the claim stops reading scopes once that many have
-  rows. The scopes it left out go first in a later pass, as the start moves by
-  one scope and the chosen ones gain deliveries in flight. The sender keeps up to 256 connections per host, so
+  rows. Each claim goes on by scope name from the last scope the one before it
+  read, and starts again after the last name. A scope or a subscription at its
+  cap takes no place, and neither does the age of the rows. So a scope with due
+  deliveries and none in flight waits one round at most: 25 claims with 200 such
+  scopes and 8 free slots. The sender keeps up to 256 connections per host, so
   tenants whose endpoints share a host do not queue behind each other's slow
   requests. The caps are read from the database before each claim, so nodes
   passing one database at the same moment can each fill them: with several
@@ -206,13 +209,19 @@ internal sealed class TenantWebhookGate(ITenantDirectory tenants) : IWebhookDeli
 | `Send` | Goes on | Unchanged |
 | `Skip` | Ends `Failed` with `Refused`, no attempt counted | Unchanged: no pause, no failure |
 | `Disable` | Ends `Failed` with `Refused`, no attempt counted | Disabled with the reason `Host` |
-| An exception, no answer in 5 seconds or an undefined value | Nothing is sent; it is asked about again after its lease, until `MaximumAge` | Unchanged |
+| An exception, no answer in 5 seconds or an undefined value | Nothing is sent; it is asked about again after a wait that grows up to 10 minutes, until `MaximumAge` | Unchanged |
 
 - **Answer `Skip` for what will not heal and throw only for a passing failure.**
-  A delivery whose check fails keeps its lease, `Timeout` plus 30 seconds, and
-  counts against the in-flight caps meanwhile, then goes behind the others of
-  its subscription and scope. A gate that keeps failing for one event type
-  slows the rest of that tenant, by hours behind a long backlog of that type.
+  A delivery whose check fails keeps its lease and counts against the in-flight
+  caps meanwhile, then goes behind the others of its subscription and scope. A
+  gate that keeps failing for one event type slows the rest of that tenant, by
+  hours behind a long backlog of that type.
+- **The wait after a failed check belongs to the scope.** It is `Timeout` plus 30
+  seconds at first and doubles each time a check of that scope fails again after
+  it, up to 10 minutes. Any answer for the scope ends the growth, and the other
+  scopes do not wait. After an outage of what the gate asks, a tenant's deliveries
+  can therefore take up to 10 minutes to go on. A restart starts the growth again
+  but does not shorten a wait that has begun.
 - **Answer fast.** The gate runs for every attempt, retries, redeliveries, test
   messages and challenges included, and holds a sending slot. Answer from memory
   or with one indexed read, and take a context factory if it reads a database.

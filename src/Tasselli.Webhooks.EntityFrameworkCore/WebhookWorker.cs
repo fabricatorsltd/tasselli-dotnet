@@ -157,10 +157,17 @@ internal sealed partial class WebhookWorker(
     private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ObserverBudget = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan GateBudget = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan GateWaitCap = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan CollapseBudget = TimeSpan.FromSeconds(2);
 
     private readonly HashSet<Task> _sends = [];
-    private int _rotation;
+
+    // The scopes whose delivery check fails: the wait each is at and its end.
+    private readonly Dictionary<string, (long Wait, long Until)> _gateWaits =
+    [];
+
+    // The last scope a claim read; the next one starts after it.
+    private volatile string _served = "";
     private int _sending;
 
     // The budget of one mark. Tests shorten it.
@@ -892,14 +899,47 @@ internal sealed partial class WebhookWorker(
             PausedUntil = subscription.PausedUntilUtcTicks ?? 0,
         };
 
-    // The scopes with claimable rows come first, earliest due first, then the
-    // rows of each, so a scope with a thousand due rows never hides another
-    // scope. A scope is read for its subscriptions, and each subscription for
-    // its earliest rows, within the in-flight caps. The rows are taken round
-    // robin across scopes, the scopes with the fewest deliveries in flight
-    // first, so a slot that frees goes to a scope that waits rather than to
-    // the slow one that held it, and among equals starting at a different
-    // scope on each pass. At most take rows are chosen.
+    // The scopes with a row that a claim can take now, by name from the one
+    // after the last scope read and around, so every scope gets its turn
+    // whatever the age of the others' rows. A scope or a subscription that is
+    // full takes no place of the choice. The full ones are two sets that the
+    // database reads once from the live leases, not a count for each due row.
+    private IQueryable<string> OpenScopes(DbContext context, long now)
+    {
+        string served = _served;
+        int perScope = Settings.PerScopeInFlight;
+        int perSubscription = Settings.PerSubscriptionInFlight;
+        IQueryable<WebhookDeliveryRecord> flying = context
+            .Set<WebhookDeliveryRecord>()
+            .Where(row =>
+                row.State == WebhookDeliveryState.Leased
+                && row.LeaseExpiresUtcTicks > now
+            );
+        IQueryable<string> fullScopes = flying
+            .GroupBy(row => row.Scope)
+            .Where(group => group.Count() >= perScope)
+            .Select(group => group.Key);
+        IQueryable<Guid> fullSubscriptions = flying
+            .GroupBy(row => row.SubscriptionId)
+            .Where(group => group.Count() >= perSubscription)
+            .Select(group => group.Key);
+        return Claimable(context, now)
+            .Where(row =>
+                !fullScopes.Contains(row.Scope)
+                && !fullSubscriptions.Contains(row.SubscriptionId)
+            )
+            .Select(row => row.Scope)
+            .Distinct()
+            .OrderBy(scope => scope.CompareTo(served) > 0 ? 0 : 1)
+            .ThenBy(scope => scope);
+    }
+
+    // Reads the next scopes with room, then the rows of each: a scope is read
+    // for its subscriptions, and each subscription for its earliest rows,
+    // within the in-flight caps. The rows are taken round robin across the
+    // scopes read, those with the fewest deliveries in flight first, so a slot
+    // that frees goes to a scope that waits rather than to the slow one that
+    // held it. At most take rows are chosen.
     private async Task<List<Guid>> ChooseAsync(
         DbContext context,
         long now,
@@ -907,23 +947,13 @@ internal sealed partial class WebhookWorker(
         CancellationToken cancellationToken
     )
     {
-        int batch = runtime.Store.BatchSize;
-        var scopes = await ReadyRows(context, now)
-            .GroupBy(row => row.Scope)
-            .Select(group => new
-            {
-                Scope = group.Key,
-                Since = group.Min(row => row.Since),
-            })
-            .OrderBy(item => item.Since)
-            .ThenBy(item => item.Scope)
-            .Take(batch)
+        string[] names = await OpenScopes(context, now)
+            .Take(runtime.Store.BatchSize)
             .ToArrayAsync(cancellationToken);
-        if (scopes.Length == 0)
+        if (names.Length == 0)
         {
             return [];
         }
-        string[] names = [.. scopes.Select(item => item.Scope)];
         var flying = await context
             .Set<WebhookDeliveryRecord>()
             .AsNoTracking()
@@ -940,29 +970,27 @@ internal sealed partial class WebhookWorker(
                 Count = group.Count(),
             })
             .ToArrayAsync(cancellationToken);
-        // The order the rows are taken in: fewest in flight first, then from
-        // a start that moves by one scope on each pass. The first round takes
-        // one row from each scope, so once take scopes have rows the rest
-        // cannot be chosen and are not read; they come first in a later pass,
-        // as the start moves and the chosen scopes gain deliveries in flight.
-        int count = scopes.Length;
-        int start = Interlocked.Increment(ref _rotation) % count;
+        // The first round takes one row from each scope, so once take scopes
+        // have rows the rest cannot be chosen and are not read. The next claim
+        // starts after the furthest scope read: one passed over before it has
+        // a delivery in flight, since those with none go first and in order.
         (string Scope, int InFlight, int Index)[] ordered =
         [
-            .. scopes
+            .. names
                 .Select(
-                    (item, index) =>
+                    (scope, index) =>
                         (
-                            item.Scope,
+                            Scope: scope,
                             InFlight: flying
-                                .Where(row => row.Scope == item.Scope)
+                                .Where(row => row.Scope == scope)
                                 .Sum(row => row.Count),
                             Index: index
                         )
                 )
                 .OrderBy(item => item.InFlight)
-                .ThenBy(item => (item.Index - start + count) % count),
+                .ThenBy(item => item.Index),
         ];
+        int furthest = 0;
         var turns = new List<Queue<Guid>>();
         foreach ((string Scope, int InFlight, int Index) item in ordered)
         {
@@ -970,12 +998,25 @@ internal sealed partial class WebhookWorker(
             {
                 break;
             }
+            furthest = Math.Max(furthest, item.Index);
             int room = Settings.PerScopeInFlight - item.InFlight;
             var ids = new Queue<Guid>();
             if (room > 0)
             {
+                Guid[] full =
+                [
+                    .. flying
+                        .Where(row =>
+                            row.Scope == item.Scope
+                            && row.Count >= Settings.PerSubscriptionInFlight
+                        )
+                        .Select(row => row.SubscriptionId),
+                ];
                 var subscriptions = await ReadyRows(context, now)
-                    .Where(row => row.Scope == item.Scope)
+                    .Where(row =>
+                        row.Scope == item.Scope
+                        && !full.Contains(row.SubscriptionId)
+                    )
                     .GroupBy(row => row.SubscriptionId)
                     .Select(group => new
                     {
@@ -1033,6 +1074,7 @@ internal sealed partial class WebhookWorker(
                 turns.Add(ids);
             }
         }
+        _served = names[furthest];
         var chosen = new List<Guid>();
         while (chosen.Count < take && turns.Any(queue => queue.Count > 0))
         {
@@ -1181,6 +1223,13 @@ internal sealed partial class WebhookWorker(
                 _ => "failed",
             }
         );
+        if (decision is not null)
+        {
+            lock (_gateWaits)
+            {
+                _gateWaits.Remove(row.Scope);
+            }
+        }
         switch (decision)
         {
             case WebhookGateDecision.Send:
@@ -1256,11 +1305,13 @@ internal sealed partial class WebhookWorker(
         return null;
     }
 
-    // Keeps the lease, which spaces the next check, and puts the row behind
-    // the others of its subscription and scope.
+    // Keeps the lease until the next check, so the row holds a place of its
+    // own scope and no other, and puts it behind the others of its
+    // subscription and scope.
     private async Task DeferAsync(WebhookDeliveryRecord row, Guid token)
     {
         long now = Now();
+        long until = GateWaitEnd(row.Scope, now);
         await MarkAsync(
             async (context, cancel) =>
                 await context
@@ -1272,10 +1323,55 @@ internal sealed partial class WebhookWorker(
                     )
                     .ExecuteUpdateAsync(
                         update =>
-                            update.SetProperty(item => item.DueUtcTicks, now),
+                            update
+                                .SetProperty(item => item.DueUtcTicks, now)
+                                .SetProperty(
+                                    item => item.LeaseExpiresUtcTicks,
+                                    (long?)until
+                                ),
                         cancel
                     )
         );
+    }
+
+    // The first wait of a scope is a lease, and a check that fails after a
+    // wait doubles it, up to GateWaitCap. The checks that fail before its
+    // end share it, so deliveries sent together count once. Kept in memory: a
+    // restart, or another node, starts from the first wait.
+    private long GateWaitEnd(string scope, long now)
+    {
+        lock (_gateWaits)
+        {
+            long wait = Lease.Ticks;
+            if (_gateWaits.TryGetValue(scope, out (long Wait, long Until) last))
+            {
+                if (now < last.Until)
+                {
+                    return Math.Max(last.Until, now + wait);
+                }
+                wait = Math.Min(last.Wait * 2, GateWaitCap.Ticks);
+            }
+            _gateWaits[scope] = (wait, now + wait);
+            return now + wait;
+        }
+    }
+
+    // A scope whose wait ended an hour ago starts again from the first one.
+    private void ForgetGateWaits()
+    {
+        long before = Now() - TimeSpan.TicksPerHour;
+        lock (_gateWaits)
+        {
+            foreach (
+                string scope in _gateWaits
+                    .Where(item => item.Value.Until < before)
+                    .Select(item => item.Key)
+                    .ToArray()
+            )
+            {
+                _gateWaits.Remove(scope);
+            }
+        }
     }
 
     // The subscription and the delivery in one transaction, in that order.
