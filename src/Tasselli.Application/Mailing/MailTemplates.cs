@@ -631,21 +631,17 @@ public sealed partial class LocalizedMailTemplates(
         CancellationToken cancellationToken
     )
     {
-        string subject = await renderer.RenderAsync(
-            source,
-            data,
-            TemplateOutputKind.Text,
-            cancellationToken
+        string subject = OneLine(
+            await renderer.RenderAsync(
+                source,
+                data,
+                TemplateOutputKind.Text,
+                cancellationToken
+            )
         );
         if (
-            subject.Length is 0 or > MaximumSubjectLength
-            || subject.Any(character =>
-                char.GetUnicodeCategory(character)
-                    is UnicodeCategory.Control
-                        or UnicodeCategory.Format
-                        or UnicodeCategory.LineSeparator
-                        or UnicodeCategory.ParagraphSeparator
-            )
+            string.IsNullOrWhiteSpace(subject)
+            || subject.Length > MaximumSubjectLength
         )
         {
             throw new InvalidOperationException(
@@ -653,6 +649,43 @@ public sealed partial class LocalizedMailTemplates(
             );
         }
         return subject;
+    }
+
+    // A value such as a name can bring a line break, a bidirectional override
+    // or an invisible joiner into the subject. Each run of them becomes one
+    // space, so the header is one line and the mail still goes. Whole runes are
+    // checked: some format characters are surrogate pairs.
+    private static string OneLine(string text)
+    {
+        StringBuilder? line = null;
+        bool replaced = false;
+        int index = 0;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            int length = rune.Utf16SequenceLength;
+            if (
+                Rune.GetUnicodeCategory(rune)
+                is UnicodeCategory.Control
+                    or UnicodeCategory.Format
+                    or UnicodeCategory.LineSeparator
+                    or UnicodeCategory.ParagraphSeparator
+            )
+            {
+                line ??= new StringBuilder(text, 0, index, text.Length);
+                if (!replaced)
+                {
+                    line.Append(' ');
+                }
+                replaced = true;
+            }
+            else
+            {
+                line?.Append(text, index, length);
+                replaced = false;
+            }
+            index += length;
+        }
+        return line?.ToString() ?? text;
     }
 
     private string Derive(string html) =>

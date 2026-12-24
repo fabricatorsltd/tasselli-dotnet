@@ -188,10 +188,12 @@ await transport.SubmitAsync(
 );
 ```
 
-- The subject and the text body render as `TemplateOutputKind.Text`. A rendered
-  subject that is empty, longer than 998 characters or contains a control,
-  format or separator character, such as a line break or a bidirectional
-  override, is rejected.
+- The subject and the text body render as `TemplateOutputKind.Text`. In a rendered
+  subject each run of control, format and line or paragraph separator characters,
+  such as a line break, a bidirectional override or an invisible joiner in a name,
+  becomes one space, so the subject is always one line. An emoji built from several
+  others shows as its parts. A subject that is then blank or longer than 998
+  characters is rejected.
 - The HTML body renders with the row's `HtmlKind`: `Html` escapes values, and
   `HtmlExplicitEscaping` leaves escaping to the template's `html.escape` calls.
 - `LocalizedMail` carries the resolved `Locale` and `Revision` for audit.
