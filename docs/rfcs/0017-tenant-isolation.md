@@ -767,10 +767,11 @@ payloads may name it, and its connections. The steps are the same, with these di
   tenant are refused. Later creations continue after the highest index.
 - Step 2 does not call the host's `CreateAsync`: it seals the given connections
   and stores them. A call that goes on repeats it with its own connections.
-- Step 3 accepts applied migrations without an identity row, which is the normal
-  case here. A row of another tenant, index or instance is still refused. Nothing
-  in a database without a row can prove whose it is, so the caller answers for
-  the connection: check a value that only this tenant has before the call.
+- Step 3 accepts applied migrations without an identity row until step 5 is
+  recorded, which is the normal case here. A row of another tenant, index or
+  instance is still refused. Nothing in a database without a row can prove whose
+  it is, so the caller answers for the connection: check a value that only this
+  tenant has before the call.
 
 A second adoption of the same database is refused by the row that the first one
 wrote. A creation never goes on with an adoption that stopped, and an adoption

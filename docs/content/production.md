@@ -294,8 +294,9 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   `timeout`. A database is not started when less than a quarter of that time is
   left: the data counts those as `not-checked`, which alone does not degrade.
 - With `AddTasselliTenantDatabases` a probe takes the list of tenants that was
-  read last from the catalog and reads nothing from it. Suspended tenants are
-  checked too. The data names each index with one reason: `unreachable`,
+  read last from the catalog. It causes a new read only when that list is older
+  than `MaximumStaleness` or a tenant database refuses the connection, at most
+  one each second. Suspended tenants are checked too. The data names each index with one reason: `unreachable`,
   `timeout`, `identity`, `schema` or `credential`. It also reports the catalog,
   with `accountOnly` too. Call the check without `accountOnly` less often, on an
   endpoint for monitoring: it opens a connection to every tenant database.

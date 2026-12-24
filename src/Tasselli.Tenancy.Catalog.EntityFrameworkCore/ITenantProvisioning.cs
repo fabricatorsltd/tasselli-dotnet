@@ -47,6 +47,9 @@ public interface ITenantProvisioning
     /// Creates the database of a new tenant, or goes on with a creation that
     /// stopped. Such a run keeps the stored connections and repeats the steps
     /// from 3 on, so a corrected host or a new RequiredSchemaVersion counts.
+    /// From step 3 until step 5 it accepts a database with tables and no
+    /// identity row, because a migration can have stopped half way: it does not
+    /// notice when the host then opens such a database of another tenant.
     /// The tenant cannot be reached before the last step. A tenant that is ready, also a suspended
     /// one, is left as it is and its result has no error. The id of a retired
     /// tenant is refused.
@@ -184,13 +187,15 @@ public interface ITenantProvisioning
 /// reserved, 2 the connections are stored, 3 the database is examined, 4
 /// migrated, 5 has its identity row, 6 opens with every role, 7 the tenant is
 /// ready. A run that goes on repeats steps, so it can stop at a lower one than
-/// the run before. A run that was refused tells the last recorded step.
+/// the run before. A creation or an adoption that was refused tells the last
+/// recorded step.
 /// MigrateAllAsync runs the steps 3 to 5.
 /// </param>
 /// <param name="ErrorType">
 /// Null when nothing failed. Otherwise the type of the exception, never its
 /// message, or a reason of Tasselli: Busy, another operation works on the
-/// tenant; LeaseLost, it took the tenant over; Retired; OtherOrigin, a creation
+/// tenant; LeaseLost, another one took the tenant over or the catalog did not
+/// answer before the lease ended; Retired; OtherOrigin, a creation
 /// cannot go on with an adoption nor the reverse; IndexInUse; NoIndexLeft, after
 /// 32,767; OtherConnections, the tenant is adopted already with other ones;
 /// ConnectionMissing, a role of RequiredAccess has none; NotEmpty, the new

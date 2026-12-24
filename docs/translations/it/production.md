@@ -308,8 +308,9 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   quarto di quel tempo: i dati lo contano in `not-checked`, che da solo non
   porta a Degraded.
 - Con `AddTasselliTenantDatabases` una sonda prende l'elenco dei tenant letto per
-  ultimo dal catalogo e non legge niente da lì. Vengono controllati anche i
-  tenant sospesi. I dati indicano ogni indice con un motivo: `unreachable`,
+  ultimo dal catalogo. Provoca una nuova lettura solo quando quell'elenco è più
+  vecchio di `MaximumStaleness` o un database di tenant rifiuta la connessione,
+  al massimo una al secondo. Vengono controllati anche i tenant sospesi. I dati indicano ogni indice con un motivo: `unreachable`,
   `timeout`, `identity`, `schema` o `credential`. Riportano anche lo stato del
   catalogo, pure con `accountOnly`. Chiama il controllo senza `accountOnly` più
   di rado, su un endpoint di monitoraggio: apre una connessione a ogni database

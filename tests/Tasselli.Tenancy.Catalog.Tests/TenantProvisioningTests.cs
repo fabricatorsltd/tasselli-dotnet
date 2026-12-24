@@ -1071,8 +1071,6 @@ public sealed class TenantProvisioningTests
     }
 }
 
-// Holds one method of the host until the test releases it; it ignores its
-// cancellation.
 // Switches the detection of changes off as soon as a context reads a row.
 internal sealed class NoDetection : IMaterializationInterceptor
 {
@@ -1087,6 +1085,8 @@ internal sealed class NoDetection : IMaterializationInterceptor
     }
 }
 
+// Holds one method of the host until the test releases it; it ignores its
+// cancellation.
 internal sealed class Block(string method)
 {
     private readonly TaskCompletionSource _entered = new(

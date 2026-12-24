@@ -28,7 +28,10 @@ internal sealed class TenantOwnerDatabase<TTenant>(
     /// <summary>
     /// Refuses the database of another tenant before anything is migrated. It
     /// counts tables and not migrations: a database that was filled without EF
-    /// Core migrations is not empty either.
+    /// Core migrations is not empty either. SQL Server shows a login only the
+    /// tables it has a right on, or all of them with VIEW DEFINITION: without
+    /// either, the database of another tenant looks empty here. EF Core has no
+    /// question that tells the two apart, so the host must open it as db_owner.
     /// </summary>
     public async Task ExamineAsync(
         TenantDatabaseRecord row,
@@ -240,7 +243,9 @@ internal sealed class TenantOwnerDatabase<TTenant>(
     // applied migrations from one it cannot read: it then lists none and does
     // not throw. Asked for the identity table under that name, a list proves
     // that the table is missing; an existing one has other columns and throws,
-    // like a lock, a missing grant or a lost connection.
+    // like a lock, a lost connection or, on PostgreSQL, a missing grant on the
+    // table. What a server hides looks missing: on SQL Server a table without
+    // any right on it.
     private static async Task<bool> LacksIdentityTableAsync(
         TTenant owner,
         CancellationToken cancellationToken
