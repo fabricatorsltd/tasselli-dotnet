@@ -198,10 +198,12 @@ await transport.SubmitAsync(
 );
 ```
 
-- Oggetto e corpo di testo vengono generati come `TemplateOutputKind.Text`. Un
-  oggetto generato vuoto, più lungo di 998 caratteri o con un carattere di
-  controllo, di formato o separatore, come un a capo o un override
-  bidirezionale, viene rifiutato.
+- Oggetto e corpo di testo vengono generati come `TemplateOutputKind.Text`.
+  Nell'oggetto generato ogni sequenza di caratteri di controllo, di formato e
+  separatori di riga o di paragrafo, come un a capo, un override bidirezionale o un
+  unificatore invisibile in un nome, diventa uno spazio, quindi l'oggetto è sempre
+  una sola riga. Una emoji composta da più emoji si vede scomposta. Un oggetto che a
+  quel punto è vuoto o più lungo di 998 caratteri viene rifiutato.
 - Il corpo HTML viene generato con l'`HtmlKind` della riga: `Html` applica
   l'escape ai valori, mentre `HtmlExplicitEscaping` lascia l'escape alle
   chiamate `html.escape` del template.

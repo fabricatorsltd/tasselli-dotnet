@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using MimeKit;
 using Tasselli.Application.Mailing;
@@ -325,8 +326,9 @@ public sealed class MailTemplateTests
                 )
                 .InlineImages
         );
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            templates.RenderAsync("qa", "broken", "it", Data)
+        Assert.Equal(
+            "Line https://app.example/r?t=1 Bcc: x@example.com",
+            (await templates.RenderAsync("qa", "broken", "it", Data)).Subject
         );
         await templates.SaveAsync(
             "qa",
@@ -337,24 +339,134 @@ public sealed class MailTemplateTests
             Now
         );
         foreach (
-            string name in new[]
+            (string name, string subject) in new[]
             {
-                "Ada\r\nBcc: x@example.com",
-                "Ada\u202Egnp.exe",
-                "Ada\u2028next",
-                new string('a', 996),
+                ("Ada\r\nBcc: x@example.com", "Hi Ada Bcc: x@example.com"),
+                ("Ada\u202Egnp.exe", "Hi Ada gnp.exe"),
+                ("Ada\u2028next", "Hi Ada next"),
             }
         )
         {
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                templates.RenderAsync(
-                    "qa",
-                    "injected",
-                    "it",
-                    JsonSerializer.SerializeToElement(new { Name = name })
-                )
-            );
+            Assert.Equal(subject, (await InjectedAsync(name)).Subject);
         }
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            InjectedAsync(new string('a', 996))
+        );
+
+        Task<LocalizedMail> InjectedAsync(string name) =>
+            templates.RenderAsync(
+                "qa",
+                "injected",
+                "it",
+                JsonSerializer.SerializeToElement(new { Name = name })
+            );
+    }
+
+    // A name with a line break, an invisible joiner or a character outside the
+    // basic plane never keeps the mail from going, and the subject is one line.
+    [Theory]
+    [InlineData("Ada\u200DLovelace", "Ada Lovelace")]
+    [InlineData("Ada\u200C\u200D\u202E\u2028\u2029\0Lovelace", "Ada Lovelace")]
+    [InlineData("Ada\U000E0041\U000E007FLovelace", "Ada Lovelace")]
+    [InlineData("\U0001F469\u200D\U0001F4BB", "\U0001F469 \U0001F4BB")]
+    [InlineData("Ada\r\nBcc: eve@example.test", "Ada Bcc: eve@example.test")]
+    [InlineData("Ada\u0085Lovelace", "Ada Lovelace")]
+    [InlineData("Ada\u00A0Lovelace \U0001F469", "Ada\u00A0Lovelace \U0001F469")]
+    public async Task ANameInTheSubjectBecomesOneLineAndIsSent(
+        string name,
+        string subject
+    )
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(
+                MailOutboxFixture.Item(model: new { Name = name })
+            );
+
+        await provider
+            .GetRequiredService<MailOutboxDispatcher<MailOutboxContext>>()
+            .DispatchOnceAsync();
+
+        OutgoingMail sent = Assert.Single(transport.Sent);
+        Assert.Equal("Welcome " + subject, sent.Subject);
+        using MimeMessage mime = MailMessageComposer.Create(sent);
+        Assert.Equal("Welcome " + subject, mime.Subject);
+        Assert.Empty(mime.Bcc);
+        Assert.DoesNotContain(mime.Headers, header =>
+            header.Id == HeaderId.Bcc
+        );
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        Assert.Equal(
+            MailOutboxState.Accepted,
+            (await context.Set<MailOutboxRecord>().SingleAsync()).State
+        );
+    }
+
+    [Theory]
+    [InlineData("\u200D", 1, false)]
+    [InlineData(" \u200D\r\n ", 1, false)]
+    [InlineData("a", 998, true)]
+    [InlineData("a", 999, false)]
+    [InlineData("\u200D", 1200, false)]
+    public async Task ASubjectWithoutTextOrTooLongStillFails(
+        string part,
+        int times,
+        bool passes
+    )
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        var store = new EfMailTemplateStore<PrimitivesContext>(f);
+        await SaveAsync(store, "en", "{{ Name }}");
+        using var renderer = new ScribanTemplateRenderer();
+        var templates = new LocalizedMailTemplates(store, renderer, Locales);
+        JsonElement data = JsonSerializer.SerializeToElement(
+            new { Name = string.Concat(Enumerable.Repeat(part, times)) }
+        );
+
+        Task<LocalizedMail> render = templates.RenderAsync(
+            "qa",
+            "welcome",
+            "en",
+            data
+        );
+
+        if (passes)
+        {
+            Assert.Equal(times, (await render).Subject.Length);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => render);
+        }
+    }
+
+    // What counts is the length of the line that is sent.
+    [Fact]
+    public async Task ALongRunOfInvisibleCharactersCountsAsOneSpace()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        var store = new EfMailTemplateStore<PrimitivesContext>(f);
+        await SaveAsync(store, "en", "{{ Name }}");
+        using var renderer = new ScribanTemplateRenderer();
+        var templates = new LocalizedMailTemplates(store, renderer, Locales);
+
+        LocalizedMail mail = await templates.RenderAsync(
+            "qa",
+            "welcome",
+            "en",
+            JsonSerializer.SerializeToElement(
+                new { Name = "Ada" + new string('\u200B', 1200) + "Lovelace" }
+            )
+        );
+
+        Assert.Equal("Ada Lovelace", mail.Subject);
     }
 
     [Fact]
