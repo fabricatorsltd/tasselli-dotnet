@@ -29,7 +29,8 @@ internal sealed class MailOutboxWorker(
     TimeProvider clock,
     ILogger logger,
     MailAttachmentPolicy attachments,
-    MailSenderPauses pauses
+    MailSenderPauses pauses,
+    MailRenderings renderings
 )
 {
     private const int MarkAttempts = 3;
@@ -577,9 +578,20 @@ internal sealed class MailOutboxWorker(
             await ReleaseAsync(row, pausedUntil);
             return;
         }
+        if (stoppingToken.IsCancellationRequested)
+        {
+            // A renderer that ignores its token would hold the stop.
+            await ReleaseAsync(row, Now());
+            return;
+        }
+        MailOutboxEntry entry = Entry(row);
+        if (row.RenderedPayload is null && renderings.Wait(entry) is { } wait)
+        {
+            await PostponeAsync(row, wait, settings);
+            return;
+        }
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         IServiceProvider services = scope.ServiceProvider;
-        MailOutboxEntry entry = Entry(row);
         MailOutboxEnvelope.ModelContent model;
         try
         {
@@ -616,7 +628,6 @@ internal sealed class MailOutboxWorker(
             return;
         }
         MailOutboxRendering rendering;
-        string? locale = row.Locale;
         try
         {
             if (row.RenderedPayload is { } stored)
@@ -632,28 +643,42 @@ internal sealed class MailOutboxWorker(
             }
             else
             {
-                if (
-                    locale is null
-                    && services.GetService<IMailOutboxLocaleResolver>()
-                        is { } resolver
-                )
-                {
-                    locale = await resolver.ResolveAsync(entry, stoppingToken);
-                }
-                rendering = await services
-                    .GetRequiredService<IMailOutboxRenderer>()
-                    .RenderAsync(
-                        entry,
-                        model.Model,
-                        locale,
-                        model.Images,
-                        stoppingToken
-                    );
+                rendering = await renderings.RunAsync(
+                    entry,
+                    false,
+                    async (provider, token) =>
+                    {
+                        string? locale = row.Locale;
+                        if (
+                            locale is null
+                            && provider.GetService<IMailOutboxLocaleResolver>()
+                                is { } resolver
+                        )
+                        {
+                            locale = await resolver.ResolveAsync(entry, token);
+                        }
+                        return await provider
+                            .GetRequiredService<IMailOutboxRenderer>()
+                            .RenderAsync(
+                                entry,
+                                model.Model,
+                                locale,
+                                model.Images,
+                                token
+                            );
+                    },
+                    stoppingToken
+                );
                 if (!await StoreRenderingAsync(row, rendering, settings))
                 {
                     return;
                 }
             }
+        }
+        catch (MailTextHeldException text)
+        {
+            await PostponeAsync(row, text.Until, settings);
+            return;
         }
         catch (Exception) when (stoppingToken.IsCancellationRequested)
         {
@@ -775,7 +800,7 @@ internal sealed class MailOutboxWorker(
         {
             await MailPreviewCapture.CaptureAsync(
                 open,
-                services,
+                renderings,
                 previewOptions.Value,
                 protector,
                 settings,
@@ -913,6 +938,15 @@ internal sealed class MailOutboxWorker(
                 CancellationToken.None
             ) == 1;
     }
+
+    // Tries again when the text may be rendered, after a poll at least, without
+    // spending an attempt.
+    private Task PostponeAsync(
+        MailOutboxRecord row,
+        long until,
+        MailOutboxOptions settings
+    ) =>
+        ReleaseAsync(row, Math.Max(until, Now() + settings.PollInterval.Ticks));
 
     // Returns an unattempted claim to Pending without spending an attempt.
     private Task ReleaseAsync(MailOutboxRecord row, long due) =>

@@ -81,6 +81,8 @@ Status: supplied.
 Rendering is optional and independent of sending. `TemplateRenderOptions`
 controls source, JSON model and output **characters**, plus loop iterations.
 Defaults remain 65,536 / 1,048,576 / 1,048,576 characters and 10,000 iterations.
+They do not limit time: when its token is cancelled, rendering stops at the next step
+of the template, and each match of a regular expression has one second.
 Trusted hosts may raise or lower these positive `int` budgets without the former
 fixed upper ceilings. The renderer snapshots them when created; no request may
 select its own budgets. These are resource guards, not email provider limits.

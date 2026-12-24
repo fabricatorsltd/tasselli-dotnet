@@ -9,6 +9,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Scriban;
 using Scriban.Runtime;
+using Scriban.Syntax;
 using Tasselli.Application.Mailing;
 using ZiggyCreatures.Caching.Fusion;
 
@@ -16,6 +17,9 @@ namespace Tasselli.Templating.Scriban;
 
 public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
 {
+    // For each match: a match cannot be cancelled while it runs.
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
+
     private readonly MemoryCache? _memory;
     private readonly FusionCache? _cache;
     private readonly int _sourceLimit;
@@ -128,16 +132,19 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
         {
             return string.Empty;
         }
-        var context = new TemplateContext
+        var context = new StoppableContext
         {
             StrictVariables = true,
             LoopLimit = _loopLimit,
+            RegexTimeOut = RegexTimeout,
             RecursiveLimit = 16,
             TemplateLoader = null,
             LimitToString = _outputLimit,
             ObjectRecursionLimit = 16,
             CancellationToken = cancellationToken,
         };
+        TextSearchFunctions.Use(context);
+        SortFunction.Use(context);
         var globals = (ScriptObject)Convert(data, kind, 0)!;
         if (kind == TemplateOutputKind.HtmlExplicitEscaping)
         {
@@ -157,13 +164,13 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
         {
             await template.Page.EvaluateAsync(context);
         }
-        catch (global::Scriban.Syntax.ScriptAbortException)
+        catch (ScriptAbortException)
             when (cancellationToken.IsCancellationRequested)
         {
             // Scriban reports a cancelled token as an abort.
             throw new OperationCanceledException(cancellationToken);
         }
-        catch (global::Scriban.Syntax.ScriptRuntimeException error)
+        catch (ScriptRuntimeException error)
             when (error.GetBaseException() is TemplateLimitException limit)
         {
             throw new TemplateLimitException(limit.Limit);
@@ -236,6 +243,29 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
                 return null;
             default:
                 throw new ArgumentException("Unsupported template data.");
+        }
+    }
+
+    // The engine looks at the token between statements and loop steps only. One
+    // statement can hold many slow calls, so it is looked at before each node.
+    private sealed class StoppableContext : TemplateContext
+    {
+        public override object? Evaluate(
+            ScriptNode? scriptNode,
+            bool aliasReturnedFunction
+        )
+        {
+            CheckAbort();
+            return base.Evaluate(scriptNode, aliasReturnedFunction);
+        }
+
+        public override ValueTask<object?> EvaluateAsync(
+            ScriptNode? scriptNode,
+            bool aliasReturnedFunction
+        )
+        {
+            CheckAbort();
+            return base.EvaluateAsync(scriptNode, aliasReturnedFunction);
         }
     }
 

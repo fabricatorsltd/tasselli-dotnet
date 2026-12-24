@@ -367,7 +367,7 @@
   "The database the authority read the connection in; null on a host without tenant databases. A tenant authority must set it.",
   "The database the row was read in; set by the dispatcher, null on a host without tenant databases.",
   "The default array when the attachment is by reference.",
-  "The default classifier. Database, timeout and I/O errors while preparing or rendering are retried, as is a missing template; other render errors fail. A transport UnknownOutcome stays unknown, Rejected and MessageTooLarge fail, and every other transport failure is retried. An attachment that is not allowed, does not match its digest or is too large fails; one the source cannot return yet is retried, a missing one only on the first attempt. Any other error during submission, a cancellation included, is unknown.",
+  "The default classifier. Database, timeout and I/O errors while preparing or rendering are retried, as is a missing template; other render errors, a regular expression that ran out of time included, fail. A transport UnknownOutcome stays unknown, Rejected and MessageTooLarge fail, and every other transport failure is retried. An attachment that is not allowed, does not match its digest or is too large fails; one the source cannot return yet is retried, a missing one only on the first attempt. Any other error during submission, a cancellation included, is unknown.",
   "The default: tokens are discarded.",
   "The entries end before what is known to exist: a checkpoint, an anchor or the head names a later sequence, or a bundle holds fewer entries than its manifest declares (tail removed).",
   "A client-reported location with ConsentReported; never derived from the IP.",
@@ -633,7 +633,7 @@
   "Checks an authorized connection selector without submitting a message.",
   "Checks configured TLS/authentication and disconnects without sending mail.",
   "Checks the actor's session authentication against the step-up policy; when that fails and acceptElevation is true, a current elevation window that meets the same policy passes instead. Otherwise the session check's error is thrown.",
-  "Chooses the locale of an item that has none; null uses the template default.",
+  "Chooses the locale of an item that has none; null uses the template default. It and the renderer share one limit of 30 seconds.",
   "Chooses the sinks of an alert; the default routes to every sink.",
   "Chooses the sinks of an alert; the default routes to every sink. The router runs inside the flush transaction and must do no I/O and not block.",
   "Clear runtime registrations. Intended for test isolation.",
@@ -1351,7 +1351,6 @@
   "Removes the scoped factors in one account commit, bumps both versions once and writes one audit. False means the event ID was already applied or the subject has no state; nothing is written then.",
   "Rendered parts and every inline image the mail references.",
   "Rendered parts of a resolved template; the content may hold personal data. A host renderer may leave Revision null.",
-  "Renders an outbox item for the dispatcher and the redacted preview. The dispatcher renders once and stores the result, so every attempt sends the same content. Take every secret from the given model: a value loaded from elsewhere is invisible to the preview's leak check.",
   "Renders the parts and, when the template names a layout, wraps them in it.",
   "Replaces a masked link inside an href or src attribute.",
   "Replaces the ASP.NET Core hosting propagator with the trust policy, stamps X-Tasselli-TraceId on every response and opens a TraceId log scope for each request. AddTasselliHttpDiagnostics calls this with defaults; call it again to configure the policy.",
@@ -1500,7 +1499,7 @@
   "Sends a reset link when the login resolves, through IPasswordResetMailer. Unknown, ineligible and throttled logins and delivery failures end silently and take as long. A full network limit throws Authentication.AttemptsExceeded with RetryAfterSeconds. context reaches the mailer as PasswordResetLink.Context and nothing else; it is checked first, whether or not the login exists, and throws ArgumentException beyond the PasswordResetLink limits.",
   "Sends an UnknownOutcome item again with the same Message-ID and a fresh attempt budget. Receivers are not guaranteed to drop the duplicate.",
   "Sends each request only to the authorizer of the permission's exact owner. Owners without one are denied unless an explicit fallback is supplied.",
-  "Sends outbox items. Each claim, transition and mark is a conditional statement keyed by the item id and its lease token, so several dispatchers on several nodes can share one table. Host shutdown never cancels a submission that started; set HostOptions.ShutdownTimeout to at least SubmitTimeout plus 30 seconds for the marks.",
+  "Sends outbox items. Each claim, transition and mark is a conditional statement keyed by the item id and its lease token, so several dispatchers on several nodes can share one table. Host shutdown never cancels a submission that started; set HostOptions.ShutdownTimeout to at least SubmitTimeout plus 30 seconds for the marks, and to at least 65 seconds when a renderer or a locale resolver of the host can ignore its token.",
   "Separate opt-in to transmit password/OAuth credentials without TLS.",
   "Separates human and workload subjects within an authority.",
   "Server-issued raw nonce. Pass it to the native SDK using its configured nonce convention, then return the original nonce with the token through the BFF. Never log these values or put them in a URL.",
@@ -3377,5 +3376,6 @@
   "No checkpoint signed by a trusted key covers the last sequence: an unsigned tail, no verified checkpoint, no entry at all, or (bundles) no trusted keys given. The range is consistent, but someone with database write access could have rewritten it and deleted the checkpoints that would show it; only checkpoints kept outside the database (anchors) bound that.",
   "Recomputes content hashes, chain hashes and sequence density, checks every checkpoint signature and its chain hash, and reports every problem. A chain without entries is Unauthenticated, never valid, unless a signed checkpoint covers the sequence before the range.",
   "The entry recomputes to a hash other than the sealed one (edited after sealing), or an export holds something that neither a hash nor a signature covers.",
-  "Verifies an export bundle (JSON Lines) without the database. The stream must be seekable: the first pass reads checkpoints and the manifest, the second verifies entries in constant memory. Without trustedKeys the manifest's keys are used, which proves consistency, not origin, so the report is never valid. Entries that end before the manifest's toSequence, or before a trusted checkpoint of the chain (whatever the manifest's range), are Truncated. A line or a member that the exporter does not write, an entry without its seal, and revealed values that stand for no protected field are ContentAltered; members of the manifest, which nothing signs, are not checked. That a revealed value is the one its ciphertext holds cannot be checked without its key. A bundle without entries is never valid."
+  "Verifies an export bundle (JSON Lines) without the database. The stream must be seekable: the first pass reads checkpoints and the manifest, the second verifies entries in constant memory. Without trustedKeys the manifest's keys are used, which proves consistency, not origin, so the report is never valid. Entries that end before the manifest's toSequence, or before a trusted checkpoint of the chain (whatever the manifest's range), are Truncated. A line or a member that the exporter does not write, an entry without its seal, and revealed values that stand for no protected field are ContentAltered; members of the manifest, which nothing signs, are not checked. That a revealed value is the one its ciphertext holds cannot be checked without its key. A bundle without entries is never valid.",
+  "Renders an outbox item for the dispatcher and the redacted preview. The dispatcher renders once and stores the result, so every attempt sends the same content. Take every secret from the given model: a value loaded from elsewhere is invisible to the preview's leak check. Observe the token: it is cancelled after 30 seconds, and the dispatcher goes on without a renderer that ignores it. After a slow rendering, other mail with the same sender, template and variant or Context waits for a minute or longer."
 ]

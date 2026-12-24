@@ -108,7 +108,7 @@ internal static partial class MailPreviewCapture
 
     public static async Task CaptureAsync(
         Func<CancellationToken, ValueTask<DbContext>> open,
-        IServiceProvider services,
+        MailRenderings renderings,
         MailPreviewOptions previews,
         IBinarySecretProtector protector,
         MailOutboxOptions settings,
@@ -128,7 +128,11 @@ internal static partial class MailPreviewCapture
         CancellationToken cancellationToken = timeout.Token;
         try
         {
-            if (previews.ExcludedTemplateKeys.Contains(entry.TemplateKey))
+            if (
+                stoppingToken.IsCancellationRequested
+                || previews.ExcludedTemplateKeys.Contains(entry.TemplateKey)
+                || renderings.Wait(entry, preview: true) is not null
+            )
             {
                 return;
             }
@@ -147,15 +151,22 @@ internal static partial class MailPreviewCapture
                 link,
                 text
             );
-            MailOutboxRendering masked = await services
-                .GetRequiredService<IMailOutboxRenderer>()
-                .RenderAsync(
-                    entry,
-                    redaction.Masked,
-                    sent.Mail.Locale,
-                    [],
-                    cancellationToken
-                );
+            MailOutboxRendering masked = await renderings.RunAsync(
+                entry,
+                true,
+                (provider, token) =>
+                    provider
+                        .GetRequiredService<IMailOutboxRenderer>()
+                        .RenderAsync(
+                            entry,
+                            redaction.Masked,
+                            sent.Mail.Locale,
+                            [],
+                            token
+                        ),
+                // Its own limit ends it, and then the text is held.
+                stoppingToken
+            );
             LocalizedMail mail = masked.Mail;
             string linkText = MailPreviewOptions.Placeholder(
                 previews.MaskedLinkText,
@@ -254,6 +265,10 @@ internal static partial class MailPreviewCapture
                     }
                 );
             await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (MailTextHeldException)
+        {
+            // Logged once, when the text was held.
         }
         catch (Exception error)
         {

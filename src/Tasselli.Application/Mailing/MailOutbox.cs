@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Kernel.Common.Pagination;
 
@@ -178,7 +179,10 @@ public interface IMailOutbox
     );
 }
 
-/// <summary>Chooses the locale of an item that has none; null uses the template default.</summary>
+/// <summary>
+/// Chooses the locale of an item that has none; null uses the template
+/// default. It and the renderer share one limit of 30 seconds.
+/// </summary>
 public interface IMailOutboxLocaleResolver
 {
     ValueTask<string?> ResolveAsync(
@@ -210,7 +214,10 @@ public sealed record MailOutboxRendering(
 /// Renders an outbox item for the dispatcher and the redacted preview. The
 /// dispatcher renders once and stores the result, so every attempt sends the
 /// same content. Take every secret from the given model: a value loaded from
-/// elsewhere is invisible to the preview's leak check.
+/// elsewhere is invisible to the preview's leak check. Observe the
+/// token: it is cancelled after 30 seconds, and the dispatcher goes on without a
+/// renderer that ignores it. After a slow rendering, other mail with the same
+/// sender, template and variant or Context waits for a minute or longer.
 /// </summary>
 public interface IMailOutboxRenderer
 {
@@ -371,13 +378,13 @@ public interface IMailFailureClassifier
 
 /// <summary>
 /// The default classifier. Database, timeout and I/O errors while preparing
-/// or rendering are retried, as is a missing template; other render errors
-/// fail. A transport UnknownOutcome stays unknown, Rejected and
-/// MessageTooLarge fail, and every other transport failure is retried. An
-/// attachment that is not allowed, does not match its digest or is too large
-/// fails; one the source cannot return yet is retried, a missing one only on
-/// the first attempt. Any other error during submission, a cancellation
-/// included, is unknown.
+/// or rendering are retried, as is a missing template; other render errors,
+/// a regular expression that ran out of time included, fail. A transport
+/// UnknownOutcome stays unknown, Rejected and MessageTooLarge fail, and every
+/// other transport failure is retried. An attachment that is not allowed, does
+/// not match its digest or is too large fails; one the source cannot return
+/// yet is retried, a missing one only on the first attempt. Any other error
+/// during submission, a cancellation included, is unknown.
 /// </summary>
 public sealed class DefaultMailFailureClassifier(MailOutboxOptions options)
     : IMailFailureClassifier
@@ -453,8 +460,12 @@ public sealed class DefaultMailFailureClassifier(MailOutboxOptions options)
         {
             return new(MailRetryDecision.Retry, "TemplateNotFound");
         }
+        // A regular expression that ran out of time would do so again.
         return Chain(error)
-            .Any(item => item is DbException or TimeoutException or IOException)
+            .Any(item =>
+                item is DbException or TimeoutException or IOException
+                && item is not RegexMatchTimeoutException
+            )
             ? new(MailRetryDecision.Retry, "Transient")
             : new(MailRetryDecision.Fail, "RenderFailed");
     }
