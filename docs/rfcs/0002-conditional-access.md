@@ -336,8 +336,9 @@ Settled when the design was mapped onto the code:
   options, gate and routes in the AspNetCore package.
 - Challenge issuance and verification of action confirmation are `StepUp`
   points; the access age is one more entry in the assurance fold; the
-  ticket check and the consume do not evaluate again. `ActionChallenge`
-  gains `TenantId`.
+  ticket check and the consume do not evaluate again, except inside a tenant
+  of [RFC 0017](0017-tenant-isolation.md). `ActionChallenge` gains
+  `TenantId`.
 - A `RequireFreshStepUp` age bounds a `RecentProviderSession` proof from
   its `auth_time`, and an elevation window accepted under `allowElevation`.
 - The tenant of a `StepUp` point is the explicit tenant of
@@ -983,7 +984,9 @@ requirement is the stricter of `AuthorizeAsync` and the access decision:
   ticket is bound to the session, lives at most `TicketLifetime` (never
   above `StepUpMaximumAge`), and refresh re-evaluation still ends the
   session. A `Deny` zone therefore never spends or refuses a ticket already
-  minted; it refuses the next challenge and verification.
+  minted; it refuses the next challenge and verification. Only an endpoint
+  that runs inside a tenant ([RFC 0017](0017-tenant-isolation.md)) applies a
+  `Deny` of that tenant to the request that carries the ticket.
 - Session `/login` (`SessionEndpoints.cs`, lines 418-455): it creates a
   session from a login proof minted by `PasswordCredentialService` without
   `LoginFlowService`, so it is a `Login` point of its own, evaluated with
@@ -2136,7 +2139,7 @@ bounded and audited options; a network never replaces an enrolled factor with
 | Forgotten block | A reassigned address stays blocked for months | Runtime expiry is required and capped at 90 days; `Permanent` runtime blocks are listed weekly; standing blocks change only by reviewed deploy. |
 | Silent change of a standing list | Deploy widens or empties the list unnoticed | Daily audit and signal snapshot with the count and a hash of the active list. |
 | Access gate placed late or not at all | Address resolved after its consumers, or blocks never checked | A startup filter installs the gate outermost whenever `AddTasselliAccess` is registered, so a runtime block created later is enforced at once; a late gate logs and signals once (throws in Development) and every point of a late request answers 503, in production too; every evaluation point, the action confirmation filter and verification included, refuses with 503 without the gate's feature. |
-| Sensitive action confirmed from outside the zone | A step-up rule bypassed through action confirmation | Challenge issuance and verification are `StepUp` points: a Deny refuses both without spending an attempt or a proof, and a `RequireFreshStepUp` age enters the challenge's assurance. A ticket already minted is not checked again; it is session-bound and lives at most `TicketLifetime`. |
+| Sensitive action confirmed from outside the zone | A step-up rule bypassed through action confirmation | Challenge issuance and verification are `StepUp` points: a Deny refuses both without spending an attempt or a proof, and a `RequireFreshStepUp` age enters the challenge's assurance. A ticket already minted is not checked again, except for a `Deny` of the tenant its endpoint runs in; it is session-bound and lives at most `TicketLifetime`. |
 | Product zone source returns bad data | A tenant zone wider than the limits, or another tenant's zone | Every `IAccessZoneSource` snapshot is validated with the store's rules; the source returns bare ids and Tasselli adds the tenant prefix; an invalid one keeps the last good snapshot for 5 minutes and then fails that tenant closed, and a change is audited once and checked by `tasselli.access.zone.widened`. |
 | Audit or alert flood from a blocked source | Millions of audit rows or alerts from a credential-stuffing run, or one per rotated IPv6 address | Blocks and host country denials on routes without a session write one audit row per block or country and hour per node, with a capped partition counter, and one signal per block or country and hour with no source partition; metrics count every hit. |
 | Step-up rules of a tenant avoided | A user clears the selected context, or selects a lenient tenant, before a sensitive request | Endpoints that know their tenant pass it to `RequireTasselliAssurance` or call `RequireTasselliTenantMfaAsync`, which apply that tenant's `StepUp` rules whatever the context. The selected context is only a fallback for points with no explicit tenant, a limit stated in [Drawbacks](#drawbacks). |
@@ -2167,7 +2170,8 @@ bounded and audited options; a network never replaces an enrolled factor with
   when it turns on `RememberedFactor`, admin routes and a `/state` member that
   the Kit parses.
 - A ticket minted by action confirmation is not checked again against the
-  zone when it is used, within its `TicketLifetime`.
+  zone when it is used, within its `TicketLifetime`, unless its endpoint runs
+  inside a tenant.
 - The session `/login` judges the proof after the session store started the
   session, so a refused login may already have evicted the subject's oldest
   session at `MaximumSessions`.

@@ -367,6 +367,11 @@ and the `TenantEntry` rules. The endpoint's own check then evaluates the
 `StepUp` rules for the marked tenant, and redeems the proof once against the
 stricter of the two requirements, before the handler runs.
 
+A verified ticket of an action confirmation does not skip a `Deny` of the
+tenant: its rules are evaluated again before the handler runs. A rule that asks
+for a factor counts as met by the verification of the ticket, which is at most
+10 minutes old. An action whose resource belongs to another tenant answers 404.
+
 Both steps need a claims source and `AddTasselliIdentity`. Startup fails when an
 endpoint has the mark and one of them is missing. `RunInTasselliTenantAsync` is
 not visible at startup, so there the call throws and the work does not run.
@@ -382,7 +387,7 @@ not visible at startup, so there the call throws and the work does not run.
 | Invalid step-up proof | 400 `Authentication.InvalidProof` |
 | Access policy cannot be read | 503 `Authentication.AccessPolicyUnavailable` |
 | Suspended, after admission | 403 `Tenancy.Suspended` |
-| `TenantUnavailableException`, or the claims source or the facts source throws | 503 `Tenancy.Unavailable` with `Retry-After` |
+| `TenantUnavailableException`, or the claims source or the facts source throws or takes more than 5 seconds | 503 `Tenancy.Unavailable` with `Retry-After` |
 
 The `Authentication` answers are the `StrongAuthenticationException` that the
 check throws today, also for a person who is not a member. The middleware
@@ -491,7 +496,7 @@ is unchanged:
 | Any other tenant, before or after | `TenantRowException`, nothing is saved |
 | No current tenant | `TenantRequiredException`, nothing is saved |
 
-The tenant column is also a concurrency token and cannot change after the
+The tenant column is also a concurrency token, and no save changes it after the
 insert. A row that claims the current tenant while the stored one belongs to
 another therefore matches nothing, and EF Core reports a concurrency failure.
 This works only when the changed table has the tenant column, so the start
@@ -545,6 +550,9 @@ delegate, like a tenant does.
   above.
 - Tasselli's own tables have no filter. A host that queries their record types
   directly names the scope.
+- A context with rows of a tenant cannot use a compiled model or precompiled
+  queries: EF Core refuses to compile a model with a query filter, and the code
+  it writes for such a query does not build.
 - A context built from options made by hand, or a model with the marks and no
   `AddTasselliTenantRows`, has the filter and neither the save check nor the
   start check.
@@ -876,7 +884,7 @@ With one database for all tenants the check does not change.
 | `NotificationErasure`, `MailErasure`, `WebhookErasure` | Open the frame of each database. Tests that a suspended tenant is erased and an unreachable one is reported |
 | `InternalsVisibleTo` of `Tasselli.Tenancy.EntityFrameworkCore` | Adds `Tasselli.Infrastructure`, `Tasselli.Webhooks.EntityFrameworkCore`, the catalog package and `Tasselli.Webhooks.Tests` |
 | `AddTasselliDatabases` | Reads the list and the age of the snapshot through an internal member of the router; reports a reason for each index |
-| Mapping methods of the features | Mark their tables as Tasselli's, for the start check of the rows |
+| Mapping methods of the features | None. The start check of the rows knows the packages whose tables it leaves out, and a test fails when one is missing |
 | [Subject erasure](../content/subject-erasure.md) | How a participant reaches every tenant database, or the rows of every tenant |
 | [Tenant databases](../content/tenant-databases.md), [audit trail](../content/audit-trail.md) | The router a host writes is replaced by the registration |
 
