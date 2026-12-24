@@ -109,4 +109,5 @@ Proposed until a change accepts it.
 | [0021](0021-recovery-after-a-restore.md) | Recovery after a restore | Proposed | Not scheduled |
 | [0022](0022-mailboxes-connected-by-consent.md) | Mailboxes connected by consent | Proposed | Not scheduled |
 | [0023](0023-workflows.md) | Workflows drawn at run time | Proposed | Not scheduled |
+| [0024](0024-provider-connection-test.md) | Test the connection of a sign-in provider | Accepted | Not scheduled |
 | [0025](0025-signed-service-calls.md) | Signed calls between services | Proposed | Not scheduled |
