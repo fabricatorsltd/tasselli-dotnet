@@ -1090,7 +1090,6 @@
   "Newest first, cursor-paged, at most MaximumLimit per page. Page is a cursor request from PaginationParser.Parse.",
   "NextPage continues a round; Checkpoint ends it. Commit imports before saving either cursor.",
   "No block matches.",
-  "No checkpoint signed by a trusted key covers the last sequence: an unsigned tail, no verified checkpoint, or (bundles) no trusted keys given. The range is consistent, but someone with database write access could have rewritten it and deleted the checkpoints that would show it; only checkpoints kept outside the database (anchors) bound that.",
   "No decoy environment (option A).",
   "No extra friction.",
   "No point.",
@@ -1298,7 +1297,6 @@
   "Recheck current tenant/user/link/action admission. The context is supplied by trusted product code after CSRF and, for linking, fresh authentication. Reauthentication must also check the current session and existing link.",
   "Rechecks current product intent/user/linking admission, then atomically records the result with product audit/idempotency. Email equality grants no account linking or membership. Issue a local handoff/MFA step, never trust amr/acr as local MFA or return provider credentials. Failure requires a fresh login intent.",
   "Recomputes a stream's content hash from exported content (offline verification).",
-  "Recomputes content hashes, chain hashes and sequence density, checks every checkpoint signature and its chain hash, and reports every problem.",
   "Records a forward-pipeline checkpoint since the preceding checkpoint.",
   "Records stream: current values (old values for Deleted) by property name; read-only.",
   "Records whether the current password met the policy at a login: sets (compliant false) or clears the account's password-change marker, only while the account credential version still equals expectedCredentialVersion. Changes no account version. False when the condition failed. The default throws NotSupportedException, and the login then completes without the re-check.",
@@ -3772,5 +3770,7 @@
   "Constructs the handler with the preferred identity-aware resolver. The original constructor remains available for direct construction and for consumers that still use Tasselli.Kernel.AspNetCore.ApiKeyAuthenticationOptions.Keys. The resolver answers for every scheme, so authentication throws for a scheme that also sets Keys or a Validator.",
   "Mails per hour and node; past it, one digest per hour. Critical alerts have a count of their own with the same limit, so lower ones never hold them back. The counts are kept in memory on each node, so N nodes send up to N times the limit of each.",
   "Encrypts the property's values with ISecretProtector, and those of everything an entry stores below it when it is an owned or complex type, a JSON column or an owned collection. Where Exclude covers the same field, Exclude wins. A property that covers no stored field is refused when the model is checked.",
-  "Records only that the property changed, never its values; it reaches what is below the property as Protect does."
+  "Records only that the property changed, never its values; it reaches what is below the property as Protect does.",
+  "No checkpoint signed by a trusted key covers the last sequence: an unsigned tail, no verified checkpoint, no entry at all, or (bundles) no trusted keys given. The range is consistent, but someone with database write access could have rewritten it and deleted the checkpoints that would show it; only checkpoints kept outside the database (anchors) bound that.",
+  "Recomputes content hashes, chain hashes and sequence density, checks every checkpoint signature and its chain hash, and reports every problem. A chain without entries is Unauthenticated, never valid, unless a signed checkpoint covers the sequence before the range."
 ]

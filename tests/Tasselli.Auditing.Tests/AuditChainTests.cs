@@ -2781,6 +2781,75 @@ public sealed partial class AuditChainTests
         Assert.Empty(bundle.Issues);
     }
 
+    // An audited partition with nothing written, or nothing sealed, or a
+    // chain id nobody writes: there is nothing a signature could cover.
+    [Fact]
+    public async Task AChainWithoutEntriesIsNeverValid()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await AssertUnprovenAsync(1);
+        await f.AddBatchesAsync("a");
+        await AssertUnprovenAsync(1);
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            await db.Set<AuditPendingRecord>().ExecuteDeleteAsync();
+        }
+        // The lease creates the head at genesis.
+        Assert.Equal(0, await f.SealAsync());
+        Assert.Equal(
+            0,
+            (await f.Source.ReadHeadAsync(Chain, default))!.Sequence
+        );
+        await AssertUnprovenAsync(1);
+
+        AuditVerificationReport items =
+            await new AuditChainVerifier([]).VerifyAsync(
+                Chain,
+                AsyncEnumerable.Empty<AuditChainItem>(),
+                [],
+                f.Signer.PublicKeys,
+                new AuditVerificationOptions()
+            );
+        Assert.Equal(Unproven(0), items.Issues);
+
+        async Task AssertUnprovenAsync(long from)
+        {
+            AuditVerificationReport report =
+                await new AuditChainVerifier([]).VerifySourceAsync(
+                    f.Source,
+                    Chain,
+                    f.Signer.PublicKeys,
+                    new AuditVerificationOptions { FromSequence = from }
+                );
+            Assert.False(report.IsValid);
+            Assert.Equal(0, report.EntriesChecked);
+            Assert.Equal(Unproven(from - 1), report.Issues);
+        }
+    }
+
+    // A range after the last entry is empty as well: it holds when a signed
+    // checkpoint ends right before it.
+    [Fact]
+    public async Task ARangeWithoutEntriesHoldsOnlyAfterASignedCheckpoint()
+    {
+        await using AuditFixture f = await SealedAsync(false, 3);
+        Assert.Equal(3, await SignedToAsync(f));
+
+        Assert.True((await FromAsync(4)).IsValid);
+        Assert.Equal(Unproven(4), (await FromAsync(5)).Issues);
+        await DeleteCheckpointsAsync(f, 0);
+        Assert.Equal(Unproven(3), (await FromAsync(4)).Issues);
+
+        Task<AuditVerificationReport> FromAsync(long from) =>
+            new AuditChainVerifier([]).VerifySourceAsync(
+                f.Source,
+                Chain,
+                f.Signer.PublicKeys,
+                new AuditVerificationOptions { FromSequence = from }
+            );
+    }
+
     // Orphans are counted in [now - OrphanWindow, now - OrphanAge); pending
     // rows without an entry go whatever their date, but for OrphanAge around
     // now.
@@ -3223,6 +3292,9 @@ public sealed partial class AuditChainTests
             "ES256",
             "signature"
         );
+
+    private static AuditVerificationIssue[] Unproven(long sequence) =>
+        [new(AuditVerificationIssueKind.Unauthenticated, sequence)];
 
     private static async Task<AuditVerificationReport> VerifyTextAsync(
         string bundle,
