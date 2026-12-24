@@ -86,8 +86,8 @@ builder.Services.AddTasselliAuditSessionActor();
 ## Mark the records
 
 Mark each entity that is an electronic record twice: the `[AuditedRecord]`
-attribute and `IsAuditedRecord` in the model. Startup throws when only one is
-present.
+attribute and `IsAuditedRecord` in the model. The host does not start when only
+one is present (see "What the host checks when it starts").
 
 ```csharp
 using Tasselli.Application.Auditing;
@@ -123,7 +123,54 @@ modelBuilder.Entity<Batch>(batch =>
 | `Protect(property)` | The value is encrypted with `ISecretProtector`; the chain hashes the ciphertext |
 | `Exclude(property)` | Only the fact that the field changed is recorded |
 
-What an entry holds:
+`Protect` and `Exclude` hold for the property and for everything an entry stores
+below it: the fields of an owned or complex type, in the same table, in a table
+of its own or in a JSON column, and the elements of an owned collection.
+
+- `Protect(row => row.Home)` encrypts `Home.City` and `Home.Geo.Point`. Where two
+  rules cover a field, the stricter one wins, whatever their order: `Exclude`,
+  then `Protect`.
+- The rules of an audited base type also hold for a derived type you configure
+  itself.
+- They hold for an entry you write with `IAuditTrail.AppendAsync` too, when it
+  names the stable type of an audited entity of that context and the field by its
+  path or its key. A change named after an object (`Home`) holds the whole object,
+  so the strictest rule on anything below it covers the whole change. A stricter
+  capture in the draft stays.
+- A rule that covers no field an entry stores is refused: a navigation, an unmapped
+  property, a member of a value stored whole, such as one behind a value
+  converter.
+- An entry names its record by the primary key and an element of an owned
+  collection by its own key (`Lines[7].Sku`), both as plain text. A rule on a
+  property of the primary key, or on a collection, is therefore refused when that
+  key is a value such as a text, a date or an enum, also one the database can
+  generate or stores as a number. It is accepted when the key is a number or a `Guid`,
+  a type of your own stored as one, or a key of the elements that no property of your
+  class holds. That key stays readable in the entry's key or in the field name.
+
+### What the host checks when it starts
+
+A host that calls `AddTasselliAuditTrail<TContext>` checks the model of `TContext`
+when it starts: both marks of each record, the `Protect` and `Exclude` rules, the
+declared fields and the concurrency token that `DisconnectedUpdates.Reload` needs. When
+one of these fails, the host does not start, and the message names the entity and the
+property. A host that only seals or exports is checked too: give it the same
+`DisconnectedUpdates` as the hosts that save.
+
+The host logs a warning when a `Protect` rule holds for a stored field and no
+`ISecretProtector` is registered: a save that writes an entry of that type then fails. A
+host that only seals or exports needs none and can ignore the warning.
+
+The check runs after your own hosted services have started. It reads the model and no
+data. It tries `IDbContextFactory<TContext>`, then the
+registered `TContext`, then the `ITenantDatabaseRouter`, until one of them builds the
+context, for at most 10 seconds. When none does, for example because the context needs a
+request or a tenant, the host starts: the model is checked on the first save, and every
+save on it throws until the model is right.
+`AuditModelSnapshot.Describe` checks the marks, the rules and the declared fields in a
+test.
+
+### What an entry holds
 
 | Change | Captured |
 | --- | --- |
@@ -131,6 +178,7 @@ What an entry holds:
 | Modified | Each property that changed, old and new; unchanged properties are not repeated |
 | Deleted | Every mapped scalar property with its old value, so deleted content stays in the trail |
 | Owned types and JSON columns | Folded into the owner's entry under dotted names (`Address.City`) |
+| Collections of complex types | Not captured: use an owned collection (`OwnsMany`) for content the record must keep |
 | Navigations | Foreign key scalars only |
 | Store-generated values | Marked `storeGenerated`, value omitted |
 
@@ -138,12 +186,14 @@ Do not exclude a field that is part of the record you must keep; your validation
 states which fields are excluded and why. Owned types cannot be audited on their
 own: audit the owner. A derived type (TPH, TPT or TPC) of an audited record is
 audited with the settings of its nearest audited base type, under that base's
-`EntityType`, unless you configure it itself; mark only the base.
+`EntityType`, unless you configure it itself; mark only the base. Settings of its
+own replace the base type's, except the `Protect` and `Exclude` rules, which add up.
 `dotnet ef migrations add` writes a fixed marker for each audited type in the
 model snapshot, and changing the audit settings creates no migration operation.
 Do not use a compiled model (`dotnet ef dbcontext optimize`) with audited
-records: it cannot hold the settings, so every `SaveChanges` on that context
-throws `InvalidOperationException` instead of saving without an entry.
+records: it cannot hold the settings, so the host does not start, and every
+`SaveChanges` on that context throws `InvalidOperationException` instead of saving
+without an entry.
 Entries of one `SaveChanges` share a transaction id. One
 entry may hold at most 262,144 characters of serialized changes; a larger value
 fails with `Audit.PayloadTooLarge`, so record large documents as a digest plus
@@ -182,11 +232,11 @@ batch.IsAuditedRecord(options =>
 - A key uses `a-z`, `0-9`, `.`, `_` and `-`, at most 128 characters, and is
   unique within the entity type. A key must not equal the stored name of
   another field. A path must name a mapped scalar property, a property of a
-  complex type or of an owned reference; the model is checked on the first save
-  and by `AuditModelSnapshot.Describe`.
+  complex type or of an owned reference; the model is checked when the host
+  starts, on the first save and by `AuditModelSnapshot.Describe`.
 - Labels exist on Plain fields only: a label of a protected or excluded value
-  could reveal it. `Field` with an enum hint on a field you also `Protect` or
-  `Exclude` throws. A format hint without labels is allowed there.
+  could reveal it. `Field` with an enum hint on a field that a `Protect` or
+  `Exclude` covers throws. A format hint without labels is allowed there.
 - An enum hint must match the property type (nullable included), and its
   label function must return a distinct non-empty label of at most 128
   characters for every member. A label function that throws fails the save with
@@ -1343,7 +1393,8 @@ app.MapTasselliAuditEntries(options =>
 
 A reveal adds `revealed: { "old", "new" }` to each protected field, or
 `revealError: "unavailable"` when a value cannot be decrypted, and serves at
-most 20 entries a page (the default limit there).
+most 20 entries a page (the default limit there). An owned object replaced whole
+has two fields of the same name, one with the old value and one with the new.
 
 - The step-up is a fresh one: a proof in the step-up header, redeemed for
   that one request, or an open session elevation window, which serves several
@@ -1829,8 +1880,9 @@ services.AddTasselliAccessChain<IdentityDbContext>(
     sealerContextFactory: provider => identitySealerFactory);
 ```
 
-Set `PrefixedPartitionsOnly` only in the deploy that moves every writer to
-prefixed partitions. The host reads the router's
+Pass the `DisconnectedUpdates` of the application nodes to `AddTasselliAuditTrail` here
+too, or the host may not start. Set `PrefixedPartitionsOnly` only in the deploy that
+moves every writer to prefixed partitions. The host reads the router's
 list again every minute, so a database you add is sealed from the next
 refresh. Use 24 hours for the checkpoint interval, as "Choose the checkpoint
 interval" explains. `AddTasselliAccessChain` needs a registered checkpoint
@@ -1843,6 +1895,7 @@ fix:
 
 | Registration | Refused when |
 | --- | --- |
+| `AddTasselliAuditTrail` | A mark, a rule or a declared field of a record is refused (see "What the host checks when it starts") |
 | `AddTasselliAuditTenantSealer` | `PrefixedPartitionsOnly` is false, or `AddTasselliAuditSealer` is also registered |
 | `AddTasselliAuditSealer` | The host registers its own `ITenantDatabaseRouter`; it seals one database, and partitions name databases there |
 | `AuditPartitionOptions.PrefixedPartitionsOnly` | No `ITenantDatabaseRouter` is registered |
@@ -1926,6 +1979,8 @@ modelBuilder.Entity<Invoice>(invoice =>
 ```
 
 - The dotted type name lets a reader list a module with `entityType=sales.`.
+- `Protect(row => row.BankDetails)` covers the whole object when `BankDetails` is
+  an owned or complex type: every field below it is encrypted.
 - A person or a company in a value is a `Reference`: the entry stores the key
   and the stable type, and your screen resolves the current name when it
   renders. A name stored as text stays in the trail for good.

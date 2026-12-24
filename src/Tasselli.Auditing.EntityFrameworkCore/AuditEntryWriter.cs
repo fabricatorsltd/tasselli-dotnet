@@ -490,9 +490,33 @@ internal sealed class EfAuditTrail(AuditEntryWriter writer) : IAuditTrail
             draft.Reason ?? scope?.Reason,
             writer.Authority(draft.Authority),
             draft.TargetEntryId,
-            AuditPayload.FromChanges(draft.Changes)
+            AuditPayload.FromChanges(Ruled(context, draft))
         );
         context.Add(entry);
         context.Add(pending);
+    }
+
+    // The rules of an audited type of this context hold for the entries a
+    // product writes about it by hand; a stricter capture of the draft stays.
+    // A label could reveal the value it stands for, so it goes too.
+    private IEnumerable<AuditFieldChange> Ruled(
+        DbContext context,
+        AuditEntryDraft draft
+    )
+    {
+        var model = AuditModel.For(context.Model, writer.Options);
+        return !model.HasAuditedTypes
+            ? draft.Changes
+            : draft.Changes.Select(change =>
+                model.Capture(draft.EntityType, change.Name) is var capture
+                && capture > change.Capture
+                    ? change with
+                    {
+                        Capture = capture,
+                        OldLabel = null,
+                        NewLabel = null,
+                    }
+                    : change
+            );
     }
 }

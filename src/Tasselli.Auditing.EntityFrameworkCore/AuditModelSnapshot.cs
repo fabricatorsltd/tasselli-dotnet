@@ -61,10 +61,10 @@ public static class AuditModelSnapshot
                 foreach ((string path, _) in Paths(type))
                 {
                     AuditFieldDeclaration? field = settings.Declaration(path);
-                    AuditFieldCapture capture = path.Contains('[')
-                        ? AuditFieldCapture.Plain
-                        : settings.Capture(path);
-                    lines[field?.Key ?? path] = Line(capture, field?.Hint);
+                    lines[field?.Key ?? path] = Line(
+                        settings.Capture(path),
+                        field?.Hint
+                    );
                 }
             }
             foreach (KeyValuePair<string, string> line in lines)
@@ -92,6 +92,22 @@ public static class AuditModelSnapshot
             Collect(paths, member, "", owned: false);
         }
         return paths;
+    }
+
+    /// <summary>
+    /// The owned collections of a type and its derived types, with each key
+    /// property that a stored name shows between brackets.
+    /// </summary>
+    internal static List<(string Path, IProperty Key)> ElementKeys(
+        IEntityType type
+    )
+    {
+        var keys = new List<(string, IProperty)>();
+        foreach (IEntityType member in AuditModel.Family(type))
+        {
+            CollectKeys(keys, member, "");
+        }
+        return keys;
     }
 
     private static string Line(AuditFieldCapture capture, AuditFieldHint? hint)
@@ -144,16 +160,8 @@ public static class AuditModelSnapshot
         {
             CollectComplex(paths, complex, prefix);
         }
-        foreach (IForeignKey ownership in type.GetReferencingForeignKeys())
+        foreach ((IForeignKey ownership, string segment) in Owned(type))
         {
-            if (
-                !ownership.IsOwnership
-                || ownership.PrincipalToDependent is not { } navigation
-            )
-            {
-                continue;
-            }
-            string segment = navigation.Name + (ownership.IsUnique ? "" : "[]");
             Collect(
                 paths,
                 ownership.DeclaringEntityType,
@@ -163,12 +171,60 @@ public static class AuditModelSnapshot
         }
     }
 
+    private static void CollectKeys(
+        List<(string, IProperty)> keys,
+        IEntityType type,
+        string prefix
+    )
+    {
+        foreach ((IForeignKey ownership, string segment) in Owned(type))
+        {
+            IEntityType owned = ownership.DeclaringEntityType;
+            if (!ownership.IsUnique)
+            {
+                keys.AddRange(
+                    owned
+                        .FindPrimaryKey()!
+                        .Properties.Where(key =>
+                            !ownership.Properties.Contains(key)
+                        )
+                        .Select(key => (prefix + segment, key))
+                );
+            }
+            CollectKeys(keys, owned, prefix + segment + ".");
+        }
+    }
+
+    private static IEnumerable<(IForeignKey Ownership, string Segment)> Owned(
+        IEntityType type
+    )
+    {
+        foreach (IForeignKey ownership in type.GetReferencingForeignKeys())
+        {
+            if (
+                ownership.IsOwnership
+                && ownership.PrincipalToDependent is { } navigation
+            )
+            {
+                yield return (
+                    ownership,
+                    navigation.Name + (ownership.IsUnique ? "" : "[]")
+                );
+            }
+        }
+    }
+
+    // The interceptor reads no complex collection, so none is listed.
     private static void CollectComplex(
         List<(string, Type)> paths,
         IComplexProperty complex,
         string prefix
     )
     {
+        if (complex.IsCollection)
+        {
+            return;
+        }
         string path = prefix + complex.Name + ".";
         foreach (IProperty property in complex.ComplexType.GetProperties())
         {

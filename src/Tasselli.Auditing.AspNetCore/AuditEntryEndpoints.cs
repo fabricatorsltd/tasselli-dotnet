@@ -487,12 +487,12 @@ public static class AuditEntryEndpoints
             writer.WriteEndObject();
             return;
         }
-        Dictionary<string, (JsonElement? Old, JsonElement? New)?> revealed =
+        Dictionary<int, (JsonElement? Old, JsonElement? New)?> revealed =
             protector is null ? [] : Reveal(entry, partition, protector);
         writer.WriteStartArray("fields");
-        foreach (AuditPayloadField field in fields)
+        for (int position = 0; position < fields.Length; position++)
         {
-            WriteField(writer, field, revealed);
+            WriteField(writer, fields[position], position, revealed);
         }
         writer.WriteEndArray();
         writer.WriteEndObject();
@@ -501,7 +501,8 @@ public static class AuditEntryEndpoints
     private static void WriteField(
         Utf8JsonWriter writer,
         AuditPayloadField field,
-        Dictionary<string, (JsonElement? Old, JsonElement? New)?> revealed
+        int position,
+        Dictionary<int, (JsonElement? Old, JsonElement? New)?> revealed
     )
     {
         writer.WriteStartObject();
@@ -540,7 +541,7 @@ public static class AuditEntryEndpoints
         if (
             field.Capture == AuditFieldCapture.Protected
             && revealed.TryGetValue(
-                field.Name,
+                position,
                 out (JsonElement? Old, JsonElement? New)? values
             )
         )
@@ -574,18 +575,20 @@ public static class AuditEntryEndpoints
     }
 
     // Per field, so one value that cannot be decrypted (rotated key,
-    // tampered text) leaves the others readable; null marks the failure.
+    // tampered text) leaves the others readable; null marks the failure. By
+    // position, because an owned object replaced whole stores two fields of
+    // one name: the old value and the new one.
     private static Dictionary<
-        string,
+        int,
         (JsonElement? Old, JsonElement? New)?
     > Reveal(AuditEntryView entry, string partition, ISecretProtector protector)
     {
-        var revealed = new Dictionary<string, (JsonElement?, JsonElement?)?>(
-            StringComparer.Ordinal
-        );
+        var revealed = new Dictionary<int, (JsonElement?, JsonElement?)?>();
         using var document = JsonDocument.Parse(entry.Payload);
+        int position = -1;
         foreach (JsonElement field in document.RootElement.EnumerateArray())
         {
+            position++;
             if (
                 !field.TryGetProperty("capture", out JsonElement capture)
                 || capture.GetString() != "protected"
@@ -601,7 +604,7 @@ public static class AuditEntryEndpoints
             );
             try
             {
-                revealed[name] = (
+                revealed[position] = (
                     Decrypt(field, "old", protector, scope),
                     Decrypt(field, "new", protector, scope)
                 );
@@ -616,7 +619,7 @@ public static class AuditEntryEndpoints
                             or ArgumentException
                 )
             {
-                revealed[name] = null;
+                revealed[position] = null;
             }
         }
         return revealed;

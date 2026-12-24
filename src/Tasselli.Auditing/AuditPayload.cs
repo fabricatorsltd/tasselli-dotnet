@@ -175,6 +175,9 @@ public static class AuditPayload
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
+            // An owned object replaced whole stores two fields of one name,
+            // side by side: the old value and the new one share a member.
+            string? open = null;
             foreach (JsonElement field in document.RootElement.EnumerateArray())
             {
                 if (
@@ -190,8 +193,15 @@ public static class AuditPayload
                     entityType,
                     name
                 );
-                writer.WritePropertyName(name);
-                writer.WriteStartObject();
+                if (open != name)
+                {
+                    if (open is not null)
+                    {
+                        writer.WriteEndObject();
+                    }
+                    writer.WriteStartObject(name);
+                    open = name;
+                }
                 foreach (string side in new[] { "old", "new" })
                 {
                     if (
@@ -205,6 +215,9 @@ public static class AuditPayload
                         );
                     }
                 }
+            }
+            if (open is not null)
+            {
                 writer.WriteEndObject();
             }
             writer.WriteEndObject();

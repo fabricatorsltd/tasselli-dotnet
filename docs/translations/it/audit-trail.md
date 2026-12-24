@@ -93,8 +93,8 @@ builder.Services.AddTasselliAuditSessionActor();
 ## Contrassegnare i record
 
 Contrassegna ogni entità che è un record elettronico due volte: con l'attributo
-`[AuditedRecord]` e con `IsAuditedRecord` nel modello. L'avvio lancia
-un'eccezione se ne è presente uno solo.
+`[AuditedRecord]` e con `IsAuditedRecord` nel modello. L'host non si avvia se ne è
+presente uno solo (vedi "Cosa controlla l'host all'avvio").
 
 ```csharp
 using Tasselli.Application.Auditing;
@@ -130,7 +130,57 @@ modelBuilder.Entity<Batch>(batch =>
 | `Protect(property)` | Il valore è cifrato con `ISecretProtector`; la chain calcola l'hash sul testo cifrato |
 | `Exclude(property)` | Viene registrato solo il fatto che il campo è cambiato |
 
-Cosa contiene una voce:
+`Protect` ed `Exclude` valgono per la proprietà e per tutto ciò che una voce
+memorizza sotto di essa: i campi di un tipo owned o complesso, nella stessa
+tabella, in una tabella propria o in una colonna JSON, e gli elementi di una
+collezione owned.
+
+- `Protect(row => row.Home)` cifra `Home.City` e `Home.Geo.Point`. Dove due regole
+  coprono un campo vince la più severa, in qualunque ordine siano: prima
+  `Exclude`, poi `Protect`.
+- Le regole di un tipo base sottoposto ad audit valgono anche per un tipo derivato
+  che configuri a sé.
+- Valgono anche per una voce che scrivi con `IAuditTrail.AppendAsync`, quando
+  nomina il tipo stabile di un'entità sottoposta ad audit di quel contesto e il
+  campo con il suo percorso o la sua chiave. Una modifica che porta il nome di un
+  oggetto (`Home`) contiene l'oggetto intero, quindi la regola più severa su
+  qualunque cosa sotto di esso copre l'intera modifica. Una cattura più severa nella
+  bozza resta.
+- Una regola che non copre nessun campo memorizzato da una voce viene rifiutata: una
+  navigazione, una proprietà non mappata, un membro di un valore memorizzato intero,
+  come quello dietro un value converter.
+- Una voce nomina il suo record con la chiave primaria e un elemento di una
+  collezione owned con la propria chiave (`Lines[7].Sku`), entrambe in chiaro. Una
+  regola su una proprietà della chiave primaria, o su una collezione, viene quindi
+  rifiutata quando quella chiave è un valore come un testo, una data o un enum, anche se
+  il database può generarla o la memorizza come numero. È accettata quando la chiave è un
+  numero o un `Guid`, un tuo tipo memorizzato come uno di questi, oppure una chiave degli
+  elementi che nessuna proprietà della tua classe contiene. Quella chiave resta leggibile
+  nella chiave della voce o nel nome del campo.
+
+### Cosa controlla l'host all'avvio
+
+Un host che chiama `AddTasselliAuditTrail<TContext>` controlla il modello di `TContext`
+quando si avvia: entrambi i contrassegni di ogni record, le regole `Protect` ed
+`Exclude`, i campi dichiarati e il concurrency token richiesto da
+`DisconnectedUpdates.Reload`. Se uno di questi controlli fallisce, l'host non si avvia e
+il messaggio nomina l'entità e la proprietà. Anche un host che sigilla o esporta
+soltanto viene controllato: dagli lo stesso `DisconnectedUpdates` degli host che salvano.
+
+L'host registra un avviso nel log quando una regola `Protect` vale per un campo
+memorizzato e nessun `ISecretProtector` è registrato: un salvataggio che scrive una voce
+di quel tipo allora fallisce. Un host che sigilla o esporta soltanto non ne ha bisogno e
+può ignorare l'avviso.
+
+Il controllo parte dopo i tuoi servizi ospitati. Legge il modello e nessun dato. Prova `IDbContextFactory<TContext>`, poi il
+`TContext` registrato, poi l'`ITenantDatabaseRouter`, finché uno di loro costruisce il
+context, per al massimo 10 secondi. Quando nessuno ci riesce, per esempio perché il
+context ha bisogno di una richiesta HTTP o di un tenant, l'host si avvia: il modello è
+controllato al primo salvataggio, e ogni salvataggio su di esso lancia un'eccezione
+finché il modello non è corretto. `AuditModelSnapshot.Describe` controlla in un test i
+contrassegni, le regole e i campi dichiarati.
+
+### Cosa contiene una voce
 
 | Modifica | Catturato |
 | --- | --- |
@@ -138,6 +188,7 @@ Cosa contiene una voce:
 | Modified | Ogni proprietà cambiata, vecchio e nuovo valore; le proprietà invariate non si ripetono |
 | Deleted | Ogni proprietà scalare mappata con il suo vecchio valore, così il contenuto eliminato resta nel trail |
 | Tipi owned e colonne JSON | Inglobati nella voce del proprietario con nomi puntati (`Address.City`) |
+| Collezioni di tipi complessi | Non catturate: usa una collezione owned (`OwnsMany`) per il contenuto che il record deve conservare |
 | Navigazioni | Solo gli scalari delle chiavi esterne |
 | Valori generati dallo store | Marcati `storeGenerated`, valore omesso |
 
@@ -147,12 +198,14 @@ possono sottoporre ad audit da soli: sottoponi ad audit il proprietario. Un
 tipo derivato (TPH, TPT o TPC) di un record sottoposto ad audit viene
 sottoposto ad audit con le impostazioni del tipo base più vicino che lo è, con
 l'`EntityType` di quella base, a meno che tu non lo configuri a sé; marca solo
-la base. `dotnet ef migrations add` scrive nello snapshot del modello un
-marcatore fisso per ogni tipo sottoposto ad audit, e cambiare le impostazioni
-di audit non crea operazioni di migrazione. Non usare un modello compilato
-(`dotnet ef dbcontext optimize`) con record sottoposti ad audit: non può
-contenere le impostazioni, quindi ogni `SaveChanges` su quel contesto lancia
-`InvalidOperationException` invece di salvare senza una voce.
+la base. Le impostazioni proprie sostituiscono quelle del tipo base, tranne le
+regole `Protect` ed `Exclude`, che si sommano. `dotnet ef migrations add` scrive
+nello snapshot del modello un marcatore fisso per ogni tipo sottoposto ad audit,
+e cambiare le impostazioni di audit non crea operazioni di migrazione. Non usare
+un modello compilato (`dotnet ef dbcontext optimize`) con record sottoposti ad
+audit: non può contenere le impostazioni, quindi l'host non si avvia e ogni
+`SaveChanges` su quel contesto lancia `InvalidOperationException` invece di salvare
+senza una voce.
 Le voci di un `SaveChanges` condividono un id di transazione. Una voce può
 contenere al massimo 262.144 caratteri di modifiche serializzate; un valore più
 grande fallisce con `Audit.PayloadTooLarge`, quindi registra i documenti grandi
@@ -193,10 +246,11 @@ batch.IsAuditedRecord(options =>
   unica nel tipo di entità. Una chiave non deve coincidere con il nome salvato
   di un altro campo. Un percorso deve indicare una proprietà scalare mappata,
   una proprietà di un tipo complesso o di un riferimento posseduto; il modello
-  è controllato al primo salvataggio e da `AuditModelSnapshot.Describe`.
+  è controllato all'avvio dell'host, al primo salvataggio e da
+  `AuditModelSnapshot.Describe`.
 - Le etichette esistono solo sui campi Plain: l'etichetta di un valore protetto
   o escluso potrebbe rivelarlo. `Field` con un suggerimento enum su un campo che
-  proteggi o escludi anche con `Protect` o `Exclude` lancia un'eccezione. Un
+  una regola `Protect` o `Exclude` copre lancia un'eccezione. Un
   suggerimento di formato senza etichette è ammesso.
 - Un suggerimento enum deve corrispondere al tipo della proprietà (anche
   nullable) e la sua funzione di etichetta deve restituire, per ogni membro,
@@ -1432,7 +1486,9 @@ app.MapTasselliAuditEntries(options =>
 
 Una rivelazione aggiunge `revealed: { "old", "new" }` a ogni campo protetto,
 oppure `revealError: "unavailable"` quando un valore non si può decifrare, e
-serve al massimo 20 voci per pagina (il limite predefinito in quel caso).
+serve al massimo 20 voci per pagina (il limite predefinito in quel caso). Un
+oggetto owned sostituito per intero ha due campi con lo stesso nome, uno con il
+valore vecchio e uno con quello nuovo.
 
 - Lo step-up deve essere recente: una prova nell'header di step-up, riscattata
   per quella sola richiesta, oppure una finestra di elevazione della sessione
@@ -1949,8 +2005,9 @@ services.AddTasselliAccessChain<IdentityDbContext>(
     sealerContextFactory: provider => identitySealerFactory);
 ```
 
-Imposta `PrefixedPartitionsOnly` solo nel rilascio che porta ogni scrittore a
-partizioni con prefisso. L'host rilegge ogni
+Passa anche qui ad `AddTasselliAuditTrail` il `DisconnectedUpdates` dei nodi applicativi,
+altrimenti l'host può non avviarsi. Imposta `PrefixedPartitionsOnly` solo nel rilascio
+che porta ogni scrittore a partizioni con prefisso. L'host rilegge ogni
 minuto la lista del router, quindi un database che aggiungi viene sigillato dal
 refresh successivo. Usa 24 ore per l'intervallo dei checkpoint, come spiega
 "Scegliere l'intervallo dei checkpoint". `AddTasselliAccessChain` richiede un
@@ -1964,6 +2021,7 @@ indicando la correzione:
 
 | Registrazione | Rifiutata quando |
 | --- | --- |
+| `AddTasselliAuditTrail` | Un contrassegno, una regola o un campo dichiarato di un record è rifiutato (vedi "Cosa controlla l'host all'avvio") |
 | `AddTasselliAuditTenantSealer` | `PrefixedPartitionsOnly` è false, o è registrato anche `AddTasselliAuditSealer` |
 | `AddTasselliAuditSealer` | L'host registra un proprio `ITenantDatabaseRouter`; sigilla un solo database, e lì le partizioni nominano i database |
 | `AuditPartitionOptions.PrefixedPartitionsOnly` | Non è registrato nessun `ITenantDatabaseRouter` |
@@ -2051,6 +2109,8 @@ modelBuilder.Entity<Invoice>(invoice =>
 
 - Il nome di tipo con i punti permette a un lettore di elencare un modulo con
   `entityType=sales.`.
+- `Protect(row => row.BankDetails)` copre l'intero oggetto quando `BankDetails` è un
+  tipo owned o complesso: ogni campo sotto di esso è cifrato.
 - Una persona o un'azienda in un valore è un `Reference`: la voce memorizza la
   chiave e il tipo stabile, e la tua schermata risolve il nome attuale quando
   disegna. Un nome memorizzato come testo resta nel trail per sempre.
