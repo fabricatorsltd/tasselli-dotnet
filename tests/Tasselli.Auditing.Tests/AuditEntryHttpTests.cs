@@ -652,6 +652,61 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task ARevealShowsBothValuesOfAnObjectReplacedWhole()
+    {
+        await using AuditFixture records = await EntryDataAsync();
+        using (records.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = records.CreateDbContext();
+            static AuditFieldChange Side(string? before, string? after) =>
+                new(
+                    "Address.City",
+                    before is null
+                        ? null
+                        : JsonSerializer.SerializeToElement(before),
+                    after is null
+                        ? null
+                        : JsonSerializer.SerializeToElement(after),
+                    AuditFieldCapture.Protected
+                );
+            await records.Trail.AppendAsync(
+                db,
+                new AuditEntryDraft(AuditAction.Modified, "batch", "[\"b-9\"]")
+                {
+                    Changes = [Side(null, "Turin"), Side("Rome", null)],
+                },
+                default
+            );
+            await db.SaveChangesAsync();
+        }
+        await using var chain = AccessChainFixture.WithContext();
+        await chain.InitializeAsync();
+        await using var host = new HttpFixture();
+        await StartEntriesAsync(host, records, chain);
+        (Caller caller, string secret) = await MultiFactorCallerAsync(host);
+        using HttpResponseMessage response = await caller.SendAsync(
+            "/audit" + EntryReveal + "&limit=1",
+            null,
+            (StepUpHeader, await FreshProofAsync(host, caller, secret))
+        );
+        using var body = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync()
+        );
+        JsonElement[] sides =
+        [
+            .. body
+                .RootElement.GetProperty("items")[0]
+                .GetProperty("fields")
+                .EnumerateArray()
+                .Select(field => field.GetProperty("revealed")),
+        ];
+        Assert.Equal("Turin", sides[0].GetProperty("new").GetString());
+        Assert.False(sides[0].TryGetProperty("old", out _));
+        Assert.Equal("Rome", sides[1].GetProperty("old").GetString());
+        Assert.False(sides[1].TryGetProperty("new", out _));
+    }
+
+    [Fact]
     public async Task AuditRevealHasItsOwnRateLimit()
     {
         await using AuditFixture records = await EntryDataAsync();

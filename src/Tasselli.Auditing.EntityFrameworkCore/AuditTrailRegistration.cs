@@ -63,6 +63,12 @@ public static class AuditTrailRegistration
                     ?? new MissingAuditContextFactory<TContext>()
             ))
         );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IHostedService,
+                AuditModelStartCheck<TContext>
+            >()
+        );
         services.ConfigureDbContext<TContext>(
             (provider, options) =>
                 options.AddInterceptors(
