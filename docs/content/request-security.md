@@ -33,6 +33,17 @@ may use the last good snapshot only within MaximumStaleAge, then resolution fail
 closed. Cross-replica revocation convergence follows RefreshInterval; immediate
 global invalidation requires product infrastructure.
 
+Once registered, that provider answers for every API key scheme of the host. A
+scheme added with `AddApiKey` that also sets `Keys` or `Validator` stops the
+start: the message names the scheme and what to remove, so keys left in the
+settings after a move to the provider are neither accepted nor forgotten. When
+such keys arrive with a later options reload, or the scheme was added with
+`AddScheme`, its requests fail instead. `Keys` and `Validator` are for a host
+without the provider.
+
+A scheme without `Keys` accepts every active key of the provider. To keep it for a
+few clients, require a scope on its endpoints or refuse the others in `AdmitAsync`.
+
 `ApiKeyAuthenticationOptions.AdmitAsync` is where the product plugs that check
 in. It runs after a key matches, through the snapshot, `Validator` or `Keys`,
 with the request, the principal (consumer and key id claims when the snapshot

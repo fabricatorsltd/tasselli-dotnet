@@ -8,7 +8,9 @@ namespace Tasselli.Kernel.AspNetCore;
 /// Options for the API key scheme. A caller supplies either a set of accepted
 /// <see cref="Keys"/> (matched in constant time) or a custom <see cref="Validator"/>
 /// that maps a presented key to a principal, and optionally overrides the
-/// <see cref="HeaderName"/> the key is read from. Key matching is synchronous on
+/// <see cref="HeaderName"/> the key is read from. A registered IApiKeyResolver, such as
+/// the one of AddTasselliApiKeys, answers for every scheme instead, and a scheme that also
+/// sets Keys or a Validator stops the start. Key matching is synchronous on
 /// purpose: the intended use is an in-memory secret compare on a hot path, not a
 /// per-request network call. <see cref="AdmitAsync"/> adds an asynchronous check
 /// after a key matches.
@@ -24,8 +26,9 @@ public sealed class ApiKeyAuthenticationOptions : AuthenticationSchemeOptions
     /// <summary>
     /// The accepted keys. A presented key authenticates when it equals one of
     /// these (constant-time compare, see <see cref="ApiKeyMatcher"/>). Ignored
-    /// when a <see cref="Validator"/> is set. The type is a read-only list so the
-    /// options object does not expose a mutable collection.
+    /// when a <see cref="Validator"/> is set, and refused beside a registered
+    /// IApiKeyResolver. The type is a read-only list so the options object does
+    /// not expose a mutable collection.
     /// </summary>
     public IReadOnlyList<string> Keys { get; set; } = [];
 
@@ -33,7 +36,8 @@ public sealed class ApiKeyAuthenticationOptions : AuthenticationSchemeOptions
     /// A custom validator that maps a presented key to the principal it
     /// authenticates as, or <c>null</c> to reject it. When set it replaces the
     /// built-in <see cref="Keys"/> match, so the caller owns the comparison and is
-    /// responsible for making it constant-time when the key is a secret.
+    /// responsible for making it constant-time when the key is a secret. Refused
+    /// beside a registered IApiKeyResolver.
     /// </summary>
     public Func<string, ClaimsPrincipal?>? Validator { get; set; }
 

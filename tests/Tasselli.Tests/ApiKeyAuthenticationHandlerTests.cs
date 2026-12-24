@@ -100,14 +100,9 @@ public sealed class ApiKeyAuthenticationHandlerTests
     }
 
     [Fact]
-    public async Task Resolver_has_precedence_and_emits_stable_identity_and_scope_claims()
+    public async Task Resolver_emits_stable_identity_and_scope_claims()
     {
-        ApiKeyAuthenticationOptions options = new()
-        {
-            Keys = ["legacy"],
-            Validator = _ =>
-                throw new InvalidOperationException("validator must not run"),
-        };
+        ApiKeyAuthenticationOptions options = new();
         StaticResolver resolver = new(key =>
             key == "resolved"
                 ? new ApiKeyIdentity(
@@ -144,18 +139,47 @@ public sealed class ApiKeyAuthenticationHandlerTests
         );
     }
 
-    [Fact]
-    public async Task Resolver_rejection_does_not_fall_through_to_legacy_keys()
+    // Beside a resolver the scheme's own keys and validator would be ignored:
+    // the handler refuses to run, with the accepted key, with another one and
+    // without any.
+    [Theory]
+    [InlineData(true, "legacy")]
+    [InlineData(true, "resolved")]
+    [InlineData(true, null)]
+    [InlineData(false, "legacy")]
+    public async Task Resolver_beside_keys_or_a_validator_is_refused(
+        bool keys,
+        string? header
+    )
     {
-        ApiKeyAuthenticationOptions options = new() { Keys = ["legacy"] };
+        ApiKeyAuthenticationOptions options = keys
+            ? new() { Keys = ["legacy"] }
+            : new()
+            {
+                Validator = _ =>
+                    throw new InvalidOperationException(
+                        "validator must not run"
+                    ),
+            };
 
-        AuthenticateResult result = await AuthenticateAsync(
-            options,
-            "legacy",
-            resolver: new StaticResolver(_ => null)
+        InvalidOperationException refused =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                AuthenticateAsync(
+                    options,
+                    header,
+                    resolver: new StaticResolver(_ =>
+                        throw new InvalidOperationException(
+                            "resolver must not run"
+                        )
+                    )
+                )
+            );
+
+        Assert.Contains(
+            keys ? "Remove Keys from" : "Remove Validator from",
+            refused.Message,
+            StringComparison.Ordinal
         );
-
-        Assert.False(result.Succeeded);
     }
 
     [Fact]
@@ -271,16 +295,14 @@ public sealed class ApiKeyAuthenticationHandlerTests
 
         Assert.False((await handler.AuthenticateAsync()).Succeeded);
 
-        Assert.Contains(
-            logs.Messages,
-            message => message.Contains(
+        Assert.Contains(logs.Messages, message =>
+            message.Contains(
                 nameof(InvalidOperationException),
                 StringComparison.Ordinal
             )
         );
-        Assert.DoesNotContain(
-            logs.Messages,
-            message => message.Contains("suspended", StringComparison.Ordinal)
+        Assert.DoesNotContain(logs.Messages, message =>
+            message.Contains("suspended", StringComparison.Ordinal)
         );
         Assert.All(logs.Exceptions, Assert.Null);
     }
@@ -335,7 +357,11 @@ public sealed class ApiKeyAuthenticationHandlerTests
         Assert.False(
             (
                 await AuthenticateAsync(
-                    options,
+                    new ApiKeyAuthenticationOptions
+                    {
+                        MaximumKeyLength = options.MaximumKeyLength,
+                        AdmitAsync = options.AdmitAsync,
+                    },
                     header: "secret",
                     resolver: new StaticResolver(_ => null)
                 )
