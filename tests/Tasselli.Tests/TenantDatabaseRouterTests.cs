@@ -202,8 +202,9 @@ public sealed class TenantDatabaseRouterTests
 
     [Theory]
     [InlineData(TenantDatabaseAccess.Retention, false)]
-    [InlineData(TenantDatabaseAccess.Sealer, true)]
-    public async Task Every_router_is_asked_for_the_retention_principal(
+    [InlineData(TenantDatabaseAccess.Sealer, false)]
+    [InlineData(TenantDatabaseAccess.Application, true)]
+    public async Task Every_router_of_several_is_asked_for_the_principals(
         TenantDatabaseAccess missing,
         bool starts
     )

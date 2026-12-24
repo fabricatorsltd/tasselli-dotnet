@@ -49,7 +49,8 @@ internal enum TenantState
 }
 
 // The last step of a creation or an adoption that was recorded. Stored as a
-// number: never renumber.
+// number: never renumber. A run that goes on after Migrated migrates again,
+// because only the identity row stores the schema version.
 internal enum TenantProvisioningStep
 {
     Reserved = 1,
@@ -82,6 +83,9 @@ internal sealed class TenantDatabaseRecord
     public string TenantIdHash { get; set; } = TenantIdHashes.Of("");
     public TenantState State { get; set; }
     public TenantProvisioningStep Step { get; set; }
+
+    // The host gave the database: a creation never goes on with its steps.
+    public bool Adopted { get; set; }
 
     // Written to the identity row of the database too.
     public Guid InstanceId { get; set; }

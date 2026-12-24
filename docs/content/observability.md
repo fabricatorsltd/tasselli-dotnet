@@ -575,6 +575,7 @@ exists but is not subscribed.
 | `Tasselli.Notifications` | `tasselli.notifications.*` | yes |
 | `Tasselli.Realtime` | `tasselli.realtime.*` | yes |
 | `Tasselli.Search` | `tasselli.search.*` (see [search observability](doc:search#observability)) | yes |
+| `Tasselli.Tenancy` | `tasselli.tenancy.identity_mismatch`: checks that found a tenant database without the identity the catalog names | |
 | `Tasselli.Usage` | `tasselli.usage.*` (see [search observability](doc:search#observability)) | |
 | `Tasselli.Webhooks` | `tasselli.webhooks.*` (see [webhook metrics](doc:outbound-webhooks#audit-signals-and-metrics)) | |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (see [MCP telemetry](doc:mcp#telemetry)) | yes |

@@ -33,7 +33,18 @@ internal sealed class TenantDatabaseStartCheck(IServiceProvider services)
             )
             {
                 throw new InvalidOperationException(
-                    "Retention is registered without a retention database principal; pass a retention context factory to AddTasselliSingleTenantDatabase."
+                    "Retention is registered without a retention database principal; pass a retention context factory to AddTasselliSingleTenantDatabase, or set AccountRetentionContextFactory with AddTasselliTenantDatabases."
+                );
+            }
+            // The router of one database falls back to the application.
+            if (
+                access == TenantDatabaseAccess.Sealer
+                && router is not ISingleTenantDatabaseRouter
+                && !router.HasPrincipal(access)
+            )
+            {
+                throw new InvalidOperationException(
+                    "The audit sealer is registered without a sealer database principal; set AccountSealerContextFactory with AddTasselliTenantDatabases."
                 );
             }
         }

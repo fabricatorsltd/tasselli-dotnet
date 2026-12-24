@@ -626,6 +626,7 @@ meter o una sorgente di Tasselli esiste ma non è sottoscritto.
 | `Tasselli.Notifications` | `tasselli.notifications.*` | sì |
 | `Tasselli.Realtime` | `tasselli.realtime.*` | sì |
 | `Tasselli.Search` | `tasselli.search.*` (vedi [osservabilità della ricerca](doc:search#observability)) | sì |
+| `Tasselli.Tenancy` | `tasselli.tenancy.identity_mismatch`: controlli che hanno trovato un database di un tenant senza l'identità indicata dal catalogo | |
 | `Tasselli.Usage` | `tasselli.usage.*` (vedi [osservabilità della ricerca](doc:search#observability)) | |
 | `Tasselli.Webhooks` | `tasselli.webhooks.*` (vedi [metriche dei webhook](doc:outbound-webhooks#audit-signals-and-metrics)) | |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |

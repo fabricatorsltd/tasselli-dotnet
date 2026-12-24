@@ -20,6 +20,7 @@ internal static class TelemetryNames
         "Tasselli.Presence",
         "Tasselli.Realtime",
         "Tasselli.Search",
+        "Tasselli.Tenancy",
         "Tasselli.Usage",
         "Tasselli.Webhooks",
     ];

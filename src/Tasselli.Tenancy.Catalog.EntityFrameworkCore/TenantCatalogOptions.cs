@@ -23,8 +23,8 @@ public sealed class TenantCatalogOptions<TAccount>
 
     /// <summary>
     /// How long the tenants keep working while the catalog cannot be read, 5
-    /// minutes by default; RefreshInterval to 1 hour. A suspension can take
-    /// this long to reach a node.
+    /// minutes by default; twice RefreshInterval to 1 hour. A suspension can
+    /// take this long to reach a node.
     /// </summary>
     public TimeSpan MaximumStaleness { get; set; } = TimeSpan.FromMinutes(5);
 
@@ -74,7 +74,8 @@ public sealed class TenantCatalogOptions<TAccount>
         RequiredSchemaVersion >= 0
         && RefreshInterval >= TimeSpan.FromSeconds(1)
         && RefreshInterval <= TimeSpan.FromMinutes(5)
-        && MaximumStaleness >= RefreshInterval
+        // A list as old as the interval would expire at every refresh.
+        && MaximumStaleness >= RefreshInterval * 2
         && MaximumStaleness <= TimeSpan.FromHours(1)
         && IdentityInterval >= TimeSpan.FromSeconds(10)
         && IdentityInterval <= TimeSpan.FromHours(1)

@@ -65,6 +65,16 @@
   migration. An audited entity of a tenant still needs a concurrency token of its
   own for `DisconnectedUpdates.Reload`. A host that does not use the package sees no
   change.
+- Add the package `Tasselli.Tenancy.Catalog.EntityFrameworkCore`, opt-in, for a host
+  with a database for each tenant (RFC 0017). `AddTasselliTenantDatabases` registers
+  the router over a catalog in the account database and the `IDbContextFactory` of
+  the tenant context, which opens the database of the running tenant and throws
+  outside one. Before the work of a tenant starts, Tasselli checks that the tenant is
+  active and that its database holds the identity the catalog names. Known tenants
+  keep working for `MaximumStaleness` while the catalog cannot be read. The host maps
+  the catalog with `ApplyTasselliTenantCatalog` and the identity row with
+  `ApplyTasselliTenantIdentity`, and generates both migrations. A host that does not
+  use the package sees no change.
 
 ## 0.39.2 (2026-12-24)
 

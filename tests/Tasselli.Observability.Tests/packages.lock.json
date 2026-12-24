@@ -651,6 +651,15 @@
           "Tasselli.Kernel.AspNetCore": "[0.39.2, )"
         }
       },
+      "tasselli.tenancy.catalog.entityframeworkcore": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
+          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Auditing.EntityFrameworkCore": "[0.39.2, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )"
+        }
+      },
       "tasselli.tenancy.entityframeworkcore": {
         "type": "Project",
         "dependencies": {

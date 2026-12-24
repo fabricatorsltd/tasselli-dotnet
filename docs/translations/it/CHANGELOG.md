@@ -70,6 +70,17 @@
   richiede migrazioni. Un'entità di un tenant soggetta ad audit ha comunque bisogno di
   un proprio token di concorrenza per `DisconnectedUpdates.Reload`. Un host che non
   usa il pacchetto non vede cambiamenti.
+- Aggiunto il pacchetto `Tasselli.Tenancy.Catalog.EntityFrameworkCore`, opt-in, per un
+  host con un database per ogni tenant (RFC 0017). `AddTasselliTenantDatabases`
+  registra il router basato su un catalogo nel database degli account e
+  l'`IDbContextFactory` del contesto dei tenant, che apre il database del tenant in
+  esecuzione e lancia un'eccezione fuori da un tenant. Prima che il lavoro di un tenant
+  inizi, Tasselli controlla che il tenant sia attivo e che il suo database contenga
+  l'identità indicata dal catalogo. I tenant noti continuano a funzionare per
+  `MaximumStaleness` mentre il catalogo non si può leggere. L'host mappa il catalogo con
+  `ApplyTasselliTenantCatalog` e la riga di identità con `ApplyTasselliTenantIdentity`,
+  e genera entrambe le migrazioni. Un host che non usa il pacchetto non vede
+  cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 

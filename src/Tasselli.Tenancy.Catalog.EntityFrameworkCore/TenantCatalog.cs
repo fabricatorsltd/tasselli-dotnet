@@ -114,6 +114,7 @@ internal sealed partial class TenantCatalog : IDisposable
     {
         if (Volatile.Read(ref _behind) >= MaximumBehind)
         {
+            LogBehind(_logger, MaximumBehind);
             throw new TenantUnavailableException();
         }
         long number = Interlocked.Increment(ref _started);
@@ -162,6 +163,12 @@ internal sealed partial class TenantCatalog : IDisposable
 #pragma warning disable CA2025 // The read was cancelled: a token whose source is disposed after that stays cancelled.
                 _ = LeaveBehindAsync(rows);
 #pragma warning restore CA2025
+            }
+            else
+            {
+                // It can have failed just after the wait ended: observed here,
+                // its message reaches no log of the host.
+                _ = rows.Exception;
             }
         }
     }
@@ -300,6 +307,12 @@ internal sealed partial class TenantCatalog : IDisposable
         Message = "The tenant catalog could not be read ({ErrorType}). Known tenants keep working until the last list is older than MaximumStaleness."
     )]
     private static partial void LogFailed(ILogger logger, string errorType);
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "The tenant catalog is not read: {Count} earlier reads did not end after their limit. The next one starts when one of them ends."
+    )]
+    private static partial void LogBehind(ILogger logger, int count);
 }
 
 // Work that several callers share. It carries nothing of the one that started

@@ -52,10 +52,14 @@ internal sealed class TenantDatabaseRole
 // The options of one credential version, built once.
 internal sealed class TenantDatabaseOptions(
     long version,
+    string stored,
     DbContextOptions options
 )
 {
     public long Version { get; } = version;
+
+    /// <summary>The sealed connection the options were built from.</summary>
+    public string Sealed { get; } = stored;
 
     public DbContextOptions Options { get; } = options;
 }
