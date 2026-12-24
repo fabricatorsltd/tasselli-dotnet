@@ -267,8 +267,8 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Segnali di detection del soggetto | Eliminati dopo aver tolto sorgente e dettaglio dalle consegne dei loro alert |
 | Altri segnali che nominano una delle `ActorKeys` | Attore tolto |
 | Posta non inviata (`Pending`, `Failed`, `Superseded`, `Cancelled`) con la chiave del soggetto, oppure senza chiave a una grafia indicata | Eliminata |
-| Posta inviata o forse inviata (`Accepted`, `UnknownOutcome`, `Pending` ritentata) trovata allo stesso modo | Conservata fino alla sua retention; destinatario sostituito con `erased@erased.invalid`, payload e chiave di account rimossi |
-| Testi di errore di quelle righe e del log delle consegne | Sostituiti con `erased:<ErasureId>`; il log delle consegne di una riga trovata per chiave si trova tramite `OutboxItemId`, qualunque sia la grafia |
+| Posta inviata o forse inviata (`Accepted`, `UnknownOutcome`, `Pending` ritentata) trovata allo stesso modo | Conservata fino alla sua retention; destinatario sostituito con `erased@erased.invalid`, payload, chiave di account, `CorrelationKey`, `Context`, `SupersedeKey` e `DeduplicationKey` rimossi |
+| Testi di errore di quelle righe, e oggetti e testi di errore delle loro righe nel log delle consegne | La `CorrelationKey` del log viene rimossa; i testi vengono sostituiti con `erased:<ErasureId>`; il log delle consegne di una riga trovata per chiave si trova tramite `OutboxItemId`, qualunque sia la grafia |
 | Righe di outbox a una grafia indicata con la chiave di un altro soggetto | Non toccate; contate in `Protected` |
 | Righe del log delle consegne a una grafia indicata la cui riga di outbox è ancora salvata e ha la chiave di un altro soggetto | Non toccate; contate in `Protected`. Quando l'appartenenza non si può dimostrare (il log non mappa `OutboxItemId`, la riga non lo ha, oppure la sua riga di outbox è già stata eliminata) la riga viene oscurata per grafia, come per la posta senza chiave |
 | Anteprime di quelle righe | Anonimizzate: indirizzi e `PreviewTexts` sostituiti, scadenza invariata |
