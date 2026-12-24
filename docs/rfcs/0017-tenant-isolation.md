@@ -259,7 +259,7 @@ public sealed class TenantCatalogOptions<TAccount> where TAccount : DbContext
 {
     public int RequiredSchemaVersion { get; set; }                       // 0
     public TimeSpan RefreshInterval { get; set; }                        // 30 seconds, 1 second to 5 minutes
-    public TimeSpan MaximumStaleness { get; set; }                       // 5 minutes, RefreshInterval to 1 hour
+    public TimeSpan MaximumStaleness { get; set; }                       // 5 minutes, twice RefreshInterval to 1 hour
     public TimeSpan IdentityInterval { get; set; }                       // 5 minutes, 10 seconds to 1 hour
     public Func<string, string?> TenantOfScope { get; set; }             // the scope is the tenant id
     public Func<IServiceProvider, IDbContextFactory<TAccount>>? CatalogContextFactory { get; set; }   // the account context
@@ -607,7 +607,7 @@ Four tables in the account context, applied with `ApplyTasselliTenantCatalog()`:
 
 | Table | Content |
 | --- | --- |
-| `tenancy_databases` | `Index` (primary key), tenant id, its hash (unique), state, last completed step, instance id, lease owner and expiry, `Version` for concurrency, timestamps |
+| `tenancy_databases` | `Index` (primary key), tenant id, its hash (unique), state, last completed step, whether it was adopted, instance id, lease owner and expiry, `Version` for concurrency, timestamps |
 | `tenancy_connections` | Index (primary key), credential version, sealed connection of the application role |
 | `tenancy_sealer_connections` | The same for the sealer |
 | `tenancy_retention_connections` | The same for retention |
@@ -739,7 +739,8 @@ nothing more.
 7. Set the state to `Active` or `Suspended`.
 
 A failure leaves the tenant in `Provisioning` and out of reach. The next call
-starts at the first step that was not recorded, once the lease has ended. A
+starts at the first step that was not recorded, once the lease has ended; after
+step 4 it repeats that step, because only step 5 stores the schema version. A
 process can stop after the host's code finished and before the step was
 recorded, so both host methods must be safe to run twice; `CreateAsync` then
 sets new passwords and returns those. The identity table belongs in the host's
@@ -759,7 +760,8 @@ payloads may name it, and its connections. The steps are the same, with these di
   the connection: check a value that only this tenant has before the call.
 
 A second adoption of the same database is refused by the row that the first one
-wrote.
+wrote. A creation never goes on with an adoption that stopped, and an adoption
+never with a creation.
 
 Tasselli ships no migration and never runs DDL ([persistence
 rules](../engineering/persistence-rules.md#mappings-and-migrations)). The
