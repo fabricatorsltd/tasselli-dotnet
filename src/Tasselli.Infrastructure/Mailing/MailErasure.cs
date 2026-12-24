@@ -38,6 +38,7 @@ public static class MailErasureRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddMailOutboxProtector();
         services.AddSingleton(new MailErasureKind(false));
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
@@ -70,6 +71,7 @@ public static class MailErasureRegistration
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(TimeProvider.System);
         services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
+        services.TryAddMailOutboxProtector();
         services.AddSingleton(new MailErasureKind(true));
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
@@ -1277,7 +1279,8 @@ internal sealed partial class MailErasureCore(
 internal sealed class EfMailErasure<TContext>(
     IDbContextFactory<TContext> factory,
     IOptions<MailOutboxOptions> options,
-    IBinarySecretProtector protector,
+    [FromKeyedServices(MailOutboxRegistration.ProtectorKey)]
+        IBinarySecretProtector protector,
     TimeProvider clock
 ) : ISubjectErasureStore
     where TContext : DbContext
@@ -1310,7 +1313,8 @@ internal sealed class EfMailErasure<TContext>(
 internal sealed class TenantMailErasure(
     ITenantDatabaseRouter router,
     IOptions<MailOutboxOptions> options,
-    IBinarySecretProtector protector,
+    [FromKeyedServices(MailOutboxRegistration.ProtectorKey)]
+        IBinarySecretProtector protector,
     TimeProvider clock,
     ILogger<TenantMailErasure> logger
 ) : ISubjectErasureStore

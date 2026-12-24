@@ -60,6 +60,7 @@ public static class MailOutboxTenantRegistration
             )
             .ValidateOnStart();
         services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
+        services.TryAddMailOutboxProtector();
         services.AddSingleton(new MailDispatcherKind(true));
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
@@ -178,7 +179,8 @@ internal sealed class TenantMailOutbox(
     ITenantDatabaseRouter router,
     IMailOutboxWriter writer,
     IOptions<MailOutboxOptions> options,
-    IBinarySecretProtector protector,
+    [FromKeyedServices(MailOutboxRegistration.ProtectorKey)]
+        IBinarySecretProtector protector,
     TimeProvider clock
 ) : ITenantMailOutbox
 {

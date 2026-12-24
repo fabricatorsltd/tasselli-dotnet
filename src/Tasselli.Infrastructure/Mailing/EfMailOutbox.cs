@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.Secrets;
@@ -12,7 +13,9 @@ public sealed class EfMailOutbox<TContext>(
     IMailOutboxWriter writer,
     IOptions<MailOutboxOptions> options,
     IBinarySecretProtector protector,
-    TimeProvider clock
+    TimeProvider clock,
+    [FromKeyedServices(MailOutboxRegistration.ProtectorKey)]
+        IBinarySecretProtector? outboxProtector = null
 ) : IMailOutbox, IBatchMailOutbox
     where TContext : DbContext
 {
@@ -23,7 +26,7 @@ public sealed class EfMailOutbox<TContext>(
             await factory.CreateDbContextAsync(cancellationToken),
         writer,
         options,
-        protector,
+        outboxProtector ?? protector,
         clock
     );
 

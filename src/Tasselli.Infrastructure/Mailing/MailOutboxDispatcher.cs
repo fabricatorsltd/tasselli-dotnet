@@ -25,7 +25,9 @@ public sealed class MailOutboxDispatcher<TContext>(
     TimeProvider clock,
     ILogger<MailOutboxDispatcher<TContext>> logger,
     ITenantDatabaseRouter? router = null,
-    MailAttachmentPolicy? attachmentPolicy = null
+    MailAttachmentPolicy? attachmentPolicy = null,
+    [FromKeyedServices(MailOutboxRegistration.ProtectorKey)]
+        IBinarySecretProtector? outboxProtector = null
 ) : BackgroundService
     where TContext : DbContext
 {
@@ -38,7 +40,7 @@ public sealed class MailOutboxDispatcher<TContext>(
         scopes,
         options,
         previewOptions,
-        protector,
+        outboxProtector ?? protector,
         clock,
         logger,
         attachmentPolicy ?? MailAttachmentPolicy.Default,

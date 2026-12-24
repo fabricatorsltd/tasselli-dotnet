@@ -4,11 +4,17 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Secrets;
 
 namespace Tasselli.Infrastructure.Mailing;
 
 public static class MailOutboxRegistration
 {
+    // Every class that protects or reads outbox and preview payloads takes
+    // its protector with this key. The public ones fall back to the registered
+    // one, for a host that registers them by hand.
+    internal const string ProtectorKey = "tasselli.mail.outbox";
+
     /// <summary>
     /// Registers the outbox writer, IMailOutbox, the delivery log, the preview
     /// reader and the default renderer and classifier. The host maps the
@@ -51,6 +57,7 @@ public static class MailOutboxRegistration
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddMailOutboxProtector();
         services.TryAddSingleton<IMailOutboxWriter, EfMailOutboxWriter>();
         services.TryAddSingleton<IMailOutbox, EfMailOutbox<TContext>>();
         services.TryAddSingleton<
@@ -74,6 +81,35 @@ public static class MailOutboxRegistration
     }
 
     /// <summary>
+    /// Gives the mail outbox its own protector, such as one over a separate key
+    /// ring: the writer, the dispatchers, IMailOutbox, the previews and the mail
+    /// erasure use it, and every other module keeps the registered
+    /// IBinarySecretProtector. Drain the outbox first: what another protector
+    /// wrote becomes unreadable. Every process that writes, sends, previews or
+    /// erases mail must register the same one. Its place among the other
+    /// registrations does not matter; the last call wins.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="create">Creates the protector once per container.</param>
+    /// <returns>The service collection.</returns>
+    public static IServiceCollection AddTasselliMailOutboxProtector(
+        this IServiceCollection services,
+        Func<IServiceProvider, IBinarySecretProtector> create
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(create);
+        return services.AddKeyedSingleton<IBinarySecretProtector>(
+            ProtectorKey,
+            (provider, _) =>
+                create(provider)
+                ?? throw new InvalidOperationException(
+                    "The mail outbox protector factory returned null."
+                )
+        );
+    }
+
+    /// <summary>
     /// Registers the hosted dispatcher and requires MailOutboxOptions.DefaultFrom.
     /// API-only hosts that only enqueue leave it out.
     /// </summary>
@@ -91,6 +127,7 @@ public static class MailOutboxRegistration
                 "The mail outbox dispatcher needs a valid DefaultFrom."
             )
             .ValidateOnStart();
+        services.TryAddMailOutboxProtector();
         services.AddSingleton(new MailDispatcherKind(false));
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
@@ -103,5 +140,30 @@ public static class MailOutboxRegistration
             provider.GetRequiredService<MailOutboxDispatcher<TContext>>()
         );
         return services;
+    }
+
+    // Without a protector of its own, the outbox uses the registered one.
+    internal static void TryAddMailOutboxProtector(
+        this IServiceCollection services
+    ) =>
+        services.TryAddKeyedSingleton<
+            IBinarySecretProtector,
+            RegisteredProtector
+        >(ProtectorKey);
+
+    private sealed class RegisteredProtector(IBinarySecretProtector protector)
+        : IBinarySecretProtector
+    {
+        public byte[] Protect(
+            SecretProtectionScope scope,
+            ReadOnlySpan<byte> plaintext,
+            int maximumPlaintextBytes
+        ) => protector.Protect(scope, plaintext, maximumPlaintextBytes);
+
+        public byte[] Unprotect(
+            SecretProtectionScope scope,
+            byte[] ciphertext,
+            int maximumPlaintextBytes
+        ) => protector.Unprotect(scope, ciphertext, maximumPlaintextBytes);
     }
 }

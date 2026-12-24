@@ -580,6 +580,57 @@ cambiare il nome applicativo, il certificato o l'archivio delle chiavi di Data
 Protection; un payload illeggibile fa fallire il suo elemento con
 `PayloadUnreadable`.
 
+### Dare alla outbox un key ring proprio
+
+La outbox protegge i payload e le anteprime con l'`IBinarySecretProtector`
+registrato, come gli altri moduli. `AddTasselliMailOutboxProtector` gliene dà un
+altro, per esempio su un key ring che solo i processi che gestiscono la posta
+possono aprire:
+
+```csharp
+builder.Services.AddTasselliMailOutboxProtector(_ =>
+    new DataProtectionSecretProtector(
+        DataProtectionProvider.Create(
+            new DirectoryInfo("/var/lib/app/mail-keys"),
+            protection => protection
+                .SetApplicationName("app-mail")
+                .ProtectKeysWithCertificate(mailCertificate)
+        )
+    )
+);
+```
+
+Da quel momento lo usano il writer, entrambi i dispatcher, `IMailOutbox`,
+`ITenantMailOutbox`, le anteprime e la cancellazione della posta, mentre ogni altro
+modulo mantiene quello registrato. Quest'ultimo resta obbligatorio, anche in un
+processo che gestisce solo la posta. Registra lo stesso protettore della outbox in
+ogni processo che accoda, invia, legge le anteprime o cancella la posta. Il codice
+che costruisce `EfMailOutbox`, `EfMailPreviewStore` o `MailOutboxDispatcher` con
+`new` lo passa come `outboxProtector`: senza, usano quello registrato, e un
+dispatcher diverso dal writer termina ogni elemento come `Failed`. Tasselli
+non controlla l'archivio di questo key ring, come fa `AddTasselliDataProtection` per
+quello principale: conserva le chiavi cifrate, su un archivio che tutti quei
+processi condividono e che sopravvive a un deploy. `ProtectionAuthority` non lo
+sostituisce: separa gli scopi dentro un solo key ring.
+
+Tasselli non prova mai una seconda chiave, quindi ciò che ha scritto un altro
+protettore è illeggibile. Svuota la outbox prima del passaggio, in entrambe le
+direzioni:
+
+1. Ferma tutto ciò che accoda e lascia che il dispatcher invii il resto. Invia o
+   annulla gli elementi che attendono un `NotBefore`, e riaccoda o abbandona quelli
+   `UnknownOutcome`, che conservano il loro payload.
+2. Controlla che non resti alcun payload: `ProbeKeyRingAsync(1)` restituisce
+   `Sampled` 0, su ogni database dei tenant.
+3. Elimina le righe di `mail_previews`, oppure attendi che scadano. Un'anteprima che
+   il nuovo protettore non può aprire viene letta come null e lascia `Incomplete`
+   una cancellazione dell'interessato.
+4. Ferma ogni processo e riavviali tutti con il nuovo protettore. Un deploy
+   progressivo mescola i due.
+
+Un elemento non inviato prima del passaggio termina `Failed` con
+`PayloadUnreadable`, i suoi payload vengono eliminati e la mail è persa.
+
 ### Inviare la outbox di ogni database dei tenant
 
 Un host con un database per tenant scrive la riga

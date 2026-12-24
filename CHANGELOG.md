@@ -22,6 +22,14 @@
   classifier, and the row, the delivery log and the observer carry its short code.
   An item that may already have been delivered still ends `UnknownOutcome`. A
   renderer that does not throw it sees no change.
+- Add `AddTasselliMailOutboxProtector`, which gives the mail outbox its own
+  `IBinarySecretProtector`, for example over a separate key ring. The writer, the
+  dispatchers, the previews and the mail erasure use it, and the other modules keep
+  the registered one. Drain the outbox before you switch: an item that another
+  protector wrote ends `Failed` and the mail is lost. A host that does not call it
+  behaves as before. `EfMailOutbox`, `EfMailPreviewStore` and `MailOutboxDispatcher`
+  take a new optional constructor parameter, which breaks binary compatibility:
+  recompile code that constructs them.
 
 ## 0.39.1 (2026-12-23)
 

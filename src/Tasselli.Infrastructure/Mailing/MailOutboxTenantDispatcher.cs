@@ -61,7 +61,8 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
         IOptions<MailOutboxOptions> options,
         IOptions<MailOutboxTenantDispatcherOptions> tenantOptions,
         IOptions<MailPreviewOptions> previewOptions,
-        IBinarySecretProtector protector,
+        [FromKeyedServices(MailOutboxRegistration.ProtectorKey)]
+            IBinarySecretProtector protector,
         TimeProvider clock,
         ILogger<MailOutboxTenantDispatcher> logger,
         MailAttachmentPolicy? attachmentPolicy = null

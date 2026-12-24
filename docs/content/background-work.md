@@ -545,6 +545,55 @@ string differs, for example by `Application Name`.
 change the Data Protection application name, certificate or key storage; an
 unreadable payload fails its item with `PayloadUnreadable`.
 
+### Give the outbox its own key ring
+
+The outbox protects its payloads and previews with the registered
+`IBinarySecretProtector`, like the other modules. `AddTasselliMailOutboxProtector`
+gives it another one, for example over a key ring that only the processes that
+handle mail can open:
+
+```csharp
+builder.Services.AddTasselliMailOutboxProtector(_ =>
+    new DataProtectionSecretProtector(
+        DataProtectionProvider.Create(
+            new DirectoryInfo("/var/lib/app/mail-keys"),
+            protection => protection
+                .SetApplicationName("app-mail")
+                .ProtectKeysWithCertificate(mailCertificate)
+        )
+    )
+);
+```
+
+The writer, both dispatchers, `IMailOutbox`, `ITenantMailOutbox`, the previews and
+the mail erasure then use it, and every other module keeps the registered one. That
+one stays required, also in a process that only handles mail. Register the same
+outbox protector in every process that enqueues, dispatches, reads previews or
+erases mail. Code that builds `EfMailOutbox`, `EfMailPreviewStore` or
+`MailOutboxDispatcher` with `new` passes it as `outboxProtector`: without it they use
+the registered one, and a dispatcher that differs from the writer ends each item
+`Failed`. Tasselli does not check the storage of this key ring, as
+`AddTasselliDataProtection` does for the main one: keep the keys encrypted, on
+storage that all those processes share and that survives a deploy.
+`ProtectionAuthority` is not a substitute: it separates purposes inside one key
+ring.
+
+Tasselli never tries a second key, so what another protector wrote is unreadable.
+Drain the outbox before you switch, in either direction:
+
+1. Stop everything that enqueues and let the dispatcher send the rest. Send or
+   cancel the items that wait for a `NotBefore`, and requeue or abandon the
+   `UnknownOutcome` ones, which keep their payload.
+2. Check that no payload is left: `ProbeKeyRingAsync(1)` returns `Sampled` 0, on
+   every tenant database.
+3. Delete the rows of `mail_previews`, or wait until they expire. A preview the new
+   protector cannot open reads as null and leaves a subject erasure `Incomplete`.
+4. Stop every process and start them all with the new protector. A rolling deploy
+   mixes the two.
+
+An item that was not drained ends `Failed` with `PayloadUnreadable`, its payloads
+are deleted and the mail is lost.
+
 ### Dispatch the outbox of every tenant database
 
 A host with one database per tenant writes the outbox

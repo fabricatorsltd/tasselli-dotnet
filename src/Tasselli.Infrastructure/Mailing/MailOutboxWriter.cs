@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
@@ -104,7 +105,8 @@ public sealed record MailOutboxOutcome(
 
 internal sealed class EfMailOutboxWriter(
     IOptions<MailOutboxOptions> options,
-    IBinarySecretProtector protector,
+    [FromKeyedServices(MailOutboxRegistration.ProtectorKey)]
+        IBinarySecretProtector protector,
     TimeProvider clock,
     ITenantDatabaseRouter? router = null,
     MailAttachmentPolicy? attachmentPolicy = null

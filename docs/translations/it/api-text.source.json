@@ -3756,5 +3756,7 @@
   "An IMailOutboxRenderer throws it to refuse an item for good, such as a limit per recipient or a blocked address. It counts also from an IMailOutboxLocaleResolver and as the inner exception of another error. The item is not retried and the failure classifier is not asked: it ends Failed, or UnknownOutcome when an earlier attempt may have been delivered. Thrown while sending, it is an ordinary error.",
   "A reason of 1 to 64 ASCII letters, digits, dots, hyphens and underscores.",
   "The code stored on the row and in the delivery log and given to the observer; never personal data.",
-  "The code of the refusal."
+  "The code of the refusal.",
+  "Gives the mail outbox its own protector, such as one over a separate key ring: the writer, the dispatchers, IMailOutbox, the previews and the mail erasure use it, and every other module keeps the registered IBinarySecretProtector. Drain the outbox first: what another protector wrote becomes unreadable. Every process that writes, sends, previews or erases mail must register the same one. Its place among the other registrations does not matter; the last call wins.",
+  "Creates the protector once per container."
 ]

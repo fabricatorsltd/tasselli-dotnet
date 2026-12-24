@@ -55,7 +55,9 @@ public sealed class EfMailPreviewStore<TContext>(
     IDbContextFactory<TContext> factory,
     IOptions<MailOutboxOptions> options,
     IBinarySecretProtector protector,
-    TimeProvider clock
+    TimeProvider clock,
+    [FromKeyedServices(MailOutboxRegistration.ProtectorKey)]
+        IBinarySecretProtector? outboxProtector = null
 ) : IMailPreviewReader
     where TContext : DbContext
 {
@@ -84,7 +86,7 @@ public sealed class EfMailPreviewStore<TContext>(
             return MailOutboxEnvelope
                 .ReadRendered(
                     itemId,
-                    protector.Unprotect(
+                    (outboxProtector ?? protector).Unprotect(
                         MailOutboxEnvelope.PreviewScope(settings),
                         ciphertext,
                         settings.MaximumPayloadBytes

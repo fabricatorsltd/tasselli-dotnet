@@ -24,6 +24,14 @@
   riga, il registro degli invii e l'observer riportano il suo codice breve. Un
   elemento che potrebbe essere già stato recapitato termina ancora
   `UnknownOutcome`. Un renderer che non la genera non vede nessun cambiamento.
+- Aggiunge `AddTasselliMailOutboxProtector`, che dà alla outbox della posta un
+  `IBinarySecretProtector` proprio, per esempio su un key ring separato. Lo usano il
+  writer, i dispatcher, le anteprime e la cancellazione della posta, mentre gli altri
+  moduli mantengono quello registrato. Svuota la outbox prima del passaggio: un
+  elemento scritto da un altro protettore termina `Failed` e la mail è persa. Un host
+  che non lo chiama si comporta come prima. `EfMailOutbox`, `EfMailPreviewStore` e
+  `MailOutboxDispatcher` prendono un nuovo parametro facoltativo nel costruttore, che
+  rompe la compatibilità binaria: ricompila il codice che li costruisce.
 
 ## 0.39.1 (2026-12-23)
 
