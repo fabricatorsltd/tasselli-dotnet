@@ -970,7 +970,7 @@
   "Joins or refreshes the caller's client on the resource and returns the snapshot.",
   "Key plus value characters in one input catalog.",
   "Key values as a canonical JSON array.",
-  "Key: login only, from any network. The online-guessing ceiling per login; a correct password gives its attempt back.",
+  "Keys: login only, from any network, and the account the login resolves to, so every login of one account shares the second. The online-guessing ceiling per login and per account; a correct password gives its attempts back. A full login key answers Throttled, a full account key as a wrong password.",
   "Key: login only, from any network; caps mail sent to one account. A full key ends the request silently.",
   "Key: login plus network. A full key ends the request silently.",
   "Key: login plus network. A third party at another address cannot fill it.",

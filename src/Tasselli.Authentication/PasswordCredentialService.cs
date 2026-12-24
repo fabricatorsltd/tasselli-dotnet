@@ -20,6 +20,8 @@ namespace Tasselli.Authentication;
 /// </summary>
 public sealed class PasswordCredentialService : IPasswordCredentialImporter
 {
+    internal const string AccountLimitKey = "password.login.account";
+
     private const string AnonymousNetwork = "anonymous";
     private const string InvalidLoginPartition = "invalid-login";
 
@@ -30,7 +32,13 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     private static readonly Counter<long> ReleaseFailures =
         Telemetry.CreateCounter<long>(
             "tasselli.password_login.release_failures",
-            description: "Verified logins whose login-name attempt could not be given back."
+            description: "Verified logins whose login-name and account attempts could not be given back."
+        );
+
+    private static readonly Counter<long> AccountLimited =
+        Telemetry.CreateCounter<long>(
+            "tasselli.password_login.account_limited",
+            description: "Password logins answered as a wrong password because the account they resolve to reached its limit."
         );
 
     private static readonly Counter<long> RecheckFailures =
@@ -777,6 +785,27 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             : await resolver.ResolveLoginAsync(login, cancellationToken);
         AuthenticationSubject? subject = resolution?.Subject;
         AuthenticationSubject target = subject ?? Absent();
+        // The account's attempts, whichever of its logins was typed, at the
+        // instant of the name attempts. A login nobody has takes its own, so
+        // both cost the same calls. Past the limit the attempt goes on as a
+        // wrong password: a retry time only an account can answer would say
+        // that the login has one.
+        string accountPartition = subject is null
+            ? AbsentAccount(loginPartition)
+            : AuthenticationRules.SubjectKey(subject);
+        ActionLimitKey[] accountKeys =
+        [
+            .. _options.LoginNameLimits.Select(limit =>
+                Key(AccountLimitKey, accountPartition, limit)
+            ),
+        ];
+        bool accountAdmitted = (
+            await _limiter.TryAcquireAsync(accountKeys, now, cancellationToken)
+        ).IsSuccess;
+        if (!accountAdmitted)
+        {
+            AccountLimited.Add(1);
+        }
         AuthenticationAccount? account = await _accounts.ReadAsync(
             target,
             cancellationToken
@@ -795,6 +824,11 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             return Throttled(1);
         }
+        // The password was hashed either way; only a decoy's report still
+        // tells a right one.
+        PasswordVerification outcome = accountAdmitted
+            ? verified.Value
+            : PasswordVerification.Failed;
         // An in-memory lookup taken for every account. Under option A a
         // correct decoy password takes the wrong-password branch below
         // exactly: same rejection row, same answer, no release, rehash or
@@ -830,7 +864,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             );
         LoginAccessResult? access =
             judged
-            && verified != PasswordVerification.Failed
+            && outcome != PasswordVerification.Failed
             && credential is not null
             && account is not null
                 ? await Access!.EvaluateAsync(
@@ -840,7 +874,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
                 )
                 : null;
         if (
-            verified == PasswordVerification.Failed
+            outcome == PasswordVerification.Failed
             || subject is null
             || credential is null
             || account is null
@@ -891,7 +925,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
 
         // Every result from here on carries the subject and this epoch.
         read?.Account = account;
-        Task release = ReleaseNamesAsync(nameKeys, now);
+        Task release = ReleaseNamesAsync([.. nameKeys, .. accountKeys], now);
         if (
             read is not null
             && _limiter is IParallelRelease { ReleasesInParallel: true }
@@ -949,7 +983,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         await RehashAsync(
             credential,
             password,
-            verified.Value,
+            outcome,
             now,
             cancellationToken
         );
@@ -1033,6 +1067,10 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         string partition,
         AttemptLimit limit
     ) => new(name, partition, limit.Window, limit.Max);
+
+    // The account partition of a login that resolves to no account.
+    internal static string AbsentAccount(string loginPartition) =>
+        AuthenticationRules.Hash("absent:" + loginPartition);
 
     internal static int RetryAfter(Error error) =>
         error is RetryAfterError retry ? retry.RetryAfterSeconds : 1;

@@ -997,6 +997,98 @@ public sealed class PasswordCredentialTests
         );
     }
 
+    // Three logins of one account share its limit. Past it the right password
+    // is answered as a wrong one, so the answer of an account and of a login
+    // nobody has stay the same.
+    [Fact]
+    public async Task EveryLoginOfAnAccountSharesItsLimitAndTheAnswerStaysThatOfAWrongPassword()
+    {
+        long limited = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meters) =>
+        {
+            if (
+                instrument.Meter.Name == "Tasselli.Authentication"
+                && instrument.Name == "tasselli.password_login.account_limited"
+            )
+            {
+                meters.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) => Interlocked.Add(ref limited, value)
+        );
+        listener.Start();
+        await using var f = new PasswordFixture(configure: options =>
+            options.LoginNameLimits = [new(TimeSpan.FromHours(1), 3)]
+        );
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        f.Resolver.Add("alice", f.Subject);
+        f.Resolver.Add("al\u00EDce@example.com", f.Subject);
+        f.Resolver.Add("a.lice@example.com", f.Subject);
+        string[] known =
+        [
+            "alice@example.com",
+            "alice",
+            "al\u00EDce@example.com",
+            "a.lice@example.com",
+        ];
+        string[] unknown = ["nobody", "nob\u00F3dy", "no.body", "n.obody"];
+
+        var answers = new List<PasswordLoginResult>();
+        foreach (string[] logins in new[] { known, unknown })
+        {
+            for (int i = 0; i < logins.Length; i++)
+            {
+                answers.Add(
+                    await f.LoginAsync(
+                        logins[i],
+                        i < 3
+                            ? "wrong password value"
+                            : PasswordFixture.Password,
+                        network: "203.0.113." + answers.Count
+                    )
+                );
+            }
+        }
+
+        Assert.All(answers, answer =>
+            Assert.Equal(new(PasswordLoginStatus.Failed), answer)
+        );
+        Assert.Equal(8, f.Hasher.Verifies);
+        Assert.Equal(
+            8,
+            await f.AuditCountAsync("Authentication.PasswordRejected")
+        );
+        Assert.Equal(1, Interlocked.Read(ref limited));
+
+        // The window passes and the password is checked again.
+        f.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(
+            PasswordLoginStatus.Succeeded,
+            (await f.LoginAsync("alice")).Status
+        );
+    }
+
+    [Fact]
+    public async Task CorrectPasswordsGiveTheAccountAttemptBack()
+    {
+        await using var f = new PasswordFixture(configure: options =>
+            options.LoginNameLimits = [new(TimeSpan.FromHours(1), 3)]
+        );
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        for (int i = 0; i < 6; i++)
+        {
+            f.Resolver.Add("alice" + i, f.Subject);
+            Assert.Equal(
+                PasswordLoginStatus.Succeeded,
+                (await f.LoginAsync("alice" + i)).Status
+            );
+        }
+    }
+
     [Fact]
     public async Task AFailedReleaseKeepsTheVerifiedOutcomeAndIsCounted()
     {

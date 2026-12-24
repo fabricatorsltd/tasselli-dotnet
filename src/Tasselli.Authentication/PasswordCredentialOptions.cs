@@ -52,7 +52,7 @@ public sealed class PasswordCredentialOptions
     public AttemptLimit LoginPairLimit { get; set; } =
         new(TimeSpan.FromMinutes(15), 10);
 
-    /// <summary>Key: login only, from any network. The online-guessing ceiling per login; a correct password gives its attempt back.</summary>
+    /// <summary>Keys: login only, from any network, and the account the login resolves to, so every login of one account shares the second. The online-guessing ceiling per login and per account; a correct password gives its attempts back. A full login key answers Throttled, a full account key as a wrong password.</summary>
     public ImmutableArray<AttemptLimit> LoginNameLimits { get; set; } =
     [new(TimeSpan.FromHours(1), 100), new(TimeSpan.FromDays(1), 500)];
 

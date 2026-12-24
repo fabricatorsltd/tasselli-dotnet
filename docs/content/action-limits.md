@@ -117,8 +117,9 @@ execution strategy and commits before the caller continues, so an attempt
 counts even when the caller fails later. A transient failure retries the whole
 acquisition; a retry after a lost commit can count one attempt twice, never
 zero times. `ReleaseAsync` gives back one acquisition per key, in the same way;
-password login uses it to return the `password.login.name` attempt of a
-password that verified. The keys are `password.login.pair`, `password.login.name`,
+password login uses it to return the `password.login.name` and
+`password.login.account` attempts of a password that verified. The keys are
+`password.login.pair`, `password.login.name`, `password.login.account`,
 `password.network`, `password.reauth`, `password.reset.pair`,
 `password.reset.login`, `password.reset.network`, `passkey.login.network` and
 `passkey.login.global`, in the same `action_limits` table and under the same

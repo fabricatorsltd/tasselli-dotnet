@@ -225,6 +225,41 @@ public sealed class DecoyPasswordSeamTests
         Assert.Equal(entry.Id, Assert.Single(observer.Attempts).DecoyEntryId);
     }
 
+    // The account limit changes what a login may do with a password, not what
+    // detection learns about it.
+    [Fact]
+    public async Task ADecoyPastTheLimitOfItsAccountStillReportsItsPassword()
+    {
+        AuthenticationSubject decoy = new("cloud", TestUserIds.Of("user-1"));
+        var catalog = new FakeDecoyCatalog();
+        catalog.AddAccount(decoy, "alice@example.com");
+        var observer = new RecordingAttemptObserver();
+        await using var f = new PasswordFixture(
+            configure: options =>
+                options.LoginNameLimits = [new(TimeSpan.FromHours(1), 1)],
+            more: services =>
+            {
+                services.AddSingleton<IDecoyCatalog>(catalog);
+                services.AddSingleton<IAuthenticationAttemptObserver>(observer);
+            }
+        );
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        f.Resolver.Add("alice", decoy);
+        await f.LoginAsync(password: "wrong password value");
+
+        PasswordLoginResult result = await f.LoginAsync("alice");
+
+        Assert.Equal(new(PasswordLoginStatus.Failed), result);
+        Assert.Equal(
+            [
+                AuthenticationAttemptOutcome.Rejected,
+                AuthenticationAttemptOutcome.ProofVerified,
+            ],
+            observer.Attempts.Select(attempt => attempt.Outcome)
+        );
+    }
+
     [Fact]
     public void ThePasswordServicesRegisterTheDecoyGate()
     {
