@@ -784,6 +784,60 @@ cookie. L'autorizzazione viene assegnata per richiesta. Risolvi le porte
 del servizio da uno scope, anche nei worker in background, e rilascia
 correttamente scope e trasporti.
 
+### Server SMTP indicati dai clienti
+
+Quando un cliente scrive il server di una casella collegata, il tuo host apre una
+connessione verso un indirizzo che non ha scelto. Tasselli si connette alle
+impostazioni che riceve, quindi è la tua `ISmtpConnectionSettingsSource` a decidere
+quali server sono ammessi:
+
+```csharp
+public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection, CancellationToken ct)
+{
+    CustomerSmtp saved = await store.ReadAsync(connection, ct);
+    IPAddress[] addresses;
+    try
+    {
+        addresses = await Dns.GetHostAddressesAsync(saved.Host, ct);
+    }
+    catch (SocketException)
+    {
+        throw new MailSubmissionException(MailFailure.Unavailable);
+    }
+    if (saved.Port is not (465 or 587)
+        || addresses.Length == 0
+        || !addresses.All(GuardedHttpClientFactory.IsPublicAddress))
+    {
+        throw new MailSubmissionException(MailFailure.InvalidConfiguration);
+    }
+    return new(new SmtpOptions
+    {
+        Host = saved.Host,
+        Port = saved.Port,
+        Security = saved.Port == 465 ? SmtpSecurity.Tls : SmtpSecurity.StartTls,
+        Username = saved.Username,
+        Password = saved.Password,
+    });
+}
+```
+
+- **Controlla a ogni risoluzione, non solo al salvataggio.** L'indirizzo dietro un
+  nome cambia. Rifiuta le impostazioni se anche un solo indirizzo del nome non è
+  pubblico; `GuardedHttpClientFactory.IsPublicAddress` risponde per un indirizzo.
+- **Limita anche la rete.** Il nome viene risolto di nuovo quando si apre la
+  connessione, quindi il controllo da solo non decide dove va. Lascia che i nodi che
+  inviano la posta collegata aprano connessioni solo verso indirizzi pubblici, con un
+  firewall o una policy di rete, e indica come eccezione ogni server interno che serve.
+- **Scegli tu le porte e la sicurezza.** Non prendere dalle impostazioni del cliente
+  `UnencryptedTrustedRelay`, `UnencryptedLoopback` o una policy dei certificati
+  allentata.
+- **Mostra al cliente una sola risposta.** Di' che il server non si può usare, e tieni
+  `Failure`, `Diagnostics` e `StatusCode` per i tuoi log. Limita quante volte un cliente
+  può controllare una connessione.
+
+Questo riguarda le caselle collegate. Il server di `AddTasselliMail` viene dalla tua
+configurazione e può essere un relay interno.
+
 ### Indice del database
 
 Ogni porta che può leggere dati dei tenant riceve l'indice del

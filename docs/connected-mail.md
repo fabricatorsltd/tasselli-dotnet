@@ -707,6 +707,58 @@ become singleton-captured state. Its pooled socket handler carries no default be
 header or cookies; authorization is assigned per request. Resolve service ports from
 a scope, including in background workers, and dispose scopes/transports correctly.
 
+### SMTP servers that customers name
+
+When a customer types the server of a connected mailbox, your host opens a connection
+to an address it did not choose. Tasselli connects to the settings it receives, so your
+`ISmtpConnectionSettingsSource` decides which servers are allowed:
+
+```csharp
+public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection, CancellationToken ct)
+{
+    CustomerSmtp saved = await store.ReadAsync(connection, ct);
+    IPAddress[] addresses;
+    try
+    {
+        addresses = await Dns.GetHostAddressesAsync(saved.Host, ct);
+    }
+    catch (SocketException)
+    {
+        throw new MailSubmissionException(MailFailure.Unavailable);
+    }
+    if (saved.Port is not (465 or 587)
+        || addresses.Length == 0
+        || !addresses.All(GuardedHttpClientFactory.IsPublicAddress))
+    {
+        throw new MailSubmissionException(MailFailure.InvalidConfiguration);
+    }
+    return new(new SmtpOptions
+    {
+        Host = saved.Host,
+        Port = saved.Port,
+        Security = saved.Port == 465 ? SmtpSecurity.Tls : SmtpSecurity.StartTls,
+        Username = saved.Username,
+        Password = saved.Password,
+    });
+}
+```
+
+- **Check on every resolve, not only on save.** The address behind a name changes.
+  Refuse the settings unless every address of the name is public;
+  `GuardedHttpClientFactory.IsPublicAddress` answers for one address.
+- **Limit the network as well.** The name is resolved again when the connection opens,
+  so the check alone does not decide where it goes. Let the nodes that send connected
+  mail open connections to public addresses only, with a firewall or a network policy,
+  and name each internal server they need as an exception.
+- **Choose the ports and the security yourself.** Do not take `UnencryptedTrustedRelay`,
+  `UnencryptedLoopback` or a relaxed certificate policy from the customer's settings.
+- **Show the customer one answer.** Say that the server could not be used, and keep
+  `Failure`, `Diagnostics` and `StatusCode` for your own logs. Limit how often a
+  customer can check a connection.
+
+This concerns connected mailboxes. The server of `AddTasselliMail` comes from your
+own configuration and can be an internal relay.
+
 ### Database index
 
 Every port that can read tenant data receives the database index of
