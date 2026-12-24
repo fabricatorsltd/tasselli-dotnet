@@ -728,8 +728,9 @@ nothing more.
    memory until they are stored.
 3. Open the database as its owner, before anything is migrated. An identity row
    that is already there must match. A database with applied migrations and no
-   row is refused, unless step 4 has already started for this tenant. This stops
-   a wrong connection from migrating the database of another tenant.
+   row is refused, unless step 4 has already started for this tenant and step 5
+   has not ended. This stops a wrong connection from migrating the database of
+   another tenant.
 4. Call the host's `MigrateAsync`, which returns the schema version it reached.
 5. As the owner, insert the identity row, or update its schema version when it
    exists.
@@ -739,9 +740,13 @@ nothing more.
 7. Set the state to `Active` or `Suspended`.
 
 A failure leaves the tenant in `Provisioning` and out of reach. The next call
-starts at the first step that was not recorded, once the lease has ended; after
-step 4 it repeats that step, because only step 5 stores the schema version. A
-process can stop after the host's code finished and before the step was
+goes on once the lease has ended. It does not repeat steps 1 and 2 when they are
+recorded, and always repeats steps 3 to 6: the host's code or
+`RequiredSchemaVersion` can have changed since, and a tenant below the required
+version must not become active. The recorded step never goes down; the result
+tells the last step that this call completed.
+
+A process can stop after the host's code finished and before the step was
 recorded, so both host methods must be safe to run twice; `CreateAsync` then
 sets new passwords and returns those. The identity table belongs in the host's
 first migration.
@@ -753,7 +758,7 @@ payloads may name it, and its connections. The steps are the same, with these di
 - Step 1 reserves that index. Index 0, an index in use and the index of a retired
   tenant are refused. Later creations continue after the highest index.
 - Step 2 does not call the host's `CreateAsync`: it seals the given connections
-  and stores them.
+  and stores them. A call that goes on repeats it with its own connections.
 - Step 3 accepts applied migrations without an identity row, which is the normal
   case here. A row of another tenant, index or instance is still refused. Nothing
   in a database without a row can prove whose it is, so the caller answers for

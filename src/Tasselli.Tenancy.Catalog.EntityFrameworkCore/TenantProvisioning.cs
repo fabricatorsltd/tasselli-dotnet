@@ -290,6 +290,9 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
         }
         await using TenantLease<TAccount> lease = held;
         progress.Of(lease.Row);
+        // From here on the result tells what this run did, not what an earlier
+        // one recorded: the step that failed is always the next one.
+        progress.Step = TenantProvisioningStep.Reserved;
         // An adoption that goes on uses the connections of this call, which
         // can correct the ones that stopped the last one.
         if (
@@ -298,25 +301,23 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
         )
         {
             await ConnectAsync(lease, given);
-            progress.Of(lease.Row);
         }
-        if (lease.Row.Step < TenantProvisioningStep.Identified)
-        {
-            await MigrateAsync(
-                lease,
-                given is not null
+        progress.Step = TenantProvisioningStep.Connected;
+        // Every run repeats the steps 3 to 6: the host's code and
+        // RequiredSchemaVersion can have changed since they were recorded.
+        await MigrateAsync(
+            lease,
+            lease.Row.Step >= TenantProvisioningStep.Identified
+                    ? TenantUnidentified.Refused
+                : given is not null
                 || lease.Row.Step >= TenantProvisioningStep.Examined
                     ? TenantUnidentified.Accepted
-                    : TenantUnidentified.Empty,
-                progress
-            );
-        }
-        if (lease.Row.Step < TenantProvisioningStep.Opened)
-        {
-            await OpenAsync(lease);
-            await RecordAsync(lease, TenantProvisioningStep.Opened);
-            progress.Of(lease.Row);
-        }
+                : TenantUnidentified.Empty,
+            progress
+        );
+        await OpenAsync(lease);
+        await RecordAsync(lease, TenantProvisioningStep.Opened);
+        progress.Step = TenantProvisioningStep.Opened;
         await lease.WriteAsync(
             async (context, row, token) =>
             {
@@ -334,7 +335,7 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
                 );
             }
         );
-        progress.Of(lease.Row);
+        progress.Step = TenantProvisioningStep.Completed;
         await ReadCatalogAsync();
     }
 
@@ -441,13 +442,13 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
                         );
                     }
                 }
-                row.Step = TenantProvisioningStep.Connected;
+                Advance(row, TenantProvisioningStep.Connected);
             }
         );
     }
 
-    // Steps 3 to 5 of a tenant that is created or adopted. The check runs again
-    // in every run: what the host opens can have changed since the last one.
+    // Steps 3 to 5 of a tenant that is created or adopted. Only the row that
+    // step 5 recorded is missed: before it, the identity is still to be added.
     private async Task MigrateAsync(
         TenantLease<TAccount> lease,
         TenantUnidentified unidentified,
@@ -456,13 +457,17 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
     {
         await ExamineAsync(lease, unidentified);
         await RecordAsync(lease, TenantProvisioningStep.Examined);
-        progress.Of(lease.Row);
+        progress.Step = TenantProvisioningStep.Examined;
         int version = await RunMigrationAsync(lease);
         await RecordAsync(lease, TenantProvisioningStep.Migrated);
-        progress.Of(lease.Row);
-        await IdentifyAsync(lease, version, add: true);
+        progress.Step = TenantProvisioningStep.Migrated;
+        await IdentifyAsync(
+            lease,
+            version,
+            add: unidentified != TenantUnidentified.Refused
+        );
         await RecordAsync(lease, TenantProvisioningStep.Identified);
-        progress.Of(lease.Row);
+        progress.Step = TenantProvisioningStep.Identified;
     }
 
     // The same steps of a ready tenant, whose row keeps its last step. The
@@ -562,8 +567,7 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
             cancellationToken
         );
 
-    // A run that goes on after a later step repeats this one: the recorded
-    // step never goes down. The write also proves that the lease still holds.
+    // The write also proves that the lease still holds.
     private static Task RecordAsync(
         TenantLease<TAccount> lease,
         TenantProvisioningStep step
@@ -571,13 +575,23 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
         lease.WriteAsync(
             (_, row, _) =>
             {
-                if (row.Step < step)
-                {
-                    row.Step = step;
-                }
+                Advance(row, step);
                 return Task.CompletedTask;
             }
         );
+
+    // A run that goes on repeats steps that are recorded already: the recorded
+    // one never goes down.
+    private static void Advance(
+        TenantDatabaseRecord row,
+        TenantProvisioningStep step
+    )
+    {
+        if (row.Step < step)
+        {
+            row.Step = step;
+        }
+    }
 
     private Task ChangeStateAsync(
         TAccount context,

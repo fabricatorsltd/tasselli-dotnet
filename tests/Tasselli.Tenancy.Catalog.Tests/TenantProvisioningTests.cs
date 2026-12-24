@@ -38,8 +38,8 @@ public sealed class TenantProvisioningTests
     [InlineData(2, 1, 1)]
     [InlineData(3, 1, 2)]
     [InlineData(4, 1, 2)]
-    [InlineData(5, 1, 1)]
-    [InlineData(6, 1, 1)]
+    [InlineData(5, 1, 2)]
+    [InlineData(6, 1, 2)]
     public async Task A_creation_goes_on_after_a_process_that_died(
         int last,
         int creations,
@@ -221,6 +221,8 @@ public sealed class TenantProvisioningTests
     [Theory]
     [InlineData(3)]
     [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
     public async Task The_database_is_examined_again_when_a_creation_goes_on(
         int last
     )
@@ -236,9 +238,140 @@ public sealed class TenantProvisioningTests
             databases.Mistaken["b"] = "owner"
         );
 
-        Assert.Equal(new("b", last, "Identity"), await next.CreateAsync("b"));
+        Assert.Equal(new("b", 2, "Identity"), await next.CreateAsync("b"));
 
         Assert.Equal(0, next.Databases.Count("migrate:b"));
+        Assert.Equal(last, (int)(await fixture.RowAsync("b")).Step);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_tenant_stopped_by_its_schema_goes_on_once_the_host_is_corrected(
+        bool adopt
+    )
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        ProvisioningProcess process = fixture.Process(options: options =>
+            options.RequiredSchemaVersion = 2
+        );
+        if (adopt)
+        {
+            await fixture.AddLegacyAsync("a");
+        }
+        Assert.Equal(
+            new("a", 5, "Schema"),
+            await StartAsync(fixture, process, adopt)
+        );
+
+        process.Databases.Version = 2;
+
+        Assert.Equal(
+            new("a", 7, null),
+            await StartAsync(fixture, process, adopt)
+        );
+        Assert.Equal(2, (await fixture.IdentityAsync("a"))!.SchemaVersion);
+    }
+
+    // A new release raises the required version between the two runs.
+    [Theory]
+    [InlineData(false, 5)]
+    [InlineData(false, 6)]
+    [InlineData(true, 5)]
+    [InlineData(true, 6)]
+    public Task A_tenant_never_becomes_active_below_the_schema_of_a_new_release(
+        bool adopt,
+        int last
+    ) => NewReleaseAsync(server: false, adopt, last);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task A_tenant_never_becomes_active_below_the_schema_of_a_new_release_on_the_test_server()
+    {
+        await NewReleaseAsync(server: true, adopt: false, last: 6);
+        await NewReleaseAsync(server: true, adopt: true, last: 6);
+    }
+
+    [Theory]
+    [InlineData(false, 5)]
+    [InlineData(false, 6)]
+    [InlineData(true, 5)]
+    [InlineData(true, 6)]
+    public async Task A_run_that_goes_on_tells_its_own_steps_and_lowers_no_record(
+        bool adopt,
+        int last
+    )
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        await StopAfterAsync(fixture, adopt, last);
+        ProvisioningProcess next = fixture.Process(databases =>
+            databases.Before = (call, _, _) =>
+                call == "migrate"
+                    ? throw new InvalidOperationException()
+                    : Task.CompletedTask
+        );
+
+        Assert.Equal(
+            new("a", 3, nameof(InvalidOperationException)),
+            await StartAsync(fixture, next, adopt)
+        );
+
+        Assert.Equal(last, (int)(await fixture.RowAsync("a")).Step);
+    }
+
+    // The row was recorded, so a database without it is another one.
+    [Theory]
+    [InlineData(false, 5)]
+    [InlineData(false, 6)]
+    [InlineData(true, 5)]
+    [InlineData(true, 6)]
+    public async Task A_database_that_lost_its_identity_row_is_not_migrated(
+        bool adopt,
+        int last
+    )
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        await StopAfterAsync(fixture, adopt, last);
+        await using (TenantDb tenant = fixture.Catalog.PlainTenant("a"))
+        {
+            Assert.Equal(
+                1,
+                await tenant.Set<TenantIdentityRecord>().ExecuteDeleteAsync()
+            );
+        }
+        ProvisioningProcess next = fixture.Process();
+
+        Assert.Equal(
+            new("a", 2, "IdentityMissing"),
+            await StartAsync(fixture, next, adopt)
+        );
+
+        Assert.Equal(0, next.Databases.Count("migrate:a"));
+        Assert.Null(await fixture.IdentityAsync("a"));
+    }
+
+    [Fact]
+    public async Task A_tenant_that_is_ready_is_left_as_it_is()
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        Assert.Null(
+            (
+                await fixture.Process().CreateAsync("a", TenantStart.Suspended)
+            ).ErrorType
+        );
+        TenantDatabaseRecord ready = await fixture.RowAsync("a");
+        ProvisioningProcess next = fixture.Process(
+            databases => databases.Version = 2,
+            options: options => options.RequiredSchemaVersion = 2
+        );
+
+        Assert.Equal(new("a", 7, null), await next.CreateAsync("a"));
+
+        Assert.Empty(next.Databases.Calls);
+        Assert.Equivalent(ready, await fixture.RowAsync("a"));
     }
 
     // Only the connections are of another tenant: the database that is
@@ -736,6 +869,53 @@ public sealed class TenantProvisioningTests
                     StringComparison.Ordinal
                 )
         );
+
+    private static async Task NewReleaseAsync(bool server, bool adopt, int last)
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync(server);
+        await StopAfterAsync(fixture, adopt, last);
+        ProvisioningProcess next = fixture.Process(
+            databases => databases.Version = 2,
+            options: options => options.RequiredSchemaVersion = 2
+        );
+
+        Assert.Equal(new("a", 7, null), await StartAsync(fixture, next, adopt));
+
+        Assert.Equal(2, (await fixture.IdentityAsync("a"))!.SchemaVersion);
+        Assert.Equal(TenantState.Active, (await fixture.RowAsync("a")).State);
+        Assert.Equal("a", await next.Host.OwnerInAsync("a"));
+    }
+
+    // Creates the tenant, or adopts the database it has already.
+    private static Task<TenantProvisioningResult> StartAsync(
+        ProvisioningFixture fixture,
+        ProvisioningProcess process,
+        bool adopt
+    ) =>
+        adopt
+            ? process.AdoptAsync("a", 1, fixture.ConnectionsOf("a"))
+            : process.CreateAsync("a");
+
+    // A process that died after it recorded this step, and whose lease ended.
+    private static async Task StopAfterAsync(
+        ProvisioningFixture fixture,
+        bool adopt,
+        int last
+    )
+    {
+        if (adopt)
+        {
+            await fixture.AddLegacyAsync("a");
+        }
+        ProvisioningProcess process = fixture.Process();
+        process.Gate.DieBefore((TenantProvisioningStep)(last + 1));
+        Assert.Equal(
+            last,
+            (await StartAsync(fixture, process, adopt)).LastStep
+        );
+        fixture.Catalog.Clock.Advance(AfterLease);
+    }
 
     private static async Task CreateAsync(bool server)
     {

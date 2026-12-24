@@ -8,7 +8,7 @@ namespace Tasselli.Tenancy.Catalog;
 // What a tenant database without an identity row means.
 internal enum TenantUnidentified
 {
-    /// <summary>It is refused: the database of a ready tenant always has one.</summary>
+    /// <summary>It is refused: step 5 recorded that the database has one.</summary>
     Refused = 0,
 
     /// <summary>It is accepted while the database is empty: nothing was migrated yet.</summary>

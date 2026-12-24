@@ -46,8 +46,9 @@ public interface ITenantProvisioning
 {
     /// <summary>
     /// Creates the database of a new tenant, or goes on with a creation that
-    /// stopped, from the first step that was not recorded. The tenant cannot be
-    /// reached before the last step. A tenant that is ready, also a suspended
+    /// stopped. Such a run keeps the stored connections and repeats the steps
+    /// from 3 on, so a corrected host or a new RequiredSchemaVersion counts.
+    /// The tenant cannot be reached before the last step. A tenant that is ready, also a suspended
     /// one, is left as it is and its result has no error. The id of a retired
     /// tenant is refused.
     /// </summary>
@@ -67,8 +68,8 @@ public interface ITenantProvisioning
     /// prove whose it is, so the caller answers for the connections: check a
     /// value that only this tenant has before the call. A database that another
     /// tenant created or adopted is refused. A call after an adoption that
-    /// stopped stores the given connections again. Later creations continue after
-    /// the highest index.
+    /// stopped stores the given connections again and repeats the steps from 3
+    /// on. Later creations continue after the highest index.
     /// </summary>
     /// <param name="tenantId">The tenant id, as for CreateAsync.</param>
     /// <param name="index">The index of the database, 1 or more. An index in use is refused, also the one of a retired tenant.</param>
@@ -180,10 +181,12 @@ public interface ITenantProvisioning
 /// <summary>How far CreateAsync, AdoptAsync or MigrateAllAsync brought a tenant. Its text does not name the tenant.</summary>
 /// <param name="TenantId">The tenant id.</param>
 /// <param name="LastStep">
-/// The last completed step, 0 when there is none: 1 the index is reserved, 2 the
-/// connections are stored, 3 the database is examined, 4 migrated, 5 has its
-/// identity row, 6 opens with every role, 7 the tenant is ready. MigrateAllAsync
-/// runs the steps 3 to 5.
+/// The last step that this run completed, 0 when there is none: 1 the index is
+/// reserved, 2 the connections are stored, 3 the database is examined, 4
+/// migrated, 5 has its identity row, 6 opens with every role, 7 the tenant is
+/// ready. A run that goes on repeats steps, so it can stop at a lower one than
+/// the run before. A run that was refused tells the last recorded step.
+/// MigrateAllAsync runs the steps 3 to 5.
 /// </param>
 /// <param name="ErrorType">
 /// Null when nothing failed. Otherwise the type of the exception, never its
