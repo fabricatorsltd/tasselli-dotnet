@@ -1701,7 +1701,6 @@
   "The durable tenant policy and the runtime blocks. Implementations validate with AccessPolicyValidator and audit every change.",
   "The effective assurance requirement; null when no fresh authentication is required.",
   "The endpoint carries AllowImpersonation(): assurance checks run normally in an impersonation session instead of answering Impersonation.ActorRefused.",
-  "The entry recomputes to a hash other than the sealed one (edited after sealing).",
   "The error code, Authentication.AccessPolicyUnavailable.",
   "The error to return, or null to treat the exception as unexpected.",
   "The exact registered operation and its trusted actor/resource context.",
@@ -2019,7 +2018,6 @@
   "Values product queries exclude so decoys never show; UserIds are lowercase \"D\" text. ToString is redacted.",
   "Verified, unexpired and not consumed.",
   "Verifies an ES256 signature against a base64 SubjectPublicKeyInfo P-256 key.",
-  "Verifies an export bundle (JSON Lines) without the database. The stream must be seekable: the first pass reads checkpoints and the manifest, the second verifies entries in constant memory. Without trustedKeys the manifest's keys are used, which proves consistency, not origin, so the report is never valid. Entries that end before the manifest's toSequence, or before a trusted checkpoint of the chain (whatever the manifest's range), are Truncated. A bundle without entries is never valid.",
   "Version 7 ids: createdAt to the millisecond, then 74 random bits. Sorted inserts suit a B-tree key, but every copy of the id (a URL, an export, a session assertion) tells when the account was created.",
   "Versioned runtime data from an authorized product configuration source; contains no secret.",
   "Visible text of a masked link by locale, such as \"it\"; DefaultMaskedLinkText otherwise.",
@@ -3772,5 +3770,7 @@
   "Encrypts the property's values with ISecretProtector, and those of everything an entry stores below it when it is an owned or complex type, a JSON column or an owned collection. Where Exclude covers the same field, Exclude wins. A property that covers no stored field is refused when the model is checked.",
   "Records only that the property changed, never its values; it reaches what is below the property as Protect does.",
   "No checkpoint signed by a trusted key covers the last sequence: an unsigned tail, no verified checkpoint, no entry at all, or (bundles) no trusted keys given. The range is consistent, but someone with database write access could have rewritten it and deleted the checkpoints that would show it; only checkpoints kept outside the database (anchors) bound that.",
-  "Recomputes content hashes, chain hashes and sequence density, checks every checkpoint signature and its chain hash, and reports every problem. A chain without entries is Unauthenticated, never valid, unless a signed checkpoint covers the sequence before the range."
+  "Recomputes content hashes, chain hashes and sequence density, checks every checkpoint signature and its chain hash, and reports every problem. A chain without entries is Unauthenticated, never valid, unless a signed checkpoint covers the sequence before the range.",
+  "The entry recomputes to a hash other than the sealed one (edited after sealing), or an export holds something that neither a hash nor a signature covers.",
+  "Verifies an export bundle (JSON Lines) without the database. The stream must be seekable: the first pass reads checkpoints and the manifest, the second verifies entries in constant memory. Without trustedKeys the manifest's keys are used, which proves consistency, not origin, so the report is never valid. Entries that end before the manifest's toSequence, or before a trusted checkpoint of the chain (whatever the manifest's range), are Truncated. A line or a member that the exporter does not write, an entry without its seal, and revealed values that stand for no protected field are ContentAltered; members of the manifest, which nothing signs, are not checked. That a revealed value is the one its ciphertext holds cannot be checked without its key. A bundle without entries is never valid."
 ]

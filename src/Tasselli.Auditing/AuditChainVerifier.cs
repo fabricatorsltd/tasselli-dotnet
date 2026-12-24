@@ -15,7 +15,11 @@ public enum AuditVerificationIssueKind
     /// <summary>A seal points to an entry that no longer exists.</summary>
     MissingEntry = 2,
 
-    /// <summary>The entry recomputes to a hash other than the sealed one (edited after sealing).</summary>
+    /// <summary>
+    /// The entry recomputes to a hash other than the sealed one (edited after
+    /// sealing), or an export holds something that neither a hash nor a
+    /// signature covers.
+    /// </summary>
     ContentAltered = 3,
 
     /// <summary>The sealer found the stored ContentHash wrong (edited before sealing, or a provider defect).</summary>
@@ -266,8 +270,12 @@ public sealed class AuditChainVerifier
     /// manifest's keys are used, which proves consistency, not origin, so the
     /// report is never valid. Entries that end before the manifest's
     /// toSequence, or before a trusted checkpoint of the chain (whatever the
-    /// manifest's range), are Truncated. A bundle without entries is never
-    /// valid.
+    /// manifest's range), are Truncated. A line or a member that the exporter
+    /// does not write, an entry without its seal, and revealed values that
+    /// stand for no protected field are ContentAltered; members of the
+    /// manifest, which nothing signs, are not checked. That a revealed value
+    /// is the one its ciphertext holds cannot be checked without its key. A
+    /// bundle without entries is never valid.
     /// </summary>
     public Task<AuditVerificationReport> VerifyBundleAsync(
         Stream bundle,
@@ -547,9 +555,16 @@ public sealed class AuditChainVerifier
         bundle.Position = start;
         options ??= new AuditVerificationOptions();
         AuditRetirement? origin = manifest.Origin;
+        var uncovered = new List<AuditVerificationIssue>();
         AuditVerificationReport report = await VerifyChainAsync(
             manifest.ChainId,
-            BundleItemsAsync(bundle, hasher, cancellationToken),
+            BundleItemsAsync(
+                bundle,
+                hasher,
+                manifest,
+                uncovered,
+                cancellationToken
+            ),
             checkpoints,
             trustedKeys ?? manifest.PublicKeys,
             options with
@@ -570,6 +585,14 @@ public sealed class AuditChainVerifier
             },
             cancellationToken
         );
+        if (uncovered.Count > 0)
+        {
+            report = Failed(report, uncovered[0]);
+            report = report with
+            {
+                Issues = report.Issues.AddRange(uncovered.Skip(1)),
+            };
+        }
         // The seal of the Audit.Retired event is a plain bundle field that
         // whoever prepares the bundle could choose: only a time-stamped
         // receipt attests the retirement time here.
@@ -1106,14 +1129,18 @@ public sealed class AuditChainVerifier
             : report;
 
     // Entries precede their seal in the bundle; a seal without the entry just
-    // before it is reported as a missing entry.
+    // before it is reported as a missing entry. What no seal or signature
+    // covers goes to uncovered.
     private static async IAsyncEnumerable<AuditChainItem> BundleItemsAsync(
         Stream bundle,
         IAuditContentHasher hasher,
+        AuditBundleManifest manifest,
+        List<AuditVerificationIssue> uncovered,
         [EnumeratorCancellation] CancellationToken cancellationToken
     )
     {
         JsonElement? entry = null;
+        int manifests = 0;
         await foreach (
             JsonElement line in AuditBundleFormat.ReadLinesAsync(
                 bundle,
@@ -1121,54 +1148,114 @@ public sealed class AuditChainVerifier
             )
         )
         {
-            string? type = line.GetProperty("type").GetString();
-            if (type == "entry")
+            switch (line.GetProperty("type").GetString())
             {
-                entry = line.GetProperty("content");
+                case "entry":
+                    Unsealed(entry);
+                    _ = line.GetProperty("content");
+                    entry = line;
+                    continue;
+                case "seal":
+                    break;
+                case "checkpoint":
+                    AuditCheckpoint checkpoint =
+                        AuditBundleFormat.ReadCheckpoint(line);
+                    if (
+                        !AuditBundleCover.Checkpoint(line, checkpoint, manifest)
+                    )
+                    {
+                        Uncovered(checkpoint.Sequence, null);
+                    }
+                    continue;
+                case "manifest" when ++manifests == 1:
+                    continue;
+                default:
+                    Uncovered(null, null);
+                    continue;
             }
-            else if (type == "seal")
+            AuditSeal seal = AuditBundleFormat.ReadSeal(line);
+            JsonElement? content =
+                entry?.GetProperty("content") is { } candidate
+                && candidate.GetProperty("id").GetString()
+                    == seal.EntryId.ToString("D")
+                    ? candidate
+                    : null;
+            if (content is null)
             {
-                AuditSeal seal = AuditBundleFormat.ReadSeal(line);
-                JsonElement? content =
-                    entry is { } candidate
-                    && candidate.GetProperty("id").GetString()
-                        == seal.EntryId.ToString("D")
-                        ? candidate
-                        : null;
-                entry = null;
-                string? recomputed = null;
-                if (content is { } present)
+                Unsealed(entry);
+            }
+            string? recomputed = null;
+            bool covered =
+                AuditBundleCover.Seal(line)
+                && !(seal.Sequence <= manifest.Origin?.ThroughSequence);
+            if (content is { } present)
+            {
+                try
                 {
-                    try
-                    {
-                        recomputed = hasher.Compute(present);
-                    }
-                    catch (Exception error)
-                        when (error
-                                is KeyNotFoundException
-                                    or FormatException
-                                    or InvalidOperationException
-                                    or AuditException
-                        )
-                    {
-                        recomputed = new string('0', 64);
-                    }
+                    recomputed = hasher.Compute(present);
+                    // An altered entry is reported for its hash.
+                    covered &=
+                        recomputed != seal.ContentHash
+                        || AuditBundleCover.Entry(entry!.Value, hasher.Stream);
                 }
-                yield return new AuditChainItem(seal)
+                catch (Exception error)
+                    when (error
+                            is KeyNotFoundException
+                                or FormatException
+                                or InvalidOperationException
+                                or JsonException
+                                or AuditException
+                    )
                 {
-                    StoredContentHash =
-                        content is { } entryContent
-                        && entryContent.TryGetProperty(
-                            "contentHash",
-                            out JsonElement stored
-                        )
-                        && stored.ValueKind == JsonValueKind.String
-                            ? stored.GetString()
-                            : null,
-                    RecomputedContentHash = recomputed,
-                    Content = content,
-                };
+                    recomputed = new string('0', 64);
+                }
+            }
+            entry = null;
+            if (!covered)
+            {
+                Uncovered(seal.Sequence, seal.EntryId);
+            }
+            yield return new AuditChainItem(seal)
+            {
+                StoredContentHash =
+                    content is { } entryContent
+                    && entryContent.TryGetProperty(
+                        "contentHash",
+                        out JsonElement stored
+                    )
+                    && stored.ValueKind == JsonValueKind.String
+                        ? stored.GetString()
+                        : null,
+                RecomputedContentHash = recomputed,
+                Content = content,
+            };
+        }
+        Unsealed(entry);
+
+        void Unsealed(JsonElement? line)
+        {
+            if (line is { } unsealed)
+            {
+                Uncovered(
+                    null,
+                    unsealed
+                        .GetProperty("content")
+                        .TryGetProperty("id", out JsonElement id)
+                    && id.ValueKind == JsonValueKind.String
+                    && Guid.TryParse(id.GetString(), out Guid value)
+                        ? value
+                        : null
+                );
             }
         }
+
+        void Uncovered(long? sequence, Guid? entryId) =>
+            uncovered.Add(
+                new(
+                    AuditVerificationIssueKind.ContentAltered,
+                    sequence,
+                    entryId
+                )
+            );
     }
 }
