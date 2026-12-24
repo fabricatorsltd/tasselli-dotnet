@@ -578,6 +578,9 @@ consent has ended is lost.
 
 ## Unresolved questions
 
+Answered on 2026-12-24 with the recommendation of each question below. The RFC is
+still Proposed: the provider behaviours that nobody has tried yet come first.
+
 1. **Revoke at Google when the last connection of an account goes**, although that
    ends its connections in other databases, also those made later, for about a day
    while a failed call is tried again? Recommended: yes, with the switch for each
