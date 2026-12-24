@@ -60,9 +60,11 @@ internal sealed class ProvisioningFixture : IAsyncDisposable
     public async Task<TenantDatabaseRecord> RowAsync(string tenantId)
     {
         await using AccountDb account = Catalog.PlainAccount();
+        // SQL Server compares the tenant id without its case.
+        string hash = TenantIdHashes.Of(tenantId);
         return await account
             .Set<TenantDatabaseRecord>()
-            .SingleAsync(row => row.TenantId == tenantId);
+            .SingleAsync(row => row.TenantIdHash == hash);
     }
 
     public async Task<int> CountAsync<T>()
