@@ -1408,7 +1408,10 @@ viene imposto un esito più severo di quello salvato. Il controllo del ticket e
 `ConsumeTasselliActionTicketAsync` non valutano di nuovo. Un ticket è legato alla
 sessione e dura al massimo `TicketLifetime`, e la rivalutazione al refresh termina
 comunque la sessione. Una zona `Deny` quindi rifiuta la challenge e la verifica
-successive, e non rifiuta mai un ticket già emesso. Se l'azione non ha un requisito
+successive, ma non un ticket già emesso. Su un endpoint marcato con
+`RequireTasselliTenant` anche il controllo del ticket è un punto `StepUp`: un `Deny`
+rifiuta il ticket senza consumarlo, e un esito sul fattore conta come soddisfatto
+dalla sua verifica. Se l'azione non ha un requisito
 di garanzia proprio, si applica il requisito di una regola sui fattori
 (MultiFactor, con l'età della regola).
 
@@ -1925,7 +1928,8 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
   di esso rispondono 503.
 - I blocchi fissi cambiano solo con un deploy.
 - Un ticket che la conferma delle azioni ha emesso non viene controllato rispetto
-  alla zona quando viene usato, entro il suo `TicketLifetime`.
+  alla zona quando viene usato, entro il suo `TicketLifetime`. Su un endpoint marcato
+  con `RequireTasselliTenant` un `Deny` lo rifiuta comunque.
 - Il `/login` della sessione giudica la prova dopo che lo store delle sessioni ha
   avviato la sessione, e la revoca a un rifiuto prima di qualsiasi hook di login,
   quindi un login rifiutato può aver già espulso la sessione più vecchia del

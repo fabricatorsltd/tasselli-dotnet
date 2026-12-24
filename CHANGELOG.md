@@ -47,6 +47,14 @@
 - Fix the server names of the connection limit check. Two host lists written with
   an alias of `Host`, such as `Server=a,b`, counted as one server and could give a
   false warning, and one server written in two letter cases counted as two.
+- Add the tenant scope of RFC 0017, opt-in. `AddTasselliTenantScope` registers
+  `ITenantScope`, the tenant of the running operation, and `UseTasselliTenant` runs
+  each endpoint marked with `RequireTasselliTenant` inside the tenant selected on the
+  session. Every request asks `ISessionClaimsSource` again and applies the tenant's
+  MFA and access rules, and a step-up proof is still redeemed once.
+  `HttpContext.RunInTasselliTenantAsync` does the same for a tenant the handler
+  names. Work that outlives its tenant has none. A host that does not call these
+  methods sees no change.
 
 ## 0.39.2 (2026-12-24)
 

@@ -573,8 +573,11 @@ With `AddTasselliAccess`, challenge issuance and
 `Resolve` admitted. A `Deny` answers 403 `Authentication.AccessDenied` before a challenge
 is created, an attempt is spent or a proof is redeemed. A factor outcome joins the
 challenge's `assurance`, so the client sees what verification will demand. The ticket
-check and `ConsumeTasselliActionTicketAsync` never evaluate again: a ticket already
-minted works until `TicketLifetime` ends.
+check and `ConsumeTasselliActionTicketAsync` do not evaluate again: a ticket already
+minted works until `TicketLifetime` ends. An endpoint marked with
+`RequireTasselliTenant` is the exception. There the ticket check is a `StepUp` point
+too, for the tenant the endpoint runs in: a `Deny` answers 403 and leaves the ticket
+unspent, and a factor outcome counts as met by the verification of the ticket.
 
 ## Impersonation, restricted sessions and recovery
 

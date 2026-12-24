@@ -28,6 +28,23 @@ public sealed class AuthenticationActorScope
     // any assurance of the request is measured.
     private Guid? _primarySession;
 
+    // The tenant of the request (RFC 0017): one admission with its work at a
+    // time, because the access evaluator and the proof of this scope are not
+    // safe for concurrent use. Tenant is set while the admitted work runs.
+    private int _tenantTaken;
+    private volatile string? _tenant;
+
+    internal string? Tenant
+    {
+        get => _tenant;
+        set => _tenant = value;
+    }
+
+    // What ends the tenants of the request with it: one for all the calls that
+    // enter a tenant, read and set under a lock on this scope, because those
+    // calls may run in parallel.
+    internal object? TenantEnd { get; set; }
+
     // Set once an enrollment challenge recorded StepUp for its completion.
     internal bool StepUpRecorded { get; set; }
 
@@ -88,6 +105,11 @@ public sealed class AuthenticationActorScope
             return true;
         });
     }
+
+    internal bool TryTakeTenant() =>
+        Interlocked.CompareExchange(ref _tenantTaken, 1, 0) == 0;
+
+    internal void ReleaseTenant() => Volatile.Write(ref _tenantTaken, 0);
 
     internal void SetAccountChange(AccountChangeProof proof)
     {

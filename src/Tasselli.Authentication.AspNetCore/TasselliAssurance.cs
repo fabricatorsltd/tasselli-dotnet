@@ -200,15 +200,7 @@ public static class TasselliAssurance
         ArgumentNullException.ThrowIfNull(http);
         SessionHttpIdentityFeature feature =
             http.Features.Get<SessionHttpIdentityFeature>()
-            ?? throw new StrongAuthenticationException(
-                "Authentication.Unauthorized"
-            )
-            {
-                MappedError = Error.Unauthorized(
-                    "Authentication.Unauthorized",
-                    "A Tasselli session is required."
-                ),
-            };
+            ?? throw SessionRequired();
         // Membership and the product's own rule first: a tenant the subject
         // does not belong to answers before any gate or tenant store work.
         AuthenticationTenantFacts tenant = await http
@@ -220,6 +212,16 @@ public static class TasselliAssurance
             );
         await StepUpAccess.RequireTenantAsync(http, feature, tenantId, tenant);
     }
+
+    /// <summary>Authentication.Unauthorized answered as 401: the request has no Tasselli session.</summary>
+    internal static StrongAuthenticationException SessionRequired() =>
+        new("Authentication.Unauthorized")
+        {
+            MappedError = Error.Unauthorized(
+                "Authentication.Unauthorized",
+                "A Tasselli session is required."
+            ),
+        };
 
     // The overload of this package's own routes: the tenant's membership may
     // be the host's own predicate (the access admin routes ask
@@ -704,22 +706,23 @@ public static class TasselliAssurance
                 );
             }
         }
-        if (requirement is not null)
+        TenantAdmitted? marked = TenantAccess.Marked(context);
+        if (requirement is not null || marked is not null)
         {
             try
             {
-                bool relaxed = await scope.RunAsAsync(actor, () =>
-                    authentication.RequireCurrentAssuranceAsync(
-                        requirement,
-                        allowElevation,
-                        longer,
-                        cancellationToken
-                    )
-                );
                 // The check passed only because of the longer age: its row
                 // is written before the request goes on, else it is refused.
                 if (
-                    relaxed
+                    requirement is not null
+                    && await scope.RunAsAsync(actor, () =>
+                        authentication.RequireCurrentAssuranceAsync(
+                            requirement,
+                            allowElevation,
+                            longer,
+                            cancellationToken
+                        )
+                    )
                     && !await ZoneStepUpAccess.UsedAsync(
                         context,
                         feature.Identity.Session,
@@ -728,6 +731,18 @@ public static class TasselliAssurance
                 )
                 {
                     throw AccessGateExtensions.Unavailable();
+                }
+                // The StepUp rules of the tenant the endpoint runs in, which
+                // an accept-only endpoint is held to as well and an elevation
+                // window never meets: the decisions above, not new ones.
+                if (marked is not null)
+                {
+                    await StepUpAccess.RequireTenantAsync(
+                        context,
+                        feature,
+                        marked.TenantId,
+                        marked.Facts
+                    );
                 }
             }
             catch (StrongAuthenticationException error)
@@ -780,12 +795,16 @@ public static class TasselliAssurance
                 );
                 return;
             }
+        }
+        if (requirement is not null)
+        {
             // Only now: what this request met, for packages that check the
             // enforced requirement instead of the declared metadata.
             context.Features.Set<IAssuranceVerifiedFeature>(
                 new VerifiedAssurance(requirement)
             );
         }
+        TenantAccess.Checked(context);
         try
         {
             await next(context);

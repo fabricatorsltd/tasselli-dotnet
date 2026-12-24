@@ -11,6 +11,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Tasselli.Application.Scoping;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.ActionConfirmation;
@@ -391,6 +392,18 @@ internal sealed partial class ActionConfirmationFilter(
             {
                 reason = "stale";
             }
+            // A ticket is no way around a Deny of the tenant the endpoint
+            // runs in.
+            else if (
+                TenantAccess.Marked(http) is not null
+                && (
+                    await ApplyAccessAsync(run, resolved.State!, ticket: true)
+                ).Refusal
+                    is { } refusal
+            )
+            {
+                return refusal;
+            }
             else
             {
                 return await RunAsync(
@@ -663,6 +676,16 @@ internal sealed partial class ActionConfirmationFilter(
                 new NoStoreStatus(StatusCodes.Status500InternalServerError)
             );
         }
+        if (
+            TenantAccess.Marked(resolution.Http) is { } marked
+            && state.TenantId is { } tenant
+            && tenant != marked.TenantId
+        )
+        {
+            // The endpoint runs in one tenant: a resource of another one is
+            // an id it does not know.
+            return new(new NoStoreStatus(StatusCodes.Status404NotFound));
+        }
         return new(null)
         {
             State = state,
@@ -706,6 +729,7 @@ internal sealed partial class ActionConfirmationFilter(
                 new VerifiedAssurance(requirement)
             );
         }
+        TenantAccess.Checked(http);
         object? result;
         try
         {
@@ -805,7 +829,10 @@ internal sealed partial class ActionConfirmationFilter(
         {
             return await IssueAsync(run, resolved, reason);
         }
-        catch (Exception error) when (IsDatabaseFailure(error))
+        // Not the database of a source that made the tenant unavailable.
+        catch (Exception error)
+            when (error is not TenantAccessException && IsDatabaseFailure(error)
+            )
         {
             return StoreUnavailable(run.Options);
         }
@@ -826,7 +853,8 @@ internal sealed partial class ActionConfirmationFilter(
         // The StepUp point, before any factor is looked up or row written: a
         // Deny or an unreadable policy creates nothing and spends no window,
         // and a factor or an age the rule asks joins the challenge's
-        // assurance. The ticket check never comes through here.
+        // assurance. A ticket that can be used never comes here: on an endpoint
+        // of RequireTasselliTenant the filter evaluated it already.
         (ActionRun raised, IResult? refused) = await ApplyAccessAsync(
             run,
             state
@@ -903,7 +931,7 @@ internal sealed partial class ActionConfirmationFilter(
                 resolved.Digest!
             )
             {
-                TenantId = state.TenantId,
+                TenantId = TenantOf(http, state),
                 Phrase = resolved.Phrase,
                 PhraseCaseSensitive = Metadata.Enforced.PhraseCaseSensitive,
                 Assurance = run.Requirement,
@@ -976,11 +1004,12 @@ internal sealed partial class ActionConfirmationFilter(
     // The access decision of the challenge's StepUp point folded into the
     // run's requirement; the refusal when it is a Deny, the policy cannot be
     // read or the row of a factor outcome cannot be written. Written through the host's denial writer with explicit
-    // statuses, as the assurance wrapper writes them.
+    // statuses, as the assurance wrapper writes them. For a verified ticket a
+    // factor outcome counts as met and changes nothing.
     private static async Task<(
         ActionRun Run,
         IResult? Refusal
-    )> ApplyAccessAsync(ActionRun run, ActionState state)
+    )> ApplyAccessAsync(ActionRun run, ActionState state, bool ticket = false)
     {
         HttpContext http = run.Http;
         StepUpAccess.Evaluated? evaluated;
@@ -989,8 +1018,9 @@ internal sealed partial class ActionConfirmationFilter(
             evaluated = await ActionConfirmationAccess.EvaluateAsync(
                 http,
                 run.Feature,
-                state.TenantId,
-                false
+                TenantOf(http, state),
+                false,
+                ticket
             );
         }
         catch (StrongAuthenticationException error)
@@ -1020,7 +1050,7 @@ internal sealed partial class ActionConfirmationFilter(
                 )
             );
         }
-        if (evaluated is null)
+        if (evaluated is null || ticket)
         {
             return (run, null);
         }
@@ -1080,6 +1110,12 @@ internal sealed partial class ActionConfirmationFilter(
             null
         );
     }
+
+    // The tenant whose StepUp rules hold the action, here and when the
+    // challenge is verified: the one RequireTasselliTenant runs the endpoint
+    // in, else the one Resolve admitted.
+    private static string? TenantOf(HttpContext http, ActionState state) =>
+        TenantAccess.Marked(http)?.TenantId ?? state.TenantId;
 
     // The request digest from the validated session: the filter and the
     // consume both read it here.

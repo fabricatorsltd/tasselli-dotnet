@@ -1312,9 +1312,11 @@ stricter outcome than the stored one is enforced. The ticket check and
 `ConsumeTasselliActionTicketAsync` do not evaluate again. A ticket is bound to the
 session and lives at most `TicketLifetime`, and refresh re-evaluation still ends
 the session. A `Deny` zone therefore refuses the next challenge and verification,
-and never refuses a ticket already minted. If the action has no assurance
-requirement of its own, a factor rule's requirement applies (MultiFactor, with the
-rule's age).
+but not a ticket already minted. On an endpoint marked with `RequireTasselliTenant`
+the ticket check is a `StepUp` point too: a `Deny` refuses the ticket and leaves it
+unspent, and a factor outcome counts as met by its verification. If the action has
+no assurance requirement of its own, a factor rule's requirement applies
+(MultiFactor, with the rule's age).
 
 ### Impersonation start
 
@@ -1779,7 +1781,8 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
   they answer 503.
 - Standing blocks change only by deploy.
 - A ticket that action confirmation minted is not checked against the zone when
-  used, within its `TicketLifetime`.
+  used, within its `TicketLifetime`. On an endpoint marked with
+  `RequireTasselliTenant` a `Deny` still refuses it.
 - The session `/login` judges the proof after the session store started the
   session, and revokes it on a refusal before any login hook runs, so a refused
   login may already have evicted the subject's oldest session at

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Scoping;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.Access;
 
@@ -80,6 +81,17 @@ internal static partial class StepUpAccess
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        // The facts of the staff, asked within the limit of an admission: the
+        // tenant is unavailable, as for any other source of it.
+        catch (TenantUnavailableException)
+            when (services
+                    .GetService<AuthenticationPolicyEvaluator>()
+                    ?.PrincipalRead
+                    is not null
+            )
         {
             throw;
         }
@@ -198,7 +210,10 @@ internal static partial class StepUpAccess
         {
             return (requirement, allowElevation, null);
         }
-        string? tenantId = selector?.Select(http);
+        // RequireTasselliTenant admitted the subject to the tenant the endpoint
+        // runs in and evaluated its entry; such an endpoint has no selector.
+        TenantAdmitted? marked = TenantAccess.Marked(http);
+        string? tenantId = marked?.TenantId ?? selector?.Select(http);
         // Only null falls back to the selected context: an empty id is a
         // tenant the delegate failed to read, never "no tenant".
         if (tenantId is { Length: 0 })
@@ -207,7 +222,9 @@ internal static partial class StepUpAccess
                 "Authentication.InvalidInput"
             );
         }
-        TenantMember member = TenantMember.Unchecked;
+        TenantMember member = marked is null
+            ? TenantMember.Unchecked
+            : TenantMember.Admitted;
         if (tenantId is not null && selector?.Authorize is { } authorize)
         {
             member = await authorize(http, tenantId, cancellationToken) switch
@@ -232,8 +249,12 @@ internal static partial class StepUpAccess
         // rules refuse before any proof is spent, so a later
         // RequireTasselliTenantMfaAsync never refuses a request whose proof
         // this wrapper redeemed.
-        Evaluated? entry = null;
-        if (tenantId is not null && member != TenantMember.HostOnly)
+        Evaluated? entry = marked?.Entry;
+        if (
+            tenantId is not null
+            && marked is null
+            && member != TenantMember.HostOnly
+        )
         {
             entry = await EvaluateAsync(
                 http,
@@ -255,7 +276,7 @@ internal static partial class StepUpAccess
             AccessPoint.StepUp,
             member == TenantMember.HostOnly ? null : tenantId,
             member,
-            null,
+            marked?.Facts,
             cancellationToken
         );
         if (evaluated is null)
@@ -472,6 +493,35 @@ internal static partial class StepUpAccess
                 cancellationToken
             );
         }
+    }
+
+    /// <summary>
+    /// The TenantEntry point of an endpoint marked with RequireTasselliTenant
+    /// whose own check evaluates the StepUp rules and redeems the proof: the
+    /// decision, for that check to reuse, or null when the host does not use
+    /// access. The caller has admitted the subject to the tenant.
+    /// </summary>
+    internal static async Task<Evaluated?> RequireTenantEntryAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        string tenantId,
+        AuthenticationTenantFacts tenant
+    )
+    {
+        Evaluated? entry = await EvaluateAsync(
+            http,
+            feature,
+            AccessPoint.TenantEntry,
+            tenantId,
+            TenantMember.Admitted,
+            tenant,
+            http.RequestAborted
+        );
+        if (entry is not null)
+        {
+            await EntryAsync(http, feature.Identity.Session, entry);
+        }
+        return entry;
     }
 
     /// <summary>The answer a decision gives before anything is redeemed or minted: nothing for Allow and for an outcome the caller resolves itself, Authentication.AccessPolicyUnavailable (503) for an unreadable policy and Authentication.AccessDenied (403) for a Deny.</summary>

@@ -103,6 +103,15 @@ public sealed class AuthenticationPolicyEvaluator
 
     private readonly IIdentityPolicyProvider? _policies;
 
+    // Reads the principal facts in place of a plain call of the source. Set
+    // while a request is checked for a tenant (RFC 0017), which limits how
+    // long the source may take also where AdmissionReads.Always reads again.
+    internal Func<
+        IAuthenticationFactsSource,
+        AuthenticationSubject,
+        Task<AuthenticationPrincipalFacts?>
+    >? PrincipalRead { get; set; }
+
     internal TasselliIdentityOptions Options { get; }
 
     internal string ApplicationId { get; }
@@ -786,13 +795,13 @@ public sealed class AuthenticationPolicyEvaluator
             }
         }
         AuthenticationPrincipalFacts? facts =
-            subject.Authority == _strong.Authority
-                ? await _facts.GetPrincipalAsync(
-                    subject,
-                    ApplicationId,
-                    cancellationToken
-                )
-                : null;
+            subject.Authority != _strong.Authority ? null
+            : PrincipalRead is { } read ? await read(_facts, subject)
+            : await _facts.GetPrincipalAsync(
+                subject,
+                ApplicationId,
+                cancellationToken
+            );
         if (
             facts is not null
             && (facts.Subject != subject || !ValidRoles(facts.Roles))

@@ -9,8 +9,9 @@ namespace Tasselli.Authentication.AspNetCore;
 // existing policy): challenge issuance and POST /action-confirmations/verify
 // evaluate the tenant the action's Resolve admitted, or the selected context
 // without one, before they create a row, spend an attempt or redeem a proof.
-// The ticket check and the consume never call it. A host that does not
-// register AddTasselliAccess gets no evaluation and behaves as before.
+// The ticket check calls it only on an endpoint of RequireTasselliTenant, and
+// the consume never does. A host that does not register AddTasselliAccess gets
+// no evaluation and behaves as before.
 internal static class ActionConfirmationAccess
 {
     // The longest age an access entry can ask; Raise clamps the rule's own.
@@ -26,13 +27,16 @@ internal static class ActionConfirmationAccess
     /// Authentication.AccessDenied for a Deny and
     /// Authentication.AccessPolicyUnavailable when the gate did not run, the
     /// policy cannot be read or the row of a factor outcome cannot be
-    /// written, before anything is created, spent or redeemed.
+    /// written, before anything is created, spent or redeemed. ticket: the
+    /// request carries a verified ticket, whose verification counts as the
+    /// factor an outcome asks, so no floor is raised.
     /// </summary>
     internal static async Task<StepUpAccess.Evaluated?> EvaluateAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
         string? tenantId,
-        bool proof
+        bool proof,
+        bool ticket = false
     )
     {
         StepUpAccess.Evaluated? evaluated = await StepUpAccess.EvaluateAsync(
@@ -41,7 +45,10 @@ internal static class ActionConfirmationAccess
             AccessPoint.StepUp,
             tenantId,
             TenantMember.Admitted,
-            null,
+            TenantAccess.Marked(http) is { } marked
+            && marked.TenantId == tenantId
+                ? marked.Facts
+                : null,
             http.RequestAborted
         );
         if (evaluated is null)
@@ -52,9 +59,9 @@ internal static class ActionConfirmationAccess
             http,
             feature.Identity.Session,
             evaluated,
-            proof
+            proof || ticket
         );
-        if (StepUpAccess.Floor(evaluated.Decision) is { } floor)
+        if (!ticket && StepUpAccess.Floor(evaluated.Decision) is { } floor)
         {
             http.RequestServices.GetRequiredService<AuthenticationActorScope>()
                 .RaiseFloor(floor);

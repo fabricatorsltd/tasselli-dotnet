@@ -15,6 +15,8 @@ internal sealed class IdentityFactsSource : IAuthenticationFactsSource
 
     public int PrincipalCalls { get; private set; }
 
+    public int TenantCalls { get; private set; }
+
     public Exception? Failure { get; set; }
 
     public Task<AuthenticationPrincipalFacts?> GetPrincipalAsync(
@@ -51,5 +53,9 @@ internal sealed class IdentityFactsSource : IAuthenticationFactsSource
         string applicationId,
         string tenantId,
         CancellationToken cancellationToken
-    ) => Task.FromResult(Tenants.GetValueOrDefault(tenantId));
+    )
+    {
+        TenantCalls++;
+        return Task.FromResult(Tenants.GetValueOrDefault(tenantId));
+    }
 }

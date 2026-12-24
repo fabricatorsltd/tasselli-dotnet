@@ -52,6 +52,14 @@
   host scritti con un alias di `Host`, come `Server=a,b`, contavano come un solo
   server e potevano dare un avviso falso, e un server scritto con maiuscole e
   minuscole diverse contava come due.
+- Aggiunto lo scope del tenant della RFC 0017, opt-in. `AddTasselliTenantScope`
+  registra `ITenantScope`, il tenant dell'operazione in corso, e `UseTasselliTenant`
+  esegue ogni endpoint marcato con `RequireTasselliTenant` dentro il tenant
+  selezionato sulla sessione. Ogni richiesta interroga di nuovo `ISessionClaimsSource`
+  e applica le regole MFA e di accesso del tenant, e una prova di step-up viene
+  comunque riscattata una volta sola. `HttpContext.RunInTasselliTenantAsync` fa lo
+  stesso per un tenant indicato dall'handler. Il lavoro che sopravvive al suo tenant
+  non ne ha alcuno. Un host che non chiama questi metodi non vede cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 

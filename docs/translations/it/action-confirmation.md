@@ -593,7 +593,11 @@ Con `AddTasselliAccess`, l'emissione della challenge e
 prima che venga creata una challenge, speso un tentativo o riscattata una prova. Un esito
 sul fattore entra nel campo `assurance` della challenge, così il client vede che cosa
 chiederà la verifica. Il controllo del ticket e `ConsumeTasselliActionTicketAsync` non
-valutano mai di nuovo: un ticket già emesso funziona fino alla fine di `TicketLifetime`.
+valutano di nuovo: un ticket già emesso funziona fino alla fine di `TicketLifetime`. Fa
+eccezione un endpoint marcato con `RequireTasselliTenant`. Lì anche il controllo del
+ticket è un punto `StepUp`, per il tenant in cui gira l'endpoint: un `Deny` risponde 403
+e non consuma il ticket, e un esito sul fattore conta come soddisfatto dalla verifica
+del ticket.
 
 ## Impersonificazione, sessioni limitate e recupero
 

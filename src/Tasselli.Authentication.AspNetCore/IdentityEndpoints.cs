@@ -123,6 +123,7 @@ public static partial class IdentityEndpoints
         }
         services.TryAddSingleton(new IdentityRegistration(passwords));
         services.TryAddSingleton<LoginNetworkKeys>();
+        TenantStartupFilter.Add(services);
         if (passwords)
         {
             services.TryAddSingleton<IdentityPasswordSettings>();

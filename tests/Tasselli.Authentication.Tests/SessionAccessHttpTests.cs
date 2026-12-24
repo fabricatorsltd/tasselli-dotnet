@@ -1651,7 +1651,8 @@ public sealed partial class SessionHttpTests
     private static AccessTenantSnapshot TenantPolicy(
         string tenantId,
         AccessOutcome? outcome,
-        AccessPoint point = AccessPoint.Refresh
+        AccessPoint point = AccessPoint.Refresh,
+        int seconds = 60
     ) =>
         AccessTenantSnapshot.Create(
             tenantId,
@@ -1667,7 +1668,7 @@ public sealed partial class SessionHttpTests
                             ZoneCondition.OutsideZone,
                             AccessZoneReferences.Tenant(tenantId, "hq"),
                             age: value == AccessOutcome.RequireFreshStepUp
-                                ? TimeSpan.FromMinutes(1)
+                                ? TimeSpan.FromSeconds(seconds)
                                 : null
                         ),
                     ]
