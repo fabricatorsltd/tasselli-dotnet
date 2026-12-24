@@ -123,6 +123,10 @@ public sealed class AuditSealer(
 ) : BackgroundService
 {
     private readonly AuditSealingTarget[] _targets = [.. targets];
+    private readonly SealingTurns[] _turns =
+    [
+        .. targets.Select(_ => new SealingTurns()),
+    ];
     private readonly IAuditMaintenance[] _maintenance = [.. maintenance];
     private readonly AuditChainSealer _sealer = new(
         options.Value.Settings(),
@@ -130,6 +134,12 @@ public sealed class AuditSealer(
         anchors,
         clock,
         keys?.Keys
+    );
+
+    private readonly ChainFailureLog _failures = new(
+        logger,
+        clock,
+        options.Value.CheckpointScanInterval
     );
 
     /// <summary>Unique per sealer instance; the lease owner.</summary>
@@ -170,66 +180,27 @@ public sealed class AuditSealer(
         CancellationToken cancellationToken = default
     ) => _sealer.CheckpointAsync(source, chainId, cancellationToken);
 
-    public async Task MaintainAsync(
-        CancellationToken cancellationToken = default
-    )
-    {
-        foreach (IAuditMaintenance item in _maintenance)
-        {
-            await item.MaintainAsync(cancellationToken);
-        }
-    }
+    public Task MaintainAsync(CancellationToken cancellationToken = default) =>
+        SealingTargets.MaintainAsync(_maintenance, cancellationToken);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         AuditSealerOptions settings = options.Value;
-        long maintenance =
-            clock.GetUtcNow().UtcTicks + settings.OrphanAge.Ticks;
         CheckpointScanGate[] scans =
         [
             .. _targets.Select(_ => new CheckpointScanGate()),
         ];
-        using PeriodicTimer timer = new(settings.PollInterval, clock);
-        try
-        {
-            do
-            {
-                bool idle = false;
-                try
-                {
-                    (_, bool work) = await SealPassAsync(scans, stoppingToken);
-                    if (clock.GetUtcNow().UtcTicks >= maintenance)
-                    {
-                        maintenance =
-                            clock.GetUtcNow().UtcTicks
-                            + settings.MaintenanceInterval.Ticks;
-                        await MaintainAsync(stoppingToken);
-                    }
-                    idle = !work;
-                }
-                catch (Exception error)
-                    when (error is not OperationCanceledException
-                        || !stoppingToken.IsCancellationRequested
-                    )
-                {
-                    logger.LogError(
-                        "Audit sealing failed with {ErrorType}.",
-                        error.GetType().Name
-                    );
-                }
-                SealingTargets.Pace(
-                    timer,
-                    idle,
-                    settings.PollInterval,
-                    settings.IdleInterval
-                );
-            } while (await timer.WaitForNextTickAsync(stoppingToken));
-        }
-        catch (OperationCanceledException)
-            when (stoppingToken.IsCancellationRequested)
-        {
-            // Normal host shutdown.
-        }
+        await SealingTargets.RunAsync(
+            () => SealPassAsync(scans, stoppingToken),
+            () => MaintainAsync(stoppingToken),
+            settings.PollInterval,
+            settings.IdleInterval,
+            settings.OrphanAge,
+            settings.MaintenanceInterval,
+            clock,
+            logger,
+            stoppingToken
+        );
     }
 
     private Task<(long Sealed, bool Work)> SealPassAsync(
@@ -241,10 +212,12 @@ public sealed class AuditSealer(
             _sealer,
             Owner,
             options.Value.ChainsPerPass,
+            _turns,
             scans,
             options.Value.PollInterval,
             options.Value.CheckpointScanInterval,
             clock,
+            _failures,
             cancellationToken
         );
 }
@@ -287,9 +260,9 @@ public sealed class AuditTrailMaintenance<TContext>(
     ) => _records.RequeueOrphansAsync(cancellationToken);
 
     /// <summary>
-    /// Deletes pending rows recorded within OrphanWindow and older than
-    /// OrphanAge that point to no entry of their chain, or to an entry
-    /// already sealed; returns how many.
+    /// Deletes pending rows that point to no entry of their chain, or to an
+    /// entry already sealed, whatever their date except those recorded within
+    /// OrphanAge of now; returns how many.
     /// </summary>
     public Task<int> CleanupPendingAsync(
         CancellationToken cancellationToken = default
@@ -385,29 +358,55 @@ internal sealed class AuditRecordsMaintenance(
         }
     }
 
+    // An entry and its pending row are written by one transaction. A row the
+    // first statement returns is therefore committed, and so is its entry
+    // before the second one starts: only a statement of its own, not one that
+    // reads the entries first, can tell that no entry exists. The rows near
+    // now belong to a context that saves without a transaction.
     public async Task<int> CleanupPendingAsync(
         CancellationToken cancellationToken
     )
     {
         long now = clock.GetUtcNow().UtcTicks;
-        long after = now - orphanWindow.Ticks;
         long before = now - orphanAge.Ticks;
+        long after = now + orphanAge.Ticks;
         await using DbContext context = await sealer(cancellationToken);
         IQueryable<AuditEntryRecord> entries = context.Set<AuditEntryRecord>();
         IQueryable<AuditSealRecord> seals = context.Set<AuditSealRecord>();
-        return await context
+        IQueryable<AuditPendingRecord> rejected = context
             .Set<AuditPendingRecord>()
             .Where(pending =>
-                pending.RecordedUtcTicks >= after
-                && pending.RecordedUtcTicks < before
+                (
+                    pending.RecordedUtcTicks < before
+                    || pending.RecordedUtcTicks > after
+                )
                 && (
                     !entries.Any(entry =>
                         entry.Id == pending.EntryId
                         && entry.ChainId == pending.ChainId
                     ) || seals.Any(seal => seal.EntryId == pending.EntryId)
                 )
-            )
-            .ExecuteDeleteAsync(cancellationToken);
+            );
+        int total = 0;
+        while (true)
+        {
+            Guid[] page = await rejected
+                .OrderBy(pending => pending.EntryId)
+                .Select(pending => pending.EntryId)
+                .Take(PageSize)
+                .ToArrayAsync(cancellationToken);
+            int deleted =
+                page.Length == 0
+                    ? 0
+                    : await rejected
+                        .Where(pending => page.Contains(pending.EntryId))
+                        .ExecuteDeleteAsync(cancellationToken);
+            total += deleted;
+            if (deleted == 0 || page.Length < PageSize)
+            {
+                return total;
+            }
+        }
     }
 
     private IQueryable<AuditEntryRecord> Orphans(DbContext context)
@@ -430,26 +429,328 @@ internal sealed class AuditRecordsMaintenance(
     }
 }
 
+// The turns of one database's chains, kept from pass to pass.
+internal sealed class SealingTurns
+{
+    public ChainTurns Pending { get; } = new();
+
+    public ChainTurns Idle { get; } = new();
+}
+
+// The chains whose last turn failed or did nothing. They stay in the lists a
+// pass reads, often as the oldest: a list is read longer by their number, and
+// they take their turn after the others, the longest waiting first.
+internal sealed class ChainTurns
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, long> _late = new(
+        StringComparer.Ordinal
+    );
+
+    // When the failure of a chain is logged again.
+    private readonly Dictionary<string, long> _logged = new(
+        StringComparer.Ordinal
+    );
+    private long _turn;
+
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _late.Count;
+            }
+        }
+    }
+
+    public void Set(string chain, bool late)
+    {
+        lock (_gate)
+        {
+            if (late)
+            {
+                _late[chain] = ++_turn;
+            }
+            else
+            {
+                _late.Remove(chain);
+                _logged.Remove(chain);
+            }
+        }
+    }
+
+    // Whether to log a failure of a chain: the first one, then one per
+    // interval until the chain goes on.
+    public bool Logs(string chain, long now, long interval)
+    {
+        lock (_gate)
+        {
+            if (
+                _logged.TryGetValue(chain, out long next)
+                && now < next
+                && next - now <= interval
+            )
+            {
+                return false;
+            }
+            _logged[chain] = now + interval;
+            return true;
+        }
+    }
+
+    // Splits a list by turn. A complete one no longer names the late chains
+    // that have nothing left to do: they are forgotten.
+    public (List<string> Due, List<string> Late) Split(
+        IReadOnlyList<string> listed,
+        bool complete
+    )
+    {
+        lock (_gate)
+        {
+            if (complete)
+            {
+                foreach (
+                    string gone in _late
+                        .Keys.Except(listed, StringComparer.Ordinal)
+                        .ToArray()
+                )
+                {
+                    _late.Remove(gone);
+                    _logged.Remove(gone);
+                }
+            }
+            ILookup<bool, string> chains = listed.ToLookup(_late.ContainsKey);
+            return (
+                [.. chains[false]],
+                [.. chains[true].OrderBy(chain => _late[chain])]
+            );
+        }
+    }
+}
+
+// Reachable: the database still answered after the last failure.
+internal readonly record struct PendingPass(
+    long Sealed,
+    bool Work,
+    bool Reachable,
+    ExceptionDispatchInfo? Failure
+);
+
+// Names the chain that failed, which the error of a pass does not.
+internal sealed class ChainFailureLog(
+    ILogger logger,
+    TimeProvider clock,
+    TimeSpan interval
+)
+{
+    // Database: the index of a tenant database, or the negative number of a
+    // registered target, whose chain id is enough.
+    public void Add(
+        ChainTurns turns,
+        int database,
+        string chain,
+        Exception error
+    )
+    {
+        if (!turns.Logs(chain, clock.GetUtcNow().UtcTicks, interval.Ticks))
+        {
+            return;
+        }
+        // Our own text says what to do. Any other one can hold a value of an
+        // entry or connection details, so only its type is logged.
+        string reason =
+            error is AuditHeadMissingException
+                ? error.Message
+                : error.GetType().Name;
+        if (database < 0)
+        {
+            logger.LogError(
+                "The audit chain {ChainId} failed: {Reason}",
+                chain,
+                reason
+            );
+        }
+        else
+        {
+            logger.LogError(
+                "The audit chain {ChainId} of tenant database {Index} failed: {Reason}",
+                chain,
+                database,
+                reason
+            );
+        }
+    }
+}
+
 // One pass over the registered sealing targets, for both hosted sealers.
 internal static class SealingTargets
 {
-    // The most skipped chains a page makes room for.
+    // Failures in a row that end a page of checkpoints: the cause is then
+    // likely not a chain but what all share, such as the signer.
+    public const int MostFailures = 3;
+
+    // The most skipped or late chains a page makes room for.
     private const int MostSkipped = 10_000;
+
+    // A partition no host names: its head is asked for and never found.
+    private const string NoPartition = "tasselli.none";
+
+    // The loop of a hosted sealer over its targets: a pass, then the
+    // maintenance when it is due, whether the pass failed or not.
+    public static async Task RunAsync(
+        Func<Task<(long Sealed, bool Work)>> pass,
+        Func<Task> maintain,
+        TimeSpan pollInterval,
+        TimeSpan idleInterval,
+        TimeSpan orphanAge,
+        TimeSpan maintenanceInterval,
+        TimeProvider clock,
+        ILogger logger,
+        CancellationToken stoppingToken
+    )
+    {
+        long maintenance = clock.GetUtcNow().UtcTicks + orphanAge.Ticks;
+        using PeriodicTimer timer = new(pollInterval, clock);
+        try
+        {
+            do
+            {
+                bool work = true;
+                bool passed = await TryAsync(async () =>
+                    (_, work) = await pass()
+                );
+                bool maintained = true;
+                if (clock.GetUtcNow().UtcTicks >= maintenance)
+                {
+                    maintained = await TryAsync(maintain);
+                    // Sooner after a failed pass: the database may be down.
+                    maintenance =
+                        clock.GetUtcNow().UtcTicks
+                        + (
+                            passed || maintenanceInterval < orphanAge
+                                ? maintenanceInterval
+                                : orphanAge
+                        ).Ticks;
+                }
+                Pace(
+                    timer,
+                    passed && maintained && !work,
+                    pollInterval,
+                    idleInterval
+                );
+            } while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException)
+            when (stoppingToken.IsCancellationRequested)
+        {
+            // Normal host shutdown.
+        }
+
+        async Task<bool> TryAsync(Func<Task> step)
+        {
+            try
+            {
+                await step();
+                return true;
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException
+                    || !stoppingToken.IsCancellationRequested
+                )
+            {
+                logger.LogError(
+                    "Audit sealing failed with {ErrorType}.",
+                    error.GetType().Name
+                );
+                return false;
+            }
+        }
+    }
+
+    // Every item runs; the first failure is thrown at the end.
+    public static async Task MaintainAsync(
+        IReadOnlyList<IAuditMaintenance> items,
+        CancellationToken cancellationToken
+    )
+    {
+        ExceptionDispatchInfo? failure = null;
+        foreach (IAuditMaintenance item in items)
+        {
+            try
+            {
+                await item.MaintainAsync(cancellationToken);
+            }
+            catch (Exception error)
+                when (!cancellationToken.IsCancellationRequested)
+            {
+                failure ??= ExceptionDispatchInfo.Capture(error);
+            }
+        }
+        failure?.Throw();
+    }
+
+    // Seals the listed chains, those late from an earlier pass after the
+    // others and beside their places. A chain that fails does not stop the
+    // rest, unless the database no longer answers.
+    public static async Task<PendingPass> SealAsync(
+        IAuditChainSource source,
+        ChainTurns turns,
+        int database,
+        int chainsPerPass,
+        Func<int, Task<(IReadOnlyList<string> Chains, bool Complete)>> list,
+        Func<string, Task<long>> seal,
+        ChainFailureLog failures,
+        CancellationToken cancellationToken
+    )
+    {
+        int limit = chainsPerPass + Math.Min(turns.Count, MostSkipped);
+        (IReadOnlyList<string> listed, bool complete) = await list(limit);
+        (List<string> due, List<string> late) = turns.Split(listed, complete);
+        long total = 0;
+        ExceptionDispatchInfo? failure = null;
+        foreach (
+            string chain in due.Take(chainsPerPass)
+                .Concat(late.Take(chainsPerPass))
+        )
+        {
+            try
+            {
+                long count = await seal(chain);
+                total += count;
+                turns.Set(chain, late: count == 0);
+            }
+            catch (Exception error)
+                when (!cancellationToken.IsCancellationRequested)
+            {
+                failure ??= ExceptionDispatchInfo.Capture(error);
+                if (!await AnswersAsync(source, cancellationToken))
+                {
+                    return new(total, true, false, failure);
+                }
+                turns.Set(chain, late: true);
+                failures.Add(turns, database, chain, error);
+            }
+        }
+        return new(total, listed.Count > 0, true, failure);
+    }
 
     // Seals the pending chains of every target, then scans it for idle chains
     // due a checkpoint: always without scans, else when the target's gate is
-    // due. A target that fails does not stop the others; the first failure is
-    // thrown at the end. Work: a chain had pending entries, sealed here or
-    // not, or another scan page follows.
+    // due. A chain or a target that fails does not stop the others; the first
+    // failure is thrown at the end. Work: a chain had pending entries, sealed
+    // here or not, or another scan page follows.
     public static async Task<(long Sealed, bool Work)> PassAsync(
         AuditSealingTarget[] targets,
         AuditChainSealer sealer,
         string owner,
         int chainsPerPass,
+        SealingTurns[] turns,
         CheckpointScanGate[]? scans,
         TimeSpan pollInterval,
         TimeSpan scanInterval,
         TimeProvider clock,
+        ChainFailureLog failures,
         CancellationToken cancellationToken
     )
     {
@@ -462,34 +763,57 @@ internal static class SealingTargets
             int database = AuditChainSealer.TargetDatabase(position);
             try
             {
-                foreach (
-                    string chain in await source.ListPendingChainsAsync(
-                        chainsPerPass,
-                        cancellationToken
-                    )
-                )
+                PendingPass pending = await SealAsync(
+                    source,
+                    turns[position].Pending,
+                    database,
+                    chainsPerPass,
+                    async limit =>
+                    {
+                        IReadOnlyList<string> chains =
+                            await source.ListPendingChainsAsync(
+                                limit,
+                                cancellationToken
+                            );
+                        return (chains, chains.Count < limit);
+                    },
+                    chain =>
+                        sealer.SealAsync(
+                            source,
+                            chain,
+                            owner,
+                            database,
+                            cancellationToken
+                        ),
+                    failures,
+                    cancellationToken
+                );
+                total += pending.Sealed;
+                work |= pending.Work;
+                failure ??= pending.Failure;
+                if (!pending.Reachable)
                 {
-                    work = true;
-                    total += await sealer.SealAsync(
-                        source,
-                        chain,
-                        owner,
-                        database,
-                        cancellationToken
-                    );
+                    continue;
                 }
                 CheckpointScanGate scan = scans?[position] ?? new();
                 work |= await scan.RunAsync(
-                    () =>
-                        ScanAsync(
-                            source,
-                            sealer,
-                            database,
-                            chainsPerPass,
-                            scan,
-                            null,
-                            cancellationToken
-                        ),
+                    async () =>
+                    {
+                        (bool more, ExceptionDispatchInfo? failed) =
+                            await ScanAsync(
+                                source,
+                                sealer,
+                                database,
+                                chainsPerPass,
+                                scan,
+                                turns[position].Idle,
+                                null,
+                                failures,
+                                cancellationToken
+                            );
+                        failed?.Throw();
+                        return more;
+                    },
                     pollInterval,
                     scanInterval,
                     clock,
@@ -529,34 +853,43 @@ internal static class SealingTargets
     // One page of a scan: a chain that went quiet still gets its interval
     // checkpoint, so its last entries do not stay unsigned. Refused chains,
     // and those not owned, stay listed and may sort first: the page is
-    // longer by their number and passes over them. True when more chains may
-    // be due: the page was full and signed a chain or found one to skip.
-    public static async Task<bool> ScanAsync(
+    // longer by their number and passes over them. Chains that failed come
+    // after the others. More when further chains may be due: the page was
+    // full and signed a chain or found one to skip.
+    public static async Task<(
+        bool More,
+        ExceptionDispatchInfo? Failure
+    )> ScanAsync(
         IAuditChainSource source,
         AuditChainSealer sealer,
         int database,
         int chainsPerPass,
         CheckpointScanGate scan,
+        ChainTurns turns,
         Func<string, bool>? owned,
+        ChainFailureLog log,
         CancellationToken cancellationToken
     )
     {
         HashSet<string> skipped = scan.Skipped();
         skipped.UnionWith(sealer.Held(database));
-        int limit = chainsPerPass + Math.Min(skipped.Count, MostSkipped);
+        int limit =
+            chainsPerPass + Math.Min(skipped.Count + turns.Count, MostSkipped);
         IReadOnlyList<string> chains =
             await source.ListUncheckpointedChainsAsync(
                 limit,
                 cancellationToken
             );
+        (List<string> due, List<string> late) = turns.Split(
+            [.. chains.Where(chain => !skipped.Contains(chain))],
+            chains.Count < limit
+        );
         bool progress = false;
         int visited = 0;
-        foreach (string chain in chains)
+        int failures = 0;
+        ExceptionDispatchInfo? failure = null;
+        foreach (string chain in due.Concat(late))
         {
-            if (skipped.Contains(chain))
-            {
-                continue;
-            }
             if (owned is not null && !owned(chain))
             {
                 scan.Skip(chain);
@@ -565,23 +898,60 @@ internal static class SealingTargets
             }
             if (visited == chainsPerPass)
             {
-                return progress;
+                return (progress, failure);
             }
             visited++;
-            AuditCheckpoint? checkpoint = await sealer.CheckpointAsync(
-                source,
-                chain,
-                database,
-                () =>
+            try
+            {
+                AuditCheckpoint? checkpoint = await sealer.CheckpointAsync(
+                    source,
+                    chain,
+                    database,
+                    () =>
+                    {
+                        scan.Skip(chain);
+                        progress = true;
+                    },
+                    cancellationToken
+                );
+                progress |= checkpoint is not null;
+                turns.Set(chain, late: false);
+                failures = 0;
+            }
+            catch (Exception error)
+                when (!cancellationToken.IsCancellationRequested)
+            {
+                failure ??= ExceptionDispatchInfo.Capture(error);
+                turns.Set(chain, late: true);
+                log.Add(turns, database, chain, error);
+                if (++failures == MostFailures)
                 {
-                    scan.Skip(chain);
-                    progress = true;
-                },
+                    break;
+                }
+            }
+        }
+        return (progress && chains.Count >= limit, failure);
+    }
+
+    // Asks nothing about the chain that failed: its own head may be what
+    // cannot be read.
+    public static async Task<bool> AnswersAsync(
+        IAuditChainSource source,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await source.ReadHeadAsync(
+                AuditChains.ChainId(source.Stream, NoPartition),
                 cancellationToken
             );
-            progress |= checkpoint is not null;
+            return true;
         }
-        return progress && chains.Count >= limit;
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 }
 
@@ -666,6 +1036,11 @@ internal sealed class CheckpointScanGate
                     ? interval
                     : Math.Min(_delay == 0 ? first : _delay * 2, interval);
             _next = now + _delay;
+            if (_delay == interval)
+            {
+                // As long as a closed scan waits: the next one starts anew.
+                _skipped.Clear();
+            }
         }
     }
 

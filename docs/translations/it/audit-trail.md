@@ -557,8 +557,8 @@ sealer dei tenant:
 2. quando la chain non ha avuto nuovi sigilli per `OrphanAge`, firma un
    checkpoint finale sulla testa (o mantiene l'ultimo se copre già la testa),
    lo ancora quando è registrato un `IAuditCheckpointAnchor` e chiude la
-   chain. Una firma o un ancoraggio falliti lasciano la chain aperta per la
-   ricerca successiva. Una testa legacy ancora senza sigilli non ha nulla da
+   chain. Una firma o un ancoraggio falliti lasciano quella chain aperta per la
+   ricerca successiva, e le altre vengono chiuse. Una testa legacy ancora senza sigilli non ha nulla da
    firmare e resta aperta.
 
 Il checkpoint finale viene ancorato tramite
@@ -830,6 +830,19 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   scrive i checkpoint a intervallo prima per le chain mai sottoposte a
   checkpoint, poi per quelle con l'ultimo checkpoint più vecchio, così le
   partizioni più attive non bloccano le altre.
+- Una chain che fallisce non ferma le altre: la passata prosegue, poi fallisce con
+  il primo errore. Una chain che è fallita, o che un altro sealer detiene, viene
+  ritentata a ogni passata, dopo le altre e senza occupare uno dei loro
+  `ChainsPerPass` posti. Una passata finisce prima solo quando il database non
+  risponde più.
+- Il log nomina una chain che fallisce, con il suo database di tenant sotto il sealer
+  dei tenant: al primo errore, poi una volta per `CheckpointScanInterval` finché la
+  chain non riprende. Riporta il tipo dell'errore, mai il suo testo, tranne che per una
+  chain senza testa (punto successivo), per la quale dice che cosa ripristinare.
+- Il sealer crea la testa di una chain nuova. Non la crea mai per una chain che ha
+  già sigilli o checkpoint: il sigillo di quella chain fallisce finché non
+  ripristini la riga della testa, dal backup da cui viene il suo sigillo più
+  recente.
 - `sealerContextFactory` dovrebbe connettersi come principal del database del
   sealer. Senza, il sealer usa la factory dell'applicazione e registra un
   warning all'avvio, perché allora anche il principal dell'applicazione può
@@ -854,9 +867,14 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   testa non è rilevabile oltre l'ultimo checkpoint che qualcuno ha conservato
   altrove.
 - Il sealer ospitato esegue anche la manutenzione ogni `MaintenanceInterval` (1
-  giorno): segnala le voci orfane (`tasselli.audit.orphan_entries`) e rimuove
-  le righe pending che non corrispondono a nessuna voce
-  (`tasselli.audit.pending_rejected`). Dopo che una riga pending è stata
+  giorno), anche quando una chain fallisce (allora di nuovo dopo `OrphanAge`, quando
+  è più breve): segnala le voci orfane
+  (`tasselli.audit.orphan_entries`), guardando indietro di `OrphanWindow` (7
+  giorni), e rimuove le righe pending che non corrispondono a nessuna voce
+  (`tasselli.audit.pending_rejected`), qualunque sia la loro data. Entrambe le
+  operazioni lasciano stare l'ultima `OrphanAge` (1 ora). Una voce e la sua riga
+  pending sono scritte da una sola transazione, quindi una transazione ancora
+  aperta non sembra mai né l'una né l'altra cosa. Dopo che una riga pending è stata
   cancellata a mano, chiama `AuditTrailMaintenance<TContext>.RequeueOrphansAsync`
   per reinserirla. Il conteggio degli orfani e la rimessa in coda usano la
   factory dell'applicazione, oppure la `maintenanceContextFactory` passata ad
@@ -885,8 +903,11 @@ impostazione predefinita, sia su `AuditSealerOptions` sia su
 `AuditTenantSealerOptions`; la prima scansione avviene all'avvio). Il
 checkpoint di una chain inattiva può quindi arrivare fino a
 `CheckpointInterval` più `CheckpointScanInterval` dopo l'ultimo. Una scansione
-prende `ChainsPerPass` chain (100 per impostazione predefinita). Se era piena e
-almeno una delle sue chain è stata firmata o rifiutata, il polling successivo
+prende `ChainsPerPass` chain (100 per impostazione predefinita). Una chain che non
+si può firmare non ferma le altre e viene ritentata dopo di loro nella pagina
+successiva; tre fallimenti di fila chiudono la pagina, come quando il signer non
+risponde. Se la pagina era piena e almeno una delle sue chain è stata firmata o
+rifiutata, il polling successivo
 prende un'altra pagina, quindi molte chain che diventano inattive insieme sono
 firmate una pagina alla volta. Le chain rifiutate sono saltate e non occupano
 posto nella pagina. La scansione di un database tenant funziona allo stesso
@@ -1033,9 +1054,10 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   operazioni: gli eventi concatenati senza sigillo né riga pending sono contati
   su `tasselli.audit.orphan_entries`, e le righe pending che non
   corrispondono ad alcun evento concatenato, o a uno già sigillato, sono
-  cancellate e contate su `tasselli.audit.pending_rejected`. Entrambi i
-  controlli guardano indietro di `OrphanWindow` (7 giorni) e ignorano le righe
-  più recenti di `OrphanAge` (1 ora), impostati su `AccessChainOptions`.
+  cancellate e contate su `tasselli.audit.pending_rejected`. Il conteggio degli
+  orfani guarda indietro di `OrphanWindow` (7 giorni), la rimozione non ha quel
+  limite, ed entrambi ignorano le righe più recenti di `OrphanAge` (1 ora),
+  impostati su `AccessChainOptions`.
   `AccessChainMaintenance.RequeueOrphansAsync` rimette in coda gli orfani.
 
 ### Abilitarla su ogni nodo, poi eseguire il backfill

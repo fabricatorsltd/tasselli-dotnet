@@ -134,6 +134,30 @@ public sealed class EfRecordsChainSource<TContext>
             {
                 return null;
             }
+            if (
+                await context
+                    .Set<AuditSealRecord>()
+                    .AnyAsync(
+                        seal => seal.ChainId == chainId,
+                        cancellationToken
+                    )
+                || await context
+                    .Set<AuditCheckpointRecord>()
+                    .AnyAsync(
+                        checkpoint => checkpoint.ChainId == chainId,
+                        cancellationToken
+                    )
+            )
+            {
+                // Another sealer may have created the head and sealed since
+                // it was looked for; else a new head would start the chain a
+                // second time.
+                if (attempt == 0)
+                {
+                    continue;
+                }
+                throw new AuditHeadMissingException(chainId);
+            }
             context.Add(
                 new AuditChainHeadRecord
                 {
@@ -598,7 +622,8 @@ public sealed class EfRecordsChainSource<TContext>
     }
 
     // Pending chains oldest first, without the excluded ones: foreign and
-    // closed chains never drain, so they must not take the pass's slots.
+    // closed chains never drain, so they must not take the pass's slots, and
+    // neither must pending rows that ReadPendingAsync never returns.
     internal async Task<IReadOnlyList<string>> ListPendingChainsAsync(
         int limit,
         IReadOnlyCollection<string> excluded,
@@ -606,8 +631,15 @@ public sealed class EfRecordsChainSource<TContext>
     )
     {
         await using DbContext context = await _open(cancellationToken);
-        IQueryable<AuditPendingRecord> pending =
-            context.Set<AuditPendingRecord>();
+        IQueryable<AuditEntryRecord> entries = context.Set<AuditEntryRecord>();
+        IQueryable<AuditSealRecord> seals = context.Set<AuditSealRecord>();
+        IQueryable<AuditPendingRecord> pending = context
+            .Set<AuditPendingRecord>()
+            .Where(row =>
+                entries.Any(entry =>
+                    entry.Id == row.EntryId && entry.ChainId == row.ChainId
+                ) && !seals.Any(seal => seal.EntryId == row.EntryId)
+            );
         if (excluded.Count > 0)
         {
             string[] skip = [.. excluded];

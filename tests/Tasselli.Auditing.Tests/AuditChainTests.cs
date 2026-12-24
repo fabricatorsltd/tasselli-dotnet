@@ -2781,18 +2781,21 @@ public sealed partial class AuditChainTests
         Assert.Empty(bundle.Issues);
     }
 
-    // Both checks look at [now - OrphanWindow, now - OrphanAge).
+    // Orphans are counted in [now - OrphanWindow, now - OrphanAge); pending
+    // rows without an entry go whatever their date, but for OrphanAge around
+    // now.
     [Fact]
-    public async Task OrphansAndPendingCleanupIncludeTheWindowStartAndExcludeTheAgeEnd()
+    public async Task OrphansAreCountedInTheirWindowAndRejectedPendingRowsAreRemovedAtAnyDate()
     {
         await using var f = new AuditFixture();
         await f.InitializeAsync();
-        await f.AddBatchesAsync("a", "b", "c", "d");
+        await f.AddBatchesAsync("a", "b", "c", "d", "e", "f");
         var options = new AuditSealerOptions();
         long now = f.Clock.GetUtcNow().UtcTicks;
         long from = now - options.OrphanWindow.Ticks;
         long to = now - options.OrphanAge.Ticks;
-        long[] recorded = [from - 1, from, to - 1, to];
+        long ahead = now + options.OrphanAge.Ticks;
+        long[] recorded = [from - 1, from, to - 1, to, ahead, ahead + 1];
         List<AuditEntryRecord> entries = await f.EntriesAsync();
         Assert.Equal(recorded.Length, entries.Count);
         await using (AuditTestContext db = f.CreateDbContext())
@@ -2822,10 +2825,10 @@ public sealed partial class AuditChainTests
         AuditTrailMaintenance<AuditTestContext> maintenance = Maintenance(f);
 
         Assert.Equal(2, await maintenance.CountOrphansAsync(default));
-        Assert.Equal(2, await maintenance.CleanupPendingAsync());
+        Assert.Equal(4, await maintenance.CleanupPendingAsync());
         await using AuditTestContext left = f.CreateDbContext();
         Assert.Equal(
-            [from - 1, to],
+            [to, ahead],
             await left.Set<AuditPendingRecord>()
                 .Select(row => row.RecordedUtcTicks)
                 .OrderBy(ticks => ticks)
@@ -3642,6 +3645,20 @@ public sealed partial class AuditChainTests
         private volatile bool _fails;
         private int _listed;
 
+        // Chains whose lease and last checkpoint cannot be read.
+        public Func<string, bool> Breaks { get; set; } = _ => false;
+
+        // Neither can their heads.
+        public bool BreaksHeads { get; set; }
+
+        // No head can be read, whatever the chain.
+        public bool Unreachable { get; set; }
+
+        // What a broken chain says besides its id.
+        public string Reason { get; set; } = "";
+
+        public int Leases { get; private set; }
+
         public bool RefusesCheckpoints
         {
             get => _refusesCheckpoints;
@@ -3707,14 +3724,19 @@ public sealed partial class AuditChainTests
             long nowUtcTicks,
             long leaseUntilUtcTicks,
             CancellationToken cancellationToken
-        ) =>
-            inner.TryLeaseAsync(
-                chainId,
-                owner,
-                nowUtcTicks,
-                leaseUntilUtcTicks,
-                cancellationToken
-            );
+        )
+        {
+            Leases++;
+            return Breaks(chainId)
+                ? throw new InvalidOperationException(chainId + Reason)
+                : inner.TryLeaseAsync(
+                    chainId,
+                    owner,
+                    nowUtcTicks,
+                    leaseUntilUtcTicks,
+                    cancellationToken
+                );
+        }
 
         public Task ReleaseAsync(
             string chainId,
@@ -3741,7 +3763,9 @@ public sealed partial class AuditChainTests
         )
         {
             Heads++;
-            return inner.ReadHeadAsync(chainId, cancellationToken);
+            return Unreachable || BreaksHeads && Breaks(chainId)
+                ? throw new InvalidOperationException("Database down.")
+                : inner.ReadHeadAsync(chainId, cancellationToken);
         }
 
         public Task<AuditCheckpoint?> LastCheckpointAsync(
@@ -3750,7 +3774,9 @@ public sealed partial class AuditChainTests
         )
         {
             LastCheckpoints++;
-            return inner.LastCheckpointAsync(chainId, cancellationToken);
+            return Breaks(chainId)
+                ? throw new InvalidOperationException(chainId + Reason)
+                : inner.LastCheckpointAsync(chainId, cancellationToken);
         }
 
         public Task<bool> AddCheckpointAsync(

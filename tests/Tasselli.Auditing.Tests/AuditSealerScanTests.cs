@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
@@ -506,7 +507,8 @@ public sealed partial class AuditChainTests
     private static AuditSealer Sealer(
         AuditFixture f,
         AuditSealerOptions options,
-        IAuditChainSource[] sources
+        IAuditChainSource[] sources,
+        ILogger<AuditSealer>? logger = null
     ) =>
         new(
             sources.Select(source => new AuditSealingTarget(source)),
@@ -515,7 +517,7 @@ public sealed partial class AuditChainTests
             f.Signer,
             [],
             f.Clock,
-            NullLogger<AuditSealer>.Instance
+            logger ?? NullLogger<AuditSealer>.Instance
         );
 
     private static async Task RunAsync(

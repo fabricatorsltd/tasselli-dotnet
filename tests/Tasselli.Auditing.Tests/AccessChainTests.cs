@@ -412,7 +412,7 @@ public sealed partial class AccessChainTests
                 .Where(row => row.AuditId == orphanId)
                 .ExecuteDeleteAsync();
             // Poison: another chain, a sealed event, a missing event, and a
-            // missing event older than the orphan window.
+            // missing event from long ago.
             await db.Set<AccessPendingRecord>()
                 .Where(row => row.AuditId == movedId)
                 .ExecuteUpdateAsync(update =>
@@ -441,9 +441,9 @@ public sealed partial class AccessChainTests
             await db.SaveChangesAsync();
         }
 
-        // Nothing is older than OrphanAge yet.
+        // Nothing else is older than OrphanAge yet.
         Assert.Equal(0, await f.Maintenance.CountOrphansAsync());
-        Assert.Equal(0, await f.Maintenance.CleanupPendingAsync());
+        Assert.Equal(1, await f.Maintenance.CleanupPendingAsync());
 
         f.Clock.Advance(TimeSpan.FromHours(2));
         var counted = new Dictionary<string, long>();
@@ -483,11 +483,8 @@ public sealed partial class AccessChainTests
         );
         await using (AccessChainContext db = f.CreateDbContext())
         {
-            List<AccessPendingRecord> left = await db.Set<AccessPendingRecord>()
-                .ToListAsync();
-            // Only the row older than the window is left; the moved event
-            // is now an orphan too.
-            Assert.Equal(ancient, Assert.Single(left).OccurredUtcTicks);
+            // The moved event is now an orphan too.
+            Assert.False(await db.Set<AccessPendingRecord>().AnyAsync());
         }
         Assert.Equal(2, await f.Maintenance.CountOrphansAsync());
         Assert.Equal(2, await f.Maintenance.RequeueOrphansAsync());
@@ -1856,16 +1853,83 @@ public sealed partial class AccessChainTests
         Assert.Equal(501, await f.PendingCountAsync());
     }
 
-    // Both checks look at [now - OrphanWindow, now - OrphanAge).
     [Fact]
-    public async Task OrphansAndPendingCleanupIncludeTheWindowStartAndExcludeTheAgeEnd()
+    public async Task PendingAccessRowsWithoutAnEventTakeNoPlaceOfAPass()
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        await f.LoginAsync();
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            db.Add(
+                new AccessPendingRecord
+                {
+                    AuditId = Guid.NewGuid(),
+                    ChainId = "Access:gone",
+                }
+            );
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            ["Access:default"],
+            await f.Source.ListPendingChainsAsync(1, default)
+        );
+        Assert.True(await f.SealAsync() > 0);
+        Assert.Empty(await f.Source.ListPendingChainsAsync(1, default));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAccessHeadIsNotCreatedAgainForAChainWithSealsOrCheckpoints(
+        bool retired
+    )
+    {
+        await using var f = AccessChainFixture.WithContext();
+        await f.InitializeAsync();
+        await f.LoginAsync();
+        await f.SealAsync();
+        Assert.NotNull(
+            await f.SignHeadAsync()
+                ?? await f.Source.LastCheckpointAsync("Access:default", default)
+        );
+        await f.FailAsync();
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            await db.Set<AccessChainHeadRecord>().ExecuteDeleteAsync();
+            _ = retired
+                ? await db.Set<AccessSealRecord>().ExecuteDeleteAsync()
+                : await db.Set<AccessCheckpointRecord>().ExecuteDeleteAsync();
+        }
+
+        InvalidOperationException error =
+            await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+                f.SealAsync()
+            );
+
+        Assert.Contains(
+            "Access:default",
+            error.Message,
+            StringComparison.Ordinal
+        );
+        await using AccessChainContext left = f.CreateDbContext();
+        Assert.False(await left.Set<AccessChainHeadRecord>().AnyAsync());
+    }
+
+    // Orphans are counted in [now - OrphanWindow, now - OrphanAge); pending
+    // rows without an event go whatever their date, but for OrphanAge around
+    // now.
+    [Fact]
+    public async Task OrphansAreCountedInTheirWindowAndRejectedPendingRowsAreRemovedAtAnyDate()
     {
         await using var f = AccessChainFixture.WithContext();
         await f.InitializeAsync();
         long now = f.Clock.GetUtcNow().UtcTicks;
         long from = now - f.ChainOptions.OrphanWindow.Ticks;
         long to = now - f.ChainOptions.OrphanAge.Ticks;
-        long[] recorded = [from - 1, from, to - 1, to];
+        long ahead = now + f.ChainOptions.OrphanAge.Ticks;
+        long[] recorded = [from - 1, from, to - 1, to, ahead, ahead + 1];
         await using (AccessChainContext db = f.CreateDbContext())
         {
             foreach (long ticks in recorded)
@@ -1888,10 +1952,10 @@ public sealed partial class AccessChainTests
         }
 
         Assert.Equal(2, await f.Maintenance.CountOrphansAsync());
-        Assert.Equal(2, await f.Maintenance.CleanupPendingAsync());
+        Assert.Equal(4, await f.Maintenance.CleanupPendingAsync());
         await using AccessChainContext left = f.CreateDbContext();
         Assert.Equal(
-            [from - 1, to],
+            [to, ahead],
             await left.Set<AccessPendingRecord>()
                 .Select(row => row.OccurredUtcTicks)
                 .OrderBy(ticks => ticks)
