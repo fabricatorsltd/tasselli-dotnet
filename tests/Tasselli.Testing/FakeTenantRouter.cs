@@ -21,6 +21,9 @@ internal sealed class FakeTenantRouter : ITenantDatabaseRouter
 
     public TenantDatabase AccountDatabase { get; init; }
 
+    public TenantListState ListState =>
+        _inner?.ListState ?? TenantListState.Fixed;
+
     public int Listings => Volatile.Read(ref _listings);
 
     public int IndexQueries => Volatile.Read(ref _indexQueries);
@@ -237,6 +240,11 @@ internal sealed class FakeTenantRouter : ITenantDatabaseRouter
                 ],
                 TimeSpan.Zero
             );
+
+    public string? FaultOf(
+        TenantDatabase database,
+        TenantDatabaseAccess access
+    ) => _inner?.FaultOf(database, access);
 
     private static void RequireSame(short open, TenantDatabase database)
     {

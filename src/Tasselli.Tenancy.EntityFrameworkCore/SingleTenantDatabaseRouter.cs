@@ -24,6 +24,8 @@ internal sealed class SingleTenantDatabaseRouter<TContext>(
 
     public TenantDatabase AccountDatabase => Database;
 
+    public TenantListState ListState => TenantListState.Fixed;
+
     public bool HasPrincipal(TenantDatabaseAccess access) =>
         access switch
         {
@@ -102,6 +104,11 @@ internal sealed class SingleTenantDatabaseRouter<TContext>(
     public ValueTask<TenantDatabaseSnapshot> SnapshotAsync(
         CancellationToken cancellationToken
     ) => ValueTask.FromResult(Listed);
+
+    public string? FaultOf(
+        TenantDatabase database,
+        TenantDatabaseAccess access
+    ) => null;
 
     private IDbContextFactory<TContext> SharedSealer()
     {

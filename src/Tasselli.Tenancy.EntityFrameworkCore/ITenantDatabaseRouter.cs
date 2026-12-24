@@ -12,6 +12,9 @@ public interface ITenantDatabaseRouter
     /// <summary>The account-level database; the only database of a single-database host.</summary>
     TenantDatabase AccountDatabase { get; }
 
+    // Whether the list of SnapshotAsync can still be read, without reading it.
+    internal TenantListState ListState { get; }
+
     /// <summary>The database that owns a product scope; null when unknown.</summary>
     ValueTask<TenantDatabase?> ForScopeAsync(
         string scope,
@@ -71,6 +74,29 @@ public interface ITenantDatabaseRouter
     internal ValueTask<TenantDatabaseSnapshot> SnapshotAsync(
         CancellationToken cancellationToken
     );
+
+    // Why the last opening of a database as a role failed: a word for the
+    // health check. Null when this router has no words of its own, and empty
+    // when it does not list the database anymore.
+    internal string? FaultOf(
+        TenantDatabase database,
+        TenantDatabaseAccess access
+    );
+}
+
+internal enum TenantListState
+{
+    /// <summary>The list is not read from anywhere that can fail.</summary>
+    Fixed = 0,
+
+    /// <summary>The last read succeeded.</summary>
+    Current = 1,
+
+    /// <summary>The last read failed and the list is young enough to work with.</summary>
+    Unread = 2,
+
+    /// <summary>The list is too old to work with.</summary>
+    TooOld = 3,
 }
 
 // Age is the time since the list was read; zero when it is always current.

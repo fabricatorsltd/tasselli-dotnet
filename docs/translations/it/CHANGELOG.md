@@ -2,6 +2,13 @@
 
 ## 0.40.0 (non rilasciata)
 
+- Con `AddTasselliTenantDatabases`, `AddTasselliDatabases` prende l'elenco dei
+  tenant dall'ultima lettura del catalogo, è Degraded finché il catalogo non si
+  riesce a leggere e Unhealthy quando l'elenco è più vecchio di
+  `MaximumStaleness`, anche con `accountOnly`, e indica ogni database con
+  unreachable, timeout, identity, schema o credential. Per ogni host, un database
+  per cui il controllo non ha tempo conta come non controllato invece che
+  irraggiungibile.
 - La lettura dei testi di notifica inclusi nel pacchetto, condivisa da più
   pubblicazioni, non gira più dentro il tenant della prima.
 - I pacchetti contengono la documentazione XML, quindi un editor o un assistente di

@@ -2,6 +2,12 @@
 
 ## 0.40.0 (unreleased)
 
+- With `AddTasselliTenantDatabases`, `AddTasselliDatabases` takes the list of
+  tenants from the last read of the catalog, is Degraded while the catalog cannot
+  be read and Unhealthy once the list is older than `MaximumStaleness`, also with
+  `accountOnly`, and names each database with unreachable, timeout, identity,
+  schema or credential. For every host, a database the run has no time for counts
+  as not checked instead of unreachable.
 - A read of the packaged notification texts, which several publications share,
   no longer runs in the tenant of the first one.
 - The packages carry their XML documentation, so an editor or a coding assistant

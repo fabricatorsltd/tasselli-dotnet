@@ -281,7 +281,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 
 | Check | Unhealthy | Degraded |
 | --- | --- | --- |
-| `AddTasselliDatabases` connects to every database of the registered [`ITenantDatabaseRouter`](doc:tenant-databases) | The account database does not answer, or the router cannot list the databases | Only other databases do not answer |
+| `AddTasselliDatabases` connects to every database of the registered [`ITenantDatabaseRouter`](doc:tenant-databases) | The account database does not answer, or the router cannot list the databases; with `AddTasselliTenantDatabases`, also a catalog list older than `MaximumStaleness` | Only other databases do not answer; with `AddTasselliTenantDatabases`, also a catalog that cannot be read while its list is young enough |
 | `AddTasselliKeyRing` reads the [Data Protection keys](doc:secret-protection) from their storage and decrypts the current one | The storage does not answer, there is no key, or this instance can decrypt no valid key | No key is valid now, or this instance can decrypt an older valid key but not the current one |
 
 - ASP.NET Core answers 200 for Degraded, so one tenant database that is down
@@ -291,7 +291,14 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   otherwise every probe connects to all of them, four at a time.
 - Each check ends after 5 seconds; pass `timeout` for another limit. A database
   that has not answered after four fifths of it counts as down, with the reason
-  `timeout`.
+  `timeout`. A database is not started when less than a quarter of that time is
+  left: the data counts those as `not-checked`, which alone does not degrade.
+- With `AddTasselliTenantDatabases` a probe takes the list of tenants that was
+  read last from the catalog and reads nothing from it. Suspended tenants are
+  checked too. The data names each index with one reason: `unreachable`,
+  `timeout`, `identity`, `schema` or `credential`. It also reports the catalog,
+  with `accountOnly` too. Call the check without `accountOnly` less often, on an
+  endpoint for monitoring: it opens a connection to every tenant database.
 - Give the probe that calls the endpoint a longer timeout than the checks. The
   Kubernetes default is 1 second: with it, one tenant database that hangs fails
   the probe of every instance before the 200 arrives.

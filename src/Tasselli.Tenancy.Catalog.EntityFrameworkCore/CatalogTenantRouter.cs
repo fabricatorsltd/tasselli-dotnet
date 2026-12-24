@@ -54,6 +54,11 @@ internal sealed class CatalogTenantRouter<TAccount, TTenant>(
 
     public TenantDatabase AccountDatabase => Account;
 
+    public TenantListState ListState =>
+        catalog.Usable() is null ? TenantListState.TooOld
+        : catalog.LastReadFailed ? TenantListState.Unread
+        : TenantListState.Current;
+
     public async ValueTask<TenantDatabase?> ForScopeAsync(
         string scope,
         CancellationToken cancellationToken
@@ -201,6 +206,41 @@ internal sealed class CatalogTenantRouter<TAccount, TTenant>(
             cancellationToken
         );
         return new(snapshot.Databases, catalog.Age(snapshot.ReadAt));
+    }
+
+    public string? FaultOf(TenantDatabase database, TenantDatabaseAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        if (database.Index == 0)
+        {
+            return "unreachable";
+        }
+        if (catalog.Last?.Of(database.Index) is not { } entry)
+        {
+            return "";
+        }
+        TenantDatabaseRole role = entry.Handle.Role(access);
+        TenantDatabaseFault fault = TenantDatabaseFault.Unreachable;
+        lock (role.Gate)
+        {
+            // A failure of an earlier instance or credential says nothing.
+            if (
+                role.Failed is { } failed
+                && failed.InstanceId == entry.InstanceId
+                && failed.Version == entry.Credential(access).Version
+            )
+            {
+                fault = failed.Fault;
+            }
+        }
+        return fault switch
+        {
+            TenantDatabaseFault.Timeout => "timeout",
+            TenantDatabaseFault.Identity => "identity",
+            TenantDatabaseFault.Schema => "schema",
+            TenantDatabaseFault.Credential => "credential",
+            _ => "unreachable",
+        };
     }
 
     private async ValueTask<TenantCatalogEntry> RequireAsync(

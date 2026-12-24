@@ -33,11 +33,20 @@ public sealed class ClosedTenantDatabaseRouterTests
         [
             .. typeof(ITenantDatabaseRouter)
                 .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
-                .Select(method => method.Name)
+                .Select(method =>
+                    method.Name.Replace("get_", "", StringComparison.Ordinal)
+                )
                 .Order(StringComparer.Ordinal),
         ];
         Assert.Equal(
-            ["AcceptsDispatch", "HasPrincipal", "RunAsync", "SnapshotAsync"],
+            [
+                "AcceptsDispatch",
+                "FaultOf",
+                "HasPrincipal",
+                "ListState",
+                "RunAsync",
+                "SnapshotAsync",
+            ],
             missing
         );
 

@@ -146,6 +146,55 @@ public sealed class TenantDatabaseHealthCheckTests
     }
 
     [Fact]
+    public async Task Databases_the_run_cannot_reach_are_not_unreachable()
+    {
+        await CheckAsync(Router());
+
+        HealthReportEntry entry = await CheckAsync(
+            Fleet(10, Timeout.InfiniteTimeSpan),
+            timeout: TimeSpan.FromSeconds(2)
+        );
+
+        Assert.Equal(HealthStatus.Degraded, entry.Status);
+        Assert.Equal(6, entry.Data["not-checked"]);
+        Assert.Equal(4, entry.Data.Values.Count(value => value is "timeout"));
+    }
+
+    [Fact]
+    public async Task A_fleet_too_large_for_one_run_stays_healthy()
+    {
+        await CheckAsync(Router());
+
+        // None is started so late that the end of the run cuts it off.
+        HealthReportEntry entry = await CheckAsync(
+            Fleet(200, TimeSpan.FromMilliseconds(300)),
+            timeout: TimeSpan.FromSeconds(5)
+        );
+
+        Assert.Equal(HealthStatus.Healthy, entry.Status);
+        Assert.Equal(["not-checked"], entry.Data.Keys);
+        Assert.InRange((int)entry.Data["not-checked"], 1, 199);
+    }
+
+    // The account database and so many tenants, each one slow to open.
+    private static FakeTenantRouter Fleet(int tenants, TimeSpan delay) =>
+        new([.. Enumerable.Range(0, tenants + 1).Select(index => (short)index)])
+        {
+            Open = async (database, _, cancellationToken) =>
+            {
+                if (database.Index != 0)
+                {
+                    await Task.Delay(delay, cancellationToken);
+                }
+                return new EmptyContext(
+                    new DbContextOptionsBuilder<EmptyContext>()
+                        .UseSqlite("Data Source=:memory:")
+                        .Options
+                );
+            },
+        };
+
+    [Fact]
     public async Task The_single_database_router_is_checked()
     {
         var services = new ServiceCollection();

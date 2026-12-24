@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,9 +16,15 @@ public static class TenantDatabaseHealthRegistration
     /// any other unreachable database gives Degraded, so one tenant does not
     /// take the instance out of rotation. A database that has not answered
     /// after four fifths of the timeout counts as unreachable. The data names the unreachable
-    /// indexes. accountOnly connects to the account database alone, for a host
-    /// with many databases. The tag is "ready" and the timeout 5 seconds unless
-    /// you pass others.
+    /// indexes. A database is not started when less than a quarter of that time
+    /// is left, and counts as not checked. accountOnly connects to the account
+    /// database alone, for a host with many databases. With
+    /// AddTasselliTenantDatabases the list is the last one read from the
+    /// catalog, and the result is also Degraded while the catalog cannot be
+    /// read and failureStatus once the list is older than MaximumStaleness;
+    /// the data then names each index with unreachable, timeout, identity,
+    /// schema or credential. The tag is "ready" and the timeout 5 seconds
+    /// unless you pass others.
     /// </summary>
     public static IHealthChecksBuilder AddTasselliDatabases(
         this IHealthChecksBuilder builder,
@@ -62,12 +69,18 @@ internal sealed class TenantDatabaseHealthCheck(
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken
         );
+        long started = Stopwatch.GetTimestamp();
+        // Later than this a database would get too little time to answer.
+        TimeSpan lastStart = TimeSpan.MaxValue;
         if (context.Registration.Timeout > TimeSpan.Zero)
         {
-            deadline.CancelAfter(context.Registration.Timeout * 0.8);
+            TimeSpan limit = context.Registration.Timeout * 0.8;
+            deadline.CancelAfter(limit);
+            lastStart = limit * 0.75;
         }
         HealthStatus failure = context.Registration.FailureStatus;
         var tenants = new List<TenantDatabase>();
+        TenantListState list;
         try
         {
             TenantDatabase account = router.AccountDatabase;
@@ -82,20 +95,20 @@ internal sealed class TenantDatabaseHealthCheck(
                     }
                 );
             }
-            if (accountOnly)
+            if (!accountOnly)
             {
-                return HealthCheckResult.Healthy();
-            }
-            TenantDatabaseSnapshot snapshot = await router.SnapshotAsync(
-                deadline.Token
-            );
-            foreach (TenantDatabase database in snapshot.Databases)
-            {
-                if (database.Index != account.Index)
+                TenantDatabaseSnapshot snapshot = await router.SnapshotAsync(
+                    deadline.Token
+                );
+                foreach (TenantDatabase database in snapshot.Databases)
                 {
-                    tenants.Add(database);
+                    if (database.Index != account.Index)
+                    {
+                        tenants.Add(database);
+                    }
                 }
             }
+            list = router.ListState;
         }
         catch (Exception error)
         {
@@ -104,24 +117,65 @@ internal sealed class TenantDatabaseHealthCheck(
                 $"The tenant databases could not be listed ({error.GetType().Name})."
             );
         }
+        if (list == TenantListState.TooOld)
+        {
+            return new HealthCheckResult(
+                failure,
+                "The tenant catalog could not be read for too long."
+            );
+        }
         var unreachable = new ConcurrentDictionary<string, object>();
+        int notChecked = 0;
         await Parallel.ForEachAsync(
             tenants,
             new ParallelOptions { MaxDegreeOfParallelism = Parallelism },
             async (database, _) =>
             {
-                if (await FailureAsync(database, deadline.Token) is { } reason)
+                if (
+                    deadline.IsCancellationRequested
+                    || Stopwatch.GetElapsedTime(started) >= lastStart
+                )
+                {
+                    Interlocked.Increment(ref notChecked);
+                }
+                else if (
+                    await FailureAsync(database, deadline.Token) is { } reason
+                )
                 {
                     unreachable[Key(database)] = reason;
                 }
             }
         );
-        return unreachable.IsEmpty
-            ? HealthCheckResult.Healthy()
-            : HealthCheckResult.Degraded(
-                $"Unreachable tenant databases: {unreachable.Count}.",
-                data: unreachable
-            );
+        return Result(list, unreachable, notChecked);
+    }
+
+    private static HealthCheckResult Result(
+        TenantListState list,
+        ConcurrentDictionary<string, object> unreachable,
+        int notChecked
+    )
+    {
+        var data = new Dictionary<string, object>(unreachable);
+        var found = new List<string>(3);
+        if (list == TenantListState.Unread)
+        {
+            data["catalog"] = "unread";
+            found.Add("The tenant catalog could not be read.");
+        }
+        if (!unreachable.IsEmpty)
+        {
+            found.Add($"Unreachable tenant databases: {unreachable.Count}.");
+        }
+        // Not a fault of a database: alone it does not degrade.
+        if (notChecked > 0)
+        {
+            data["not-checked"] = notChecked;
+            found.Add($"Tenant databases not checked: {notChecked}.");
+        }
+        string? description = found.Count > 0 ? string.Join(' ', found) : null;
+        return list == TenantListState.Unread || !unreachable.IsEmpty
+            ? HealthCheckResult.Degraded(description, data: data)
+            : HealthCheckResult.Healthy(description, data);
     }
 
     private static string Key(TenantDatabase database) =>
@@ -135,8 +189,9 @@ internal sealed class TenantDatabaseHealthCheck(
         try
         {
             // Some drivers finish a connection attempt before they cancel it.
-            return await ConnectAsync(database, cancellationToken)
+            string? reason = await ConnectAsync(database, cancellationToken)
                 .WaitAsync(cancellationToken);
+            return reason is "" ? null : reason;
         }
         catch (OperationCanceledException)
         {
@@ -165,7 +220,8 @@ internal sealed class TenantDatabaseHealthCheck(
         {
             return cancellationToken.IsCancellationRequested
                 ? "timeout"
-                : error.GetType().Name;
+                : router.FaultOf(database, TenantDatabaseAccess.Application)
+                    ?? error.GetType().Name;
         }
     }
 }

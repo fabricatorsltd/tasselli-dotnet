@@ -29,6 +29,7 @@ internal sealed partial class TenantCatalog : IDisposable
     private Task<bool>? _extra;
     private DateTimeOffset? _extraAt;
     private long _started;
+    private long _failed;
     private int _behind;
 
     public TenantCatalogSettings Settings { get; }
@@ -38,6 +39,10 @@ internal sealed partial class TenantCatalog : IDisposable
 
     /// <summary>The last snapshot, however old it is; null before the first read.</summary>
     public TenantCatalogSnapshot? Last => _current;
+
+    /// <summary>Whether a read that started after the last snapshot failed.</summary>
+    public bool LastReadFailed =>
+        Volatile.Read(ref _failed) > (_current?.Number ?? 0);
 
     /// <summary>How long one read may take.</summary>
     internal TimeSpan ReadLimit { get; init; } = TimeSpan.FromSeconds(10);
@@ -115,6 +120,7 @@ internal sealed partial class TenantCatalog : IDisposable
         if (Volatile.Read(ref _behind) >= MaximumBehind)
         {
             LogBehind(_logger, MaximumBehind);
+            Fail(Interlocked.Increment(ref _started));
             throw new TenantUnavailableException();
         }
         long number = Interlocked.Increment(ref _started);
@@ -128,6 +134,7 @@ internal sealed partial class TenantCatalog : IDisposable
         Task<IReadOnlyList<TenantCatalogRow>> rows = SharedWork.Run(() =>
             _source.ReadAsync(token)
         );
+        bool published = false;
         try
         {
             // Some drivers go on after a cancellation.
@@ -137,6 +144,7 @@ internal sealed partial class TenantCatalog : IDisposable
                 await rows.WaitAsync(token)
             );
             Publish(read);
+            published = true;
             return read;
         }
         catch (Exception error) when (error is not TenantMappingException)
@@ -157,6 +165,16 @@ internal sealed partial class TenantCatalog : IDisposable
         }
         finally
         {
+            // A caller that gave up and a host that stops say nothing of the
+            // catalog.
+            if (
+                !published
+                && !cancellationToken.IsCancellationRequested
+                && !Stopping.IsCancellationRequested
+            )
+            {
+                Fail(number);
+            }
             if (!rows.IsCompleted)
             {
                 Interlocked.Increment(ref _behind);
@@ -293,6 +311,14 @@ internal sealed partial class TenantCatalog : IDisposable
             {
                 _current = new(read, _current);
             }
+        }
+    }
+
+    private void Fail(long number)
+    {
+        lock (_gate)
+        {
+            _failed = Math.Max(_failed, number);
         }
     }
 

@@ -294,7 +294,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 
 | Controllo | Unhealthy | Degraded |
 | --- | --- | --- |
-| `AddTasselliDatabases` si connette a ogni database dell'[`ITenantDatabaseRouter`](doc:tenant-databases) registrato | Il database degli account non risponde, o il router non riesce a elencare i database | Non rispondono solo altri database |
+| `AddTasselliDatabases` si connette a ogni database dell'[`ITenantDatabaseRouter`](doc:tenant-databases) registrato | Il database degli account non risponde, o il router non riesce a elencare i database; con `AddTasselliTenantDatabases`, anche un elenco del catalogo più vecchio di `MaximumStaleness` | Non rispondono solo altri database; con `AddTasselliTenantDatabases`, anche un catalogo che non si riesce a leggere finché il suo elenco è abbastanza recente |
 | `AddTasselliKeyRing` legge le [chiavi di Data Protection](doc:secret-protection) dal loro archivio e decifra quella corrente | L'archivio non risponde, non c'è nessuna chiave, o questa istanza non riesce a decifrare nessuna chiave valida | Nessuna chiave è valida adesso, o questa istanza decifra una chiave valida più vecchia ma non quella corrente |
 
 - ASP.NET Core risponde 200 per Degraded, quindi il database di un solo tenant
@@ -304,7 +304,16 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   readiness: altrimenti ogni richiesta si connette a tutti, quattro alla volta.
 - Ogni controllo finisce dopo 5 secondi; passa `timeout` per un altro limite. Un
   database che non ha risposto dopo quattro quinti del limite conta come fermo,
-  con il motivo `timeout`.
+  con il motivo `timeout`. Un database non viene avviato quando resta meno di un
+  quarto di quel tempo: i dati lo contano in `not-checked`, che da solo non
+  porta a Degraded.
+- Con `AddTasselliTenantDatabases` una sonda prende l'elenco dei tenant letto per
+  ultimo dal catalogo e non legge niente da lì. Vengono controllati anche i
+  tenant sospesi. I dati indicano ogni indice con un motivo: `unreachable`,
+  `timeout`, `identity`, `schema` o `credential`. Riportano anche lo stato del
+  catalogo, pure con `accountOnly`. Chiama il controllo senza `accountOnly` più
+  di rado, su un endpoint di monitoraggio: apre una connessione a ogni database
+  di tenant.
 - Dai alla sonda che chiama l'endpoint un timeout più lungo di quello dei
   controlli. In Kubernetes il valore predefinito è 1 secondo: così un solo
   database di tenant bloccato fa fallire la sonda di ogni istanza prima che
