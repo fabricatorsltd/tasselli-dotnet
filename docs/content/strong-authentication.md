@@ -1378,9 +1378,10 @@ public sealed class InviteHook(ProductInvites invites) : IPostLoginHook
 {
     public async Task OnLoginAsync(PostLoginContext context, CancellationToken cancellationToken)
     {
-        if (context.Method == LoginMethods.EmailLink && context.EmailLinkLogin is { } email)
+        if (context.Method == LoginMethods.EmailLink)
         {
-            await invites.MarkEmailVerifiedAsync(context.Session.Authentication.Subject, email, cancellationToken);
+            // Marks the address stored for the subject, never context.EmailLinkLogin.
+            await invites.MarkStoredEmailVerifiedAsync(context.Session.Authentication.Subject, cancellationToken);
         }
     }
 }
@@ -1388,13 +1389,14 @@ public sealed class InviteHook(ProductInvites invites) : IPostLoginHook
 services.AddScoped<IPostLoginHook, InviteHook>();
 ```
 
-`PostLoginContext` carries the new `SessionState`, the `Method`, whether a second
-factor completed the login (`SecondFactor`), the `ExternalIdentity` for an OIDC
-login, `EmailLinkLogin`, the `Actor` for an impersonation start and
-`ProductContext`. `ProductContext` is the `context` member of the login request:
-client input, so verify anything in it, such as an invite code against the
-subject's verified email, before you act on it. A product-owned OIDC completion
-reports `Method = None` in the hook context.
+`PostLoginContext` carries the new `SessionState`, the `Method`, whether a
+second factor completed the login (`SecondFactor`), the `ExternalIdentity` for
+an OIDC login, `EmailLinkLogin` (the text typed to request the link, which
+proves no address), the `Actor` for an impersonation start and `ProductContext`.
+`ProductContext` is the `context` member of the login request: client input, so
+verify anything in it, such as an invite code against the subject's verified
+email, before you act on it. A product-owned OIDC completion reports
+`Method = None` in the hook context.
 
 The hook cannot veto a login; blocking belongs to the account resolver and the
 facts source. It is best effort and at most once per session: an exception,

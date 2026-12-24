@@ -75,7 +75,9 @@ The services need:
   `IDbContextFactory<TContext>` and the options from `AddTasselliActionLimiter`;
 - for login and reset, an `IAuthenticationAccountResolver`: the product maps a
   login name or email to an admitted subject, or null when it is unknown,
-  disabled or not eligible. Make a miss cost about the same as a hit, for
+  disabled or not eligible. Compare logins exactly, or by one canonical form
+  that you compute and store; a database collation that treats different
+  characters as equal is neither. Make a miss cost about the same as a hit, for
   example one indexed read in both cases.
 
 The `authentication_passwords` table has one row per account: `AccountKey`
@@ -779,14 +781,15 @@ public sealed class ResetMailer(IMailOutbox outbox, ProductUsers users)
 {
     public async Task SendAsync(PasswordResetLink link, CancellationToken cancellationToken)
     {
-        // Resolve the address and build the URL; enqueue only, never send inline.
+        // Look up the address stored for link.Subject and build the URL; enqueue only, never send inline.
     }
 }
 ```
 
 The mailer runs inside the padded window, so it must only enqueue, for example
 with the [mail outbox](doc:background-work#persist-before-delivery). The
-product resolves the recipient and builds the link URL. Never log the token.
+product sends to the address it stores for `link.Subject` and builds the link
+URL. Never log the token.
 
 ### Tell the mail who asked and pass product data
 

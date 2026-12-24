@@ -1510,9 +1510,10 @@ public sealed class InviteHook(ProductInvites invites) : IPostLoginHook
 {
     public async Task OnLoginAsync(PostLoginContext context, CancellationToken cancellationToken)
     {
-        if (context.Method == LoginMethods.EmailLink && context.EmailLinkLogin is { } email)
+        if (context.Method == LoginMethods.EmailLink)
         {
-            await invites.MarkEmailVerifiedAsync(context.Session.Authentication.Subject, email, cancellationToken);
+            // Marks the address stored for the subject, never context.EmailLinkLogin.
+            await invites.MarkStoredEmailVerifiedAsync(context.Session.Authentication.Subject, cancellationToken);
         }
     }
 }
@@ -1522,7 +1523,8 @@ services.AddScoped<IPostLoginHook, InviteHook>();
 
 `PostLoginContext` contiene il nuovo `SessionState`, il `Method`, se un secondo
 fattore ha completato il login (`SecondFactor`), l'`ExternalIdentity` per un
-login OIDC, `EmailLinkLogin`, l'`Actor` per un avvio di impersonificazione e
+login OIDC, `EmailLinkLogin` (il testo digitato per richiedere il link, che non
+prova alcun indirizzo), l'`Actor` per un avvio di impersonificazione e
 `ProductContext`. `ProductContext` è il membro `context` della richiesta di
 login: input del client, quindi verifica tutto ciò che contiene, come un codice
 di invito rispetto all'email verificata del soggetto, prima di agire. Un

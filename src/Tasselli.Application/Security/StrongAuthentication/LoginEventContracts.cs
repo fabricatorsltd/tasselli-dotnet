@@ -12,7 +12,7 @@ public sealed record PostLoginContext(SessionState Session, LoginMethods Method)
     /// <summary>ExternalProvider logins: the identity the provider proved.</summary>
     public OidcExternalIdentity? ExternalIdentity { get; init; }
 
-    /// <summary>EmailLink logins: the login the link was sent to.</summary>
+    /// <summary>EmailLink logins: the login typed to request the link. It proves no address.</summary>
     public string? EmailLinkLogin { get; init; }
 
     /// <summary>

@@ -209,7 +209,9 @@ public sealed class DirectoryAccounts(AppDbContext context)
         AppUser? user = await context
             .Users.AsNoTracking()
             .SingleOrDefaultAsync(user => user.Login == normalized, cancellationToken);
+        // The column's collation may match a login that is spelled differently.
         return user is null
+            || !string.Equals(user.Login, normalized, StringComparison.Ordinal)
             ? null
             : new AuthenticationSubject(AppDirectory.Authority, user.Id);
     }
@@ -251,7 +253,8 @@ Crea la prima password di ogni utente con `PasswordCredentialService.SetPassword
 ([imposta una password](doc:passwords#set-a-password)) e genera la migrazione con
 il tuo tooling EF. La route di accesso è allora
 `POST /auth/identity/login/browser/password`. Salva `Login` in minuscolo, perché
-la ricerca converte in minuscolo ciò che la persona scrive. Se gli account possono
+la ricerca converte in minuscolo ciò che la persona scrive e poi lo confronta in modo
+esatto. Se gli account possono
 essere disabilitati, restituisci null per un account disabilitato sia da
 `DirectoryAccounts` sia da `DirectoryFacts`.
 
@@ -1088,13 +1091,18 @@ public sealed class LinkMailer(IMailOutbox outbox, ProductUsers users)
 {
     public async Task SendAsync(EmailLoginLink link, CancellationToken cancellationToken)
     {
-        // Resolve the address, build https://app.example.test/login/link#token=...
-        // and enqueue; never send inline and never log the token.
+        // Look up the address stored for link.Subject and send there, never to link.Login.
+        // Build https://app.example.test/login/link#token=... and enqueue; never send
+        // inline and never log the token.
     }
 }
 
 services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
 ```
+
+`EmailLoginLink.Login` è il testo scritto nella richiesta. Può essere diverso
+dall'indirizzo salvato e risolvere comunque all'account, quindi non è mai il
+destinatario.
 
 | Opzione (`TasselliIdentityOptions.EmailLink`) | Predefinito | Regola |
 | --- | --- | --- |
@@ -1129,11 +1137,17 @@ link stesso. Un cambio di password o di fattore invalida i link in sospeso, ogni
 fallimento del link risponde 400 `Authentication.InvalidProof`, e un nuovo
 tentativo con lo stesso link e lo stesso `requestId` dopo una risposta persa
 ottiene la stessa sessione. Un link consumato da una richiesta concorrente non
-ancora terminata risponde 409 `Authentication.Conflict`. Tasselli non segna
-alcun indirizzo come verificato:
-l'[hook post-login](doc:strong-authentication#react-to-logins-and-security-events)
-riceve `Method = EmailLink` ed `EmailLinkLogin`, il login a cui il link è stato
-inviato, così il prodotto può segnarlo.
+ancora terminata risponde 409 `Authentication.Conflict`.
+
+Tasselli non segna alcun indirizzo come verificato. Un link completato prova
+l'indirizzo a cui il tuo mailer lo ha inviato, quindi
+nell'[hook post-login](doc:strong-authentication#react-to-logins-and-security-events),
+che riceve `Method = EmailLink`, segna l'indirizzo che conservi per il soggetto.
+`EmailLinkLogin` è solo il login digitato nella richiesta: può essere un altro
+login dell'account o un'altra grafia, quindi non prova alcun indirizzo. Quando
+l'indirizzo di un account cambia, revoca i suoi link aperti con
+`RevokeForSubjectAsync(subject, EmailLinkLoginService.Purpose)`, altrimenti un link
+inviato al vecchio indirizzo segnerebbe quello nuovo.
 
 ## Conferma un indirizzo email
 

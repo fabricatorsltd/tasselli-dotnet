@@ -80,9 +80,11 @@ I servizi richiedono:
   `AddTasselliActionLimiter`;
 - per login e reset, un `IAuthenticationAccountResolver`: il prodotto associa
   un nome di login o un indirizzo email a un soggetto ammesso, oppure restituisce
-  null quando è sconosciuto, disabilitato o non idoneo. Fai in modo che un
-  mancato riscontro costi circa quanto un riscontro, per esempio una lettura
-  indicizzata in entrambi i casi.
+  null quando è sconosciuto, disabilitato o non idoneo. Confronta i login in modo
+  esatto, oppure con una sola forma canonica che calcoli e salvi; una collation
+  del database che considera uguali caratteri diversi non è né l'uno né l'altra.
+  Fai in modo che un mancato riscontro costi circa quanto un riscontro, per
+  esempio una lettura indicizzata in entrambi i casi.
 
 La tabella `authentication_passwords` ha una riga per account: `AccountKey`
 (chiave primaria e chiave esterna con eliminazione a cascata verso
@@ -838,7 +840,7 @@ public sealed class ResetMailer(IMailOutbox outbox, ProductUsers users)
 {
     public async Task SendAsync(PasswordResetLink link, CancellationToken cancellationToken)
     {
-        // Resolve the address and build the URL; enqueue only, never send inline.
+        // Look up the address stored for link.Subject and build the URL; enqueue only, never send inline.
     }
 }
 ```
@@ -846,8 +848,8 @@ public sealed class ResetMailer(IMailOutbox outbox, ProductUsers users)
 Il mailer viene eseguito all'interno della finestra di durata minima, quindi
 deve solo accodare, per esempio con la
 [outbox della posta](doc:background-work#persist-before-delivery). Il prodotto
-risolve il destinatario e costruisce l'URL del link. Non registrare mai il token
-nei log.
+invia all'indirizzo che conserva per `link.Subject` e costruisce l'URL del link.
+Non registrare mai il token nei log.
 
 ### Indica alla mail chi l'ha chiesta e passa dati di prodotto
 

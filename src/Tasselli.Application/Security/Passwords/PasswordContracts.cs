@@ -239,19 +239,25 @@ public sealed record AccountResolution(
 /// <summary>Product account resolution. A miss should cost about the same as a hit (one indexed read).</summary>
 public interface IAuthenticationAccountResolver
 {
-    /// <summary>Login name or email to an admitted subject; null when unknown, disabled or not eligible.</summary>
+    /// <summary>
+    /// Login name or email to an admitted subject; null when unknown, disabled
+    /// or not eligible. Compare logins exactly, or by one canonical form that
+    /// the product computes and stores; a database collation that treats
+    /// different characters as equal is neither.
+    /// </summary>
     Task<AuthenticationSubject?> FindByLoginAsync(
         string login,
         CancellationToken cancellationToken
     );
 
     /// <summary>
-    /// Password and email link login resolution. The default answers
-    /// FindByLoginAsync as Active; override it to report known but blocked
-    /// accounts, which then answer Blocked only after every factor the login
-    /// needs. A blocked account is mailed its link as an active one is. A
-    /// blocked, an active and an unknown login must cost the same (one
-    /// indexed read each), or the timing tells them apart. A password reset
+    /// Password and email link login resolution. Compare logins as
+    /// FindByLoginAsync says. The default answers FindByLoginAsync as Active;
+    /// override it to report known but blocked accounts, which then answer
+    /// Blocked only after every factor the login needs. A blocked account is
+    /// mailed its link as an active one is. A blocked, an active and an
+    /// unknown login must cost the same (one indexed read each), or the
+    /// timing tells them apart. A password reset
     /// request keeps using FindByLoginAsync, so return null there for
     /// blocked accounts; its completion asks ResolveSubjectAsync. Override ResolveSubjectAsync with it: a resolver that
     /// overrides only one of the two fails when Tasselli first resolves it.
@@ -455,8 +461,9 @@ public sealed record PasswordResetLink(
 /// <summary>
 /// Product delivery of reset links. It runs inside the padded request window,
 /// so it must only enqueue, for example with IMailOutbox.EnqueueAndSaveAsync,
-/// and never send inline. The product resolves the recipient and builds the
-/// link URL; an exception is swallowed so the caller sees the unknown-login result.
+/// and never send inline. The product looks up the address it stores for
+/// Subject, sends there and builds the link URL; an exception is swallowed so
+/// the caller sees the unknown-login result.
 /// A staff-issued link (PasswordResetService.IssueForSubjectAsync) comes
 /// through the same method; there the exception reaches the staff caller.
 /// PasswordResetLink.Issuer tells the two apart and Context carries the
@@ -467,7 +474,11 @@ public interface IPasswordResetMailer
     Task SendAsync(PasswordResetLink link, CancellationToken cancellationToken);
 }
 
-/// <summary>An email login link for the product to deliver to Login. The token is never stored; only its digest is.</summary>
+/// <summary>
+/// An email login link for the product to deliver to the address it stores for
+/// Subject. Login is the text typed in the request, not a recipient. The token
+/// is never stored; only its digest is.
+/// </summary>
 public sealed record EmailLoginLink(
     AuthenticationSubject Subject,
     string Login,
@@ -480,9 +491,10 @@ public sealed record EmailLoginLink(
 
 /// <summary>
 /// Product delivery of email login links, under the IPasswordResetMailer
-/// rules: it runs inside the padded request window, so it must only enqueue,
-/// and an exception is swallowed. Put the token in the URL fragment, so it
-/// never reaches server logs or Referer.
+/// rules: it looks up the address the product stores for Subject and sends
+/// there, never to Login; it runs inside the padded request window, so it must
+/// only enqueue, and an exception is swallowed. Put the token in the URL
+/// fragment, so it never reaches server logs or Referer.
 /// </summary>
 public interface IEmailLinkLoginMailer
 {
