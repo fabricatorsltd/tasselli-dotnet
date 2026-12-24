@@ -55,6 +55,14 @@
   `HttpContext.RunInTasselliTenantAsync` does the same for a tenant the handler
   names. Work that outlives its tenant has none. A host that does not call these
   methods sees no change.
+- Add the package `Tasselli.Tenancy.Rows.EntityFrameworkCore`, opt-in, for a host
+  whose tables hold the rows of many tenants (RFC 0017). `IsTenantOwned` and
+  `IsSharedByTenants` declare each entity and `AddTasselliTenantRows` protects them:
+  a query returns the rows of the current tenant, a save writes no row of another
+  one, and the host does not start while an entity is undeclared or a mapping would
+  leave rows unprotected. `ITenantRows.RunAcrossTenantsAsync` runs the work that is
+  meant for every tenant. A table that already has its tenant column needs no
+  migration. A host that does not use the package sees no change.
 
 ## 0.39.2 (2026-12-24)
 

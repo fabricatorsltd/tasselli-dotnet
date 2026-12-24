@@ -60,6 +60,14 @@
   comunque riscattata una volta sola. `HttpContext.RunInTasselliTenantAsync` fa lo
   stesso per un tenant indicato dall'handler. Il lavoro che sopravvive al suo tenant
   non ne ha alcuno. Un host che non chiama questi metodi non vede cambiamenti.
+- Aggiunto il pacchetto `Tasselli.Tenancy.Rows.EntityFrameworkCore`, opt-in, per un
+  host le cui tabelle contengono le righe di molti tenant (RFC 0017). `IsTenantOwned`
+  e `IsSharedByTenants` dichiarano ogni entità e `AddTasselliTenantRows` le protegge:
+  una query restituisce le righe del tenant corrente, un salvataggio non scrive righe
+  di un altro tenant e l'host non parte finché un'entità non è dichiarata o un mapping
+  lascerebbe righe senza protezione. `ITenantRows.RunAcrossTenantsAsync` esegue il
+  lavoro destinato a tutti i tenant. Una tabella che ha già la colonna del tenant non
+  richiede migrazioni. Un host che non usa il pacchetto non vede cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 

@@ -1053,6 +1053,10 @@
       "project": "src/Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj"
     },
     {
+      "id": "Tasselli.Tenancy.Rows.EntityFrameworkCore",
+      "project": "src/Tasselli.Tenancy.Rows.EntityFrameworkCore/Tasselli.Tenancy.Rows.EntityFrameworkCore.csproj"
+    },
+    {
       "id": "Tasselli.Notifications.AspNetCore",
       "project": "src/Tasselli.Notifications.AspNetCore/Tasselli.Notifications.AspNetCore.csproj"
     },
