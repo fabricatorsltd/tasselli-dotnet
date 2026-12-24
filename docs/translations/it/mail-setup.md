@@ -113,8 +113,8 @@ transazione del database. Salva l'esito prima di avanzare nella coda.
 Lo fanno `AddTasselliMailOutbox` e
 `AddTasselliMailOutboxDispatcher`; consulta
 [l'outbox](doc:background-work#persist-before-delivery). Con un database per
-tenant, `AddTasselliTenantMailOutboxDispatcher` invia l'outbox di ogni database del
-tuo router (vedi il [dispatcher per
+tenant, `AddTasselliTenantMailOutboxDispatcher` invia l'outbox di ogni database dei
+tenant (vedi il [dispatcher per
 tenant](doc:background-work#dispatch-the-outbox-of-every-tenant-database)) e
 un'autorità di connessione riceve allora l'indice del database di ciascuna
 connessione.

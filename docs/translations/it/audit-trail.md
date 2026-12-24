@@ -400,7 +400,7 @@ confronto delle chiavi; qualsiasi altra cosa fallisce con
 | --- | --- |
 | Tenant singolo | Niente: tutto va nella partizione `default` |
 | Schema condiviso con colonna del tenant | Registra un `IAuditPartitionResolver` che restituisce la chiave del tenant dai valori del record |
-| Database per tenant | Ogni database del tenant contiene le proprie tabelle di audit; `AddTasselliAuditTenantSealer` li sigilla tutti tramite il tuo router dei database dei tenant |
+| Database per tenant | Ogni database del tenant contiene le proprie tabelle di audit; `AddTasselliAuditTenantSealer` li sigilla tutti tramite il catalogo dei tenant |
 | Schema per tenant | Passa lo schema a `ApplyTasselliAuditTables`; come per il database per tenant |
 
 ```csharp
@@ -1928,7 +1928,7 @@ salti un passo.
 | --- | --- | --- |
 | Nodi applicativi | Il catalogo, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditSessionActor`, e dove leggono o esportano `AddTasselliAuditEntryReader<TContext>`, `AddTasselliAuditExport` e le route | `Application` in ogni database di tenant; il database delle identità come suo principal applicativo |
 | Host sealer | Il catalogo, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditTenantSealer<TContext>`, `AddTasselliAccessChain<IdentityDbContext>` | `Sealer` e `Application` in ogni database di tenant; il database delle identità come suo principal del sealer. Detiene la chiave di checkpoint |
-| Host di retention | Il catalogo, `AddTasselliAccessChainRecorder<IdentityDbContext>`, `AddTasselliAuditRetention` | `Retention` e `Application` in ogni database di tenant; il database delle identità come suo principal applicativo. Detiene la chiave di retention, mai quella di checkpoint |
+| Host di retention | Il catalogo, `AddTasselliAccessChainRecorder<IdentityDbContext>`, `AddTasselliAuditRetention` | `Retention` e `Application` in ogni database di tenant; il database delle identità come suoi principal applicativo e di retention. Detiene la chiave di retention, mai quella di checkpoint |
 
 Il catalogo è
 `AddTasselliTenantDatabases`, e il database delle identità è il suo database degli
@@ -1954,7 +1954,8 @@ Registra il [catalogo](doc:tenant-databases#a-database-per-tenant) su ogni nodo,
 con il contesto delle identità come contesto degli account. Implementa il router,
 quindi un indice non cambia mai né passa a un altro tenant, un contesto che apre
 nomina il suo database, e `Sealer` e `Retention` si connettono con i propri
-login.
+login. Ogni nodo registra anche il key ring del processo di provisioning, che apre
+le connessioni memorizzate.
 
 ```csharp
 public sealed class TenantDbContext(DbContextOptions<TenantDbContext> options) : DbContext(options)
@@ -1989,8 +1990,8 @@ passo.
 ### Passo 3: mandare ogni flusso alla partizione della sua azienda
 
 Apri la partizione dopo il tuo controllo di tenant e azienda, con l'indice del
-database di quel tenant, che `ITenantDatabaseRouter.ForScopeAsync(tenantId)`
-restituisce:
+database di quel tenant, che `ITenantDatabaseRouter.ForScopeAsync(scope)`
+restituisce. Lo scope è l'id del tenant, se non imposti `TenantOfScope`:
 
 ```csharp
 string partition = AuditPartitions.Company(database.Index, company.Key);
@@ -2073,7 +2074,9 @@ export.
 
 L'host di retention registra il catalogo del Passo 1 con
 `catalog.AccountRetentionContextFactory`, una factory che si connette al database
-delle identità come suo principal applicativo, e poi:
+delle identità come suo principal di retention. La
+`IDbContextFactory<IdentityDbContext>` registrata resta quella applicativa, per il
+recorder e il catalogo. Poi:
 
 ```csharp
 services.AddTasselliAccessChainRecorder<IdentityDbContext>();

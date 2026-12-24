@@ -98,7 +98,7 @@ transaction. Persist the outcome before advancing the queue.
 `AddTasselliMailOutbox` and `AddTasselliMailOutboxDispatcher` do this for
 you; see [the outbox](doc:background-work#persist-before-delivery). With one
 database per tenant, `AddTasselliTenantMailOutboxDispatcher` sends the outbox of
-every database of your router (see
+every tenant database (see
 [tenant dispatcher](doc:background-work#dispatch-the-outbox-of-every-tenant-database)),
 and a connection authority then receives the database index of each connection.
 

@@ -392,11 +392,12 @@ public static class Operations
 
         // After a Data Protection key rotation.
         await provisioning.ResealAsync(cancellationToken);
-
-        // Suspend, wait, export, drop the database, then retire.
-        await provisioning.SuspendAsync("team-7", cancellationToken);
-        await provisioning.RetireAsync("team-7", cancellationToken);
     }
+
+    // Only after the tenant was suspended, the wait, the export and the drop
+    // of its database: the stored connections are deleted for good.
+    public static Task RetireAsync(ITenantProvisioning provisioning, CancellationToken cancellationToken) =>
+        provisioning.RetireAsync("team-7", cancellationToken);
 }
 ```
 
@@ -408,6 +409,14 @@ index leaves fewer for later creations, which continue after it. The database
 gets the identity table from your `MigrateAsync`. To import data into a new
 tenant, create it with `TenantStart.Suspended`, write inside
 `RunMaintenanceAsync` and then call `ResumeAsync`.
+
+`AdoptAsync` also calls your `MigrateAsync` and `OpenAsOwnerAsync` with that
+index, so both must reach the adopted database. The host above names it
+`tenant_3` and grants to `tenant_3_app`: rename the database and create that
+login before the call, and pass its connection, or keep in your host a map from
+index to names. An adoption of the wrong database that got past step 5 left an
+identity row there: delete that row as the owner before the database can be
+adopted again.
 
 **Migrate all.** A release that needs a new schema goes in this order:
 
@@ -602,8 +611,7 @@ queries of its owner.
 
 ## Mail
 
-The mail outbox is the third feature on the router. A host with a
-database per tenant registers:
+With a database per tenant, register:
 
 ```csharp
 builder.Services.AddTasselliTenantMailOutboxDispatcher<TenantDb>();

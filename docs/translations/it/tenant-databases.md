@@ -400,11 +400,12 @@ public static class Operations
 
         // After a Data Protection key rotation.
         await provisioning.ResealAsync(cancellationToken);
-
-        // Suspend, wait, export, drop the database, then retire.
-        await provisioning.SuspendAsync("team-7", cancellationToken);
-        await provisioning.RetireAsync("team-7", cancellationToken);
     }
+
+    // Only after the tenant was suspended, the wait, the export and the drop
+    // of its database: the stored connections are deleted for good.
+    public static Task RetireAsync(ITenantProvisioning provisioning, CancellationToken cancellationToken) =>
+        provisioning.RetireAsync("team-7", cancellationToken);
 }
 ```
 
@@ -417,6 +418,15 @@ successive, che proseguono dopo di esso. Il database riceve la tabella di identi
 dal tuo `MigrateAsync`. Per importare dati in un nuovo tenant, crealo con
 `TenantStart.Suspended`, scrivi dentro `RunMaintenanceAsync` e poi chiama
 `ResumeAsync`.
+
+`AdoptAsync` chiama anche il tuo `MigrateAsync` e il tuo `OpenAsOwnerAsync` con
+quell'indice, quindi entrambi devono raggiungere il database adottato. L'host qui
+sopra lo chiama `tenant_3` e concede i diritti a `tenant_3_app`: rinomina il
+database e crea quel login prima della chiamata, e passa la sua connessione,
+oppure tieni nel tuo host una mappa dall'indice ai nomi. Un'adozione del database
+sbagliato che ha superato il passo 5 vi ha lasciato una riga di identità:
+elimina quella riga come proprietario prima che il database possa essere adottato
+di nuovo.
 
 **Migrare tutti.** Un rilascio che richiede uno schema nuovo va in quest'ordine:
 
