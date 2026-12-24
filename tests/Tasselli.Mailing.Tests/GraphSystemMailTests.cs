@@ -321,6 +321,7 @@ public sealed class GraphSystemMailTests
                 transport.SubmitAsync(Message())
             );
         Assert.Equal(MailFailure.UnknownOutcome, error.Failure);
+        Assert.Equal(MailTransportCause.Timeout, error.Diagnostics?.Cause);
         // A loaded machine can time out before the mail arrives; either way
         // the outcome is unknown and the mail is not sent again.
         Assert.True(graph.Requests.Count <= 1);

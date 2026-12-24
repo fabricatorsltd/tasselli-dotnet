@@ -310,6 +310,26 @@ explicit Retry-After pauses that sender on the node; other senders continue (wit
 the tenant dispatcher, the pause holds for that sender in that database).
 Every submission attempt writes one delivery log row.
 
+One sender does not hold the places of the others. A sender is the `Sender` of the
+item, a connected mailbox, or the system transport when it is null:
+
+- **Turns.** A batch takes one item of each sender, then a second one of each, and so
+  on, and sends them in that order. A sender alone still fills the batch. When long
+  backlogs of connected mailboxes fill the read of the due items, up to 9 more reads
+  look past them for other senders. The backlog of the system transport is not looked
+  past: give the mail that cannot wait behind your own newsletter a `Sender` of its own.
+- **Timeouts.** After three sends in a row that ran out of time, the sender is paused
+  on the node for `BackOffBase`, and each further timeout doubles the pause, up to 5
+  minutes or `MaxRetryAfter` when that is shorter. With a higher `Parallelism` the sends
+  already under way count too, so the first pause can be longer. Any other answer of
+  the server starts the count again. The items that wait spend no attempt.
+- **What still waits.** A batch ends with its slowest send, so a server that answers
+  just before `SubmitTimeout` slows the others without a pause. Lower `SubmitTimeout`
+  or raise `Parallelism` when customers connect servers of their own.
+
+Looking past the backlog of a paused sender or of a busy connected mailbox reads through
+that backlog, so send a very large mailing in parts with `NotBefore`.
+
 ### Classify failures
 
 `IMailFailureClassifier` sees every error with its stage (`Prepare`, `Render`

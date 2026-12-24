@@ -491,6 +491,10 @@ public sealed class GraphLargeMailTests
         );
         Assert.Equal(expected, error.Failure);
         Assert.Equal(
+            hold ? MailTransportCause.Timeout : null,
+            error.Diagnostics?.Cause
+        );
+        Assert.Equal(
             draftDeleted,
             server.Calls.Any(call => call.Step == "delete draft")
         );
@@ -522,6 +526,10 @@ public sealed class GraphLargeMailTests
             hold
         );
         Assert.Equal(MailFailure.Unavailable, error.Failure);
+        Assert.Equal(
+            hold ? MailTransportCause.Timeout : null,
+            error.Diagnostics?.Cause
+        );
         Assert.Null(error.ProviderErrorCode);
         Assert.DoesNotContain(server.Calls, call => call.Step == "send");
         Assert.Equal(

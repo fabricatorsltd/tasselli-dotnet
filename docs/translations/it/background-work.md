@@ -333,6 +333,29 @@ altri mittenti proseguono (con il dispatcher per tenant, la pausa vale per quel
 mittente in quel database). Ogni tentativo di invio scrive una riga nel registro
 degli invii.
 
+Un mittente non occupa i posti degli altri. Il mittente è il `Sender` dell'elemento,
+cioè una casella collegata, oppure il trasporto di sistema quando è null:
+
+- **Turni.** Un batch prende un elemento di ogni mittente, poi un secondo di ognuno, e
+  così via, e li invia in quell'ordine. Un mittente da solo riempie comunque il batch.
+  Quando lunghi arretrati di caselle collegate riempiono la lettura degli elementi
+  pronti, fino a 9 altre letture cercano altri mittenti oltre quegli arretrati.
+  L'arretrato del trasporto di sistema non viene superato: dai un `Sender` proprio alla
+  posta che non può aspettare dietro una tua newsletter.
+- **Timeout.** Dopo tre invii di fila che hanno esaurito il tempo, il mittente è in
+  pausa sul nodo per `BackOffBase`, e ogni timeout successivo raddoppia la pausa, fino
+  a 5 minuti o a `MaxRetryAfter` quando è più breve. Con un `Parallelism` più alto
+  contano anche gli invii già in corso, quindi la prima pausa può essere più lunga.
+  Qualsiasi altra risposta del server azzera il conteggio. Gli elementi in attesa non
+  consumano tentativi.
+- **Che cosa aspetta ancora.** Un batch finisce con il suo invio più lento, quindi un
+  server che risponde appena prima di `SubmitTimeout` rallenta gli altri senza una
+  pausa. Abbassa `SubmitTimeout` o alza `Parallelism` quando i clienti collegano server
+  propri.
+
+Cercare oltre l'arretrato di un mittente in pausa o di una casella collegata molto attiva
+scorre quell'arretrato: invia una spedizione molto grande in più parti con `NotBefore`.
+
 ### Classificare gli errori
 
 `IMailFailureClassifier` riceve ogni errore con la sua fase (`Prepare`,
