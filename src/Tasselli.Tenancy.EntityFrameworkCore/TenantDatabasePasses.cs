@@ -26,6 +26,9 @@ public sealed class TenantDatabasePassesOptions
     // Leaves out a database while it accepts no dispatch.
     internal bool DispatchOnly { get; init; }
 
+    // Told of every pass that failed, also when the frame did not open.
+    internal Action? Failed { get; init; }
+
     internal void Validate()
     {
         if (
@@ -248,6 +251,7 @@ public sealed class TenantDatabasePasses
         catch (Exception error)
         {
             failed = true;
+            _options.Failed?.Invoke();
             // Error types only: messages can carry connection details.
             _logger.LogError(
                 "A pass of tenant database {Index} failed with {ErrorType}.",

@@ -129,7 +129,8 @@ public static class WebhookStoreRegistration
     /// deliveries that wait, how long the oldest due one has waited, the
     /// messages not fanned out yet, and the subscriptions by state and reason.
     /// A hosted sampler reads every database of the ITenantDatabaseRouter at
-    /// an interval. It needs the router and the mapped tables, not the
+    /// an interval, except those of a suspended tenant, whose deliveries wait
+    /// on purpose. It needs the router and the mapped tables, not the
     /// dispatcher, so any one process of the application can register it.
     /// </summary>
     /// <param name="services">The service collection.</param>

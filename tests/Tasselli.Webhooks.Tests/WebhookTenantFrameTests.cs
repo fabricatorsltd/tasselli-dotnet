@@ -99,7 +99,6 @@ public sealed class WebhookTenantFrameTests
                 extra: services => services.AddTasselliWebhookQueueMetrics()
             );
         FakeTenantRouter router = fixture.Router;
-        router.Suspended.Add(1);
         router.Openings.Clear();
 
         await Task.WhenAll(
@@ -109,7 +108,6 @@ public sealed class WebhookTenantFrameTests
             )
             .WaitAsync(Guard);
 
-        // The sampler sends nothing, so a suspended database is still read.
         Assert.Equal<short>([0, 1], router.Opened.Distinct().Order());
         Assert.All(router.Openings, opening =>
             Assert.Equal(

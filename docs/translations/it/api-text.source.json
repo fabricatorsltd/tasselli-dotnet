@@ -3334,7 +3334,7 @@
   "How AddTasselliWebhookQueueMetrics samples the webhook queue.",
   "How often each database is read; 10 seconds to 1 hour, default 1 minute. A read that takes longer than a third of it fails, and a sample older than three times it is no longer reported.",
   "The most rows a sample counts per database and state, and the most subscriptions it reads per database; 100 to 1,000,000, default 10,000. A sample that stops at it means \"at least\" and counts as limited.",
-  "Reports the webhook queue as gauges on the Tasselli.Webhooks meter: the deliveries that wait, how long the oldest due one has waited, the messages not fanned out yet, and the subscriptions by state and reason. A hosted sampler reads every database of the ITenantDatabaseRouter at an interval. It needs the router and the mapped tables, not the dispatcher, so any one process of the application can register it.",
+  "Reports the webhook queue as gauges on the Tasselli.Webhooks meter: the deliveries that wait, how long the oldest due one has waited, the messages not fanned out yet, and the subscriptions by state and reason. A hosted sampler reads every database of the ITenantDatabaseRouter at an interval, except those of a suspended tenant, whose deliveries wait on purpose. It needs the router and the mapped tables, not the dispatcher, so any one process of the application can register it.",
   "A clock that moves only when a test moves it. It controls GetUtcNow alone: timers, delays and timestamps still follow the real time.",
   "Starts at 2026-11-18 12:00 UTC, the same instant in every run.",
   "Starts at the given instant.",

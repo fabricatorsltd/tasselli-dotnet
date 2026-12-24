@@ -1140,5 +1140,4 @@ public sealed class MailOutboxAttachmentTests
             );
         }
     }
-
 }

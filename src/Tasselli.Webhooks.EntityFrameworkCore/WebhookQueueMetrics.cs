@@ -77,6 +77,10 @@ internal sealed class WebhookQueueSampler : BackgroundService
                 MinimumInterval = _options.Interval,
                 IdleInterval = _options.Interval,
                 FailureDelay = _options.Interval,
+                // Its deliveries wait on purpose: their age would grow
+                // without end and raise an alert nobody can act on.
+                DispatchOnly = true,
+                Failed = () => Count("failed"),
             },
             SampleAsync,
             logger,
@@ -128,45 +132,34 @@ internal sealed class WebhookQueueSampler : BackgroundService
         CancellationToken cancellationToken
     )
     {
-        try
+        using var budget = new CancellationTokenSource(
+            _options.Interval / 3,
+            _clock
+        );
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            budget.Token
+        );
+        await using DbContext context = await _router.OpenAsync(
+            database,
+            TenantDatabaseAccess.Application,
+            linked.Token
+        );
+        if (context.Model.FindEntityType(typeof(WebhookMessageRecord)) is null)
         {
-            using var budget = new CancellationTokenSource(
-                _options.Interval / 3,
-                _clock
-            );
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(
-                cancellationToken,
-                budget.Token
-            );
-            await using DbContext context = await _router.OpenAsync(
-                database,
-                TenantDatabaseAccess.Application,
-                linked.Token
-            );
-            if (
-                context.Model.FindEntityType(typeof(WebhookMessageRecord))
-                is null
-            )
+            if (_unmapped.TryAdd(database.Index, true))
             {
-                if (_unmapped.TryAdd(database.Index, true))
-                {
-                    _logger.LogWarning(
-                        "Database {Index} does not map the webhook tables; the webhook queue metrics skip it.",
-                        database.Index
-                    );
-                }
-                return false;
+                _logger.LogWarning(
+                    "Database {Index} does not map the webhook tables; the webhook queue metrics skip it.",
+                    database.Index
+                );
             }
-            Sample sample = await ReadAsync(context, linked.Token);
-            _samples[database.Index] = sample;
-            Count(sample.Limited ? "limited" : "complete");
             return false;
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            Count("failed");
-            throw;
-        }
+        Sample sample = await ReadAsync(context, linked.Token);
+        _samples[database.Index] = sample;
+        Count(sample.Limited ? "limited" : "complete");
+        return false;
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>

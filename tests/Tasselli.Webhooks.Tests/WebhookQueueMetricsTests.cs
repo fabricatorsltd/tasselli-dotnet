@@ -112,7 +112,7 @@ public sealed class WebhookQueueMetricsTests
     }
 
     [Fact]
-    public async Task AStaleSampleReportsNothingAndAFailedOneIsCounted()
+    public async Task AStaleSampleReportsNothing()
     {
         await using WebhookStoreFixture fixture = await CreateAsync();
         var router = new FakeTenantRouter(fixture.Router);
@@ -134,10 +134,7 @@ public sealed class WebhookQueueMetricsTests
         router.Broken.Clear();
         await gauges.SampleAsync();
         Assert.Equal(0, gauges.Read()[Messages]);
-        Assert.Equal(
-            ["outcome=complete", "outcome=failed", "outcome=complete"],
-            gauges.Outcomes
-        );
+        Assert.Equal(["outcome=complete", "outcome=complete"], gauges.Outcomes);
     }
 
     [Fact]
@@ -185,7 +182,6 @@ public sealed class WebhookQueueMetricsTests
         read = gauges.Read();
         Assert.Equal(1, read[Deliveries + " state=due"]);
         Assert.Equal(300, read[OldestDue]);
-        Assert.Equal("outcome=failed", gauges.Outcomes[^1]);
     }
 
     [Fact]
@@ -436,10 +432,12 @@ public sealed class WebhookQueueMetricsTests
                 : builder.UseSqlServer("Server=sqlserver.invalid");
         builder.AddInterceptors(server);
         await using WebhookStoreFixture fixture = await CreateAsync();
-        var router = new ScriptedRouter(fixture.Router)
+        var router = new FakeTenantRouter(fixture.Router)
         {
-            Open = () =>
-                new WebhookStoreFixture.WebhookContext(builder.Options, 0),
+            Open = (_, _, _) =>
+                ValueTask.FromResult<DbContext>(
+                    new WebhookStoreFixture.WebhookContext(builder.Options, 0)
+                ),
         };
         using IHost host = Build(fixture, router);
 
@@ -466,12 +464,19 @@ public sealed class WebhookQueueMetricsTests
         }
     }
 
-    [Fact]
-    public async Task ARunningHostSamplesWithoutTheStoreAndSurvivesAFailure()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARunningHostSamplesWithoutTheStoreAndSurvivesAFailure(
+        bool opensNoFrame
+    )
     {
         await using WebhookStoreFixture fixture = await CreateAsync();
         var router = new FakeTenantRouter(fixture.Router);
-        router.Broken.Add(0);
+        ConcurrentBag<short> down = opensNoFrame
+            ? router.Unavailable
+            : router.Broken;
+        down.Add(0);
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
             new HostApplicationBuilderSettings()
         );
@@ -486,8 +491,34 @@ public sealed class WebhookQueueMetricsTests
         await host.StartAsync();
         await UntilAsync(() => gauges.Outcomes.Contains("outcome=failed"));
         Assert.Empty(gauges.Read());
-        router.Broken.Clear();
+        down.Clear();
         await UntilAsync(() => gauges.Outcomes.Contains("outcome=complete"));
+        await host.StopAsync();
+    }
+
+    [Fact]
+    public async Task ADatabaseThatAcceptsNoDispatchIsNotSampled()
+    {
+        await using WebhookStoreFixture fixture = await CreateAsync(
+            databases: 2
+        );
+        var router = new FakeTenantRouter(fixture.Router);
+        router.Suspended.Add(1);
+        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
+            new HostApplicationBuilderSettings()
+        );
+        builder.Services.AddLogging();
+        builder.Services.AddSingleton<ITenantDatabaseRouter>(router);
+        builder.Services.AddSingleton<TimeProvider>(new FastClock());
+        builder.Services.AddTasselliWebhookQueueMetrics(options =>
+            options.Interval = TimeSpan.FromMinutes(10)
+        );
+        using IHost host = builder.Build();
+        await host.StartAsync();
+        await UntilAsync(() => router.Opened.Count(index => index == 0) > 1);
+        Assert.DoesNotContain((short)1, router.Opened);
+        router.Suspended.Clear();
+        await UntilAsync(() => router.Opened.Contains((short)1));
         await host.StopAsync();
     }
 
