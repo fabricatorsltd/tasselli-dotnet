@@ -386,7 +386,7 @@ ciascuno l'esecuzione `Incomplete`.
 | Uno store `Skipped` con `Erasure.ParticipantNotRun` | `StopProductsAfterFailure` ha trattenuto questo partecipante dopo il fallimento di uno precedente | Risolvi l'errore, poi esegui di nuovo con lo stesso `ErasureId` |
 | Uno store `Partial` | Alcune righe sono rimaste per una ripetizione; `action_limits` è `Partial` quando il tuo resolver ha lanciato un'eccezione per un login | Esegui di nuovo |
 | `Pending` sopra zero | C'era posta in volo | Esegui di nuovo più tardi |
-| `Unreadable` sopra zero | Delle righe non si decifrano | Vedi sotto; richiedono un tuo intervento |
+| `Unreadable` sopra zero | Delle righe non si decifrano | Vedi sotto; i challenge spariscono con la pulizia delle sessioni, le altre richiedono un tuo intervento |
 | `LoginsSkipped` sopra zero | Login i cui limiti di tentativi sono stati conservati: il tuo resolver ora li associa a un altro account, oppure ha lanciato un'eccezione | Nulla quando appartengono a un altro account; quando ha lanciato, l'esecuzione è `Incomplete` e una ripetizione li controlla di nuovo |
 | `PreviewTextsSkipped` sopra zero | Testi di anteprima di 1 o 2 caratteri non sono stati sostituiti | Mascherali tu oppure accettali |
 | `Protected` sopra zero su `mail_outbox` o `mail_delivery_log` | Righe a una grafia che hai indicato con la chiave della posta di un altro soggetto; non toccate | Controlla che non siano del soggetto: un `Subject` sbagliato all'accodamento, o una casella condivisa con la chiave di qualcun altro, le tiene fuori da questa cancellazione. Eliminale o oscurale tu |
@@ -426,7 +426,8 @@ do
 
 Un'esecuzione ancora `Incomplete` dopo alcuni tentativi di solito richiede una
 persona: `AccountRecreated`, `Erasure.StoreUnreachable`,
-`Erasure.StoreNotReported` e `Unreadable` non spariscono aspettando.
+`Erasure.StoreNotReported` e `Unreadable` non spariscono aspettando, tranne i
+challenge che una pulizia delle sessioni elimina, come descritto sotto.
 
 ### Store illeggibili o non raggiungibili
 
@@ -453,9 +454,14 @@ registra lo store di Tasselli senza decoratore quando ti servono
 esecuzioni `Completed`.
 
 Ogni challenge che non si decifra (una chiave ruotata o persa) viene contato
-`Unreadable` a ogni esecuzione: finché non arriva un pruner dei challenge, una
-riga così lascia ogni cancellazione `Incomplete`. Elimina i challenge non
-decifrabili dopo averli controllati.
+`Unreadable` a ogni esecuzione, e lascia ogni cancellazione `Incomplete` finché
+resta salvato. `PruneSessionsAsync` elimina i challenge scaduti senza
+decifrarli, e `AddTasselliSessionPruning` lo esegue ogni 15 minuti per
+impostazione predefinita. Quando il challenge è scaduto e la pulizia successiva
+lo ha eliminato, esegui di nuovo la cancellazione. Elimina a mano i challenge non
+decifrabili, dopo averli controllati, solo dove nessuna pulizia li raggiunge:
+l'host non ne esegue, il contesto del suo store delle sessioni non mappa i
+challenge, oppure usa l'autenticazione forte senza sessioni interattive.
 
 ## I tuoi partecipanti
 
@@ -562,7 +568,7 @@ indica l'indirizzo di un terzo con della posta, e il tentativo genera comunque
 | Anteprime della posta del soggetto la cui riga di outbox è già stata eliminata, compresa una riga trattenuta per un'anteprima non decifrabile | Retention delle anteprime, al massimo 365 giorni; le nuove anteprime mascherano per impostazione predefinita gli indirizzi dell'elemento |
 | Segnali sotto una chiave di detection ruotata | Contati come `Unreadable`; eliminali come indica la guida di detection |
 | Un'asserzione BFF emessa prima della fase di identità | `AccessLifetime`, al massimo 15 minuti |
-| Challenge | Nessuna pulizia automatica per ora: ogni cancellazione decifra l'intera tabella |
+| Challenge che non si decifrano | La loro scadenza e la pulizia delle sessioni successiva, oppure una tua eliminazione dove nessuna pulizia li raggiunge. Ogni cancellazione decifra comunque l'intera tabella |
 
 Tieni disattivato il logging dei dati sensibili di EF in produzione: la
 cancellazione passa indirizzi e login come parametri delle query.

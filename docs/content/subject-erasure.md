@@ -365,7 +365,7 @@ run `Incomplete`.
 | A store `Skipped` with `Erasure.ParticipantNotRun` | `StopProductsAfterFailure` held back this participant after an earlier one failed | Fix the failure, then run again with the same `ErasureId` |
 | A store `Partial` | Some rows were left for a retry; `action_limits` is `Partial` when your resolver threw for a login | Run again |
 | `Pending` above zero | Mail was in flight | Run again later |
-| `Unreadable` above zero | Rows failed to decrypt | See below; these need your action |
+| `Unreadable` above zero | Rows failed to decrypt | See below; challenges go with the session prune, the others need your action |
 | `LoginsSkipped` above zero | Logins whose attempt limits were kept: your resolver maps them to another account now, or threw | Nothing when another account owns them; when it threw, the run is `Incomplete` and a rerun checks again |
 | `PreviewTextsSkipped` above zero | Preview texts of 1 or 2 characters were not replaced | Mask them yourself or accept them |
 | `Protected` above zero on `mail_outbox` or `mail_delivery_log` | Rows at a spelling you named that are keyed to another subject's mail; left untouched | Check that they are not the subject's: a wrong `Subject` at enqueue, or a shared mailbox keyed to someone else, keeps them out of this erasure. Erase or redact those yourself |
@@ -404,7 +404,8 @@ do
 
 A run still `Incomplete` after a few attempts usually needs a person:
 `AccountRecreated`, `Erasure.StoreUnreachable`, `Erasure.StoreNotReported` and
-`Unreadable` do not go away by waiting.
+`Unreadable` do not go away by waiting, except for challenges that a session
+prune deletes, as described below.
 
 ### Stores left unreadable or unreachable
 
@@ -428,9 +429,14 @@ stays `Incomplete`. This is a known limitation; register the
 Tasselli store undecorated when you need `Completed` runs.
 
 Any challenge that fails to decrypt (a rotated or lost key) is counted
-`Unreadable` on every run: until a challenge pruner ships, such a row keeps
-every erasure `Incomplete`. Delete the undecryptable challenges once you have
-checked them.
+`Unreadable` on every run, and keeps every erasure `Incomplete` while it is
+stored. `PruneSessionsAsync` deletes expired challenges without decrypting
+them, and `AddTasselliSessionPruning` runs it every 15 minutes by default. Once
+the challenge has expired and the next prune has deleted it, run the erasure
+again. Delete undecryptable challenges by hand, after you have checked them, only
+where no prune reaches them: the host runs none, the context of its session
+store does not map the challenges, or it uses strong authentication without
+interactive sessions.
 
 ## Your participants
 
@@ -530,7 +536,7 @@ party's address with mail can see it, and the attempt still raises
 | Previews of the subject's mail whose outbox row was already purged, including a row held for an undecryptable preview | Preview retention, at most 365 days; new previews mask the item's addresses by default |
 | Signals under a rotated detection key | Counted `Unreadable`; delete them as the detection guide says |
 | A BFF assertion issued before the identity stage | `AccessLifetime`, at most 15 minutes |
-| Challenges | No pruner yet: every erasure decrypts the whole table |
+| Challenges that fail to decrypt | Their expiry and the next session prune, or your own delete where no prune reaches them. Every erasure still decrypts the whole table |
 
 Keep EF sensitive data logging off in production: the erasure passes addresses
 and logins as query parameters.
