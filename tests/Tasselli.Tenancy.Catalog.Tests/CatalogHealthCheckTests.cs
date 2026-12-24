@@ -99,13 +99,10 @@ public sealed class CatalogHealthCheckTests
         short schema = await fixture.AddAsync("schema");
         short unreachable = await fixture.AddAsync("unreachable");
         short credential = await fixture.AddAsync("credential");
-        short timeout = await fixture.AddAsync("timeout");
         short good = await fixture.AddAsync("good", identity: row =>
             row.SchemaVersion = 2
         );
-        foreach (
-            string tenant in new[] { "identity", "unreachable", "timeout" }
-        )
+        foreach (string tenant in new[] { "identity", "unreachable" })
         {
             await using TenantDb database = fixture.PlainTenant(tenant);
             await database
@@ -122,18 +119,11 @@ public sealed class CatalogHealthCheckTests
                     .SingleAsync(row => row.Index == credential)
             ).Sealed = "not sealed"
         );
-        fixture.Tenants.Before = (connection, cancellationToken) =>
-            connection == fixture.Connections["timeout"]
-                ? Task.Delay(Timeout.Infinite, cancellationToken)
-                : Task.CompletedTask;
         IHost host = await fixture.StartAsync(options =>
             options.RequiredSchemaVersion = 2
         );
 
-        HealthReportEntry entry = await CheckAsync(
-            host,
-            timeout: TimeSpan.FromSeconds(5)
-        );
+        HealthReportEntry entry = await CheckAsync(host);
 
         Assert.Equal(HealthStatus.Degraded, entry.Status);
         Assert.Equal(
@@ -143,13 +133,34 @@ public sealed class CatalogHealthCheckTests
                 [$"database:{schema}"] = "schema",
                 [$"database:{unreachable}"] = "unreachable",
                 [$"database:{credential}"] = "credential",
-                [$"database:{timeout}"] = "timeout",
             }.OrderBy(pair => pair.Key, StringComparer.Ordinal),
             entry.Data.OrderBy(pair => pair.Key, StringComparer.Ordinal)
         );
         Assert.DoesNotContain($"database:{good}", entry.Data.Keys);
-        Assert.Equal("Unreachable tenant databases: 5.", entry.Description);
+        Assert.Equal("Unreachable tenant databases: 4.", entry.Description);
         Assert.Null(entry.Exception);
+    }
+
+    [Fact]
+    public async Task A_tenant_database_that_never_answers_is_a_timeout()
+    {
+        await using CatalogFixture fixture = await CatalogFixture.CreateAsync();
+        short hanging = await fixture.AddAsync("hanging");
+        IHost host = await fixture.StartAsync();
+        var clock = new StepClock();
+        fixture.Tenants.Before = (_, cancellationToken) =>
+        {
+            // The run ends while the database is still opening.
+            clock.Advance(TimeSpan.FromHours(1));
+            return Task.Delay(Timeout.Infinite, cancellationToken);
+        };
+
+        HealthReportEntry entry = await CheckAsync(host, clock: clock);
+
+        Assert.Equal(HealthStatus.Degraded, entry.Status);
+        KeyValuePair<string, object> fault = Assert.Single(entry.Data);
+        Assert.Equal($"database:{hanging}", fault.Key);
+        Assert.Equal("timeout", fault.Value);
     }
 
     [Fact]
@@ -198,13 +209,14 @@ public sealed class CatalogHealthCheckTests
     private static async Task<HealthReportEntry> CheckAsync(
         IHost host,
         bool accountOnly = false,
-        TimeSpan? timeout = null
+        TimeProvider? clock = null
     )
     {
         var check = new TenantDatabaseHealthCheck(
             host.Router(),
             accountOnly,
-            new()
+            new(),
+            clock ?? TimeProvider.System
         );
         var context = new HealthCheckContext
         {
@@ -213,12 +225,12 @@ public sealed class CatalogHealthCheckTests
                 check,
                 null,
                 null,
-                timeout ?? TimeSpan.FromMinutes(1)
+                TimeSpan.FromHours(1)
             ),
         };
         HealthCheckResult result = await check
             .CheckHealthAsync(context)
-            .WaitAsync(TimeSpan.FromMinutes(2));
+            .WaitAsync(TimeSpan.FromMinutes(1));
         return new(
             result.Status,
             result.Description,

@@ -8,7 +8,8 @@
   `MaximumStaleness`, anche con `accountOnly`, e indica ogni database con
   unreachable, timeout, identity, schema o credential. Per ogni host, un database
   per cui il controllo non ha tempo conta come non controllato invece che
-  irraggiungibile, e il controllo successivo comincia da lì.
+  irraggiungibile, il controllo successivo comincia da lì e il limite di un
+  controllo segue il `TimeProvider` registrato.
 - Il passaggio di `AuditRetentionService` continua con il database successivo
   quando la retention di uno fallisce. Registra l'indice e il tipo di errore di
   un tenant, e alla fine l'errore del database degli account. `RetireAsync` si

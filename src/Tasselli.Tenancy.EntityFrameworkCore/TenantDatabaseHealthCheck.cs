@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
@@ -46,7 +45,8 @@ public static class TenantDatabaseHealthRegistration
                 services => new TenantDatabaseHealthCheck(
                     services.GetRequiredService<ITenantDatabaseRouter>(),
                     accountOnly,
-                    next
+                    next,
+                    services.GetService<TimeProvider>() ?? TimeProvider.System
                 ),
                 failureStatus,
                 tags ?? ["ready"],
@@ -60,7 +60,8 @@ public static class TenantDatabaseHealthRegistration
 internal sealed class TenantDatabaseHealthCheck(
     ITenantDatabaseRouter router,
     bool accountOnly,
-    StrongBox<int> next
+    StrongBox<int> next,
+    TimeProvider clock
 ) : IHealthCheck
 {
     private const int Parallelism = 4;
@@ -72,18 +73,20 @@ internal sealed class TenantDatabaseHealthCheck(
     {
         // Ends before the timeout of the registration, which would discard the
         // answers already received and report a slow tenant as a failure.
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken
-        );
-        long started = Stopwatch.GetTimestamp();
+        TimeSpan limit = Timeout.InfiniteTimeSpan;
         // Later than this a database would get too little time to answer.
         TimeSpan lastStart = TimeSpan.MaxValue;
         if (context.Registration.Timeout > TimeSpan.Zero)
         {
-            TimeSpan limit = context.Registration.Timeout * 0.8;
-            deadline.CancelAfter(limit);
+            limit = context.Registration.Timeout * 0.8;
             lastStart = limit * 0.75;
         }
+        long started = clock.GetTimestamp();
+        using var budget = new CancellationTokenSource(limit, clock);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            budget.Token
+        );
         HealthStatus failure = context.Registration.FailureStatus;
         var tenants = new List<TenantDatabase>();
         TenantListState list;
@@ -145,7 +148,7 @@ internal sealed class TenantDatabaseHealthCheck(
             {
                 if (
                     deadline.IsCancellationRequested
-                    || Stopwatch.GetElapsedTime(started) >= lastStart
+                    || clock.GetElapsedTime(started) >= lastStart
                 )
                 {
                     Interlocked.Increment(ref notChecked);

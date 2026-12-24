@@ -7,7 +7,8 @@
   be read and Unhealthy once the list is older than `MaximumStaleness`, also with
   `accountOnly`, and names each database with unreachable, timeout, identity,
   schema or credential. For every host, a database the run has no time for counts
-  as not checked instead of unreachable, and the next run begins with it.
+  as not checked instead of unreachable, the next run begins with it, and the
+  limit of a run follows the registered `TimeProvider`.
 - The pass of `AuditRetentionService` goes on with the next database when the
   retention of one fails. It logs the index and the error type of a tenant, and
   the error of the account database at the end. `RetireAsync` still stops at the

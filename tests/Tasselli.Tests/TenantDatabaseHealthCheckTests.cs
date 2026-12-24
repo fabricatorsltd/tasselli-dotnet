@@ -10,6 +10,11 @@ namespace Tasselli.Tests;
 
 public sealed class TenantDatabaseHealthCheckTests
 {
+    private static readonly TimeSpan Guard = TimeSpan.FromMinutes(1);
+
+    // A run of the check ends at minute 48 of the timeout of an hour.
+    private static readonly TimeSpan RunLimit = TimeSpan.FromMinutes(48);
+
     [Fact]
     public async Task Reachable_databases_are_healthy_and_the_check_is_ready()
     {
@@ -114,14 +119,11 @@ public sealed class TenantDatabaseHealthCheckTests
     [Fact]
     public async Task A_tenant_database_that_never_answers_only_degrades()
     {
-        // The first check pays for the start of EF Core, not the timed one.
-        await CheckAsync(Router());
-
         // Database 2 stands for a driver that ignores the cancellation.
         var stuck = new TaskCompletionSource();
-        HealthReportEntry entry = await CheckAsync(
+        HealthReportEntry entry = await HangingAsync(
             Router(hanging: [1], stuck: stuck.Task),
-            timeout: TimeSpan.FromSeconds(5)
+            openings: 3
         );
         stuck.SetResult();
 
@@ -135,10 +137,7 @@ public sealed class TenantDatabaseHealthCheckTests
     {
         FakeTenantRouter router = Router(hanging: [0]);
 
-        HealthReportEntry entry = await CheckAsync(
-            router,
-            timeout: TimeSpan.FromMilliseconds(500)
-        );
+        HealthReportEntry entry = await HangingAsync(router, openings: 1);
 
         Assert.Equal(HealthStatus.Unhealthy, entry.Status);
         Assert.Equal("timeout", entry.Data["database:0"]);
@@ -148,43 +147,45 @@ public sealed class TenantDatabaseHealthCheckTests
     [Fact]
     public async Task Databases_the_run_cannot_reach_are_not_unreachable()
     {
-        await CheckAsync(Router());
+        // The answer it got before the end of the run stays.
+        FakeTenantRouter router = Fleet(10);
+        router.Broken.Add(1);
 
-        HealthReportEntry entry = await CheckAsync(
-            Fleet(10, Timeout.InfiniteTimeSpan),
-            timeout: TimeSpan.FromSeconds(2)
-        );
+        HealthReportEntry entry = await HangingAsync(router, openings: 5);
 
         Assert.Equal(HealthStatus.Degraded, entry.Status);
-        Assert.Equal(6, entry.Data["not-checked"]);
+        Assert.Equal(5, entry.Data["not-checked"]);
         Assert.Equal(4, entry.Data.Values.Count(value => value is "timeout"));
+        Assert.Equal(
+            nameof(InvalidOperationException),
+            entry.Data["database:1"]
+        );
     }
 
     [Fact]
     public async Task A_fleet_too_large_for_one_run_stays_healthy()
     {
-        await CheckAsync(Router());
-
-        // None is started so late that the end of the run cuts it off.
-        HealthReportEntry entry = await CheckAsync(
-            Fleet(200, TimeSpan.FromMilliseconds(300)),
-            timeout: TimeSpan.FromSeconds(5)
+        // Every tenant database that opens takes two minutes of the run.
+        var clock = new StepClock();
+        FakeTenantRouter router = Fleet(200, () =>
+            clock.Advance(TimeSpan.FromMinutes(2))
         );
 
+        HealthReportEntry entry = await CheckAsync(router, clock: clock);
+
+        // The last ones start before minute 36, up to four at once, and none so
+        // late that the end of the run cuts it off.
         Assert.Equal(HealthStatus.Healthy, entry.Status);
         Assert.Equal(["not-checked"], entry.Data.Keys);
-        Assert.InRange((int)entry.Data["not-checked"], 1, 199);
+        Assert.InRange((int)entry.Data["not-checked"], 179, 182);
     }
 
     [Fact]
     public async Task Each_run_goes_on_after_the_databases_of_the_last_one()
     {
-        await CheckAsync(Router());
-        FakeTenantRouter router = Fleet(10, Timeout.InfiniteTimeSpan);
-        await using ServiceProvider provider = Services(
-            router,
-            timeout: TimeSpan.FromSeconds(3)
-        );
+        FakeTenantRouter router = Fleet(10);
+        var clock = new StepClock();
+        await using ServiceProvider provider = Services(router, clock: clock);
         HealthCheckService checks =
             provider.GetRequiredService<HealthCheckService>();
 
@@ -193,9 +194,9 @@ public sealed class TenantDatabaseHealthCheckTests
         for (int run = 0; run < 3; run++)
         {
             int before = router.Openings.Count;
-            HealthReport report = await checks
-                .CheckHealthAsync()
-                .WaitAsync(TimeSpan.FromMinutes(2));
+            Task<HealthReport> check = checks.CheckHealthAsync();
+            await EndRunAsync(router, before + 5, clock);
+            HealthReport report = await check.WaitAsync(Guard);
             Assert.Equal(
                 6,
                 report.Entries["tasselli-databases"].Data["not-checked"]
@@ -218,19 +219,22 @@ public sealed class TenantDatabaseHealthCheckTests
     [Fact]
     public async Task Runs_at_the_same_time_skip_no_database()
     {
-        await CheckAsync(Router());
-        FakeTenantRouter router = Fleet(8, Timeout.InfiniteTimeSpan);
-        await using ServiceProvider provider = Services(
-            router,
-            timeout: TimeSpan.FromSeconds(3)
-        );
+        FakeTenantRouter router = Fleet(8);
+        var clock = new StepClock();
+        await using ServiceProvider provider = Services(router, clock: clock);
         HealthCheckService checks =
             provider.GetRequiredService<HealthCheckService>();
 
-        await Task.WhenAll(checks.CheckHealthAsync(), checks.CheckHealthAsync())
-            .WaitAsync(TimeSpan.FromMinutes(2));
+        Task both = Task.WhenAll(
+            checks.CheckHealthAsync(),
+            checks.CheckHealthAsync()
+        );
+        await EndRunAsync(router, 10, clock);
+        await both.WaitAsync(Guard);
         int before = router.Openings.Count;
-        await checks.CheckHealthAsync().WaitAsync(TimeSpan.FromMinutes(2));
+        Task next = checks.CheckHealthAsync();
+        await EndRunAsync(router, before + 5, clock);
+        await next.WaitAsync(Guard);
 
         Assert.Equal<short>(
             [1, 1, 2, 2, 3, 3, 4, 4],
@@ -242,15 +246,23 @@ public sealed class TenantDatabaseHealthCheckTests
         );
     }
 
-    // The account database and so many tenants, each one slow to open.
-    private static FakeTenantRouter Fleet(int tenants, TimeSpan delay) =>
+    // The account database and so many tenants, which call opening and answer,
+    // or never answer without one.
+    private static FakeTenantRouter Fleet(
+        int tenants,
+        Action? opening = null
+    ) =>
         new([.. Enumerable.Range(0, tenants + 1).Select(index => (short)index)])
         {
             Open = async (database, _, cancellationToken) =>
             {
-                if (database.Index != 0)
+                if (database.Index != 0 && opening is null)
                 {
-                    await Task.Delay(delay, cancellationToken);
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                }
+                else if (database.Index != 0)
+                {
+                    opening!();
                 }
                 return new EmptyContext(
                     new DbContextOptionsBuilder<EmptyContext>()
@@ -283,11 +295,38 @@ public sealed class TenantDatabaseHealthCheckTests
         Assert.Equal(HealthStatus.Healthy, report.Status);
     }
 
+    // Runs one check and ends it once so many databases were opened, the ones
+    // that hang among them.
+    private static async Task<HealthReportEntry> HangingAsync(
+        FakeTenantRouter router,
+        int openings
+    )
+    {
+        var clock = new StepClock();
+        Task<HealthReportEntry> check = CheckAsync(router, clock: clock);
+        await EndRunAsync(router, openings, clock);
+        return await check;
+    }
+
+    private static async Task EndRunAsync(
+        FakeTenantRouter router,
+        int openings,
+        StepClock clock
+    )
+    {
+        using var guard = new CancellationTokenSource(Guard);
+        while (router.Openings.Count < openings)
+        {
+            await Task.Delay(5, guard.Token);
+        }
+        clock.Advance(RunLimit);
+    }
+
     private static async Task<HealthReportEntry> CheckAsync(
         FakeTenantRouter router,
         bool accountOnly = false,
         HealthStatus? failureStatus = null,
-        TimeSpan? timeout = null,
+        TimeProvider? clock = null,
         List<string>? tags = null
     )
     {
@@ -295,12 +334,12 @@ public sealed class TenantDatabaseHealthCheckTests
             router,
             accountOnly,
             failureStatus,
-            timeout
+            clock
         );
         HealthReport report = await provider
             .GetRequiredService<HealthCheckService>()
             .CheckHealthAsync()
-            .WaitAsync(TimeSpan.FromMinutes(2));
+            .WaitAsync(Guard);
         HealthReportEntry entry = report.Entries["tasselli-databases"];
         tags?.AddRange(entry.Tags);
         return entry;
@@ -310,18 +349,22 @@ public sealed class TenantDatabaseHealthCheckTests
         FakeTenantRouter router,
         bool accountOnly = false,
         HealthStatus? failureStatus = null,
-        TimeSpan? timeout = null
+        TimeProvider? clock = null
     )
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<ITenantDatabaseRouter>(router);
+        if (clock is not null)
+        {
+            services.AddSingleton(clock);
+        }
         services
             .AddHealthChecks()
             .AddTasselliDatabases(
                 accountOnly: accountOnly,
                 failureStatus: failureStatus,
-                timeout: timeout ?? TimeSpan.FromMinutes(1)
+                timeout: TimeSpan.FromHours(1)
             );
         return services.BuildServiceProvider(validateScopes: true);
     }

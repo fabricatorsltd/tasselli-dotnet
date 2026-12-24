@@ -32,6 +32,7 @@
       Include="../Tasselli.Testing/PostgresFactAttribute.cs"
       Link="Shared/PostgresFactAttribute.cs"
     />
+    <Compile Include="../Tasselli.Testing/StepClock.cs" Link="Shared/StepClock.cs" />
     <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
   </ItemGroup>
 </Project>

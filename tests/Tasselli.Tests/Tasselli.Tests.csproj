@@ -27,6 +27,7 @@
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>
     <Compile Include="../Tasselli.Testing/FakeTenantRouter.cs" Link="Shared/FakeTenantRouter.cs" />
+    <Compile Include="../Tasselli.Testing/StepClock.cs" Link="Shared/StepClock.cs" />
   </ItemGroup>
 
   <ItemGroup>
