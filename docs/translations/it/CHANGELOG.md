@@ -83,8 +83,9 @@
   cambiamenti.
 - Aggiunto `AddTasselliTenantProvisioning`, opt-in, a
   `Tasselli.Tenancy.Catalog.EntityFrameworkCore`: `ITenantProvisioning` crea, adotta,
-  migra, sospende e ritira i database dei tenant (RFC 0017).
-  L'host scrive in `ITenantDatabaseHost` il codice che richiede un
+  migra, sospende e ritira i database dei tenant, sostituisce e sigilla di nuovo le
+  loro connessioni ed esegue un lavoro come un'importazione in un tenant sospeso
+  (RFC 0017). L'host scrive in `ITenantDatabaseHost` il codice che richiede un
   amministratore. Tasselli registra ogni passo, quindi una creazione prosegue dopo un
   processo interrotto, e controlla che un database appartenga al tenant prima di
   migrarlo. Usalo solo in un processo separato con un login che scrive il catalogo.

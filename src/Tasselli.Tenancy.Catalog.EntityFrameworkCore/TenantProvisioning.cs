@@ -173,6 +173,92 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
         await ReadCatalogAsync();
     }
 
+    public async Task ReplaceConnectionAsync(
+        string tenantId,
+        TenantDatabaseAccess access,
+        string connection,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!Enum.IsDefined(access))
+        {
+            throw new ArgumentOutOfRangeException(nameof(access));
+        }
+        ArgumentException.ThrowIfNullOrWhiteSpace(connection);
+        await ChangeAsync(
+            tenantId,
+            NotRetired,
+            lease => ReplaceAsync(lease, access, connection),
+            cancellationToken
+        );
+        await ReadCatalogAsync();
+    }
+
+    public async Task ResealAsync(CancellationToken cancellationToken)
+    {
+        int left = 0;
+        foreach (
+            (short index, string tenantId) in await GuardAsync(
+                () => store.TenantsWithConnectionsAsync(cancellationToken),
+                cancellationToken
+            )
+        )
+        {
+            try
+            {
+                await ChangeAsync(
+                    tenantId,
+                    // Retired since the list was read: nothing is stored.
+                    row => row.State != TenantState.Retired,
+                    ResealAsync,
+                    cancellationToken
+                );
+            }
+            catch (Exception error)
+                when (error
+                        is TenantProvisioningException
+                            or TenantAccessException
+                            or AuditException
+                )
+            {
+                left++;
+                LogNotResealed(logger, index, ReasonOf(error));
+            }
+        }
+        if (left > 0)
+        {
+            throw new TenantProvisioningException(
+                TenantProvisioningException.ResealIncomplete,
+                FormattableString.Invariant(
+                    $"The connections of {left} tenant databases were not protected again; the log names each index. Keep the old key and run it again."
+                )
+            );
+        }
+    }
+
+    public async Task RunMaintenanceAsync(
+        string tenantId,
+        Func<CancellationToken, Task> work,
+        CancellationToken cancellationToken
+    )
+    {
+        RequireValid(tenantId);
+        ArgumentNullException.ThrowIfNull(work);
+        TenantFrame.RequireEnterable(tenantId);
+        // A new read: the tenant can be one that was created a moment ago.
+        _ = await catalog.ReadAsync(cancellationToken);
+        TenantCatalogEntry entry = await catalog.FindAsync(
+            tenantId,
+            cancellationToken
+        ) ?? throw new TenantUnknownException();
+        _ = await databases.SettleAsync(
+            entry,
+            TenantDatabaseAccess.Application,
+            cancellationToken
+        );
+        await TenantFrame.RunAsync(tenantId, work, cancellationToken);
+    }
+
     // Steps 1 to 7.
     private async Task ProvisionAsync(
         string tenantId,
@@ -618,6 +704,111 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
         await ReadCatalogAsync();
     }
 
+    private async Task ReplaceAsync(
+        TenantLease<TAccount> lease,
+        TenantDatabaseAccess access,
+        string connection
+    )
+    {
+        string value = Seal(lease.Row, access, connection);
+        TenantDatabaseFault? fault = await lease.RunAsync(async token =>
+        {
+            TenantCredential[] credentials = await store.ConnectionsAsync(
+                lease.Row.Index,
+                token
+            );
+            credentials[(int)access] = new(
+                credentials[(int)access].Version + 1,
+                value
+            );
+            return await CheckAsync(lease.Row, credentials, access, token);
+        });
+        // The identity is right when only the schema is behind, and a leaked
+        // credential does not wait for a migration.
+        if (fault is { } wrong and not TenantDatabaseFault.Schema)
+        {
+            throw new TenantProvisioningException(
+                wrong.ToString(),
+                "The new connection was not stored: the check of the tenant database failed ("
+                    + wrong
+                    + ")."
+            );
+        }
+        await lease.WriteAsync(
+            async (context, row, token) =>
+            {
+                await store.StoreConnectionAsync(
+                    context,
+                    row.Index,
+                    access,
+                    value,
+                    token
+                );
+                await audit.AppendAsync(
+                    context,
+                    row,
+                    TenantProvisioningAudit.Replaced,
+                    [TenantProvisioningAudit.Role(access)],
+                    token
+                );
+            }
+        );
+    }
+
+    // The version stays: it is the same connection.
+    private Task ResealAsync(TenantLease<TAccount> lease) =>
+        lease.WriteAsync(
+            async (context, row, token) =>
+            {
+                int resealed = 0;
+                foreach (TenantDatabaseAccess access in Roles)
+                {
+                    if (
+                        await TenantCatalogStore<TAccount>.FindConnectionAsync(
+                            context,
+                            row.Index,
+                            access,
+                            token
+                        ) is
+                        { } stored
+                    )
+                    {
+                        stored.Sealed = Seal(
+                            row,
+                            access,
+                            TenantConnectionSeal.Open(
+                                protector,
+                                row.TenantId,
+                                row.Index,
+                                access,
+                                stored.Sealed
+                            )
+                        );
+                        stored.UpdatedUtcTicks = store
+                            .Time.GetUtcNow()
+                            .UtcTicks;
+                        resealed++;
+                    }
+                }
+                if (resealed > 0)
+                {
+                    await audit.AppendAsync(
+                        context,
+                        row,
+                        TenantProvisioningAudit.Resealed,
+                        [
+                            TenantProvisioningAudit.Change(
+                                "resealed",
+                                null,
+                                resealed
+                            ),
+                        ],
+                        token
+                    );
+                }
+            }
+        );
+
     private static bool NotRetired(TenantDatabaseRecord row) =>
         row.State != TenantState.Retired
             ? true
@@ -738,6 +929,16 @@ internal sealed partial class TenantProvisioning<TAccount, TTenant>(
         ILogger logger,
         short index,
         int step,
+        string errorType
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "The connections of tenant database {Index} were not protected again ({ErrorType})."
+    )]
+    private static partial void LogNotResealed(
+        ILogger logger,
+        short index,
         string errorType
     );
 

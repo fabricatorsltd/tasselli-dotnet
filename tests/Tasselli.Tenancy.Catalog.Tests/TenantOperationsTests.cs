@@ -233,6 +233,62 @@ public sealed class TenantOperationsTests
     }
 
     [Fact]
+    public async Task A_suspended_tenant_takes_an_import_and_is_resumed()
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        ProvisioningProcess process = fixture.Process();
+        ITenantProvisioning provisioning = process.Provisioning;
+        Assert.Null(
+            (await process.CreateAsync("a", TenantStart.Suspended)).ErrorType
+        );
+        IHost application = await fixture.Catalog.StartAsync();
+        await Assert.ThrowsAsync<TenantSuspendedException>(() =>
+            application.OwnerInAsync("a")
+        );
+
+        await provisioning.RunMaintenanceAsync(
+            "a",
+            async token =>
+            {
+                Assert.Equal("a", process.Host.Scope().Current);
+                await using TenantDb database = await process
+                    .Host.Databases()
+                    .CreateDbContextAsync(token);
+                Assert.Equal("a", await database.OwnerAsync());
+            },
+            CancellationToken.None
+        );
+        Assert.Null(process.Host.Scope().Current);
+        // The error of the work is the caller's own.
+        await Assert.ThrowsAsync<FormatException>(() =>
+            provisioning.RunMaintenanceAsync(
+                "a",
+                _ => throw new FormatException(),
+                CancellationToken.None
+            )
+        );
+        await provisioning.ResumeAsync("a", CancellationToken.None);
+        await provisioning.ResumeAsync("a", CancellationToken.None);
+        await application.Catalog().ReadAsync(CancellationToken.None);
+        Assert.Equal("a", await application.OwnerInAsync("a"));
+
+        await provisioning.SuspendAsync("a", CancellationToken.None);
+        await provisioning.SuspendAsync("a", CancellationToken.None);
+        await application.Catalog().ReadAsync(CancellationToken.None);
+        await Assert.ThrowsAsync<TenantSuspendedException>(() =>
+            application.OwnerInAsync("a")
+        );
+        await Assert.ThrowsAsync<TenantUnknownException>(() =>
+            provisioning.RunMaintenanceAsync(
+                "b",
+                _ => Task.CompletedTask,
+                CancellationToken.None
+            )
+        );
+    }
+
+    [Fact]
     public async Task A_tenant_whose_creation_did_not_end_is_only_retired()
     {
         await using ProvisioningFixture fixture =
@@ -262,6 +318,13 @@ public sealed class TenantOperationsTests
                 change("typo", CancellationToken.None)
             );
         }
+        await Assert.ThrowsAsync<TenantUnknownException>(() =>
+            provisioning.RunMaintenanceAsync(
+                "typo",
+                _ => Task.CompletedTask,
+                CancellationToken.None
+            )
+        );
         Assert.Equal(
             TenantState.Provisioning,
             (await fixture.RowAsync("typo")).State
@@ -314,7 +377,233 @@ public sealed class TenantOperationsTests
             await Assert.ThrowsAsync<TenantUnknownException>(() =>
                 provisioning.ResumeAsync(unknown, CancellationToken.None)
             );
+            await Assert.ThrowsAsync<TenantUnknownException>(() =>
+                provisioning.ReplaceConnectionAsync(
+                    unknown,
+                    TenantDatabaseAccess.Application,
+                    fixture.Catalog.Connections["b"],
+                    CancellationToken.None
+                )
+            );
         }
+    }
+
+    [Fact]
+    public Task A_connection_is_replaced_while_requests_run() =>
+        ReplaceAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task A_connection_is_replaced_while_requests_run_on_the_test_server() =>
+        ReplaceAsync(server: true);
+
+    [Fact]
+    public async Task A_connection_to_the_wrong_database_replaces_nothing()
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        ProvisioningProcess process = fixture.Process();
+        Assert.Null((await process.CreateAsync("a")).ErrorType);
+        Assert.Null((await process.CreateAsync("b")).ErrorType);
+        await using AccountDb account = fixture.Catalog.PlainAccount();
+        TenantApplicationConnectionRecord before = await account
+            .Set<TenantApplicationConnectionRecord>()
+            .AsNoTracking()
+            .SingleAsync(row => row.Index == 1);
+
+        foreach (
+            string wrong in new[]
+            {
+                fixture.Catalog.Connections["b"],
+                fixture.Catalog.Unreachable(),
+                "secret-text",
+            }
+        )
+        {
+            InvalidOperationException error =
+                await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+                    process.Provisioning.ReplaceConnectionAsync(
+                        "a",
+                        TenantDatabaseAccess.Application,
+                        wrong,
+                        CancellationToken.None
+                    )
+                );
+            Assert.DoesNotContain(
+                wrong,
+                error.ToString(),
+                StringComparison.Ordinal
+            );
+            Assert.Null(error.InnerException);
+        }
+
+        Assert.Equivalent(
+            before,
+            await account
+                .Set<TenantApplicationConnectionRecord>()
+                .AsNoTracking()
+                .SingleAsync(row => row.Index == 1)
+        );
+    }
+
+    // A leaked credential is replaced although the migration is still to run,
+    // and a role can get its first connection.
+    [Fact]
+    public async Task A_connection_is_replaced_before_the_migration()
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        Assert.Null((await fixture.Process().CreateAsync("a")).ErrorType);
+        ProvisioningProcess process = fixture.Process(options: options =>
+            options.RequiredSchemaVersion = 2
+        );
+
+        await process.Provisioning.ReplaceConnectionAsync(
+            "a",
+            TenantDatabaseAccess.Sealer,
+            fixture.Catalog.Rotated("a"),
+            CancellationToken.None
+        );
+
+        await using AccountDb account = fixture.Catalog.PlainAccount();
+        Assert.Equal(
+            1,
+            (
+                await account.Set<TenantSealerConnectionRecord>().SingleAsync()
+            ).CredentialVersion
+        );
+    }
+
+    [Fact]
+    public async Task Every_connection_is_protected_again_and_a_failure_is_told()
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        ProvisioningProcess process = fixture.Process(databases =>
+            databases.Connections = connection =>
+                new(connection, connection, null)
+        );
+        foreach (string tenant in new[] { "a", "b", "c" })
+        {
+            Assert.Null((await process.CreateAsync(tenant)).ErrorType);
+        }
+        await fixture.Catalog.ChangeAsync(async account =>
+            (
+                await account
+                    .Set<TenantApplicationConnectionRecord>()
+                    .SingleAsync(row => row.Index == 2)
+            ).Sealed = "secret"
+        );
+        Dictionary<short, string> before = await SealedAsync();
+
+        InvalidOperationException error =
+            await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+                process.Provisioning.ResealAsync(CancellationToken.None)
+            );
+
+        Assert.Contains("1 tenant", error.Message, StringComparison.Ordinal);
+        Assert.Null(error.InnerException);
+        Dictionary<short, string> after = await SealedAsync();
+        Assert.NotEqual(before[1], after[1]);
+        Assert.Equal(before[2], after[2]);
+        Assert.NotEqual(before[3], after[3]);
+        Assert.Equal("a", await process.Host.OwnerInAsync("a"));
+        await using (AccountDb account = fixture.Catalog.PlainAccount())
+        {
+            Assert.All(
+                await account.Set<TenantSealerConnectionRecord>().ToListAsync(),
+                row => Assert.Equal(1, row.CredentialVersion)
+            );
+        }
+        await process.Provisioning.ReplaceConnectionAsync(
+            "b",
+            TenantDatabaseAccess.Application,
+            fixture.Catalog.Connections["b"],
+            CancellationToken.None
+        );
+        await process.Provisioning.ResealAsync(CancellationToken.None);
+
+        async Task<Dictionary<short, string>> SealedAsync()
+        {
+            await using AccountDb account = fixture.Catalog.PlainAccount();
+            return await account
+                .Set<TenantApplicationConnectionRecord>()
+                .ToDictionaryAsync(row => row.Index, row => row.Sealed);
+        }
+    }
+
+    [Fact]
+    public async Task Every_change_of_a_tenant_is_audited_without_a_connection()
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync();
+        ProvisioningProcess process = fixture.Process(services: Audited);
+        ITenantProvisioning provisioning = process.Provisioning;
+
+        Assert.Null((await process.CreateAsync("a")).ErrorType);
+        await provisioning.SuspendAsync("a", CancellationToken.None);
+        await provisioning.ResumeAsync("a", CancellationToken.None);
+        await provisioning.ReplaceConnectionAsync(
+            "a",
+            TenantDatabaseAccess.Sealer,
+            fixture.Catalog.Rotated("a"),
+            CancellationToken.None
+        );
+        await provisioning.ResealAsync(CancellationToken.None);
+        await provisioning.SuspendAsync("a", CancellationToken.None);
+        using (
+            process
+                .Host.Services.GetRequiredService<IAuditScope>()
+                .RunAs(new("operator", AuditActorKind.Service))
+        )
+        {
+            await provisioning.RetireAsync("a", CancellationToken.None);
+        }
+
+        await using AccountDb account = fixture.Catalog.PlainAccount();
+        List<AuditEntryRecord> entries = await account
+            .Set<AuditEntryRecord>()
+            .ToListAsync();
+        Assert.Equal(
+            [
+                "tenancy.connection-replaced",
+                "tenancy.connections-resealed",
+                "tenancy.tenant-activated",
+                "tenancy.tenant-created",
+                "tenancy.tenant-resumed",
+                "tenancy.tenant-retired",
+                "tenancy.tenant-suspended",
+                "tenancy.tenant-suspended",
+            ],
+            entries
+                .Select(entry => entry.ReasonCode)
+                .Order(StringComparer.Ordinal)
+        );
+        Assert.All(entries, entry =>
+        {
+            Assert.Equal("a", entry.EntityKey);
+            Assert.Equal("tasselli.tenant-database", entry.EntityType);
+            Assert.Contains("index", entry.Payload, StringComparison.Ordinal);
+            Assert.DoesNotContain(
+                ".db",
+                entry.Payload,
+                StringComparison.Ordinal
+            );
+            Assert.Equal(
+                entry.ReasonCode == "tenancy.tenant-retired"
+                    ? "operator"
+                    : "tasselli.tenancy",
+                entry.PerformedByKey
+            );
+        });
+        Assert.Contains(
+            "sealer",
+            entries
+                .Single(entry =>
+                    entry.ReasonCode == "tenancy.connection-replaced"
+                )
+                .Payload,
+            StringComparison.Ordinal
+        );
     }
 
     // The entry and the change commit together or not at all.
@@ -507,6 +796,60 @@ public sealed class TenantOperationsTests
                 && Interlocked.CompareExchange(ref most, now, seen) != seen
             ) { }
         }
+    }
+
+    private static async Task ReplaceAsync(bool server)
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync(server);
+        ProvisioningProcess process = fixture.Process();
+        Assert.Null((await process.CreateAsync("a")).ErrorType);
+        IHost application = await fixture.Catalog.StartAsync();
+        string rotated = fixture.Catalog.Rotated("a");
+        using var stop = new CancellationTokenSource();
+        var requests = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                Assert.Equal("a", await application.OwnerInAsync("a"));
+            }
+        });
+
+        await process.Provisioning.ReplaceConnectionAsync(
+            "a",
+            TenantDatabaseAccess.Application,
+            rotated,
+            CancellationToken.None
+        );
+        await application.Catalog().ReadAsync(CancellationToken.None);
+        Assert.Equal("a", await application.OwnerInAsync("a"));
+        string? used = null;
+        await application
+            .Scope()
+            .RunAsync(
+                "a",
+                async token =>
+                {
+                    await using TenantDb database = await application
+                        .Databases()
+                        .CreateDbContextAsync(token);
+                    used = database.Database.GetConnectionString();
+                },
+                CancellationToken.None
+            );
+        await stop.CancelAsync();
+        await requests.WaitAsync(Guard);
+
+        Assert.Equal(rotated, used);
+        await using AccountDb account = fixture.Catalog.PlainAccount();
+        Assert.Equal(
+            2,
+            (
+                await account
+                    .Set<TenantApplicationConnectionRecord>()
+                    .SingleAsync()
+            ).CredentialVersion
+        );
     }
 
     private static void Audited(IServiceCollection services)

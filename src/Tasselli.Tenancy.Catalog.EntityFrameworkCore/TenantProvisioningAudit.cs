@@ -18,6 +18,9 @@ internal sealed class TenantProvisioningAudit(IServiceProvider services)
     public const string Suspended = "tenancy.tenant-suspended";
     public const string Resumed = "tenancy.tenant-resumed";
     public const string Retired = "tenancy.tenant-retired";
+    public const string Replaced = "tenancy.connection-replaced";
+    public const string Resealed = "tenancy.connections-resealed";
+
     private static readonly AuditActor System = new(
         "tasselli.tenancy",
         AuditActorKind.System
@@ -69,6 +72,9 @@ internal sealed class TenantProvisioningAudit(IServiceProvider services)
         TenantState? before,
         TenantState after
     ) => Change("state", Name(before), Name(after));
+
+    public static AuditFieldChange Role(TenantDatabaseAccess access) =>
+        Change("role", null, Name(access));
 
     public static AuditFieldChange Change(
         string name,

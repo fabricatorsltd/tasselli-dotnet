@@ -24,6 +24,8 @@ internal sealed class TenantProvisioningException(
     public const string IdentityMissing = "IdentityMissing";
     public const string NotReady = "NotReady";
     public const string NotSuspended = "NotSuspended";
+    public const string ResealIncomplete = "ResealIncomplete";
+
     public string Reason { get; } = reason;
 }
 

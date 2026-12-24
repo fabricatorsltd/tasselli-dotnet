@@ -225,6 +225,15 @@ public sealed class TenantProvisioningTests
 
         Assert.Equal(new("b", 5, "Identity"), await process.CreateAsync("b"));
         Assert.Equal(new("b", 5, "Identity"), await process.CreateAsync("b"));
+
+        // The host corrects it, and the creation goes on.
+        await process.Provisioning.ReplaceConnectionAsync(
+            "b",
+            TenantDatabaseAccess.Retention,
+            fixture.Catalog.Rotated("b"),
+            CancellationToken.None
+        );
+        Assert.Equal(new("b", 7, null), await process.CreateAsync("b"));
         Assert.Equal(1, process.Databases.Count("create:b"));
     }
 
@@ -555,6 +564,12 @@ public sealed class TenantProvisioningTests
 
         Assert.Equal(new("a", 7, null), await process.CreateAsync("a"));
         await process.Provisioning.SuspendAsync("a", CancellationToken.None);
+        await process.Provisioning.ReplaceConnectionAsync(
+            "a",
+            TenantDatabaseAccess.Application,
+            fixture.Catalog.Rotated("a"),
+            CancellationToken.None
+        );
 
         Assert.True(lost.Count > 10);
         TenantDatabaseRecord row = await fixture.RowAsync("a");
@@ -563,7 +578,7 @@ public sealed class TenantProvisioningTests
         Assert.Equal(1, await fixture.CountAsync<TenantDatabaseRecord>());
         await using AccountDb account = fixture.Catalog.PlainAccount();
         Assert.Equal(
-            1,
+            2,
             (
                 await account
                     .Set<TenantApplicationConnectionRecord>()
@@ -617,6 +632,13 @@ public sealed class TenantProvisioningTests
         );
         await Assert.ThrowsAsync<ArgumentException>(() =>
             provisioning.SuspendAsync(tenantId, default)
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            provisioning.RunMaintenanceAsync(
+                tenantId,
+                _ => Task.CompletedTask,
+                default
+            )
         );
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
             provisioning.CreateAsync("a", (TenantStart)2, default)

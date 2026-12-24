@@ -77,7 +77,8 @@
   use the package sees no change.
 - Add `AddTasselliTenantProvisioning`, opt-in, to
   `Tasselli.Tenancy.Catalog.EntityFrameworkCore`: `ITenantProvisioning` creates,
-  adopts, migrates, suspends and retires the tenant databases (RFC 0017).
+  adopts, migrates, suspends and retires the tenant databases, replaces and reseals
+  their connections and runs work such as an import in a suspended tenant (RFC 0017).
   The host writes the code that needs an administrator in `ITenantDatabaseHost`.
   Tasselli records each step, so a creation goes on after a process that died, and
   checks that a database belongs to the tenant before it is migrated. Use it only in a

@@ -17,6 +17,24 @@ internal sealed class TenantCatalogStore<TAccount>(
 
     public TenantLeaseTimes Times { get; } = times;
 
+    /// <summary>The tenants that can have stored connections, by index.</summary>
+    public Task<
+        List<(short Index, string TenantId)>
+    > TenantsWithConnectionsAsync(CancellationToken cancellationToken) =>
+        CallAsync(
+            async (context, token) =>
+                (
+                    await context
+                        .Set<TenantDatabaseRecord>()
+                        .AsNoTracking()
+                        .Where(row => row.State != TenantState.Retired)
+                        .OrderBy(row => row.Index)
+                        .Select(row => new { row.Index, row.TenantId })
+                        .ToListAsync(token)
+                ).ConvertAll(row => (row.Index, row.TenantId)),
+            cancellationToken
+        );
+
     /// <summary>The sealed connection of each role of a tenant database.</summary>
     public Task<TenantCredential[]> ConnectionsAsync(
         short index,

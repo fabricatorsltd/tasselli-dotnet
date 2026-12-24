@@ -128,6 +128,53 @@ public interface ITenantProvisioning
     /// <param name="cancellationToken">Stops the operation.</param>
     /// <returns>A task that ends when the state is stored.</returns>
     Task RetireAsync(string tenantId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Replaces the stored connection of one access role, or adds the one of a
+    /// role that has none, after a check that it reaches the database of the
+    /// tenant. Keep the old credential valid for longer than MaximumStaleness
+    /// and the longest unit of work. It also corrects a wrong connection that
+    /// stopped a creation at step 6.
+    /// </summary>
+    /// <param name="tenantId">The tenant id.</param>
+    /// <param name="access">The access role.</param>
+    /// <param name="connection">The new connection string.</param>
+    /// <param name="cancellationToken">Stops the operation.</param>
+    /// <returns>A task that ends when the connection is stored.</returns>
+    Task ReplaceConnectionAsync(
+        string tenantId,
+        TenantDatabaseAccess access,
+        string connection,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// Protects every stored connection again with the current key. Run it
+    /// before an old Data Protection key or its certificate is removed. It goes
+    /// on after a tenant that fails and throws at the end: keep the old key
+    /// until a call ends without an exception.
+    /// </summary>
+    /// <param name="cancellationToken">Stops the run.</param>
+    /// <returns>A task that ends when every connection is stored again.</returns>
+    Task ResealAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Runs work in an active or suspended tenant, for example an import. Inside
+    /// it the IDbContextFactory of the tenant context opens the database of the
+    /// tenant. It does not hold the tenant: another operation can migrate or
+    /// suspend it meanwhile. An exception of the work reaches the caller. Throws
+    /// TenantUnavailableException when the catalog or the database cannot be
+    /// used.
+    /// </summary>
+    /// <param name="tenantId">The tenant id.</param>
+    /// <param name="work">The work. The tenant ends with it.</param>
+    /// <param name="cancellationToken">Passed to the work.</param>
+    /// <returns>A task that ends with the work.</returns>
+    Task RunMaintenanceAsync(
+        string tenantId,
+        Func<CancellationToken, Task> work,
+        CancellationToken cancellationToken
+    );
 }
 
 /// <summary>How far CreateAsync, AdoptAsync or MigrateAllAsync brought a tenant. Its text does not name the tenant.</summary>
