@@ -8,9 +8,6 @@
   This change does not touch the public API.
 - The analyzer in `Tasselli.Authoring` carries its debug symbols. The symbols of
   the other packages were already on the nuget.org symbol server.
-- Clear the plaintext copy that `DataProtectionSecretProtector` makes to protect
-  binary secrets, also when the protection fails, and a decrypted binary secret
-  that it refuses because it is over the caller's bound.
 - Add `IRequestRefusalObserver`, which tells a host about the requests of a valid
   session that `EvaluateEveryRequest` refuses: the subject, the session, the
   endpoint, the decision and whether the answer is 403 or 503. It is called at most
@@ -45,6 +42,115 @@
 - Fix the server names of the connection limit check. Two host lists written with
   an alias of `Host`, such as `Server=a,b`, counted as one server and could give a
   false warning, and one server written in two letter cases counted as two.
+
+## 0.39.2 (unreleased)
+
+An upgrade from 0.39.1 needs no migration. Read the upgrade notes first: a host with
+a mistake in its audit rules, or with `Keys` or `Validator` beside an
+`IApiKeyResolver`, no longer starts.
+
+- Security: `Protect` and `Exclude` in the audit trail hold for everything an entry
+  stores below their property: the fields of an owned or complex type and the elements
+  of an owned collection, which were stored in clear. The rules of a base type hold for
+  its derived types, and the stricter of two rules wins. Entries already written keep
+  their values: look in `audit_entries.Payload` for fields whose name starts with the
+  path of a rule plus `.` or `[` and that have no `capture`.
+- Upgrade notes for the audit rules: `AddTasselliAuditTrail` now checks the model when
+  the host starts, and a mistake that only the first save showed stops the start. A rule
+  that covers no stored field, or that covers a key made of a text, a date or an enum,
+  is refused. A `Protect` rule without an `ISecretProtector` is a warning. A host that
+  only seals needs the same `DisconnectedUpdates` as the hosts that save. The check runs
+  once the hosted services have started and builds the model, so the start can take up
+  to 10 seconds longer, and entries with more encrypted fields are larger.
+  `AuditModelSnapshot.Describe` shows a refused rule in a test, before you deploy.
+- Security: limit the TOTP codes of a step-up, an action confirmation and an account
+  change per session and per subject, with the values of `SecondFactorPairLimit` and
+  `SecondFactorSubjectLimits`. Past them the answer is 429
+  `Authentication.AttemptsExceeded` with `Retry-After`. A host without an
+  `IAuthenticationAttemptLimiter` has no limit and logs one warning at start.
+- Security: an email confirmation is void once the credentials of its account change, as
+  a reset link is. One sent before the upgrade answers `Invalid` for an account that has
+  set a password or changed a factor: the user asks for a new one. In a sign-up, send it
+  after the password is set.
+- Security: limit password logins per account as well as per login, with the values of
+  `LoginNameLimits`, so several logins of one account no longer add up. While the
+  account is full, its right password is answered as a wrong one.
+- Security: runtime external login refuses a response whose `iss` is not exactly the
+  issuer of the provider, a final slash included, or that has none when the discovery
+  document announces it. A proxy that drops `iss` from the callback breaks the login
+  with such providers, Google among them.
+- Security: an API key scheme that sets `Keys` or `Validator` beside a registered
+  `IApiKeyResolver` ignored them and accepted every key of the registry. Now the host
+  does not start: remove them from the scheme that the message names, and require a
+  scope or a role on its endpoints.
+- Fix the audit sealer when one chain fails: it goes on with the other chains and runs
+  its maintenance, and the log names the chain. Pending rows that match no entry are
+  removed whatever their date, so the first run can raise
+  `tasselli.audit.pending_rejected`. A chain that has seals or checkpoints and lost its
+  head row fails until the row is restored: the sealer no longer creates it again.
+- Add the gauge `tasselli.audit.oldest_pending_age`, how long the oldest audit entry has
+  waited for its seal. Move an alert on `tasselli.audit.seal_lag` to it: that one
+  records nothing while the sealer stands still.
+- Verifying an audit chain without entries answers `Unauthenticated` instead of valid. A
+  check of `IsValid` on a partition that is still empty now fails.
+- Verifying an exported audit file reports `ContentAltered` for lines, members and
+  revealed values that no hash or signature covers. A file changed by hand after the
+  export now fails.
+- The contracts and the guides say that a login link goes to the address stored for
+  `Subject`, never to the `Login` that was typed, and that
+  `PostLoginContext.EmailLinkLogin` is that typed text and proves no address. Check your
+  mailer, your resolver and a post-login hook that marks an address as verified.
+- Fix critical alert mails that other alerts could hold back: they have an hourly count
+  of their own. A node sends up to twice `MaxMailsPerHour`. One decoy can raise ten such
+  alerts in an hour, so set the limit higher than that.
+- Store one signal per client network and hour for a decoy credential and for the
+  expected action header, so a repeated request no longer fills the queue. The count of
+  these alerts no longer grows with repeats.
+- Fix the subject erasure of mail: it also clears the rendered subject in the delivery
+  log, and the `CorrelationKey`, `Context`, `SupersedeKey` and `DeduplicationKey` of the
+  mail it keeps, in the columns that the host maps. Rows that an earlier version erased
+  keep them until the retention: find them by the recipient `erased@erased.invalid`.
+- Fix a mail that failed because of a control or invisible character in a value of its
+  subject: the character becomes a space.
+- The guides say what to check before you connect to a customer's mail server, who may
+  edit a mail template and how to preview it with a time limit.
+- Fix the webhook retry when an endpoint answers `Retry-After`, which could shorten the
+  delay: the longer of the two holds, up to one hour. The pause of a subscription grows
+  with its own failures in a row, and after a pause the deliveries with the fewest
+  attempts go first, so an endpoint that refuses some events still gets the others.
+- Upgrade notes for the webhook retry: a failure no longer rewrites the due time of the
+  deliveries that wait, so `oldest_age` can jump when an endpoint answers again after a
+  long failure. An endpoint that refuses some events gets more retries of them. Attempts
+  in flight together count as one failure, so with a short `DisableAfter` a subscription
+  can be disabled later, never earlier.
+- Fix `IBatchUpserter` for a key of several columns, which could not be translated to
+  SQL. A table shared by tenants needs the tenant in `KeySelectorExpr`: `scope` limits
+  the rows that are read first, not the rows that a key can match, so a key without the
+  tenant still updates the row of another tenant. A key that is compared by reference,
+  an array or a class that does not override `Equals`, such as a typed id without it, is
+  refused before any write, also as a part of the key. An import with such a key only
+  ever inserted rows.
+- Stop rendering a queued mail after 30 seconds, and a regular expression of a template
+  after one: the item ends `Failed` with `RenderFailed`. A database, timeout or I/O
+  error of the renderer is still retried. Mail with the same slow variant, or the same
+  `Context` when the renderer names no variant, stays `Pending` without spending an
+  attempt for a minute, then twice as long each time, up to an hour. After a rendering
+  of more than five seconds it waits a minute. Any other text never waits.
+- Upgrade notes for the mail renderer: the outbox goes on without one that ignores its
+  token, and four such texts stop the rendering of their sender, sixteen that of the
+  node. A renderer that always takes more than five seconds is held to about
+  `Parallelism` mails a minute for each variant or `Context`. A renderer can be asked
+  again for an item that waited. It and the locale resolver have a service scope of
+  their own, no longer shared with the transport. Searches in a template no longer
+  follow the culture; `array.sort` still does. No rendering starts after a host stop.
+- Mail senders take turns in a batch, and a sender whose sends time out three times in a
+  row is paused, so the server of one customer no longer delays the others. The order
+  inside a batch changes.
+- Every webhook scope with due deliveries gets its turn within one round, and a delivery
+  check that fails delays its own scope only, for up to 10 minutes.
+- Clear the plaintext copy that `DataProtectionSecretProtector` makes to protect binary
+  secrets, also when the protection fails, and a decrypted binary secret that it refuses
+  because it is over the caller's bound.
 
 ## 0.39.1 (2026-12-23)
 
