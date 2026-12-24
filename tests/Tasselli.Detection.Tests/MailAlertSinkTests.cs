@@ -287,6 +287,75 @@ public sealed class MailAlertSinkTests
         Assert.Equal(TimeSpan.FromSeconds(1), harness.Clock.Dues.Last());
     }
 
+    // Critical alerts have an hourly count of their own: lower ones do not
+    // hold them back, and they do not spend the count of the lower ones.
+    [Fact]
+    public async Task ACriticalAlertGoesOutWhenLowerOnesFilledTheHour()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+
+        await harness.Sink.DeliverAsync(Critical(3), default);
+
+        Assert.Equal(2, harness.Transport.Sent.Count);
+        Assert.StartsWith(
+            "Security alert [Critical]",
+            harness.Transport.Sent.Last().Subject,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task CriticalAlertsAreBoundedByACountOfTheirOwn()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Critical(1), default);
+        await Hold(harness, Critical(2));
+        await harness.Sink.DeliverAsync(Alert(3), default);
+        await Hold(harness, Alert(4));
+        Assert.Equal(2, harness.Transport.Sent.Count);
+
+        await harness.Sink.FlushDigestAsync(default);
+
+        OutgoingMail digest = harness.Transport.Sent.Last();
+        Assert.Equal("Security alerts digest: 2 alerts", digest.Subject);
+        Assert.Equal(
+            ["[Critical]", "[High]"],
+            digest
+                .TextBody.Split('\n')
+                .Where(line => line.StartsWith('['))
+                .Select(line => line[..(line.IndexOf(']') + 1)])
+        );
+
+        harness.Clock.Advance(TimeSpan.FromHours(1));
+        await harness.Sink.DeliverAsync(Critical(5), default);
+        await harness.Sink.DeliverAsync(Alert(6), default);
+        Assert.Equal(5, harness.Transport.Sent.Count);
+    }
+
+    // A mail that fails gives its place back to the count it came from.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailedMailReturnsItsPlaceToItsOwnCount(bool critical)
+    {
+        using var harness = new Harness();
+        Func<int, SecurityAlert> failing = critical ? Critical : Alert;
+        Func<int, SecurityAlert> other = critical ? Alert : Critical;
+        await harness.Sink.DeliverAsync(other(1), default);
+        harness.Transport.OnSubmit = _ =>
+            throw new InvalidOperationException("transport down");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.Sink.DeliverAsync(failing(2), default)
+        );
+        harness.Transport.OnSubmit = null;
+
+        await Hold(harness, other(3));
+        await harness.Sink.DeliverAsync(failing(2), default);
+        await Hold(harness, failing(4));
+    }
+
     private static Task<AlertDeliveryRetryException> Hold(
         Harness harness,
         SecurityAlert alert
@@ -326,6 +395,12 @@ public sealed class MailAlertSinkTests
         {
             PlacementKey = "admin-panel",
             Detail = "wrong password",
+        };
+
+    private static SecurityAlert Critical(int n) =>
+        Alert(n) with
+        {
+            Severity = SecuritySeverity.Critical,
         };
 
     // One mail per hour, so the second alert of an hour is held.
