@@ -71,7 +71,7 @@ public static class TasselliAssurance
                 "Invalid Tasselli assurance configuration."
             )
             .ValidateOnStart();
-        services.TryAddScoped<AuthenticationActorScope>();
+        services.TryAddScoped(AccountChangeRegistration.Scope);
         services.TryAddSingleton<AssuranceRegistration>();
         return services;
     }
@@ -306,6 +306,7 @@ public static class TasselliAssurance
         {
             DeviceKeys = DeviceKeySupport.From(services),
             AccountChanges = AccountChangeSupport.From(services),
+            StepUpLimit = new(() => StepUpLimit.From(services)),
         };
 
     internal static (AssuranceRequirement?, bool) Fold(

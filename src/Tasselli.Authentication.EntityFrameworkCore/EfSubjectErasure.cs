@@ -878,7 +878,8 @@ internal static class ActionLimitDigest
 
     // The digests of every subject-keyed and login-keyed family Tasselli
     // writes, under every window configured now (design 3.1.1). Pair rows
-    // mix in the client network and cannot be recomputed: they expire.
+    // mix in the client network, and those of the step-up codes the session,
+    // and cannot be recomputed: they expire.
     public static ImmutableArray<string> Erasure(
         ImmutableArray<byte> partitionKey,
         string accountKey,
@@ -906,6 +907,11 @@ internal static class ActionLimitDigest
         Add("password.reset.account", accountKey, passwords.ResetAccountLimits);
         Add(
             "mfa.login.subject",
+            accountKey,
+            identity.SecondFactorSubjectLimits
+        );
+        Add(
+            StepUpLimit.SubjectKey,
             accountKey,
             identity.SecondFactorSubjectLimits
         );

@@ -47,6 +47,9 @@ public sealed class AuthenticationActorScope
     // of the request applies FreshFactor whatever the host authority.
     internal Lazy<AccountChangeSupport?>? ChangeRules { get; init; }
 
+    // The attempt limit of the step-up codes, read on the first code.
+    internal Lazy<StepUpLimit?>? StepUpLimit { get; init; }
+
     // The account change proof redeemed for this request on an account change
     // route in FreshFactor mode (RFC 0010). It raises no actor: only the
     // account change checks read it.

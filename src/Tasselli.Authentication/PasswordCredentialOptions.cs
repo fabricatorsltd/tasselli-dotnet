@@ -265,7 +265,7 @@ public static class PasswordCredentialRegistration
             PasswordGate.Budget
         ));
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddScoped<AuthenticationActorScope>();
+        services.TryAddScoped(AccountChangeRegistration.Scope);
         services.TryAddSingleton(provider => new PasswordVerifier(
             provider.GetRequiredService<IPasswordHasher>(),
             provider

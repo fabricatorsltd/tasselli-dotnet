@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.Access;
 
@@ -45,6 +46,10 @@ public sealed partial class StrongAuthenticationService(
     // The device key registration of the request scope; null without
     // AddTasselliDeviceKeys, where every device key operation is refused.
     internal DeviceKeySupport? DeviceKeys { get; set; }
+
+    // The attempt limit of the step-up codes, set by Tasselli; a service the
+    // host resolved from the container has the one of its actor scope.
+    internal Lazy<StepUpLimit?>? StepUpLimit { get; set; }
 
     /// <summary>Uses the actor of a running AuthenticationActorScope.RunAsAsync before the host authority's.</summary>
     public StrongAuthenticationService(
@@ -1453,9 +1458,25 @@ public sealed partial class StrongAuthenticationService(
         CheckLoginEpoch(epoch, account);
         AuthenticationAssurance achieved;
         Func<AuthenticationAccount, AuthenticationAccount> apply;
+        // The sign-in takes its own attempts before it gets here.
+        StepUpLimit? limit =
+            purpose == AuthenticationPurpose.StepUp
+                ? (StepUpLimit ?? _actorScope?.StepUpLimit)?.Value
+                : null;
+        DateTimeOffset acquiredAt = clock.GetUtcNow();
+        ActionLimitKey[]? acquired = null;
         switch (challenge.Method)
         {
             case StrongAuthenticationMethods.Totp when account.Totp is { } totp:
+                if (limit is not null)
+                {
+                    acquired = await limit.AcquireAsync(
+                        actor,
+                        subject,
+                        acquiredAt,
+                        cancellationToken
+                    );
+                }
                 long? step = Totp.Verify(
                     totp.Secret,
                     code,
@@ -1530,7 +1551,7 @@ public sealed partial class StrongAuthenticationService(
             );
             return null;
         }
-        return await TicketAsync(
+        AuthenticationTicket ticket = await TicketAsync(
             apply(account),
             account.Version,
             actor,
@@ -1544,6 +1565,11 @@ public sealed partial class StrongAuthenticationService(
                 : null,
             stored: account
         );
+        if (acquired is not null)
+        {
+            await limit!.ReleaseAsync(acquired, acquiredAt);
+        }
+        return ticket;
     }
 
     // A host's own redemption never sees the spent path: its floor is None and

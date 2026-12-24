@@ -853,6 +853,14 @@ internal sealed class ErasureHarness : IAsyncDisposable
                     key
                 )
             ),
+            .. identity.SecondFactorSubjectLimits.Select(l =>
+                ActionLimitDigest.KeyHash(
+                    secret,
+                    "mfa.step-up.subject",
+                    l.Window.Ticks,
+                    key
+                )
+            ),
             .. passwords.ResetAccountLimits.Select(l =>
                 ActionLimitDigest.KeyHash(
                     secret,

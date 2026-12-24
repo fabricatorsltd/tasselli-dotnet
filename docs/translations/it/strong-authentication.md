@@ -1343,6 +1343,42 @@ scope dell'attore si applica che sia registrato o meno un verificatore di
 passkey, e uno store o un'authority mancante fa ancora fallire
 `ValidateOnBuild`. Il costruttore a 5 argomenti resta per i chiamanti esistenti.
 
+### Limita i codici TOTP di una verifica rafforzata
+
+Con un `IAuthenticationAttemptLimiter` registrato, per esempio da
+`AddTasselliPasswordStore`, un codice TOTP dato per una verifica rafforzata viene
+controllato solo dopo aver preso un tentativo della sessione e uno del soggetto,
+qualunque sia la challenge:
+
+| Chiave | Conta | Limite | Opzione di `TasselliIdentityOptions` |
+| --- | --- | --- | --- |
+| `mfa.step-up.session` | I codici di una sessione | 5 ogni 15 minuti | `SecondFactorPairLimit` |
+| `mfa.step-up.subject` | I codici di un soggetto da qualsiasi sessione | 10 ogni 15 minuti e 50 al giorno | `SecondFactorSubjectLimits` |
+
+È `StrongAuthenticationService.CompleteVerificationAsync` a prendere i tentativi,
+quindi coprono anche una prova di modifica dell'account, la verifica rafforzata di
+una conferma di azione e un tuo endpoint che chiama il servizio. Un codice giusto
+restituisce i suoi tentativi. Quando una chiave è piena il codice non viene
+controllato: la chiamata lancia `Authentication.AttemptsExceeded` con
+`RetryAfterSeconds`, la route di identità risponde 429 con `Retry-After` e viene
+generato il segnale `tasselli.step-up.limit`, al massimo uno per soggetto e ora.
+Una chiave del soggetto piena ferma la verifica rafforzata TOTP di ogni sessione
+del soggetto finché la finestra non scorre. Anche una sessione rubata può riempirla:
+quando non è stato l'utente a causare il segnale, termina le altre sessioni del
+soggetto. Il secondo fattore di un login ha gli
+stessi limiti sotto chiavi proprie, quindi una verifica rafforzata non consuma mai
+i suoi tentativi. Senza `AddTasselliIdentity` valgono i numeri predefiniti.
+
+Senza un limiter un codice ha solo i tentativi della sua challenge, e una sessione
+può iniziare un numero qualsiasi di challenge: l'avvio registra un avviso nel log
+quando `StrongAuthenticationOptions.Methods` contiene `Totp`. Registra un limiter,
+oppure limita le richieste ai tuoi endpoint di verifica rafforzata. Non ha un
+limiter nemmeno un servizio che costruisci con `new` o che risolvi insieme a un
+tuo `AuthenticationActorScope`. Un tuo login che chiama
+`CompleteVerificationAsync` con `AuthenticationPurpose.Login` non prende tentativi:
+prendili prima della chiamata. I codici di recupero, le passkey e le device key non
+vengono contati.
+
 ## Avvia una sessione transitoria
 
 Un login che non deve sopravvivere al browser, come

@@ -262,7 +262,7 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Grant dei provider (`provider_grants`) associati al soggetto | Revocati presso il provider, poi eliminati: ogni client di ogni account. Conservati, con `Partial`, quando il provider ha rifiutato la richiesta o non è stato raggiungibile, a meno che `DeleteUnrevokedOnErasure` non li elimini come abbandonati. Un grant che non si può revocare (`Unsupported`) o il cui payload non si può leggere viene eliminato e registrato come abbandonato; finché la chiave dell'hash degli account dello store non si può leggere o la sua riga manca, ogni grant viene conservato con `Partial`. Solo con `AddTasselliProviderGrantStore`; gli eventi di audit restano |
 | Righe dei fattori ricordati (`authentication_remembered_factors`) del soggetto | Eliminate; i relativi eventi di audit restano. `Failed` con `Erasure.StoreUnreachable` quando l'`IRememberedFactorStore` registrato le tiene fuori dal contesto di identità. Un host che non mappa la tabella, perché non imposta mai `RememberedFactor`, non ha nulla da cancellare e nessun `Failed` |
 | Righe del limite `access.zone-test.subject` e chiave autore dei blocchi runtime | Le righe del limite vengono eliminate. La chiave autore di un blocco scritto dal soggetto diventa null; il blocco resta. `Failed` con `Erasure.StoreUnreachable` quando le tabelle di accesso stanno fuori dal contesto di identità |
-| Limiti di tentativi con chiave su login o soggetto e rete (`*.pair`) | Conservati fino alla scadenza: la rete non è nota |
+| Limiti di tentativi con chiave su login o soggetto e rete (`*.pair`), o sulla sessione (`mfa.step-up.session`) | Conservati fino alla scadenza: la rete o la sessione non è nota |
 | Righe di access context del soggetto e delle sue chiavi attore | Eliminate, senza un secondo evento; `Failed` con `Erasure.StoreUnreachable` quando lo store di access context registrato è su un altro contesto |
 | Segnali di detection del soggetto | Eliminati dopo aver tolto sorgente e dettaglio dalle consegne dei loro alert |
 | Altri segnali che nominano una delle `ActorKeys` | Attore tolto |
@@ -554,7 +554,7 @@ indica l'indirizzo di un terzo con della posta, e il tentativo genera comunque
 
 | Residuo | Limite |
 | --- | --- |
-| Righe pair dei limiti di tentativi | La tua finestra pair più lunga, al massimo 366 giorni; indicala nel registro dei trattamenti |
+| Righe pair e di sessione dei limiti di tentativi | La tua finestra pair più lunga, al massimo 366 giorni; indicala nel registro dei trattamenti |
 | Limiti di tentativi sotto una finestra cambiata o una chiave di partizione ruotata | La loro scadenza |
 | Limiti di tentativi di un login che ora si risolve in un altro account (`LoginsSkipped`) | Appartengono a quell'account; non sono del soggetto da cancellare |
 | Limiti di tentativi di un login ora usato da un account che il tuo resolver non restituisce (disattivato o non idoneo, quindi risponde null) | Nessuno: vengono azzerati con quelli del soggetto, e con loro i contatori di quell'account |

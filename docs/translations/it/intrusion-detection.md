@@ -749,6 +749,7 @@ stessi limiti.
 | Evidenza di attestazione della chiave del dispositivo mancante con `Required`, o rifiutata | 400 `Authentication.AttestationRejected` | `tasselli.device-key.attestation` | Medium |
 | Il verificatore di attestazione della chiave del dispositivo lancia un'eccezione, supera il suo tempo massimo o restituisce un verdetto non valido | 503 `Authentication.AttestationUnavailable` | `tasselli.device-key.attestation-unavailable` | Low |
 | Modifica dell'account senza alcuna prova di modifica dell'account in modalità `FreshFactor`, da `SignalAfter` in poi | 401 `Authentication.AccountChangeProofRequired` | `tasselli.account-change.refused` | Low |
+| Codice TOTP di una verifica rafforzata oltre il limite della sua sessione o del suo soggetto (una volta per soggetto e ora) | 429 `Authentication.AttemptsExceeded` | `tasselli.step-up.limit` | Medium |
 | Codice di autorizzazione nativo riscattato in un ID token di un altro emittente o soggetto | Il login già completato resta; i token vengono scartati | `tasselli.provider-token.subject-mismatch` | High |
 | Un provider rifiuta l'autenticazione del client di una revoca di token del provider | Un risultato `Rejected` con `ProviderError` `invalid_client` | `tasselli.provider-token.revocation-rejected` | Medium |
 | Lo store dei grant del provider elimina un grant che non ha revocato, o trova una riga che non riesce a leggere | La cancellazione, lo scollegamento o la pulizia proseguono; la riga viene eliminata o conservata come descritto | `tasselli.provider-token.abandoned` | Medium |

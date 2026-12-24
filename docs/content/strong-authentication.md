@@ -1221,6 +1221,39 @@ scope applies whether or not a passkey verifier is registered, and a missing
 store or authority still fails `ValidateOnBuild`. The 5-argument constructor is
 kept for existing callers.
 
+### Limit the TOTP codes of a step-up
+
+With an `IAuthenticationAttemptLimiter` registered, for example by
+`AddTasselliPasswordStore`, a TOTP code given at step-up is checked only after it
+took one attempt of the session and one of the subject, whatever the challenge:
+
+| Key | Counts | Limit | Option of `TasselliIdentityOptions` |
+| --- | --- | --- | --- |
+| `mfa.step-up.session` | The codes of one session | 5 per 15 minutes | `SecondFactorPairLimit` |
+| `mfa.step-up.subject` | The codes of a subject from any session | 10 per 15 minutes and 50 per day | `SecondFactorSubjectLimits` |
+
+`StrongAuthenticationService.CompleteVerificationAsync` takes the attempts, so
+they also cover an account change proof, the step-up of an action confirmation
+and your own endpoint that calls the service. A right code gives its attempts
+back. When a key is full, the code is not checked: the call throws
+`Authentication.AttemptsExceeded` with `RetryAfterSeconds`, the identity route
+answers 429 with `Retry-After`, and the signal `tasselli.step-up.limit` is
+raised, at most once per subject and hour. A full subject key stops the TOTP
+step-up of every session of the subject until the window slides. A stolen
+session can fill it too: when the user did not cause the signal, end the
+subject's other sessions. The second factor of a sign-in has the same limits
+under its own keys, so a step-up never spends its attempts. Without
+`AddTasselliIdentity` the default numbers apply.
+
+Without a limiter a code has only the attempts of its challenge, and a session
+can begin any number of challenges: start logs a warning when
+`StrongAuthenticationOptions.Methods` holds `Totp`. Register a limiter, or limit
+the requests to your step-up endpoints. A service you build with `new`, or
+resolve beside an `AuthenticationActorScope` of your own, has no limiter either.
+A sign-in of your own that calls `CompleteVerificationAsync` with
+`AuthenticationPurpose.Login` takes no attempts: take them before the call.
+Recovery codes, passkeys and device keys are not counted.
+
 ## Start a transient session
 
 A login that must not outlive the browser, such as

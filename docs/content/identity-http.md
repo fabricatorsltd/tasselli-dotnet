@@ -308,8 +308,8 @@ denies with 403 `Authentication.AccessDenied`:
 | `PasskeyLoginNetworkLimit` | 30 per minute | Per client network |
 | `PasskeyLoginGlobalLimit` | 600 per minute | Requests without a client IP, counted together |
 | `ContinuationLifetime` | null (5 minutes) | 30 seconds to 15 minutes when set; effective value at most `StepUpMaximumAge` |
-| `SecondFactorPairLimit` | 5 per 15 minutes | Second-factor attempts per subject and network, key `mfa.login.pair` |
-| `SecondFactorSubjectLimits` | 10 per 15 minutes and 50 per day | Per subject from any network, key `mfa.login.subject`; 1 to 4 windows |
+| `SecondFactorPairLimit` | 5 per 15 minutes | Second-factor attempts per subject and network, key `mfa.login.pair`; TOTP codes of a step-up per session, key `mfa.step-up.session` |
+| `SecondFactorSubjectLimits` | 10 per 15 minutes and 50 per day | Per subject from any network, key `mfa.login.subject`; TOTP codes of a step-up per subject from any session, key `mfa.step-up.subject`; 1 to 4 windows |
 | `FactorRenameLimit` | 20 per hour | Factor renames per subject, key `factor.rename.subject`; every admitted request counts, an invalid name or unknown factor included; without an `IAuthenticationAttemptLimiter` the route is not mapped |
 | `EmailLink` | see [email link](doc:identity-http#sign-in-by-email-link) | Email login links |
 | `Impersonation` | disabled | See [impersonation](doc:strong-authentication#impersonate-a-user-as-staff) |
@@ -488,7 +488,7 @@ same check for code that holds a `SessionIdentity`.
 | DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204; a device key id is accepted |
 | POST `/factors/recovery-codes` | session | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | session | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |
-| POST `/step-up/totp/complete` | session | as above | `{proof, assurance, expiresAt}` |
+| POST `/step-up/totp/complete` | session | as above | `{proof, assurance, expiresAt}`; 429 `Authentication.AttemptsExceeded` past the [step-up limits](doc:strong-authentication#limit-the-totp-codes-of-a-step-up) |
 | POST `/step-up/passkey` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | session | as above | `{proof, assurance, expiresAt}` |
 | POST `/step-up/device-key-approval` | browser session, only with `AddTasselliDeviceKeyApprovals` | as above | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |

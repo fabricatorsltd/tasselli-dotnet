@@ -217,11 +217,11 @@ public sealed class TasselliIdentityOptions
     /// <summary>Lifetime of a login continuation, 30 seconds to 15 minutes when set; the effective value is at most StepUpMaximumAge (5 minutes when null).</summary>
     public TimeSpan? ContinuationLifetime { get; set; }
 
-    /// <summary>Second-factor login attempts per subject and client network (key mfa.login.pair).</summary>
+    /// <summary>Second-factor login attempts per subject and client network (key mfa.login.pair), and the TOTP codes of a step-up per session (key mfa.step-up.session).</summary>
     public AttemptLimit SecondFactorPairLimit { get; set; } =
         new(TimeSpan.FromMinutes(15), 5);
 
-    /// <summary>Second-factor login attempts per subject from any network (key mfa.login.subject); a success gives its attempt back.</summary>
+    /// <summary>Second-factor login attempts per subject from any network (key mfa.login.subject), and the TOTP codes of a step-up per subject from any session (key mfa.step-up.subject); a success gives its attempt back.</summary>
     public ImmutableArray<AttemptLimit> SecondFactorSubjectLimits { get; set; } =
     [new(TimeSpan.FromMinutes(15), 10), new(TimeSpan.FromDays(1), 50)];
 

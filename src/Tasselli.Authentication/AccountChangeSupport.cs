@@ -115,17 +115,22 @@ internal static class AccountChangeTelemetry
         );
 }
 
-// The actor scope Tasselli identity registers carries the account change
-// rules. A host that registers its own scope afterwards drops them, and a
-// service it resolves under its own authority then keeps the session rule:
-// with FreshFactor in the host options, start fails instead.
+// Every actor scope Tasselli registers carries the step-up limit and, with
+// Tasselli identity, the account change rules. A host that registers its own
+// scope afterwards drops them, and a service it resolves under its own
+// authority then keeps the session rule: with FreshFactor in the host
+// options, start fails instead.
 internal static class AccountChangeRegistration
 {
     internal const string StartMessage =
         "TasselliIdentityOptions.AccountChange.Mode is FreshFactor, but an AuthenticationActorScope registered after AddTasselliIdentity replaces the one that carries the account change rules, and the IStrongAuthenticationAuthority does not supply them. Register your scope before AddTasselliIdentity, or keep Tasselli's.";
 
     internal static AuthenticationActorScope Scope(IServiceProvider provider) =>
-        new() { ChangeRules = new(() => AccountChangeSupport.From(provider)) };
+        new()
+        {
+            ChangeRules = new(() => AccountChangeSupport.From(provider)),
+            StepUpLimit = new(() => StepUpLimit.From(provider)),
+        };
 
     internal static bool Kept(
         TasselliIdentityOptions options,

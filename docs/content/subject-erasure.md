@@ -249,7 +249,7 @@ of every slice: the erasure is complete when each part of it was.
 | Provider grants (`provider_grants`) bound to the subject | Revoked at the provider, then deleted: every client of every account. Kept, with `Partial`, when the provider rejected the request or could not be reached, unless `DeleteUnrevokedOnErasure` deletes them as abandoned. A grant that cannot be revoked (`Unsupported`) or whose own payload cannot be read is deleted and audited as abandoned; while the account hash key of the store cannot be read or its row is missing, every grant is kept with `Partial`. Only with `AddTasselliProviderGrantStore`; the audit events stay |
 | Remembered factor rows (`authentication_remembered_factors`) of the subject | Deleted; their audit events stay. `Failed` with `Erasure.StoreUnreachable` when the registered `IRememberedFactorStore` keeps them outside the identity context. A host that does not map the table, because it never sets `RememberedFactor`, has nothing to erase and no `Failed` |
 | `access.zone-test.subject` limit rows and the author key of runtime blocks | The limit rows are deleted. The author key of a block the subject wrote is set to null; the block stays. `Failed` with `Erasure.StoreUnreachable` when the access tables live outside the identity context |
-| Attempt limits keyed by login or subject and network (`*.pair`) | Kept until they expire: the network is not known |
+| Attempt limits keyed by login or subject and network (`*.pair`), or by session (`mfa.step-up.session`) | Kept until they expire: the network or the session is not known |
 | Access context rows of the subject and of its actor keys | Deleted, without a second event; `Failed` with `Erasure.StoreUnreachable` when the registered access context store is over another context |
 | Detection signals of the subject | Deleted after source and detail are removed from the deliveries of their alerts |
 | Other signals naming one of `ActorKeys` | Actor removed |
@@ -522,7 +522,7 @@ party's address with mail can see it, and the attempt still raises
 
 | Residual | Bound |
 | --- | --- |
-| Attempt limit pair rows | Your longest pair window, at most 366 days; state it in your records of processing |
+| Attempt limit pair and session rows | Your longest pair window, at most 366 days; state it in your records of processing |
 | Attempt limits under a changed window or a rotated partition key | Their expiry |
 | Attempt limits of a login another account resolves to now (`LoginsSkipped`) | That account's; they are not the subject's to erase |
 | Attempt limits of a login now held by an account your resolver does not return (disabled or not eligible, so it answers null) | None: they are reset with the subject's, which resets that account's counters too |

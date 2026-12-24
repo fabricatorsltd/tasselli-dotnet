@@ -81,10 +81,14 @@ public static class StrongAuthenticationRegistration
                     ),
                 "StrongAuthenticationMethods.DeviceKeyApproval needs AddTasselliDeviceKeyApprovals."
             )
+            .Validate<IServiceProvider>(StepUpLimitNotice.Report)
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(TasselliUserIds.Random);
-        services.TryAddScoped<AuthenticationActorScope>();
+        services.TryAddSingleton<StepUpLimitNotice>();
+        // The hour each subject last raised a signal of the step-up codes.
+        services.TryAddSingleton<DeviceKeySignalState>();
+        services.TryAddScoped(AccountChangeRegistration.Scope);
         services.TryAddScoped<StrongAuthenticationService>();
         // Store, authority and optional passkey verifier are host registrations.
         return services;
