@@ -566,6 +566,50 @@ public sealed class SecretProtectionTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BinaryProtectClearsItsCopyOfThePlaintext(bool failing)
+    {
+        var provider = new RecordingProtector { Fails = failing };
+        var protector = new DataProtectionSecretProtector(provider);
+        byte[] plaintext = [1, 2, 3, 4];
+
+        if (failing)
+        {
+            Assert.Throws<CryptographicException>(() =>
+                protector.Protect(Scope(), plaintext, 4)
+            );
+        }
+        else
+        {
+            Assert.Equal([9], protector.Protect(Scope(), plaintext, 4));
+        }
+
+        Assert.Equal(plaintext, provider.ReceivedContent);
+        Assert.Equal(new byte[4], provider.Received);
+        // The caller's own buffer is the caller's to clear.
+        Assert.Equal([1, 2, 3, 4], plaintext);
+    }
+
+    [Fact]
+    public void BinaryUnprotectClearsAPlaintextOverTheBoundOnly()
+    {
+        byte[] plaintext = [1, 2, 3, 4];
+        var protector = new DataProtectionSecretProtector(
+            new RecordingProtector { Plaintext = plaintext }
+        );
+
+        Assert.Same(plaintext, protector.Unprotect(Scope(), [9], 4));
+        Assert.Equal([1, 2, 3, 4], plaintext);
+
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            protector.Unprotect(Scope(), [9], 3)
+        );
+        Assert.Equal("Secret exceeds its size bound.", error.Message);
+        Assert.Equal(new byte[4], plaintext);
+    }
+
     [Fact]
     public void ScopesAllowSixteenPurposesAndSegmentsOfAtMost200Characters()
     {
@@ -910,6 +954,29 @@ public sealed class SecretProtectionTests
             await using KeyRingContext context = Context();
             await context.Database.EnsureDeletedAsync();
         }
+    }
+
+    // Keeps the array it was given, and what it held at that moment.
+    private sealed class RecordingProtector : IDataProtector
+    {
+        public bool Fails { get; init; }
+
+        public byte[] Plaintext { get; init; } = [];
+
+        public byte[]? Received { get; private set; }
+
+        public byte[]? ReceivedContent { get; private set; }
+
+        public IDataProtector CreateProtector(string purpose) => this;
+
+        public byte[] Protect(byte[] plaintext)
+        {
+            Received = plaintext;
+            ReceivedContent = [.. plaintext];
+            return Fails ? throw new CryptographicException() : [9];
+        }
+
+        public byte[] Unprotect(byte[] protectedData) => Plaintext;
     }
 
     private sealed class EnvironmentInfo(string name) : IHostEnvironment
