@@ -48,6 +48,34 @@ public sealed class TenantDatabaseRouterTests
     }
 
     [Fact]
+    public async Task Single_router_runs_the_work_as_it_is()
+    {
+        using ServiceProvider provider = Services().BuildServiceProvider();
+        ITenantDatabaseRouter router =
+            provider.GetRequiredService<ITenantDatabaseRouter>();
+        TenantDatabase database = router.AccountDatabase;
+        Func<TenantDatabase, CancellationToken, ValueTask<short>> work = (
+            item,
+            token
+        ) => new(token.CanBeCanceled ? item.Index : (short)-1);
+        using var stop = new CancellationTokenSource();
+
+        Assert.Equal(0, await router.RunAsync(database, work, stop.Token));
+        Assert.True(router.AcceptsDispatch(database));
+        TenantDatabaseSnapshot snapshot = await router.SnapshotAsync(default);
+        Assert.Equal([database], snapshot.Databases);
+        Assert.Equal(TimeSpan.Zero, snapshot.Age);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int index = 0; index < 100; index++)
+        {
+            _ = await router.RunAsync(database, work, stop.Token);
+            _ = await router.SnapshotAsync(default);
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    [Fact]
     public async Task Single_router_opens_each_role_with_its_own_factory()
     {
         var sealer = new MarkedFactory("sealer");
@@ -104,8 +132,9 @@ public sealed class TenantDatabaseRouterTests
     public void Single_router_reports_a_principal_only_for_registered_roles()
     {
         using ServiceProvider bare = Services().BuildServiceProvider();
-        var single = (ISingleTenantDatabaseRouter)
+        ITenantDatabaseRouter single =
             bare.GetRequiredService<ITenantDatabaseRouter>();
+        Assert.IsAssignableFrom<ISingleTenantDatabaseRouter>(single);
         Assert.True(single.HasPrincipal(TenantDatabaseAccess.Application));
         Assert.False(single.HasPrincipal(TenantDatabaseAccess.Sealer));
         Assert.False(single.HasPrincipal(TenantDatabaseAccess.Retention));
@@ -116,8 +145,7 @@ public sealed class TenantDatabaseRouterTests
                 _ => new MarkedFactory("retention")
             )
             .BuildServiceProvider();
-        single = (ISingleTenantDatabaseRouter)
-            full.GetRequiredService<ITenantDatabaseRouter>();
+        single = full.GetRequiredService<ITenantDatabaseRouter>();
         Assert.True(single.HasPrincipal(TenantDatabaseAccess.Sealer));
         Assert.True(single.HasPrincipal(TenantDatabaseAccess.Retention));
         Assert.False(single.HasPrincipal((TenantDatabaseAccess)99));
@@ -170,6 +198,33 @@ public sealed class TenantDatabaseRouterTests
         );
         await started.StartAsync();
         await started.StopAsync();
+    }
+
+    [Theory]
+    [InlineData(TenantDatabaseAccess.Retention, false)]
+    [InlineData(TenantDatabaseAccess.Sealer, true)]
+    public async Task Every_router_is_asked_for_the_retention_principal(
+        TenantDatabaseAccess missing,
+        bool starts
+    )
+    {
+        using IHost host = Host(services =>
+        {
+            services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Sealer);
+            services.RequireTenantDatabaseAccess(
+                TenantDatabaseAccess.Retention
+            );
+            services.AddSingleton<ITenantDatabaseRouter>(
+                new FakeTenantRouter(0, 1)
+                {
+                    Principal = access => access != missing,
+                }
+            );
+        });
+        Exception? error = await Record.ExceptionAsync(() => host.StartAsync());
+        Assert.Equal(starts, error is null);
+        Assert.Equal(!starts, error is InvalidOperationException);
+        await host.StopAsync();
     }
 
     [Fact]

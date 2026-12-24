@@ -36,6 +36,120 @@ public sealed class MailTenantOutboxTests
         TwoNodesAsync(true);
 
     [Fact]
+    public async Task EachTenantIsSentInItsFrameAndASuspendedOneWaits()
+    {
+        await using var fixture = new MailTenantFixture(3);
+        await fixture.InitializeAsync();
+        FakeTenantRouter router = fixture.Router;
+        var frames = new ConcurrentDictionary<string, short?>();
+        var transport = new RecordingTransport
+        {
+            Behavior = (mail, _) =>
+            {
+                frames[mail.To[0]] = router.Current;
+                return Task.FromResult(
+                    new MailSubmission(mail.MessageId, DateTimeOffset.UnixEpoch)
+                );
+            },
+        };
+        await using ServiceProvider provider = fixture.Services(transport);
+        ITenantMailOutbox outbox =
+            provider.GetRequiredService<ITenantMailOutbox>();
+        for (int index = 0; index < 3; index++)
+        {
+            await outbox
+                .For(fixture.Database(index))
+                .EnqueueAndSaveAsync(
+                    MailTenantFixture.Item($"u{index}@example.test")
+                );
+        }
+        MailOutboxTenantDispatcher dispatcher =
+            provider.GetRequiredService<MailOutboxTenantDispatcher>();
+        async Task PassAsync() =>
+            await Task.WhenAll(await dispatcher.Passes.StartDueAsync(default))
+                .WaitAsync(Wait);
+        router.Suspended.Add(1);
+        router.Openings.Clear();
+
+        await PassAsync();
+        Assert.Equal(
+            [("u0@example.test", null), ("u2@example.test", (short?)2)],
+            frames
+                .Select(item => (item.Key, item.Value))
+                .OrderBy(item => item.Key, StringComparer.Ordinal)
+        );
+        Assert.DoesNotContain((short)1, router.Opened);
+        Assert.Equal(
+            MailOutboxState.Pending,
+            Assert.Single(await fixture.RowsAsync(1)).State
+        );
+
+        router.Openings.Clear();
+        router.Suspended.Clear();
+        dispatcher.Passes.Hint(1);
+        await PassAsync();
+        Assert.Equal((short?)1, frames["u1@example.test"]);
+        Assert.NotEmpty(router.Openings);
+        Assert.All(
+            router.Openings.Where(opening => opening.Index == 1),
+            opening => Assert.Equal((short?)1, opening.Frame)
+        );
+    }
+
+    [Fact]
+    public async Task ErasureRunsInTheFrameOfEachDatabaseASuspendedOneIncluded()
+    {
+        await using var fixture = new MailTenantFixture(4);
+        await fixture.InitializeAsync();
+        FakeTenantRouter router = fixture.Router;
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport(),
+            extra: services => services.AddTasselliTenantMailErasure()
+        );
+        ITenantMailOutbox outbox =
+            provider.GetRequiredService<ITenantMailOutbox>();
+        const string subject = "erase.me@example.invalid";
+        for (int index = 0; index < 4; index++)
+        {
+            await outbox
+                .For(fixture.Database(index))
+                .EnqueueAndSaveAsync(MailTenantFixture.Item(subject));
+        }
+        router.Suspended.Add(2);
+        router.Unavailable.Add(1);
+        router.Openings.Clear();
+
+        ImmutableArray<SubjectErasureStoreReport> reports = await provider
+            .GetServices<ISubjectErasureStore>()
+            .Single()
+            .EraseAsync(Erase(subject), default);
+
+        Assert.Equal(
+            [
+                SubjectErasureOutcome.Done,
+                SubjectErasureOutcome.Failed,
+                SubjectErasureOutcome.Done,
+                SubjectErasureOutcome.Done,
+            ],
+            reports.Select(report => report.Outcome)
+        );
+        Assert.Equal(
+            SubjectErasureErrors.ParticipantFailed,
+            reports[1].ErrorCode
+        );
+        Assert.Equal<short>([0, 2, 3], router.Opened.Distinct().Order());
+        Assert.All(router.Openings, opening =>
+            Assert.Equal(
+                opening.Index == 0 ? null : opening.Index,
+                opening.Frame
+            )
+        );
+        Assert.Single(await fixture.RowsAsync(1));
+        Assert.Empty(await fixture.RowsAsync(2));
+        Assert.Empty(await fixture.RowsAsync(3));
+    }
+
+    [Fact]
     public async Task APassSweepsExpiredSubmissionsOnlyEveryThirtySecondsPerDatabase()
     {
         await using var fixture = new MailTenantFixture(3);
@@ -915,6 +1029,20 @@ public sealed class MailTenantOutboxTests
         Assert.Single(last, row => row.State == MailOutboxState.Pending);
     }
 
+    private static SubjectErasureScope Erase(string address) =>
+        new(
+            Guid.NewGuid(),
+            "cloud",
+            TestUserIds.Of("user-1").ToString("D"),
+            AuthenticationRules.SubjectKey(
+                new("cloud", TestUserIds.Of("user-1"))
+            ),
+            DateTimeOffset.UtcNow
+        )
+        {
+            MailAddresses = [address],
+        };
+
     private static async Task ErasureAsync(bool server)
     {
         await using var fixture = new MailTenantFixture(4, server);
@@ -940,18 +1068,7 @@ public sealed class MailTenantOutboxTests
         ISubjectErasureStore store = Assert.Single(
             provider.GetServices<ISubjectErasureStore>()
         );
-        var scope = new SubjectErasureScope(
-            Guid.NewGuid(),
-            "cloud",
-            TestUserIds.Of("user-1").ToString("D"),
-            AuthenticationRules.SubjectKey(
-                new("cloud", TestUserIds.Of("user-1"))
-            ),
-            DateTimeOffset.UtcNow
-        )
-        {
-            MailAddresses = [subject],
-        };
+        SubjectErasureScope scope = Erase(subject);
 
         fixture.Router.Broken.Add(3);
         ImmutableArray<SubjectErasureStoreReport> reports =

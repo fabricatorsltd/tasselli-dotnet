@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Security.Erasure;
-using Tasselli.Tenancy;
 using Tasselli.Webhooks.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;

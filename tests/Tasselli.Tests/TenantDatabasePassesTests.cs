@@ -602,6 +602,111 @@ public sealed class TenantDatabasePassesTests
         await loop.WaitAsync(Wait);
     }
 
+    [Fact]
+    public async Task Every_pass_runs_in_the_frame_of_its_own_database()
+    {
+        var router = new FakeTenantRouter(0, 1, 2);
+        var seen = new ConcurrentDictionary<short, (short?, short?)>();
+        var together = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        int entered = 0;
+        var passes = Passes(
+            router,
+            new() { Parallelism = 3 },
+            new ManualClock(),
+            async (database, _) =>
+            {
+                short? before = router.Current;
+                if (Interlocked.Increment(ref entered) == 3)
+                {
+                    together.SetResult();
+                }
+                await together.Task.WaitAsync(Wait, CancellationToken.None);
+                seen[database.Index] = (before, router.Current);
+                return false;
+            }
+        );
+
+        await RunDue(passes, 3);
+
+        // Index 0 has no tenant, so no frame.
+        Assert.Equal((null, null), seen[0]);
+        Assert.Equal(((short)1, (short)1), seen[1]);
+        Assert.Equal(((short)2, (short)2), seen[2]);
+        Assert.Null(router.Current);
+    }
+
+    [Fact]
+    public async Task A_frame_that_does_not_open_fails_the_pass()
+    {
+        var clock = new ManualClock();
+        var router = new FakeTenantRouter(1, 2);
+        router.Unavailable.Add(1);
+        var runs = new ConcurrentQueue<short>();
+        var passes = Passes(
+            router,
+            new() { IdleInterval = TimeSpan.FromSeconds(1) },
+            clock,
+            (database, _) =>
+            {
+                runs.Enqueue(database.Index);
+                return ValueTask.FromResult(false);
+            }
+        );
+
+        await RunDue(passes, 2);
+        Assert.Equal([(short)2], runs);
+
+        // Skipped for the failure delay, as any other failed pass.
+        router.Unavailable.Clear();
+        clock.Advance(TimeSpan.FromSeconds(29));
+        passes.Hint(1);
+        await RunDue(passes, 1);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await RunDue(passes, 2);
+        Assert.Equal(1, runs.Count(index => index == 1));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_dispatch_leaves_out_a_database_that_accepts_none(
+        bool dispatch
+    )
+    {
+        var clock = new ManualClock();
+        var router = new FakeTenantRouter(1, 2);
+        router.Suspended.Add(1);
+        var runs = new ConcurrentQueue<short>();
+        var passes = Passes(
+            router,
+            new()
+            {
+                IdleInterval = TimeSpan.FromSeconds(1),
+                DispatchOnly = dispatch,
+            },
+            clock,
+            (database, _) =>
+            {
+                runs.Enqueue(database.Index);
+                return ValueTask.FromResult(false);
+            }
+        );
+
+        await RunDue(passes, 2);
+        Assert.Equal(dispatch ? new short[] { 2 } : [1, 2], runs.Order());
+        Assert.Equal(runs.Order(), router.Runs.Order());
+
+        // It waits as an idle database, not as a failed one, and the end of
+        // the suspension is seen without a new listing.
+        router.Suspended.Clear();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await RunDue(passes, 2);
+        Assert.Equal(dispatch ? 1 : 2, runs.Count(index => index == 1));
+        Assert.Equal(1, router.Listings);
+    }
+
     private static TenantDatabasePasses Passes(
         ITenantDatabaseRouter router,
         TenantDatabasePassesOptions options,

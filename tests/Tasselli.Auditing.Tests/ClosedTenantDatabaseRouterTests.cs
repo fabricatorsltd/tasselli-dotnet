@@ -2,9 +2,8 @@ using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Tasselli.Tenancy;
-using Xunit;
 
-namespace Tasselli.Auditing.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class ClosedTenantDatabaseRouterTests
 {

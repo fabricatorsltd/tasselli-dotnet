@@ -19,18 +19,6 @@ internal sealed class FakeTenantRouter : ITenantDatabaseRouter
     private int _listings;
     private int _indexQueries;
 
-    public FakeTenantRouter(params short[] indexes)
-    {
-        _indexes.AddRange(indexes);
-        AccountDatabase = new(indexes.FirstOrDefault());
-    }
-
-    public FakeTenantRouter(ITenantDatabaseRouter inner)
-    {
-        _inner = inner;
-        AccountDatabase = inner.AccountDatabase;
-    }
-
     public TenantDatabase AccountDatabase { get; init; }
 
     public int Listings => Volatile.Read(ref _listings);
@@ -85,6 +73,18 @@ internal sealed class FakeTenantRouter : ITenantDatabaseRouter
         CancellationToken,
         ValueTask<DbContext>
     >? Open { get; init; }
+
+    public FakeTenantRouter(params short[] indexes)
+    {
+        _indexes.AddRange(indexes);
+        AccountDatabase = new(indexes.FirstOrDefault());
+    }
+
+    public FakeTenantRouter(ITenantDatabaseRouter inner)
+    {
+        _inner = inner;
+        AccountDatabase = inner.AccountDatabase;
+    }
 
     public void Add(short index)
     {

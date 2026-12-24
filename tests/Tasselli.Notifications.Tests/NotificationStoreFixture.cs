@@ -647,12 +647,15 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         // Never completes and ignores its token.
         public bool Hanging { get; set; }
 
+        public Action<InboxNotice>? OnSend { get; set; }
+
         public Task SendAsync(
             InboxNotice notice,
             CancellationToken cancellationToken
         )
         {
             Notices.Enqueue(notice);
+            OnSend?.Invoke(notice);
             if (Hanging)
             {
                 return new TaskCompletionSource().Task;

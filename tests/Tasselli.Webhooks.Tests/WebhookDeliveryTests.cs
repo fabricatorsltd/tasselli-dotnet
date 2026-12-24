@@ -7,7 +7,6 @@ using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Kernel.Webhooks;
 using Tasselli.Security.DataProtection;
-using Tasselli.Tenancy;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
 

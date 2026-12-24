@@ -25,6 +25,37 @@ public sealed class NotificationTenantTests
     private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
 
     [Fact]
+    public async Task EachTenantIsDispatchedInItsFrameAndASuspendedOneWaits()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: true
+        );
+        FakeTenantRouter router = fixture.Router;
+        var frames = new ConcurrentQueue<(string Scope, short? Frame)>();
+        fixture.Channel.OnSend = notice =>
+            frames.Enqueue((notice.Scope, router.Current));
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+        await fixture.PublishAsync(Publication("a/1", "p-1"));
+        await fixture.PublishAsync(Publication("b/1", "p-1"));
+        router.Suspended.Add(1);
+        router.Openings.Clear();
+
+        Assert.Equal(3, await StartAsync(dispatcher));
+        Assert.Equal([("b/1", (short?)2)], frames);
+        Assert.DoesNotContain((short)1, router.Opened);
+
+        router.Suspended.Clear();
+        dispatcher.Passes.Hint(1);
+        await StartAsync(dispatcher);
+        Assert.Equal([("b/1", (short?)2), ("a/1", (short?)1)], frames);
+        Assert.Contains((short)1, router.Opened);
+        Assert.All(router.Openings, opening =>
+            Assert.True(opening.Index == 0 || opening.Frame == opening.Index)
+        );
+    }
+
+    [Fact]
     public async Task TheStoreGuardRefusesAnUnplacedContextAndTheAccountScopeOnATenantDatabase()
     {
         await using NotificationStoreFixture fixture = await CreateAsync(

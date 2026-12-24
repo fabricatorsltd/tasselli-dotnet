@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text.Json;
@@ -286,6 +285,43 @@ public sealed class NotificationErasureTests
                 .Redact(new string('x', 159) + "\U0001F600", [], [], 160)
                 .Length
         );
+    }
+
+    [Fact]
+    public async Task EachDatabaseIsErasedInItsFrameASuspendedOneIncluded()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: true
+        );
+        await h.SeedAsync();
+        await SeedAsync(fixture, h.A, h.B);
+        FakeTenantRouter router = fixture.Router;
+        router.Suspended.Add(2);
+        router.Unavailable.Add(1);
+        router.Openings.Clear();
+
+        SubjectErasureReport report = await h.Eraser(stores: [Store(router)])
+            .EraseAsync(Request(h), default);
+
+        Assert.Equal(
+            [
+                ("notifications:0", SubjectErasureOutcome.Done),
+                ("notifications:1", SubjectErasureOutcome.Failed),
+                ("notifications:2", SubjectErasureOutcome.Done),
+            ],
+            Notifications(report).Select(item => (item.Store, item.Outcome))
+        );
+        Assert.Equal<short>([0, 2], router.Opened.Distinct().Order());
+        Assert.All(router.Openings, opening =>
+            Assert.Equal(
+                opening.Index == 0 ? null : opening.Index,
+                opening.Frame
+            )
+        );
+        string key = AuthenticationRules.SubjectKey(h.A);
+        Assert.Equal(1, await AddressedAsync(fixture, 1, key));
+        Assert.Equal(0, await AddressedAsync(fixture, 2, key));
     }
 
     private static async Task FailingAsync(bool server)

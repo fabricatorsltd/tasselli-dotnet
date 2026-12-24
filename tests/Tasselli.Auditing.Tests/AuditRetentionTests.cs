@@ -875,6 +875,48 @@ public sealed class AuditRetentionTests
         Assert.Equal(new(0, 0, 0), await retention.RetireDatabaseAsync(new(0)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RetentionRunsInTheFrameOfItsDatabaseASuspendedOneIncluded(
+        bool byChain
+    )
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        var router = new FakeTenantRouter(1)
+        {
+            AccountDatabase = new(0),
+            Open = (_, _, _) => new(f.CreateDbContext()),
+        };
+        router.Suspended.Add(1);
+        using AuditRetention retention = f.Retention(router: router);
+
+        if (byChain)
+        {
+            AuditRetirement? retired = await retention.RetireChainAsync(
+                new(1),
+                AuditRetentionFixture.Chain
+            );
+            Assert.Equal(7, retired!.ThroughSequence);
+        }
+        else
+        {
+            Assert.Equal(new(1, 0, 7), await retention.RetireAsync());
+        }
+
+        Assert.Equal([(short)1], router.Runs);
+        Assert.NotEmpty(router.Openings);
+        Assert.All(router.Openings, opening =>
+            Assert.Equal(
+                (1, TenantDatabaseAccess.Retention, (short?)1),
+                (opening.Index, opening.Access, opening.Frame)
+            )
+        );
+    }
+
     [Fact]
     public async Task OnlyAChainOfThatDatabaseIsRetiredByItsId()
     {

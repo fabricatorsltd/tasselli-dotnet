@@ -560,6 +560,57 @@ public sealed class AuditTenantSealerTests
     }
 
     [Fact]
+    public async Task SealingRunsInTheFrameOfEachDatabaseASuspendedOneIncluded()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            2
+        );
+        FakeTenantRouter router = tenants.Router;
+        var anchor = new RecordingAnchor { Frame = () => router.Current };
+        using AuditTenantSealer sealer = tenants.Sealer(anchor);
+        foreach (short index in new short[] { 1, 2 })
+        {
+            for (int entry = 0; entry < 3; entry++)
+            {
+                await tenants.WriteAsync(index, $"s{index}.c-acme");
+            }
+        }
+        router.Suspended.Add(2);
+        void AssertFramed(params short[] databases)
+        {
+            Assert.Equal<short>(databases, router.Opened.Distinct().Order());
+            Assert.All(router.Openings, opening =>
+                Assert.Equal(
+                    opening.Index == 0 ? null : opening.Index,
+                    opening.Frame
+                )
+            );
+            router.Openings.Clear();
+        }
+        router.Openings.Clear();
+        router.Runs.Clear();
+
+        // The pass maintains its database too, in the frame it already has.
+        tenants.Advance(TimeSpan.FromHours(2));
+        await Task.WhenAll(await sealer.Passes.StartDueAsync(default));
+        Assert.Equal<short>([0, 1, 2], router.Runs.Order());
+        AssertFramed(0, 1, 2);
+        Assert.Equal(2, anchor.Frames.Count);
+        Assert.Equal((short?)1, anchor.Frames["Records:s1.c-acme"]);
+        Assert.Equal((short?)2, anchor.Frames["Records:s2.c-acme"]);
+
+        TenantDatabase database = new(2);
+        await tenants.WriteAsync(2, "s2.c-acme");
+        Assert.Equal(1, await sealer.SealDatabaseAsync(database));
+        AssertFramed(2);
+        await sealer.MaintainDatabaseAsync(database);
+        AssertFramed(2);
+        await sealer.RequeueOrphansAsync(database);
+        AssertFramed(2);
+    }
+
+    [Fact]
     public async Task APassMaintainsItsDatabaseOncePerIntervalAndOrphansAreRequeued()
     {
         await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
@@ -1378,6 +1429,11 @@ public sealed class AuditTenantSealerTests
 
         public ConcurrentDictionary<Guid, short> Databases { get; } = new();
 
+        // The frame each chain was anchored in.
+        public Func<short?>? Frame { get; init; }
+
+        public ConcurrentDictionary<string, short?> Frames { get; } = new();
+
         public bool Refusing { get; set; }
 
         public ValueTask<string?> AnchorAsync(
@@ -1396,6 +1452,7 @@ public sealed class AuditTenantSealerTests
         )
         {
             Anchored.Enqueue(checkpoint);
+            Frames[checkpoint.ChainId] = Frame?.Invoke();
             return ValueTask.FromResult<string?>(
                 Refusing ? null : "receipt:" + checkpoint.Id
             );

@@ -28,6 +28,18 @@ public sealed class TenantDatabaseHealthCheckTests
     }
 
     [Fact]
+    public async Task The_list_of_the_check_is_the_snapshot()
+    {
+        FakeTenantRouter router = Router();
+
+        HealthReportEntry entry = await CheckAsync(router);
+
+        Assert.Equal(HealthStatus.Healthy, entry.Status);
+        Assert.Equal<short>([0, 1, 2], [.. router.Opened.Order()]);
+        Assert.Equal(0, router.Listings);
+    }
+
+    [Fact]
     public async Task A_tenant_database_that_is_down_only_degrades()
     {
         FakeTenantRouter router = Router(down: [2], throwing: [1]);
