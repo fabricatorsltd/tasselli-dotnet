@@ -275,6 +275,77 @@ altri mittenti proseguono (con il dispatcher per tenant, la pausa vale per quel
 mittente in quel database). Ogni tentativo di invio scrive una riga nel registro
 degli invii.
 
+### Riservare posti alla posta urgente
+
+Il dispatcher prende per primi gli elementi pronti da più tempo, quindi un avviso di
+sicurezza accodato dopo una newsletter numerosa la aspetta tutta. Una corsia riserva
+posti in ogni batch agli elementi che indichi per chiave di template o app id:
+
+```csharp
+builder.Services.AddTasselliMailOutbox<AppDbContext>(options =>
+{
+    options.MessageIdDomain = "mail.example.com";
+    options.DefaultFrom = "Example <noreply@example.com>";
+    options.Lanes.Add(new MailOutboxLane
+    {
+        TemplateKeys = { "password.reset", "security.alert" },
+        Reserved = 3,
+    });
+});
+```
+
+- **Quali elementi.** Un elemento appartiene a una corsia quando il suo app id è in
+  `AppIds` o la sua chiave di template è in `TemplateKeys`. Un elemento di due
+  corsie attende in entrambe, occupa un solo posto e viene inviato una volta sola.
+- **Posti.** Con `BatchSize` 10 e la corsia qui sopra, un batch prende fino a 3
+  avvisi e fino a 7 altri elementi, in ogni gruppo prima i lease scaduti, e invia
+  per primi gli avvisi. I posti che non servono a un gruppo vanno all'altro, quindi
+  un arretrato da una parte non trattiene mai l'altra. Un elemento senza corsia
+  viene sempre inviato: i posti `Reserved` di tutte le corsie sommano a meno di
+  `BatchSize`, altrimenti l'avvio fallisce.
+- **Quanto aspetta un avviso.** `Reserved` conta i posti in un batch, non gli invii
+  contemporanei. Un nuovo avviso aspetta il batch in corso, al massimo circa
+  `ceil(BatchSize / Parallelism)` volte `SubmitTimeout` più la generazione e la lettura
+  degli allegati, e poi gli avvisi pronti prima di lui. Un `BatchSize` più basso o un
+  `Parallelism` più alto accorciano l'attesa.
+- **Pause.** Un mittente limitato dal provider è in pausa in ogni corsia, quindi una
+  pausa del trasporto di sistema trattiene anche i suoi avvisi. Dai alla posta
+  urgente un `Sender` proprio quando la posta massiva può esaurire il limite del
+  provider. Ogni gruppo guarda solo i suoi `3 * BatchSize` elementi pronti da più
+  tempo, quindi molti elementi di un mittente in pausa possono lasciare posti vuoti
+  e trattenere il resto del loro gruppo finché la pausa non finisce.
+- **Modifiche e deploy.** La riga non salva nulla sulle corsie: non richiedono
+  migrazioni e valgono per la posta già in coda. Ogni acquisizione resta un solo
+  aggiornamento condizionale per riga, quindi nodi con corsie diverse non inviano mai
+  un elemento due volte.
+- **Database dei tenant.** Il dispatcher per tenant applica le corsie al batch di ogni
+  database.
+
+Ogni corsia aggiunge una lettura a ogni batch, e una seconda a un batch che cerca
+anche i lease scaduti. La lettura degli elementi pronti segue l'indice
+`(State, DueUtcTicks)` e controlla l'app id e la chiave di template di ogni riga
+finché ne ha abbastanza, quindi una corsia con poca posta scorre tutto l'arretrato
+pronto.
+
+Indica in una corsia la posta urgente, non quella massiva. Con la posta massiva in
+una corsia è la lettura di tutta l'altra posta a scorrere quell'arretrato, e un
+indice non la aiuta, perché cerca le righe che non corrispondono a nessuna corsia.
+
+Se i tuoi arretrati diventano grandi, aggiungi un indice sulla colonna che le corsie
+indicano e genera la migrazione. Una corsia che indica sia app id sia chiavi di
+template ha bisogno di un indice per ciascuna colonna:
+
+```csharp
+modelBuilder.ApplyConfiguration(new MailOutboxConfiguration("mail", customize: b =>
+    b.HasIndex(r => new { r.State, r.TemplateKey, r.DueUtcTicks })));
+```
+
+Su SQL Server senza `READ_COMMITTED_SNAPSHOT`, una corsia con poca posta può anche
+attendere le transazioni che hanno accodato elementi e non sono ancora confermate,
+perché la sua lettura arriva alle righe pronte più recenti. Una lettura che va in
+timeout chiude il batch per tutte le corsie, con un errore nel log, e un polling
+successivo riprova.
+
 ### Classificare gli errori
 
 `IMailFailureClassifier` riceve ogni errore con la sua fase (`Prepare`,
@@ -537,6 +608,7 @@ lascerebbe non cancellati gli altri database dei tenant.
 | `MessageIdDomain` | obbligatorio | nome host |
 | `DefaultFrom` | obbligatorio per il dispatcher | |
 | `BatchSize`, `Parallelism` | 10, 1 | 1-100, 1-16 |
+| `Lanes` | vuoto | al massimo 8, ognuna con fino a 32 app id e 32 chiavi di template; `Reserved` almeno 1, in tutto meno di `BatchSize` |
 | `PollInterval`, `SubmitTimeout` | 5 s, 60 s | |
 | `Lease`, `MaxClockSkew` | 10 min, 30 s | `Lease` almeno `2 * SubmitTimeout + 10 * SourceTimeout + MaxClockSkew`, 7,5 min con i valori predefiniti; al massimo 1 h |
 | `MaxAttempts` | 6 | 1-50 |

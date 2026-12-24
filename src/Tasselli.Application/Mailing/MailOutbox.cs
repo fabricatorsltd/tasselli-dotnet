@@ -526,6 +526,41 @@ public sealed class MailOutboxRejectedException : Exception
 }
 
 /// <summary>
+/// Outbox items that fill places of their own in every batch, so a backlog of
+/// other mail does not hold them back. An item belongs to the lane when its app
+/// id is one of AppIds or its template key is one of TemplateKeys. A lane names
+/// at least one app id or template key.
+/// </summary>
+public sealed class MailOutboxLane
+{
+    /// <summary>The most lanes of one outbox.</summary>
+    public const int MaximumLanes = 8;
+
+    /// <summary>The most app ids, and the most template keys, of one lane.</summary>
+    public const int MaximumKeys = 32;
+
+    /// <summary>App ids whose items belong to the lane.</summary>
+    public IList<string> AppIds { get; } = [];
+
+    /// <summary>Template keys whose items belong to the lane.</summary>
+    public IList<string> TemplateKeys { get; } = [];
+
+    /// <summary>Places of every batch the lane fills before other items; at least 1, the default. The places it does not need go to the others.</summary>
+    public int Reserved { get; set; } = 1;
+
+    /// <summary>Redacted.</summary>
+    public override string ToString() => "[mail outbox lane]";
+
+    internal bool IsValid() =>
+        Reserved is >= 1 and < 100
+        && AppIds.Count + TemplateKeys.Count > 0
+        && AppIds.Count <= MaximumKeys
+        && TemplateKeys.Count <= MaximumKeys
+        && AppIds.All(LocalizedMailTemplates.IsIdentifier)
+        && TemplateKeys.All(LocalizedMailTemplates.IsIdentifier);
+}
+
+/// <summary>
 /// Trusted host configuration of the outbox and its dispatcher. Validation
 /// runs at start; DefaultFrom is required only when the dispatcher is
 /// registered.
@@ -536,6 +571,14 @@ public sealed class MailOutboxOptions
     public string? DefaultFrom { get; set; }
     public int BatchSize { get; set; } = 10;
     public int Parallelism { get; set; } = 1;
+
+    /// <summary>
+    /// Items that keep places in every batch, such as security notices next to
+    /// a newsletter. Empty by default: the items due first go first. At most
+    /// MailOutboxLane.MaximumLanes, whose Reserved places add up to less than
+    /// BatchSize: the others are for the items of no lane.
+    /// </summary>
+    public IList<MailOutboxLane> Lanes { get; } = [];
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(5);
     public TimeSpan SubmitTimeout { get; set; } = TimeSpan.FromSeconds(60);
     public TimeSpan MaxClockSkew { get; set; } = TimeSpan.FromSeconds(30);
@@ -587,6 +630,9 @@ public sealed class MailOutboxOptions
         )
         && BatchSize is >= 1 and <= 100
         && Parallelism is >= 1 and <= 16
+        && Lanes.Count <= MailOutboxLane.MaximumLanes
+        && Lanes.All(lane => lane?.IsValid() == true)
+        && (Lanes.Count == 0 || Lanes.Sum(lane => lane.Reserved) < BatchSize)
         && Within(PollInterval, TimeSpan.FromMilliseconds(100), Minutes(5))
         && Within(SubmitTimeout, TimeSpan.FromSeconds(5), Minutes(10))
         && Within(MaxClockSkew, TimeSpan.Zero, Minutes(5))

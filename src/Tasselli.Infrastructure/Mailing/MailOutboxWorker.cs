@@ -210,6 +210,25 @@ internal sealed class MailOutboxWorker(
                 )
             );
 
+    // The oldest due rows of a share, on the (State, DueUtcTicks) index.
+    internal static IQueryable<MailOutboxCandidate> Due(
+        IQueryable<MailOutboxRecord> set,
+        MailOutboxShare share,
+        long now,
+        int take
+    ) =>
+        Of(
+                set.Where(row =>
+                    row.State == MailOutboxState.Pending
+                    && row.DueUtcTicks <= now
+                ),
+                share
+            )
+            .OrderBy(row => row.DueUtcTicks)
+            .ThenBy(row => row.Id)
+            .Take(take)
+            .Select(row => new MailOutboxCandidate(row.Id, row.Sender));
+
     // One autocommit statement per row, keyed by the primary key; the
     // predicate re-checks the state, so a concurrent claimer gets 0 rows.
     internal static Task<int> ClaimRowAsync(
@@ -360,9 +379,36 @@ internal sealed class MailOutboxWorker(
 
     private long Now() => clock.GetUtcNow().UtcTicks;
 
-    // Expired leases first, so a pending backlog never holds them back. Left
-    // is true when expired leases that could be claimed remain, or when the
-    // read came back full and may hide some.
+    // Leases that ended, on the (State, LeaseExpiresUtcTicks) index.
+    private static IQueryable<MailOutboxCandidate> Expired(
+        IQueryable<MailOutboxRecord> set,
+        MailOutboxShare share,
+        long now,
+        int take
+    ) =>
+        Of(
+                set.Where(row =>
+                    row.State == MailOutboxState.Leased
+                    && row.LeaseExpiresUtcTicks <= now
+                ),
+                share
+            )
+            .OrderBy(row => row.LeaseExpiresUtcTicks)
+            .ThenBy(row => row.Id)
+            .Take(take)
+            .Select(row => new MailOutboxCandidate(row.Id, row.Sender));
+
+    private static IQueryable<MailOutboxRecord> Of(
+        IQueryable<MailOutboxRecord> rows,
+        MailOutboxShare share
+    ) => share.Rows is { } lane ? rows.Where(lane) : rows;
+
+    // Every share fills its own places first, expired leases before pending
+    // rows, so neither a backlog nor another lane holds them back; the places
+    // an idle share leaves go to the others. A share reads only its oldest rows,
+    // so paused senders among them can leave places empty. Left is true when
+    // expired leases that could be claimed remain, or when a read came back full
+    // and may hide some.
     private async Task<(MailOutboxRecord[] Rows, bool Left)> ClaimAsync(
         MailOutboxOptions settings,
         bool includeExpired,
@@ -373,27 +419,102 @@ internal sealed class MailOutboxWorker(
         int take = 3 * settings.BatchSize;
         await using DbContext context = await open(cancellationToken);
         DbSet<MailOutboxRecord> set = context.Set<MailOutboxRecord>();
-        var pending = await set.AsNoTracking()
-            .Where(row =>
-                row.State == MailOutboxState.Pending && row.DueUtcTicks <= now
-            )
-            .OrderBy(row => row.DueUtcTicks)
-            .ThenBy(row => row.Id)
-            .Take(take)
-            .Select(row => new { row.Id, row.Sender })
-            .ToArrayAsync(cancellationToken);
-        var expired = includeExpired
-            ? await set.AsNoTracking()
-                .Where(row =>
-                    row.State == MailOutboxState.Leased
-                    && row.LeaseExpiresUtcTicks <= now
+        MailOutboxShare[] shares = MailOutboxShare.Of(settings);
+        var queues = new ClaimQueue[shares.Length];
+        bool left = false;
+        for (int index = 0; index < shares.Length; index++)
+        {
+            MailOutboxShare share = shares[index];
+            MailOutboxCandidate[] pending = await Due(
+                    set.AsNoTracking(),
+                    share,
+                    now,
+                    take
                 )
-                .OrderBy(row => row.LeaseExpiresUtcTicks)
-                .ThenBy(row => row.Id)
-                .Take(take)
-                .Select(row => new { row.Id, row.Sender })
-                .ToArrayAsync(cancellationToken)
-            : [];
+                .ToArrayAsync(cancellationToken);
+            MailOutboxCandidate[] expired = includeExpired
+                ? await Expired(set.AsNoTracking(), share, now, take)
+                    .ToArrayAsync(cancellationToken)
+                : [];
+            left |= expired.Length == take;
+            queues[index] = Queue(pending, expired, now);
+        }
+        var token = Guid.NewGuid();
+        long until = now + settings.Lease.Ticks;
+        var won = new List<Guid>(settings.BatchSize);
+        async Task FillAsync(ClaimQueue queue, int places)
+        {
+            int limit = Math.Min(won.Count + places, settings.BatchSize);
+            while (won.Count < limit && queue.Next < queue.Ids.Length)
+            {
+                int index = queue.Next++;
+                Guid id = queue.Ids[index];
+                if (won.Contains(id))
+                {
+                    // An item of two lanes, claimed for the first one.
+                    continue;
+                }
+                try
+                {
+                    if (
+                        await ClaimRowAsync(
+                            set,
+                            id,
+                            now,
+                            token,
+                            until,
+                            cancellationToken
+                        ) == 1
+                    )
+                    {
+                        won.Add(id);
+                    }
+                }
+                catch (Exception error)
+                    when (StoreFailure.Is(error)
+                        || error is RetryLimitExceededException
+                    )
+                {
+                    // A lock conflict or deadlock loses this claim only.
+                    left |= index < queue.Recovered;
+                }
+            }
+        }
+        for (int index = 0; index < shares.Length; index++)
+        {
+            await FillAsync(queues[index], shares[index].Places);
+        }
+        foreach (ClaimQueue queue in queues)
+        {
+            await FillAsync(queue, settings.BatchSize);
+            left |= queue.Next < queue.Recovered;
+        }
+        MailTelemetry.OutboxClaimed.Add(won.Count);
+        MailOutboxRecord[] rows =
+            won.Count == 0
+                ? []
+                : await set.AsNoTracking()
+                    .Where(row =>
+                        row.LeaseToken == token
+                        && row.State == MailOutboxState.Leased
+                    )
+                    .ToArrayAsync(cancellationToken);
+        if (shares.Length > 1)
+        {
+            // Sent in the order claimed: the reserved places go first.
+            rows = [.. rows.OrderBy(row => won.IndexOf(row.Id))];
+        }
+        return (rows, left);
+    }
+
+    // The rows whose sender is not paused, each group in random order so that
+    // several nodes seldom try the same row.
+    private ClaimQueue Queue(
+        MailOutboxCandidate[] pending,
+        MailOutboxCandidate[] expired,
+        long now
+    )
+    {
         Guid[] recovered =
         [
             .. expired
@@ -409,49 +530,7 @@ internal sealed class MailOutboxWorker(
         ];
         RandomNumberGenerator.Shuffle(recovered.AsSpan());
         RandomNumberGenerator.Shuffle(due.AsSpan());
-        Guid[] candidates = [.. recovered, .. due];
-        bool left = expired.Length == take;
-        var token = Guid.NewGuid();
-        long until = now + settings.Lease.Ticks;
-        int won = 0;
-        for (int index = 0; index < candidates.Length; index++)
-        {
-            if (won >= settings.BatchSize)
-            {
-                left |= index < recovered.Length;
-                break;
-            }
-            try
-            {
-                won += await ClaimRowAsync(
-                    set,
-                    candidates[index],
-                    now,
-                    token,
-                    until,
-                    cancellationToken
-                );
-            }
-            catch (Exception error)
-                when (StoreFailure.Is(error)
-                    || error is RetryLimitExceededException
-                )
-            {
-                // A lock conflict or deadlock loses this claim only.
-                left |= index < recovered.Length;
-            }
-        }
-        MailTelemetry.OutboxClaimed.Add(won);
-        MailOutboxRecord[] rows =
-            won == 0
-                ? []
-                : await set.AsNoTracking()
-                    .Where(row =>
-                        row.LeaseToken == token
-                        && row.State == MailOutboxState.Leased
-                    )
-                    .ToArrayAsync(cancellationToken);
-        return (rows, left);
+        return new([.. recovered, .. due], recovered.Length);
     }
 
     // Expired Submitting rows: the node may have sent the mail, so the
@@ -1693,6 +1772,15 @@ internal sealed class MailOutboxWorker(
             });
     }
 
+    // The rows one share may claim; the first Recovered ones are expired
+    // leases, and Next is the first one not tried yet.
+    private sealed class ClaimQueue(Guid[] ids, int recovered)
+    {
+        public Guid[] Ids { get; } = ids;
+        public int Recovered { get; } = recovered;
+        public int Next { get; set; }
+    }
+
     private enum ObserverCall
     {
         None,
@@ -1717,6 +1805,9 @@ internal sealed class MailOutboxWorker(
         public ObserverCall Observer { get; init; }
     }
 }
+
+/// <summary>A row a batch may claim, and the sender whose pause holds it.</summary>
+internal readonly record struct MailOutboxCandidate(Guid Id, string? Sender);
 
 /// <summary>
 /// What one batch did: the items claimed, whether the sweep of expired

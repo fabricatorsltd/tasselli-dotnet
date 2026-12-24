@@ -32,6 +32,12 @@
   che non lo chiama si comporta come prima. `EfMailOutbox`, `EfMailPreviewStore` e
   `MailOutboxDispatcher` prendono un nuovo parametro facoltativo nel costruttore, che
   rompe la compatibilità binaria: ricompila il codice che li costruisce.
+- Aggiunge `MailOutboxOptions.Lanes`, opt-in, così un grande arretrato non ritarda più
+  la posta urgente. Una `MailOutboxLane` riserva `Reserved` posti di ogni batch agli
+  elementi degli app id o delle chiavi di template che indica; i posti che non le
+  servono vanno all'altra posta, che ne conserva sempre alcuni propri. Funziona con il
+  dispatcher singolo e con quello per tenant, non richiede migrazioni e vale per la
+  posta già in coda. Un host che non imposta corsie invia le stesse query di prima.
 
 ## 0.39.1 (2026-12-23)
 

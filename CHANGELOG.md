@@ -30,6 +30,12 @@
   behaves as before. `EfMailOutbox`, `EfMailPreviewStore` and `MailOutboxDispatcher`
   take a new optional constructor parameter, which breaks binary compatibility:
   recompile code that constructs them.
+- Add `MailOutboxOptions.Lanes`, opt-in, so that a large backlog no longer delays
+  urgent mail. A `MailOutboxLane` keeps `Reserved` places of every batch for the items
+  of the app ids or template keys it names; the places it does not need go to the
+  other mail, which always keeps some of its own. It works for the single and the
+  tenant dispatcher, needs no migration and applies to mail already queued. A host
+  that sets no lane sends the same queries as before.
 
 ## 0.39.1 (2026-12-23)
 

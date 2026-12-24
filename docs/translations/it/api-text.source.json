@@ -3758,5 +3758,12 @@
   "The code stored on the row and in the delivery log and given to the observer; never personal data.",
   "The code of the refusal.",
   "Gives the mail outbox its own protector, such as one over a separate key ring: the writer, the dispatchers, IMailOutbox, the previews and the mail erasure use it, and every other module keeps the registered IBinarySecretProtector. Drain the outbox first: what another protector wrote becomes unreadable. Every process that writes, sends, previews or erases mail must register the same one. Its place among the other registrations does not matter; the last call wins.",
-  "Creates the protector once per container."
+  "Creates the protector once per container.",
+  "Outbox items that fill places of their own in every batch, so a backlog of other mail does not hold them back. An item belongs to the lane when its app id is one of AppIds or its template key is one of TemplateKeys. A lane names at least one app id or template key.",
+  "The most lanes of one outbox.",
+  "The most app ids, and the most template keys, of one lane.",
+  "App ids whose items belong to the lane.",
+  "Template keys whose items belong to the lane.",
+  "Places of every batch the lane fills before other items; at least 1, the default. The places it does not need go to the others.",
+  "Items that keep places in every batch, such as security notices next to a newsletter. Empty by default: the items due first go first. At most MailOutboxLane.MaximumLanes, whose Reserved places add up to less than BatchSize: the others are for the items of no lane."
 ]

@@ -257,6 +257,73 @@ explicit Retry-After pauses that sender on the node; other senders continue (wit
 the tenant dispatcher, the pause holds for that sender in that database).
 Every submission attempt writes one delivery log row.
 
+### Keep places for urgent mail
+
+The dispatcher takes the items due first, so a security notice queued after a large
+newsletter waits for all of it. A lane keeps places in every batch for the items you
+name by template key or app id:
+
+```csharp
+builder.Services.AddTasselliMailOutbox<AppDbContext>(options =>
+{
+    options.MessageIdDomain = "mail.example.com";
+    options.DefaultFrom = "Example <noreply@example.com>";
+    options.Lanes.Add(new MailOutboxLane
+    {
+        TemplateKeys = { "password.reset", "security.alert" },
+        Reserved = 3,
+    });
+});
+```
+
+- **Which items.** An item belongs to a lane when its app id is in `AppIds` or its
+  template key is in `TemplateKeys`. An item of two lanes waits in both, takes one
+  place and is sent once.
+- **Places.** With `BatchSize` 10 and the lane above, a batch takes up to 3 notices
+  and up to 7 other items, in each group the expired leases first, and sends the
+  notices first. The places one group does not need go to the other, so a backlog on
+  either side never holds back the other. An item of no lane is always sent: the
+  `Reserved` places of all the lanes add up to less than `BatchSize`, or the start
+  fails.
+- **How long a notice waits.** `Reserved` counts places in a batch, not sends at the
+  same time. A new notice waits for the batch in progress, at most about
+  `ceil(BatchSize / Parallelism)` times `SubmitTimeout` plus rendering and attachment
+  reads, and then for the notices due before it. A lower `BatchSize` or a higher
+  `Parallelism` shortens that wait.
+- **Pauses.** A throttled sender is paused in every lane, so a pause of the system
+  transport holds its notices too. Give urgent mail its own `Sender` when the bulk
+  mail can exhaust the provider's limit. Each group looks only at its
+  `3 * BatchSize` items due first, so many items of a paused sender can leave places
+  empty and hold back the rest of their group until the pause ends.
+- **Changes and deploys.** The row stores nothing about lanes: they need no
+  migration and apply to mail already in the queue. Each claim is still one
+  conditional update per row, so nodes with different lanes never send an item twice.
+- **Tenant databases.** The tenant dispatcher applies the lanes to each database's
+  batch.
+
+Each lane adds one read to every batch, and a second one to a batch that also looks
+for expired leases. The read of the due items follows the `(State, DueUtcTicks)`
+index and checks the app id and the template key of each row until it has enough, so
+a lane with little mail reads through the whole due backlog.
+
+Name the urgent mail in a lane, not the bulk mail. With the bulk in a lane, the read
+of all the other mail goes through that backlog instead, and an index does not help
+it, because it looks for the rows that match no lane.
+
+If your backlogs grow large, add an index on the column your lanes name and generate
+the migration. A lane that names both app ids and template keys needs one index for
+each column:
+
+```csharp
+modelBuilder.ApplyConfiguration(new MailOutboxConfiguration("mail", customize: b =>
+    b.HasIndex(r => new { r.State, r.TemplateKey, r.DueUtcTicks })));
+```
+
+On SQL Server without `READ_COMMITTED_SNAPSHOT`, a lane with little mail can also
+wait for transactions that have enqueued items and are not committed yet, because
+its read reaches the newest due rows. A read that times out ends the batch for every
+lane, with an error in the log, and a later poll tries again.
+
 ### Classify failures
 
 `IMailFailureClassifier` sees every error with its stage (`Prepare`, `Render`
@@ -507,6 +574,7 @@ databases unerased.
 | `MessageIdDomain` | required | host name |
 | `DefaultFrom` | required by the dispatcher | |
 | `BatchSize`, `Parallelism` | 10, 1 | 1-100, 1-16 |
+| `Lanes` | empty | at most 8, each with up to 32 app ids and 32 template keys; `Reserved` at least 1, in all less than `BatchSize` |
 | `PollInterval`, `SubmitTimeout` | 5 s, 60 s | |
 | `Lease`, `MaxClockSkew` | 10 min, 30 s | `Lease` at least `2 * SubmitTimeout + 10 * SourceTimeout + MaxClockSkew`, 7.5 min with the defaults; at most 1 h |
 | `MaxAttempts` | 6 | 1-50 |
