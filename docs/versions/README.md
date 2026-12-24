@@ -54,6 +54,7 @@ incoming Graph/IMAP adapters remain explicitly outside the supplied reading port
 | tasselli-documentation-0.38.0.zip | ed56846a5b18c587b3d0e165cb82ad1751a492530ebc976a572b0dd48525f6eb |
 | tasselli-documentation-0.39.0.zip | ceefc6c4a1721484f25589202f1bb92da8f171a08bcbd45dbff7f3d680052996 |
 | tasselli-documentation-0.39.1.zip | 366a08c6565c8b8d8a2e7314ef027b3752342b7c830b52c014a3d6c569f9c75b |
+| tasselli-documentation-0.39.2.zip | 22d3f92449470cbf1821c31694bd64f004a74fe28f7862a287f0e91aed17eebb |
 
 Download archives from their matching `v<version>` GitHub release. On 2026-11-23
 the archives were editorially reissued to remove product-specific references; API
