@@ -339,6 +339,49 @@ builder.Services.AddTasselliMailTemplateStore<AppDbContext>(options =>
 
 The Scriban parse cache is keyed by a SHA-256 of each source as well.
 
+### Who may edit a template
+
+A template decides where every value of its model goes, so whoever edits it handles
+those values. Give each template key to the people you trust with its model:
+
+| Template | Who edits it |
+| --- | --- |
+| Password reset, sign-in link, confirmation, invitation, one-time code | Only the people who run the host. Ship them with the application |
+| Texts without a secret in the model, such as a newsletter or an order notice | A customer can edit them, for that customer's own mail |
+| A layout | The people trusted with every template that names it: it receives the whole model as `data` |
+
+- **Check the key on the server on every save.** Keep a list of the keys a customer may
+  edit, refuse all the others, and check the `LayoutKey` too. Variants need the same
+  rule: your `IMailTemplateVariants` returns a customer's text only for those keys.
+- **Offer words instead of the template.** To let a customer change the tone of a
+  message that carries a link, keep the template yours and pass their greeting or
+  signature as a value of the model. `Html` escapes it; with `HtmlExplicitEscaping`
+  print it through `html.escape`, or their text becomes markup.
+- **The limits of the renderer do not judge a text.** They bound the output, the loops
+  and what a template can reach, not how long it runs or what it does with its model.
+
+Show a preview before saving. Render the text with fixed sample data, never with the
+data of a real person or a working link, and show the HTML in a frame without scripts
+or access to your page:
+
+```csharp
+using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+limit.CancelAfter(TimeSpan.FromSeconds(5));
+LocalizedMail preview = await Task
+    .Run(() => templates.RenderAsync(edited, SampleData, limit.Token), limit.Token)
+    .WaitAsync(limit.Token);
+```
+
+The token limits the time: a template that is still running stops at its next step. One
+step alone, such as a search in a very long text, can go on for some seconds, and the
+call would hold your request until then.
+`Task.Run` with `WaitAsync` ends the request on time and leaves that step to finish in
+the background, so also limit how many previews one person can start.
+
+```html
+<iframe sandbox srcdoc="(the encoded HtmlBody)"></iframe>
+```
+
 ## Variants
 
 A host may want other words for the same mail, by theme, sales channel, kind of
