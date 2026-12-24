@@ -125,11 +125,16 @@ public sealed class WebhookFanOutTests
         Assert.Equal("tenant-a", delivery.Scope);
     }
 
-    [Fact]
-    public async Task ADatabasePassFansOutItsOwnScopesOnly()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADatabasePassFansOutItsOwnScopesOnly(bool catalog)
     {
         await using WebhookStoreFixture fixture =
-            await WebhookStoreFixture.CreateAsync(databases: 2);
+            await WebhookStoreFixture.CreateAsync(
+                databases: 2,
+                catalog: catalog
+            );
         await fixture.SubscribeAsync("tenant", database: 0);
         await fixture.SubscribeAsync("b/tenant", database: 1);
         await fixture.PublishAsync("tenant");

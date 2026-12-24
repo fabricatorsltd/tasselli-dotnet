@@ -11,19 +11,32 @@ public sealed class WebhookErasureTests
 {
     private const string Subject = "account-key-1";
 
-    [Fact]
-    public Task TheSubjectsMessagesAreDeletedInEveryDatabase() =>
-        EraseAsync(false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TheSubjectsMessagesAreDeletedInEveryDatabase(bool catalog) =>
+        EraseAsync(false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task ServerTheSubjectsMessagesAreDeletedInEveryDatabase() =>
-        EraseAsync(true);
+        EraseAsync(true, false);
 
-    [Fact]
-    public async Task AFailingDatabaseIsReportedAndTheNextOneStillRuns()
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerTheSubjectsMessagesAreDeletedInEveryDatabaseOfTheCatalog() =>
+        EraseAsync(true, true);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailingDatabaseIsReportedAndTheNextOneStillRuns(
+        bool catalog
+    )
     {
         await using WebhookStoreFixture fixture =
-            await WebhookStoreFixture.CreateAsync(databases: 2);
+            await WebhookStoreFixture.CreateAsync(
+                databases: 2,
+                catalog: catalog
+            );
         await fixture.SubscribeAsync("b/t", database: 1);
         await fixture.PublishAsync("b/t", subjects: [Subject]);
         var router = new FakeTenantRouter(fixture.Router);
@@ -59,10 +72,14 @@ public sealed class WebhookErasureTests
             Probe = probe,
         };
 
-    private static async Task EraseAsync(bool server)
+    private static async Task EraseAsync(bool server, bool catalog)
     {
         await using WebhookStoreFixture fixture =
-            await WebhookStoreFixture.CreateAsync(server, databases: 2);
+            await WebhookStoreFixture.CreateAsync(
+                server,
+                databases: 2,
+                catalog: catalog
+            );
         foreach (
             (string scope, short database) in new[]
             {

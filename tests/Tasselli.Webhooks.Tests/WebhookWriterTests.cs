@@ -40,12 +40,15 @@ public sealed class WebhookWriterTests
     public Task ServerSourceKeysThatDifferOnlyInCaseAreTwoMessages() =>
         CaseAsync(true);
 
-    [Fact]
-    public Task ACrossDatabaseWriteIsWrongStore() => WrongStoreAsync(false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ACrossDatabaseWriteIsWrongStore(bool catalog) =>
+        WrongStoreAsync(false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task ServerACrossDatabaseWriteIsWrongStore() =>
-        WrongStoreAsync(true);
+        WrongStoreAsync(true, false);
 
     [Fact]
     public Task RacingPublishersEndWithOneRow() => RaceAsync(false);
@@ -390,10 +393,14 @@ public sealed class WebhookWriterTests
         Assert.Equal(one.MessageId, two.MessageId);
     }
 
-    private static async Task WrongStoreAsync(bool server)
+    private static async Task WrongStoreAsync(bool server, bool catalog)
     {
         await using WebhookStoreFixture fixture =
-            await WebhookStoreFixture.CreateAsync(server, databases: 2);
+            await WebhookStoreFixture.CreateAsync(
+                server,
+                databases: 2,
+                catalog: catalog
+            );
         IWebhookWriter writer =
             fixture.Services.GetRequiredService<IWebhookWriter>();
         using var data = JsonDocument.Parse("{}");

@@ -148,11 +148,14 @@ public sealed class WebhookQueueMetricsTests
         Assert.Empty(gauges.Outcomes);
     }
 
-    [Fact]
-    public async Task DatabasesAddUpAndAFailingOneLeavesTheOthers()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DatabasesAddUpAndAFailingOneLeavesTheOthers(bool catalog)
     {
         await using WebhookStoreFixture fixture = await CreateAsync(
-            databases: 2
+            databases: 2,
+            catalog: catalog
         );
         Guid first = await fixture.SubscribeAsync();
         Guid second = await fixture.SubscribeAsync("b/x", database: 1);
@@ -496,14 +499,18 @@ public sealed class WebhookQueueMetricsTests
         await host.StopAsync();
     }
 
-    [Fact]
-    public async Task ADatabaseThatAcceptsNoDispatchIsNotSampled()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADatabaseThatAcceptsNoDispatchIsNotSampled(bool catalog)
     {
         await using WebhookStoreFixture fixture = await CreateAsync(
-            databases: 2
+            databases: 2,
+            catalog: catalog
         );
-        var router = new FakeTenantRouter(fixture.Router);
-        router.Suspended.Add(1);
+        FakeTenantRouter router = fixture.Router;
+        await fixture.SuspendAsync(1);
+        router.Openings.Clear();
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
             new HostApplicationBuilderSettings()
         );
@@ -517,7 +524,7 @@ public sealed class WebhookQueueMetricsTests
         await host.StartAsync();
         await UntilAsync(() => router.Opened.Count(index => index == 0) > 1);
         Assert.DoesNotContain((short)1, router.Opened);
-        router.Suspended.Clear();
+        await fixture.ResumeAsync(1);
         await UntilAsync(() => router.Opened.Contains((short)1));
         await host.StopAsync();
     }
@@ -856,14 +863,16 @@ public sealed class WebhookQueueMetricsTests
         bool server = false,
         Action<WebhookQueueMetricsOptions>? configure = null,
         int databases = 1,
-        IInterceptor[]? interceptors = null
+        IInterceptor[]? interceptors = null,
+        bool catalog = false
     ) =>
         WebhookStoreFixture.CreateAsync(
             server,
             databases,
             extra: services =>
                 services.AddTasselliWebhookQueueMetrics(configure),
-            interceptors: interceptors
+            interceptors: interceptors,
+            catalog: catalog
         );
 
     // Another process over the same database, with its own router.

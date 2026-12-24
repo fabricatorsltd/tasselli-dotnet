@@ -236,13 +236,16 @@ public sealed class WebhookDeliveryTests
     public Task ServerASlowEndpointOfOneScopeDoesNotHoldAnotherScopesDelivery() =>
         SlowScopeAsync(true);
 
-    [Fact]
-    public Task TheNodeNeverSendsMoreThanDatabaseParallelismTimesParallelism() =>
-        NodeBoundAsync(false);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TheNodeNeverSendsMoreThanDatabaseParallelismTimesParallelism(
+        bool catalog
+    ) => NodeBoundAsync(false, catalog);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task ServerTheNodeNeverSendsMoreThanDatabaseParallelismTimesParallelism() =>
-        NodeBoundAsync(true);
+        NodeBoundAsync(true, false);
 
     [Fact]
     public Task AnEndedSendPassesItsDatabaseAgainOnlyWithHalfTheSlotsFree() =>
@@ -1219,7 +1222,7 @@ public sealed class WebhookDeliveryTests
     // Two databases passed one at a time, two slots each: the node holds two
     // sends at most, though each database alone would allow two of its own,
     // and the database it refused sends once those end.
-    private static async Task NodeBoundAsync(bool server)
+    private static async Task NodeBoundAsync(bool server, bool catalog)
     {
         await using WebhookStoreFixture fixture =
             await WebhookStoreFixture.CreateAsync(
@@ -1237,7 +1240,8 @@ public sealed class WebhookDeliveryTests
                     options.DatabaseParallelism = 1;
                     options.PollInterval = TimeSpan.FromMilliseconds(10);
                     options.IdleInterval = TimeSpan.FromMilliseconds(50);
-                }
+                },
+                catalog: catalog
             );
         var held = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously

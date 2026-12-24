@@ -1,6 +1,8 @@
+using System.Data.Common;
 using System.Globalization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Scoping;
 using Tasselli.Application.Security.Secrets;
@@ -22,6 +24,17 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
     );
     private readonly ServiceProvider _services;
 
+    private readonly Outage _outage = new();
+
+    // While set, the catalog cannot be read.
+    public bool Unreachable
+    {
+        set => _outage.On = value;
+    }
+
+    // The reads of the catalog the outage refused.
+    public int Refused => _outage.Refused;
+
     public ITenantDatabaseRouter Router =>
         _services.GetRequiredService<ITenantDatabaseRouter>();
 
@@ -31,7 +44,7 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
             ? short.Parse(tenant.AsSpan(1), CultureInfo.InvariantCulture)
             : null;
 
-    private CatalogTenants(bool server)
+    private CatalogTenants(bool server, Func<string, string?>? tenantOfScope)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -41,7 +54,9 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
             )
         );
         services.AddDbContextFactory<CatalogOnly>(options =>
-            options.UseSqlite("Data Source=" + _path + ";Pooling=False")
+            options
+                .UseSqlite("Data Source=" + _path + ";Pooling=False")
+                .AddInterceptors(_outage)
         );
         services.AddTasselliTenantDatabases<CatalogOnly, TTenant>(
             (options, connection) =>
@@ -54,6 +69,13 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
                 {
                     options.UseSqlite(connection);
                 }
+            },
+            options =>
+            {
+                if (tenantOfScope is not null)
+                {
+                    options.TenantOfScope = tenantOfScope;
+                }
             }
         );
         _services = services.BuildServiceProvider();
@@ -62,10 +84,11 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
     // Lists each database under its index and writes its identity row.
     public static async Task<CatalogTenants<TTenant>> CreateAsync(
         bool server,
-        IReadOnlyDictionary<short, Func<TTenant>> databases
+        IReadOnlyDictionary<short, Func<TTenant>> databases,
+        Func<string, string?>? tenantOfScope = null
     )
     {
-        var tenants = new CatalogTenants<TTenant>(server);
+        var tenants = new CatalogTenants<TTenant>(server, tenantOfScope);
         await using CatalogOnly catalog = tenants.Catalog();
         await catalog.Database.EnsureCreatedAsync();
         foreach ((short index, Func<TTenant> open) in databases)
@@ -157,5 +180,34 @@ internal sealed class CatalogTenants<TTenant> : IAsyncDisposable
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
             modelBuilder.ApplyTasselliTenantCatalog();
+    }
+
+    private sealed class Outage : DbConnectionInterceptor
+    {
+        private int _refused;
+
+        private volatile bool _on;
+
+        public bool On
+        {
+            set => _on = value;
+        }
+
+        public int Refused => Volatile.Read(ref _refused);
+
+        public override ValueTask<InterceptionResult> ConnectionOpeningAsync(
+            DbConnection connection,
+            ConnectionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (_on)
+            {
+                Interlocked.Increment(ref _refused);
+                throw new InvalidOperationException("The catalog is down.");
+            }
+            return ValueTask.FromResult(result);
+        }
     }
 }

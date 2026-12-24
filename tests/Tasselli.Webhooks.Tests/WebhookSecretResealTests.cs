@@ -218,13 +218,18 @@ public sealed class WebhookSecretResealTests
         }
     }
 
-    [Fact]
-    public async Task OtherScopesAreUntouchedAndEachDatabaseKeepsItsOwnBinding()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OtherScopesAreUntouchedAndEachDatabaseKeepsItsOwnBinding(
+        bool catalog
+    )
     {
         var keys = new KeyedProtector();
         await using WebhookStoreFixture fixture = await FixtureAsync(
             keys,
-            databases: 2
+            databases: 2,
+            catalog: catalog
         );
         await CreateAsync(fixture);
         await CreateAsync(fixture, "other");
@@ -697,7 +702,8 @@ public sealed class WebhookSecretResealTests
         bool server = false,
         int databases = 1,
         IInterceptor[]? interceptors = null,
-        bool retry = false
+        bool retry = false,
+        bool catalog = false
     ) =>
         WebhookStoreFixture.CreateAsync(
             server,
@@ -708,7 +714,8 @@ public sealed class WebhookSecretResealTests
                 extra?.Invoke(services);
             },
             interceptors: interceptors,
-            retry: retry
+            retry: retry,
+            catalog: catalog
         );
 
     // Seals with the current key and opens with the readable ones, each value

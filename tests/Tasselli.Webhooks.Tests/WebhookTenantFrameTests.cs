@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Tasselli.Application.Scoping;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Tenancy;
 using Tasselli.Webhooks;
@@ -17,8 +18,12 @@ public sealed class WebhookTenantFrameTests
     private const string Scope = "b/tenant";
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);
 
-    [Fact]
-    public async Task ASendKeepsItsFrameAfterThePassThatStartedItEnds()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASendKeepsItsFrameAfterThePassThatStartedItEnds(
+        bool catalog
+    )
     {
         FakeTenantRouter? router = null;
         var asked = new TaskCompletionSource(
@@ -38,7 +43,10 @@ public sealed class WebhookTenantFrameTests
                 return WebhookGateDecision.Send;
             },
         };
-        await using WebhookStoreFixture fixture = await CreateAsync(gate);
+        await using WebhookStoreFixture fixture = await CreateAsync(
+            gate,
+            catalog
+        );
         router = fixture.Router;
         await fixture.SubscribeAsync(Scope, database: 1);
         await fixture.PublishAsync(Scope);
@@ -58,11 +66,16 @@ public sealed class WebhookTenantFrameTests
         );
     }
 
-    [Fact]
-    public async Task ASuspendedDatabaseWaitsAndIsSentAfterwards()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASuspendedDatabaseWaitsAndIsSentAfterwards(bool catalog)
     {
         var gate = new ScriptedGate();
-        await using WebhookStoreFixture fixture = await CreateAsync(gate);
+        await using WebhookStoreFixture fixture = await CreateAsync(
+            gate,
+            catalog
+        );
         FakeTenantRouter router = fixture.Router;
         foreach (string scope in new[] { "tenant", Scope })
         {
@@ -72,7 +85,7 @@ public sealed class WebhookTenantFrameTests
             );
             await fixture.PublishAsync(scope);
         }
-        router.Suspended.Add(1);
+        await fixture.SuspendAsync(1);
         router.Openings.Clear();
 
         await PassAsync(fixture);
@@ -80,7 +93,7 @@ public sealed class WebhookTenantFrameTests
         Assert.Equal(["tenant"], gate.Checks.Select(check => check.Scope));
         Assert.DoesNotContain((short)1, router.Opened);
 
-        router.Suspended.Clear();
+        await fixture.ResumeAsync(1);
         fixture.Services.GetRequiredService<WebhookDispatcher>().Passes.Hint(1);
         await PassAsync(fixture);
         await DeliveredAsync(fixture, 1);
@@ -90,13 +103,16 @@ public sealed class WebhookTenantFrameTests
         );
     }
 
-    [Fact]
-    public async Task TheQueueIsSampledInTheFrameOfItsDatabase()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheQueueIsSampledInTheFrameOfItsDatabase(bool catalog)
     {
         await using WebhookStoreFixture fixture =
             await WebhookStoreFixture.CreateAsync(
                 databases: 2,
-                extra: services => services.AddTasselliWebhookQueueMetrics()
+                extra: services => services.AddTasselliWebhookQueueMetrics(),
+                catalog: catalog
             );
         FakeTenantRouter router = fixture.Router;
         router.Openings.Clear();
@@ -117,16 +133,23 @@ public sealed class WebhookTenantFrameTests
         );
     }
 
-    [Fact]
-    public async Task ErasureRunsInTheFrameOfEachDatabaseASuspendedOneIncluded()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ErasureRunsInTheFrameOfEachDatabaseASuspendedOneIncluded(
+        bool catalog
+    )
     {
         await using WebhookStoreFixture fixture =
-            await WebhookStoreFixture.CreateAsync(databases: 3);
-        await fixture.SubscribeAsync(Scope, database: 1);
-        await fixture.PublishAsync(Scope, subjects: [Subject]);
+            await WebhookStoreFixture.CreateAsync(
+                databases: 3,
+                catalog: catalog
+            );
+        await fixture.SubscribeAsync("c/tenant", database: 2);
+        await fixture.PublishAsync("c/tenant", subjects: [Subject]);
         FakeTenantRouter router = fixture.Router;
-        router.Suspended.Add(1);
-        router.Unavailable.Add(0);
+        await fixture.BreakAsync(1);
+        await fixture.SuspendAsync(2);
         router.Openings.Clear();
 
         ImmutableArray<SubjectErasureStoreReport> reports =
@@ -146,32 +169,121 @@ public sealed class WebhookTenantFrameTests
 
         Assert.Equal(
             [
+                (SubjectErasureOutcome.Done, 0),
                 (SubjectErasureOutcome.Failed, 0),
                 (SubjectErasureOutcome.Done, 1),
-                (SubjectErasureOutcome.Done, 0),
             ],
             reports.Select(report => (report.Outcome, report.Deleted))
         );
         Assert.Equal(
             SubjectErasureErrors.ParticipantFailed,
-            reports[0].ErrorCode
+            reports[1].ErrorCode
         );
-        Assert.Equal<short>([1, 2], router.Opened.Distinct().Order());
+        Assert.Equal<short>([0, 2], router.Opened.Distinct().Order());
         Assert.All(router.Openings, opening =>
-            Assert.Equal((short?)opening.Index, opening.Frame)
+            Assert.Equal(
+                opening.Index == 0 ? null : opening.Index,
+                opening.Frame
+            )
         );
         Assert.Equal(
             0,
             await fixture.ReadAsync(
                 context => context.Set<WebhookMessageRecord>().CountAsync(),
-                1
+                2
             )
         );
     }
 
-    private static Task<WebhookStoreFixture> CreateAsync(ScriptedGate gate) =>
-        WebhookStoreFixture.CreateAsync(databases: 2, extra: services =>
-            services.AddSingleton<IWebhookDeliveryGate>(gate)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATenantThatCannotBeUsedStopsNoOther(bool catalog)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                databases: 3,
+                catalog: catalog
+            );
+        string[] scopes = ["tenant", Scope, "c/tenant"];
+        for (short database = 0; database < 3; database++)
+        {
+            await fixture.SubscribeAsync(scopes[database], database: database);
+            await fixture.PublishAsync(scopes[database]);
+        }
+        await fixture.BreakAsync(1);
+
+        await PassAsync(fixture);
+
+        await DeliveredAsync(fixture, 0);
+        await DeliveredAsync(fixture, 2);
+        Assert.Empty(await fixture.DeliveriesAsync(1));
+    }
+
+    [Fact]
+    public Task ACatalogOutageKeepsTheListAndFailsAnErasure() =>
+        OutageAsync(false);
+
+    [PostgresFact]
+    [Trait("Category", "Postgres")]
+    public Task ServerACatalogOutageKeepsTheListAndFailsAnErasure() =>
+        OutageAsync(true);
+
+    private static async Task OutageAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                server,
+                databases: 2,
+                catalog: true
+            );
+        CatalogTenants<WebhookStoreFixture.WebhookContext> catalog =
+            fixture.Catalog!;
+        await fixture.SubscribeAsync(Scope, database: 1);
+        await PassAsync(fixture);
+
+        catalog.Unreachable = true;
+        // The passes read the list again, which fails.
+        fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+        await fixture.PublishAsync(Scope, subjects: [Subject]);
+        fixture.Services.GetRequiredService<WebhookDispatcher>().Passes.Hint(1);
+        await PassAsync(fixture);
+        await DeliveredAsync(fixture, 1);
+        Assert.True(catalog.Refused > 0);
+
+        var erasure = new EfWebhookErasure(
+            fixture.Router,
+            NullLogger<EfWebhookErasure>.Instance
+        );
+        var request = new SubjectErasureScope(
+            Guid.NewGuid(),
+            "test",
+            "user",
+            Subject,
+            fixture.Clock.GetUtcNow()
+        );
+        await Assert.ThrowsAsync<TenantUnavailableException>(() =>
+            erasure.EraseAsync(request, default)
+        );
+
+        catalog.Unreachable = false;
+        ImmutableArray<SubjectErasureStoreReport> reports =
+            await erasure.EraseAsync(request, default);
+        Assert.Equal(
+            [(SubjectErasureOutcome.Done, 0), (SubjectErasureOutcome.Done, 1)],
+            reports.Select(report => (report.Outcome, report.Deleted))
+        );
+    }
+
+    private static Task<WebhookStoreFixture> CreateAsync(
+        ScriptedGate gate,
+        bool catalog
+    ) =>
+        WebhookStoreFixture.CreateAsync(
+            databases: 2,
+            extra: services =>
+                services.AddSingleton<IWebhookDeliveryGate>(gate),
+            catalog: catalog
         );
 
     // Passes every due database until none is.

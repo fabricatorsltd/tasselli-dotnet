@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
+using Tasselli.Tenancy;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
 
@@ -21,7 +22,11 @@ public sealed class WebhookStoreShapeTests
         );
         IEntityType[] types =
         [
-            .. context.GetService<IDesignTimeModel>().Model.GetEntityTypes(),
+            .. context
+                .GetService<IDesignTimeModel>()
+                .Model.GetEntityTypes()
+                // The fixture maps the identity row of a tenant database too.
+                .Where(type => type.ClrType != typeof(TenantIdentityRecord)),
         ];
         Assert.Equal(
             [

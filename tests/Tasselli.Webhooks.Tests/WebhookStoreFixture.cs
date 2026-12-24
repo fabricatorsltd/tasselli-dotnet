@@ -15,8 +15,9 @@ using Tasselli.Webhooks.EntityFrameworkCore;
 namespace Tasselli.Integrations.Tests;
 
 // A host with the webhook store on SQLite files or the test server. With two
-// databases, scopes starting with "b/" live in database 1 and every other
-// scope in database 0, which is also the account database.
+// databases, scopes starting with "b/" live in database 1, with three the ones
+// starting with "c/" in database 2, and every other scope in database 0, which
+// is also the account database.
 internal sealed class WebhookStoreFixture : IAsyncDisposable
 {
     public const string Type = "invoice.paid";
@@ -48,6 +49,9 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
 
     public FakeTenantRouter Router { get; private set; } = null!;
 
+    // Set when the databases of the tenants sit behind the catalog router.
+    public CatalogTenants<WebhookContext>? Catalog { get; private set; }
+
     public IServiceProvider Services => _host!.Services;
 
     public WebhookRuntime Runtime =>
@@ -68,7 +72,8 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         Action<IServiceCollection>? extra = null,
         IInterceptor[]? interceptors = null,
         bool retry = false,
-        string[]? collapsing = null
+        string[]? collapsing = null,
+        bool catalog = false
     )
     {
         var fixture = new WebhookStoreFixture(server);
@@ -96,17 +101,57 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         {
             Scope = scope =>
                 scope.StartsWith("missing/", StringComparison.Ordinal) ? null
-                : scope.StartsWith("b/", StringComparison.Ordinal)
-                && databases > 1
-                    ? (short)1
+                : TenantDatabaseOf(scope) is { } index && index < databases
+                    ? index
                 : (short)0,
             IndexOf = context =>
                 new(context is WebhookContext tagged ? tagged.Index : null),
             Open = (database, _, _) =>
                 ValueTask.FromResult<DbContext>(fixture.Open(database.Index)),
         };
+        if (catalog)
+        {
+            await fixture.UseCatalogAsync();
+        }
         fixture._host = fixture.BuildHost(configure, store, extra, collapsing);
         return fixture;
+    }
+
+    public async Task SuspendAsync(short index)
+    {
+        if (Catalog is { } catalog)
+        {
+            await catalog.SuspendAsync(index);
+        }
+        else
+        {
+            Router.Suspended.Add(index);
+        }
+    }
+
+    public async Task ResumeAsync(short index)
+    {
+        if (Catalog is { } catalog)
+        {
+            await catalog.ResumeAsync(index);
+        }
+        else
+        {
+            Router.Suspended.Clear();
+        }
+    }
+
+    // The tenant of one database cannot be used.
+    public async Task BreakAsync(short index)
+    {
+        if (Catalog is { } catalog)
+        {
+            await catalog.BreakAsync(index);
+        }
+        else
+        {
+            Router.Unavailable.Add(index);
+        }
     }
 
     // Another process over the same databases, clock, network and keys; the
@@ -294,6 +339,10 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
     {
         _host?.Dispose();
         Receiver.Dispose();
+        if (Catalog is { } catalog)
+        {
+            await catalog.DisposeAsync();
+        }
         if (_server)
         {
             foreach (Func<WebhookContext> open in _openers.Values)
@@ -314,6 +363,47 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
                 }
             }
         }
+    }
+
+    private static short? TenantDatabaseOf(string scope) =>
+        scope.StartsWith("b/", StringComparison.Ordinal) ? (short)1
+        : scope.StartsWith("c/", StringComparison.Ordinal) ? (short)2
+        : null;
+
+    // Database 0 stays the one of the fixture, in the place of the account
+    // database; the scopes of database 1 are those of its tenant.
+    private async Task UseCatalogAsync()
+    {
+        Catalog = await CatalogTenants<WebhookContext>.CreateAsync(
+            _server,
+            _openers
+                .Where(pair => pair.Key != 0)
+                .ToDictionary(pair => pair.Key, pair => pair.Value),
+            scope => TenantDatabaseOf(scope) is { } index ? "t" + index : null
+        );
+        ITenantDatabaseRouter router = Catalog.Router;
+        Func<string, short?> scopes = Router.Scope!;
+        Router = new FakeTenantRouter(router)
+        {
+            Scope = scope =>
+                TenantDatabaseOf(scope) is not null
+                    ? router
+                        .ForScopeAsync(scope, default)
+                        .AsTask()
+                        .GetAwaiter()
+                        .GetResult()
+                        ?.Index
+                    : scopes(scope),
+            Running = () => Catalog.Running,
+            IndexOf = context =>
+                context is WebhookContext { Index: { } index }
+                    ? new(index)
+                    : router.IndexOfAsync(context, default),
+            Open = (database, access, cancellationToken) =>
+                database.Index == 0
+                    ? ValueTask.FromResult<DbContext>(Open(0))
+                    : router.OpenAsync(database, access, cancellationToken),
+        };
     }
 
     private Func<WebhookContext> Database(
@@ -365,12 +455,21 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
     // interceptor through the registered forwarder.
     internal sealed class WebhookContext(
         DbContextOptions<WebhookContext> options,
-        short index
+        short? index
     ) : DbContext(options)
     {
-        public short Index { get; } = index;
+        public short? Index { get; } = index;
 
-        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        // The constructor of the catalog router, which sets no tag.
+        [ActivatorUtilitiesConstructor]
+        public WebhookContext(DbContextOptions<WebhookContext> options)
+            : this(options, null) { }
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
             modelBuilder.ApplyTasselliWebhooks();
+            // For the databases of the tenants behind the catalog router.
+            modelBuilder.ApplyTasselliTenantIdentity();
+        }
     }
 }
