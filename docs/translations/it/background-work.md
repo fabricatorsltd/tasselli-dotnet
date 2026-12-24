@@ -581,7 +581,16 @@ chiave di un altro soggetto non viene mai toccata ed è contata in
 `Protected`. Le righe non
 inviate vengono eliminate. Quelle inviate o forse inviate mantengono la
 scadenza. Il destinatario diventa `erased@erased.invalid`, i payload vengono
-rimossi, la chiave di account viene azzerata e gli errori diventano `erased:<ErasureId>`. Per una riga
+rimossi, la chiave di account viene azzerata e gli errori diventano `erased:<ErasureId>`, come
+l'oggetto (`Subject`) nel log di consegna. Anche ciò che hai scritto sull'elemento
+sparisce: `CorrelationKey`, `Context`, `SupersedeKey` e `DeduplicationKey` diventano
+null, e così la `CorrelationKey` del log di consegna, quindi nessuna delle due tabelle
+si può più cercare con quei valori. Il marcatore di ognuno di questi elementi viene
+eliminato, trovato con il suo `ItemId` o, in una tabella che non lo mappa, con la
+`DeduplicationKey` dell'elemento. Quando nessuno dei due è mappato, il marcatore resta e
+lo elimini tu; anche le colonne shadow che hai aggiunto le azzeri tu. Una
+riconsegna all'observer di una riga oscurata riceve il segnaposto come destinatario,
+senza chiave di correlazione né contesto. Per una riga
 `UnknownOutcome` così trattata, `RequeueUnknownAsync` risponde
 `PayloadPurged`. Le righe in transito vengono riprese dopo la scadenza del
 lease. Nella posta in coda ad altri destinatari si rimuovono le voci Cc, Bcc e

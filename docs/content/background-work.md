@@ -548,11 +548,18 @@ deleted. Sent and possibly sent rows keep their retention: the recipient
 becomes `erased@erased.invalid`, both payloads go (so an `UnknownOutcome` row
 can never be sent again, and `RequeueUnknownAsync` answers `PayloadPurged`),
 the account key is cleared, and every non-null `LastError`, `Error` and
-`ProviderErrorCode` becomes `erased:<ErasureId>`. A completed row is never cancelled or abandoned, so its
-retention deadline does not move. Rows in flight are left for a retry after
+`ProviderErrorCode` becomes `erased:<ErasureId>`, like the rendered `Subject` in the
+delivery log. What you wrote on the item goes too: `CorrelationKey`, `Context`,
+`SupersedeKey` and `DeduplicationKey` become null, and so does the `CorrelationKey`
+of the delivery log, so neither table can be searched by them any more. The marker of
+each of these items is deleted, found by its `ItemId` or, in a table that does not map
+it, by the `DeduplicationKey` of the item. When neither is mapped, the marker stays and
+is yours to clear, like the shadow columns you added. A completed row is never cancelled
+or abandoned, so its retention deadline does not move. Rows in flight are left for a retry after
 the lease. Queued mail of other recipients loses the subject's Cc, Bcc and
 Reply-To entries and is still sent, and keeps its attachments. An observer
-redelivery of a redacted row sees the placeholder as recipient.
+redelivery of a redacted row sees the placeholder as recipient, and no correlation
+key or context.
 
 Deleting or redacting a row removes its by-value attachment bytes with the
 payload. The erasure does not read file names or by-value bytes: a file in another

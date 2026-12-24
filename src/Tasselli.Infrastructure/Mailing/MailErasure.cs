@@ -27,7 +27,8 @@ public static class MailErasureRegistration
     /// key and, for rows without a key, by the request's exact recipient
     /// spellings; a row keyed to another subject is never touched. Unsent rows
     /// are deleted, sent and possibly sent rows keep their retention with the
-    /// recipient and error texts redacted, their previews anonymized, and the
+    /// recipient, the subject line and the error texts redacted and the keys
+    /// and context of the host cleared, their previews anonymized, and the
     /// subject is removed from the copy lists of other recipients' queued
     /// mail. Requires AddTasselliMailOutbox over TContext.
     /// </summary>
@@ -99,9 +100,11 @@ public static class MailErasureRegistration
 // ExecuteUpdate or ExecuteDelete, so a dispatcher that moved the row since
 // the read wins and the row is counted pending. Completed rows are never
 // cancelled or abandoned: their retention deadline must not move. Every
-// non-null error text of a found row becomes erased:<ErasureId>, which
-// resolves to the one erasure event. A row in flight (Leased, Submitting)
-// is left for a retry. Probe runs every read and writes nothing.
+// non-null error text of a found row, and the rendered subject its log holds,
+// becomes erased:<ErasureId>, which resolves to the one erasure event; the
+// keys and the context the host gave the mail are cleared. A row in flight
+// (Leased, Submitting) is left for a retry. Probe runs every read and writes
+// nothing.
 internal sealed partial class MailErasureCore(
     Func<CancellationToken, ValueTask<DbContext>> open,
     IOptions<MailOutboxOptions> options,
@@ -387,6 +390,31 @@ internal sealed partial class MailErasureCore(
                             .Where(marker => items.Contains(marker.ItemId))
                             .ExecuteDeleteAsync(cancellationToken);
                     }
+                    else if (
+                        !scope.Probe
+                        && rows.Length > 0
+                        && Maps<MailOutboxMarkerRecord>(context)
+                        && MailStoreParts.Maps<MailOutboxRecord>(
+                            context,
+                            nameof(MailOutboxRecord.DeduplicationKey)
+                        )
+                    )
+                    {
+                        // A table without ItemId: only the item knows the key
+                        // of its marker, and the key is cleared below.
+                        Guid[] items = [.. rows.Select(row => row.Id)];
+                        DbSet<MailOutboxRecord> outbox =
+                            context.Set<MailOutboxRecord>();
+                        batch.Markers += await context
+                            .Set<MailOutboxMarkerRecord>()
+                            .Where(marker =>
+                                outbox.Any(row =>
+                                    items.Contains(row.Id)
+                                    && row.DeduplicationKey == marker.Key
+                                )
+                            )
+                            .ExecuteDeleteAsync(cancellationToken);
+                    }
                     foreach (OwnRow row in own)
                     {
                         await OwnRowAsync(
@@ -434,8 +462,8 @@ internal sealed partial class MailErasureCore(
     }
 
     // A row whose preview cannot be read keeps only its recipient, so a
-    // retry finds the preview again: it is never sent again, its payloads
-    // go and its error text is replaced.
+    // retry finds the preview again: it is never sent again, its payloads,
+    // keys and context go and its error text is replaced.
     private async Task HoldRowAsync(
         DbContext context,
         OwnRow row,
@@ -466,7 +494,7 @@ internal sealed partial class MailErasureCore(
             .Where(value => value.Id == id && value.State == state)
             .ExecuteUpdateAsync(
                 update =>
-                    update
+                    ClearKeys(context, update)
                         .SetProperty(value => value.State, next)
                         .SetProperty(
                             value => value.CompletedUtcTicks,
@@ -546,7 +574,7 @@ internal sealed partial class MailErasureCore(
                     )
                     .ExecuteUpdateAsync(
                         update =>
-                            update
+                            ClearKeys(context, update)
                                 .SetProperty(
                                     value => value.State,
                                     MailOutboxState.Cancelled
@@ -583,7 +611,7 @@ internal sealed partial class MailErasureCore(
                     )
                     .ExecuteUpdateAsync(
                         update =>
-                            update
+                            ClearKeys(context, update)
                                 .SetProperty(
                                     value => value.Recipient,
                                     Placeholder
@@ -610,7 +638,7 @@ internal sealed partial class MailErasureCore(
                     )
                     .ExecuteUpdateAsync(
                         update =>
-                            update
+                            ClearKeys(context, update)
                                 .SetProperty(
                                     value => value.Recipient,
                                     Placeholder
@@ -667,6 +695,35 @@ internal sealed partial class MailErasureCore(
         {
             counts.ByText += changed;
         }
+    }
+
+    // The texts the host gave the item: they often name the person the mail is
+    // for. No unique index holds them, and the row is never sent again. Only
+    // the columns the host maps are written.
+    private static UpdateSettersBuilder<MailOutboxRecord> ClearKeys(
+        DbContext context,
+        UpdateSettersBuilder<MailOutboxRecord> update
+    )
+    {
+        foreach (
+            string column in new[]
+            {
+                nameof(MailOutboxRecord.CorrelationKey),
+                nameof(MailOutboxRecord.Context),
+                nameof(MailOutboxRecord.SupersedeKey),
+                nameof(MailOutboxRecord.DeduplicationKey),
+            }
+        )
+        {
+            if (MailStoreParts.Maps<MailOutboxRecord>(context, column))
+            {
+                update.SetProperty(
+                    value => EF.Property<string?>(value, column),
+                    (string?)null
+                );
+            }
+        }
+        return update;
     }
 
     // Each request address in subject and bodies, in plain and HTML-encoded
@@ -1003,9 +1060,10 @@ internal sealed partial class MailErasureCore(
         return kept.ToImmutable();
     }
 
-    // The delivery log keeps its retention: the recipient and the non-null
-    // error texts are replaced, in batches by Id. A row whose outbox item is
-    // keyed to another subject is not the subject's, whatever its spelling.
+    // The delivery log keeps its retention: the recipient, the subject line and
+    // the non-null error texts are replaced and the correlation key cleared, in
+    // batches by Id. A row whose outbox item is keyed to another subject is not
+    // the subject's, whatever its spelling.
     private async Task LogAsync(
         SubjectErasureScope scope,
         string[] addresses,
@@ -1065,6 +1123,8 @@ internal sealed partial class MailErasureCore(
         }
     }
 
+    // Only the columns the host maps are written. An item that was never
+    // rendered has an empty subject, which stays empty.
     private static Task<int> RedactLogAsync(
         DbContext context,
         IQueryable<MailDeliveryLogRecord> rows,
@@ -1072,55 +1132,48 @@ internal sealed partial class MailErasureCore(
         CancellationToken cancellationToken
     )
     {
-        bool error = MailStoreParts.Maps<MailDeliveryLogRecord>(
+        bool Mapped(string property) =>
+            MailStoreParts.Maps<MailDeliveryLogRecord>(context, property);
+        string subject = MailStoreParts.Bound<MailDeliveryLogRecord>(
             context,
-            nameof(MailDeliveryLogRecord.Error)
+            nameof(MailDeliveryLogRecord.Subject),
+            token
+        )!;
+        return rows.ExecuteUpdateAsync(
+            update =>
+            {
+                update.SetProperty(row => row.Recipient, Placeholder);
+                if (Mapped(nameof(MailDeliveryLogRecord.Subject)))
+                {
+                    update.SetProperty(
+                        row => row.Subject,
+                        row => row.Subject == "" ? "" : subject
+                    );
+                }
+                if (Mapped(nameof(MailDeliveryLogRecord.Error)))
+                {
+                    update.SetProperty(
+                        row => row.Error,
+                        row => row.Error == null ? null : token
+                    );
+                }
+                if (Mapped(nameof(MailDeliveryLogRecord.ProviderErrorCode)))
+                {
+                    update.SetProperty(
+                        row => row.ProviderErrorCode,
+                        row => row.ProviderErrorCode == null ? null : token
+                    );
+                }
+                if (Mapped(nameof(MailDeliveryLogRecord.CorrelationKey)))
+                {
+                    update.SetProperty(
+                        row => row.CorrelationKey,
+                        (string?)null
+                    );
+                }
+            },
+            cancellationToken
         );
-        bool provider = MailStoreParts.Maps<MailDeliveryLogRecord>(
-            context,
-            nameof(MailDeliveryLogRecord.ProviderErrorCode)
-        );
-        return (error, provider) switch
-        {
-            (true, true) => rows.ExecuteUpdateAsync(
-                update =>
-                    update
-                        .SetProperty(row => row.Recipient, Placeholder)
-                        .SetProperty(
-                            row => row.Error,
-                            row => row.Error == null ? null : token
-                        )
-                        .SetProperty(
-                            row => row.ProviderErrorCode,
-                            row => row.ProviderErrorCode == null ? null : token
-                        ),
-                cancellationToken
-            ),
-            (true, false) => rows.ExecuteUpdateAsync(
-                update =>
-                    update
-                        .SetProperty(row => row.Recipient, Placeholder)
-                        .SetProperty(
-                            row => row.Error,
-                            row => row.Error == null ? null : token
-                        ),
-                cancellationToken
-            ),
-            (false, true) => rows.ExecuteUpdateAsync(
-                update =>
-                    update
-                        .SetProperty(row => row.Recipient, Placeholder)
-                        .SetProperty(
-                            row => row.ProviderErrorCode,
-                            row => row.ProviderErrorCode == null ? null : token
-                        ),
-                cancellationToken
-            ),
-            _ => rows.ExecuteUpdateAsync(
-                update => update.SetProperty(row => row.Recipient, Placeholder),
-                cancellationToken
-            ),
-        };
     }
 
     private readonly record struct OwnRow(

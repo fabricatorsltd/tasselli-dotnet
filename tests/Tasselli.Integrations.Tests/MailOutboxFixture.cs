@@ -18,7 +18,8 @@ internal sealed class MailOutboxContext(
     DbContextOptions<MailOutboxContext> options,
     string modelKey = "",
     Action<EntityTypeBuilder<MailOutboxRecord>>? outbox = null,
-    Action<EntityTypeBuilder<MailOutboxMarkerRecord>>? markers = null
+    Action<EntityTypeBuilder<MailOutboxMarkerRecord>>? markers = null,
+    Action<EntityTypeBuilder<MailDeliveryLogRecord>>? log = null
 ) : DbContext(options)
 {
     public string ModelKey { get; } = modelKey;
@@ -32,7 +33,9 @@ internal sealed class MailOutboxContext(
         modelBuilder.ApplyConfiguration(
             new MailOutboxMarkerConfiguration(customize: markers)
         );
-        modelBuilder.ApplyConfiguration(new MailDeliveryLogConfiguration());
+        modelBuilder.ApplyConfiguration(
+            new MailDeliveryLogConfiguration(customize: log)
+        );
         modelBuilder.ApplyConfiguration(new MailPreviewConfiguration());
         modelBuilder.Entity<OutboxNote>().ToTable("outbox_notes");
     }
@@ -59,6 +62,7 @@ internal sealed class MailOutboxFixture
         EntityTypeBuilder<MailOutboxMarkerRecord>
     >? _markers;
     private readonly string _modelKey;
+    private readonly string _logKey = Guid.NewGuid().ToString("N");
 
     public static IDataProtectionProvider Keys { get; } =
         new EphemeralDataProtectionProvider();
@@ -72,6 +76,8 @@ internal sealed class MailOutboxFixture
         );
 
     public TestClock Clock { get; } = new(Start);
+
+    public Action<EntityTypeBuilder<MailDeliveryLogRecord>>? Log { get; init; }
 
     public MailOutboxFixture(
         bool postgres = false,
@@ -118,7 +124,13 @@ internal sealed class MailOutboxFixture
     }
 
     public MailOutboxContext CreateDbContext() =>
-        new(_options, _modelKey, _outbox, _markers);
+        new(
+            _options,
+            Log is null ? _modelKey : _logKey,
+            _outbox,
+            _markers,
+            Log
+        );
 
     public async Task InitializeAsync()
     {
