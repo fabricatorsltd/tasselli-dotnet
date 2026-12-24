@@ -85,7 +85,7 @@ public interface IMailOutboxObserver
     );
 }
 
-/// <summary>The item an observer receives; Reason is the classifier's, never an exception message.</summary>
+/// <summary>The item an observer receives; Reason is the classifier's or the rejecting renderer's, never an exception message.</summary>
 public sealed record MailOutboxOutcome(
     Guid ItemId,
     string AppId,

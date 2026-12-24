@@ -260,7 +260,8 @@ Every submission attempt writes one delivery log row.
 ### Classify failures
 
 `IMailFailureClassifier` sees every error with its stage (`Prepare`, `Render`
-or `Submit`) and decides `Retry`, `Fail` or `Unknown`. The default classifier
+or `Submit`), except a [refusal by the renderer](doc:background-work#refuse-a-mail-while-rendering),
+and decides `Retry`, `Fail` or `Unknown`. The default classifier
 retries database, timeout and I/O errors while rendering and a missing
 template, fails other render errors and unreadable payloads, keeps a transport
 `UnknownOutcome` unknown, fails `Rejected` and `MessageTooLarge`, and retries
@@ -285,6 +286,61 @@ a `MailSubmissionException` with one of the failures above. A verdict with no
 reason, an undefined decision or a negative delay is replaced by the default
 classifier's verdict, and an unknown verdict's `RetryAfter` delays an automatic
 resend.
+
+### Refuse a mail while rendering
+
+A custom `IMailOutboxRenderer` that must not send an item, because the recipient
+is over a limit or the address is blocked, throws `MailOutboxRejectedException`
+with a short code. Register it after `AddTasselliMailOutbox`:
+
+```csharp
+public sealed class LimitedRenderer(
+    TemplateMailOutboxRenderer templates,
+    RecipientLimits limits
+) : IMailOutboxRenderer
+{
+    public async Task<MailOutboxRendering> RenderAsync(
+        MailOutboxEntry entry,
+        JsonElement model,
+        string? locale,
+        ImmutableArray<MailInlineImage> itemImages,
+        CancellationToken ct
+    )
+    {
+        if (!await limits.AllowsAsync(entry.Id, entry.Recipient, ct))
+        {
+            throw new MailOutboxRejectedException("RecipientLimit");
+        }
+        return await templates.RenderAsync(entry, model, locale, itemImages, ct);
+    }
+}
+```
+
+```csharp
+builder.Services.AddScoped<TemplateMailOutboxRenderer>();
+builder.Services.AddScoped<IMailOutboxRenderer, LimitedRenderer>();
+```
+
+- **Final.** The item ends `Failed` on that attempt. It is not retried, and the
+  registered classifier is not asked. The payloads are deleted, the observer gets
+  `OnFailedAsync` with the code as `Reason` and no `Failure`, and the delivery log
+  gets one `Failed` row with the code in `Error`.
+- **Where it counts.** Thrown by the renderer or by an `IMailOutboxLocaleResolver`,
+  directly or as the inner exception of another error, such as one of a template
+  engine. Thrown while sending, it is an ordinary error.
+- **The code** has 1 to 64 ASCII letters, digits, `.`, `-` or `_`; anything else,
+  an address included, is an `ArgumentException`. The dispatcher's log line
+  carries the item id and the state, not the recipient.
+- **Precedence stays the same.** When a newer item with the same supersede key
+  exists, the item ends `Superseded` and the observer is not called. When an
+  earlier attempt has an unknown outcome, the mail may have been delivered: the
+  item ends `UnknownOutcome` with the code, and the observer gets
+  `OnUnknownOutcomeAsync`.
+- **Count by `entry.Id`, not by call.** A stored rendering is sent as it is, so a
+  retry after a failed submission does not ask the renderer again. It is asked again
+  when a render error is retried, when the node stopped before the rendering was
+  stored and, with previews on, once after the send. A rejection for the preview
+  only skips the preview.
 
 ### Handle unknown outcomes
 

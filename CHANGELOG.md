@@ -16,6 +16,12 @@
   endpoint, the decision and whether the answer is 403 or 503. It is called at most
   once per session, endpoint, code and reason in an hour on each node, with a count,
   and never changes the answer. A host that does not register one sees no change.
+- Add `MailOutboxRejectedException`, which a custom `IMailOutboxRenderer` throws to
+  refuse an outbox item for good, such as a limit per recipient or a blocked
+  address. The item ends `Failed` without a retry and without asking the failure
+  classifier, and the row, the delivery log and the observer carry its short code.
+  An item that may already have been delivered still ends `UnknownOutcome`. A
+  renderer that does not throw it sees no change.
 
 ## 0.39.1 (2026-12-23)
 

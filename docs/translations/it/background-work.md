@@ -278,7 +278,8 @@ degli invii.
 ### Classificare gli errori
 
 `IMailFailureClassifier` riceve ogni errore con la sua fase (`Prepare`,
-`Render` o `Submit`) e decide `Retry`, `Fail` o `Unknown`. Il classificatore
+`Render` o `Submit`), tranne un [rifiuto del renderer](doc:background-work#refuse-a-mail-while-rendering),
+e decide `Retry`, `Fail` o `Unknown`. Il classificatore
 predefinito riprova gli errori di database, timeout e I/O durante la
 generazione e un template mancante, fa fallire gli altri errori di generazione
 e i payload illeggibili, mantiene sconosciuto un `UnknownOutcome` del
@@ -306,6 +307,64 @@ elencati sopra. Un verdetto senza motivo, con una decisione non definita o con
 un'attesa negativa viene sostituito dal verdetto del classificatore
 predefinito, e il `RetryAfter` di un verdetto sconosciuto ritarda un nuovo
 invio automatico.
+
+### Rifiutare una mail durante la generazione
+
+Un `IMailOutboxRenderer` personalizzato che non deve inviare un elemento, perché il
+destinatario ha superato un limite o l'indirizzo è bloccato, genera una
+`MailOutboxRejectedException` con un codice breve. Registralo dopo
+`AddTasselliMailOutbox`:
+
+```csharp
+public sealed class LimitedRenderer(
+    TemplateMailOutboxRenderer templates,
+    RecipientLimits limits
+) : IMailOutboxRenderer
+{
+    public async Task<MailOutboxRendering> RenderAsync(
+        MailOutboxEntry entry,
+        JsonElement model,
+        string? locale,
+        ImmutableArray<MailInlineImage> itemImages,
+        CancellationToken ct
+    )
+    {
+        if (!await limits.AllowsAsync(entry.Id, entry.Recipient, ct))
+        {
+            throw new MailOutboxRejectedException("RecipientLimit");
+        }
+        return await templates.RenderAsync(entry, model, locale, itemImages, ct);
+    }
+}
+```
+
+```csharp
+builder.Services.AddScoped<TemplateMailOutboxRenderer>();
+builder.Services.AddScoped<IMailOutboxRenderer, LimitedRenderer>();
+```
+
+- **Definitivo.** L'elemento termina `Failed` in quel tentativo. Non viene
+  ritentato e il classificatore registrato non viene interpellato. I payload
+  vengono eliminati, l'observer riceve `OnFailedAsync` con il codice come `Reason`
+  e senza `Failure`, e il registro degli invii riceve una riga `Failed` con il
+  codice in `Error`.
+- **Dove vale.** Generata dal renderer o da un `IMailOutboxLocaleResolver`,
+  direttamente o come eccezione interna di un altro errore, per esempio quello di un
+  motore di template. Generata durante l'invio, è un errore qualsiasi.
+- **Il codice** ha da 1 a 64 lettere ASCII, cifre, `.`, `-` o `_`; qualsiasi altro
+  valore, compreso un indirizzo, è una `ArgumentException`. La riga di log del
+  dispatcher riporta l'id dell'elemento e lo stato, non il destinatario.
+- **Le precedenze restano le stesse.** Quando esiste un elemento più recente con la
+  stessa chiave di sostituzione, l'elemento termina `Superseded` e l'observer non
+  viene chiamato. Quando un tentativo precedente ha un esito sconosciuto, la mail
+  potrebbe essere stata recapitata: l'elemento termina `UnknownOutcome` con il
+  codice e l'observer riceve `OnUnknownOutcomeAsync`.
+- **Conta per `entry.Id`, non per chiamata.** Un contenuto già salvato viene inviato
+  così com'è, quindi un nuovo tentativo dopo un invio fallito non interpella di nuovo
+  il renderer. Il renderer viene chiamato ancora quando si ritenta un errore di
+  generazione, quando il nodo si è fermato prima di salvare il contenuto e, con le
+  anteprime attive, una volta dopo l'invio. Un rifiuto per l'anteprima salta solo
+  l'anteprima.
 
 ### Gestire gli esiti sconosciuti
 

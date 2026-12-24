@@ -655,7 +655,10 @@ internal sealed class MailOutboxWorker(
                 }
             }
         }
-        catch (Exception) when (stoppingToken.IsCancellationRequested)
+        catch (Exception error)
+            when (stoppingToken.IsCancellationRequested
+                && Rejected(error) is null
+            )
         {
             // A renderer may report a host stop with its own exception type,
             // such as a Scriban abort; nothing was sent, so release the claim.
@@ -946,22 +949,8 @@ internal sealed class MailOutboxWorker(
         {
             DatabaseIndex = DatabaseIndex,
         };
-        MailFailureVerdict? verdict;
-        try
-        {
-            verdict = (
-                services.GetService<IMailFailureClassifier>()
-                ?? new DefaultMailFailureClassifier(settings)
-            ).Classify(context);
-        }
-        catch (Exception)
-        {
-            verdict = null;
-        }
         MailFailureVerdict checkedVerdict = Clamp(
-            ValidVerdict(verdict)
-                ? verdict!
-                : new DefaultMailFailureClassifier(settings).Classify(context),
+            Rejection(stage, error) ?? Classify(context, services, settings),
             error,
             started
         );
@@ -1036,6 +1025,55 @@ internal sealed class MailOutboxWorker(
             failure?.Failure,
             failure?.StatusCode
         );
+    }
+
+    // A refusal by the renderer or the locale resolver is final whatever
+    // classifier is registered.
+    private static MailFailureVerdict? Rejection(
+        MailFailureStage stage,
+        Exception error
+    ) =>
+        stage == MailFailureStage.Render && Rejected(error) is { } rejected
+            ? new(MailRetryDecision.Fail, rejected.Reason)
+            : null;
+
+    // A template engine or a blocking wait may wrap the refusal.
+    private static MailOutboxRejectedException? Rejected(
+        Exception? error,
+        int depth = 8
+    ) =>
+        error switch
+        {
+            null => null,
+            _ when depth == 0 => null,
+            MailOutboxRejectedException rejected => rejected,
+            AggregateException several => several
+                .InnerExceptions.Select(inner => Rejected(inner, depth - 1))
+                .FirstOrDefault(rejected => rejected is not null),
+            _ => Rejected(error.InnerException, depth - 1),
+        };
+
+    private static MailFailureVerdict Classify(
+        MailFailureContext context,
+        IServiceProvider services,
+        MailOutboxOptions settings
+    )
+    {
+        MailFailureVerdict? verdict;
+        try
+        {
+            verdict = (
+                services.GetService<IMailFailureClassifier>()
+                ?? new DefaultMailFailureClassifier(settings)
+            ).Classify(context);
+        }
+        catch (Exception)
+        {
+            verdict = null;
+        }
+        return ValidVerdict(verdict)
+            ? verdict!
+            : new DefaultMailFailureClassifier(settings).Classify(context);
     }
 
     // Unknown outcomes are resent only when the host opted in and attempts

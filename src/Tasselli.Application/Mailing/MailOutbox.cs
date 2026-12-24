@@ -178,7 +178,11 @@ public interface IMailOutbox
     );
 }
 
-/// <summary>Chooses the locale of an item that has none; null uses the template default.</summary>
+/// <summary>
+/// Chooses the locale of an item that has none; null uses the template
+/// default. Like the renderer, it can throw MailOutboxRejectedException to
+/// refuse the item for good.
+/// </summary>
 public interface IMailOutboxLocaleResolver
 {
     ValueTask<string?> ResolveAsync(
@@ -210,7 +214,8 @@ public sealed record MailOutboxRendering(
 /// Renders an outbox item for the dispatcher and the redacted preview. The
 /// dispatcher renders once and stores the result, so every attempt sends the
 /// same content. Take every secret from the given model: a value loaded from
-/// elsewhere is invisible to the preview's leak check.
+/// elsewhere is invisible to the preview's leak check. Throw
+/// MailOutboxRejectedException to refuse the item for good.
 /// </summary>
 public interface IMailOutboxRenderer
 {
@@ -484,6 +489,41 @@ public sealed class DefaultMailFailureClassifier(MailOutboxOptions options)
 /// <summary>A template or layout row is missing; the default classifier retries it.</summary>
 public sealed class MailTemplateNotFoundException()
     : InvalidOperationException("Mail template not found.");
+
+/// <summary>
+/// An IMailOutboxRenderer throws it to refuse an item for good, such as a
+/// limit per recipient or a blocked address. It counts also from an
+/// IMailOutboxLocaleResolver and as the inner exception of another error. The
+/// item is not retried and the failure classifier is not asked: it ends Failed,
+/// or UnknownOutcome when an earlier attempt may have been delivered. Thrown
+/// while sending, it is an ordinary error.
+/// </summary>
+public sealed class MailOutboxRejectedException : Exception
+{
+    /// <summary>The code of the refusal.</summary>
+    public string Reason { get; }
+
+    /// <summary>A reason of 1 to 64 ASCII letters, digits, dots, hyphens and underscores.</summary>
+    /// <param name="reason">The code stored on the row and in the delivery log and given to the observer; never personal data.</param>
+    public MailOutboxRejectedException(string reason)
+        : base("The renderer rejected the mail.")
+    {
+        if (
+            reason is not { Length: > 0 and <= 64 }
+            || !reason.All(character =>
+                char.IsAsciiLetterOrDigit(character)
+                || character is '.' or '-' or '_'
+            )
+        )
+        {
+            throw new ArgumentException(
+                "A rejection reason is 1 to 64 ASCII letters, digits, dots, hyphens and underscores.",
+                nameof(reason)
+            );
+        }
+        Reason = reason;
+    }
+}
 
 /// <summary>
 /// Trusted host configuration of the outbox and its dispatcher. Validation

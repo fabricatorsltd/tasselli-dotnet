@@ -635,7 +635,6 @@
   "Checks an authorized connection selector without submitting a message.",
   "Checks configured TLS/authentication and disconnects without sending mail.",
   "Checks the actor's session authentication against the step-up policy; when that fails and acceptElevation is true, a current elevation window that meets the same policy passes instead. Otherwise the session check's error is thrown.",
-  "Chooses the locale of an item that has none; null uses the template default.",
   "Chooses the sinks of an alert; the default routes to every sink.",
   "Chooses the sinks of an alert; the default routes to every sink. The router runs inside the flush transaction and must do no I/O and not block.",
   "Clear runtime registrations. Intended for test isolation.",
@@ -1357,7 +1356,6 @@
   "Removes the scoped factors in one account commit, bumps both versions once and writes one audit. False means the event ID was already applied or the subject has no state; nothing is written then.",
   "Rendered parts and every inline image the mail references.",
   "Rendered parts of a resolved template; the content may hold personal data. A host renderer may leave Revision null.",
-  "Renders an outbox item for the dispatcher and the redacted preview. The dispatcher renders once and stores the result, so every attempt sends the same content. Take every secret from the given model: a value loaded from elsewhere is invisible to the preview's leak check.",
   "Renders the parts and, when the template names a layout, wraps them in it.",
   "Replaces a masked link inside an href or src attribute.",
   "Replaces the ASP.NET Core hosting propagator with the trust policy, stamps X-Tasselli-TraceId on every response and opens a TraceId log scope for each request. AddTasselliHttpDiagnostics calls this with defaults; call it again to configure the policy.",
@@ -1741,7 +1739,6 @@
   "The in-memory decoy catalog. Register it as a singleton. Lookups never perform I/O and allocate nothing on a miss. A lookup that throws is counted and treated as no decoy by the login paths.",
   "The in-memory queue capacity per severity.",
   "The innermost open audit scope.",
-  "The item an observer receives; Reason is the classifier's, never an exception message.",
   "The key of a layout row of the same app that wraps the rendered parts. The layout row uses HtmlExplicitEscaping and has no layout of its own.",
   "The key that signs at now, or null when none is valid then (the checkpoint is skipped).",
   "The keys exports publish and verification trusts: configured public keys plus the signer's, so a node that exports but never seals still states them.",
@@ -3752,5 +3749,12 @@
   "The route pattern of the matched endpoint, such as /orders/{id}, never the path of the request; null without a route.",
   "The refusals this call stands for: 1, plus the ones of the same session, endpoint, code and reason that were held back in the hour before.",
   "Told about the requests of a valid session that the access policy refuses under EvaluateEveryRequest, so a host can raise its own security event. Each node calls it at the first refusal of a session, endpoint, code and reason in a clock hour and holds the others back; the next call for them carries their number when it falls in the following hour. A second address that uses the same session on the same endpoint in that hour only raises the Count of the next call: an observer that reads the address sees the one of the first refusal only. It runs before the answer is sent, awaited for at most 2 seconds, and never changes the answer. At most 64 calls of an observer run at once, counting the ones no longer awaited; a refusal past them is not reported, and the next one tries again. An exception or a timeout is logged by type and not tried again. Each of these is counted on tasselli.access.refusal_observer.errors. Register it as a singleton, or start fails; it is never called while EvaluateEveryRequest is off.",
-  "Receives one refusal. Do not block the thread: await asynchronous calls and pass them the token, which is cancelled after 2 seconds, not when the client disconnects."
+  "Receives one refusal. Do not block the thread: await asynchronous calls and pass them the token, which is cancelled after 2 seconds, not when the client disconnects.",
+  "Chooses the locale of an item that has none; null uses the template default. Like the renderer, it can throw MailOutboxRejectedException to refuse the item for good.",
+  "Renders an outbox item for the dispatcher and the redacted preview. The dispatcher renders once and stores the result, so every attempt sends the same content. Take every secret from the given model: a value loaded from elsewhere is invisible to the preview's leak check. Throw MailOutboxRejectedException to refuse the item for good.",
+  "The item an observer receives; Reason is the classifier's or the rejecting renderer's, never an exception message.",
+  "An IMailOutboxRenderer throws it to refuse an item for good, such as a limit per recipient or a blocked address. It counts also from an IMailOutboxLocaleResolver and as the inner exception of another error. The item is not retried and the failure classifier is not asked: it ends Failed, or UnknownOutcome when an earlier attempt may have been delivered. Thrown while sending, it is an ordinary error.",
+  "A reason of 1 to 64 ASCII letters, digits, dots, hyphens and underscores.",
+  "The code stored on the row and in the delivery log and given to the observer; never personal data.",
+  "The code of the refusal."
 ]

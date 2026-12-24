@@ -17,6 +17,13 @@
   volta per sessione, endpoint, codice e motivo in un'ora su ogni nodo, con un
   conteggio, e non cambia mai la risposta. Un host che non ne registra uno non vede
   nessun cambiamento.
+- Aggiunge `MailOutboxRejectedException`, che un `IMailOutboxRenderer` personalizzato
+  genera per rifiutare un elemento dell'outbox in modo definitivo, per esempio per
+  un limite per destinatario o un indirizzo bloccato. L'elemento termina `Failed`
+  senza nuovi tentativi e senza interpellare il classificatore degli errori, e la
+  riga, il registro degli invii e l'observer riportano il suo codice breve. Un
+  elemento che potrebbe essere già stato recapitato termina ancora
+  `UnknownOutcome`. Un renderer che non la genera non vede nessun cambiamento.
 
 ## 0.39.1 (2026-12-23)
 
