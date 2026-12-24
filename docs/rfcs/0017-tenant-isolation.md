@@ -286,6 +286,10 @@ public sealed class TenantProvisioningOptions
 public interface ITenantProvisioning                                     // provisioning process only
 {
     Task<TenantProvisioningResult> CreateAsync(string tenantId, TenantStart start, CancellationToken cancellationToken);
+
+    /// <summary>Registers a tenant database that exists already, under the index its data names.</summary>
+    Task<TenantProvisioningResult> AdoptAsync(string tenantId, short index, TenantConnections connections, TenantStart start, CancellationToken cancellationToken);
+
     Task<IReadOnlyList<TenantProvisioningResult>> MigrateAllAsync(int parallelism, CancellationToken cancellationToken);
     Task SuspendAsync(string tenantId, CancellationToken cancellationToken);
     Task ResumeAsync(string tenantId, CancellationToken cancellationToken);
@@ -733,6 +737,22 @@ recorded, so both host methods must be safe to run twice; `CreateAsync` then
 sets new passwords and returns those. The identity table belongs in the host's
 first migration.
 
+`AdoptAsync` registers a tenant database that the host already has. The caller
+gives its index, because audit partitions, unsubscribe tokens and outbox
+payloads may name it, and its connections. The steps are the same, with these differences:
+
+- Step 1 reserves that index. Index 0, an index in use and the index of a retired
+  tenant are refused. Later creations continue after the highest index.
+- Step 2 does not call the host's `CreateAsync`: it seals the given connections
+  and stores them.
+- Step 3 accepts applied migrations without an identity row, which is the normal
+  case here. A row of another tenant, index or instance is still refused. Nothing
+  in a database without a row can prove whose it is, so the caller answers for
+  the connection: check a value that only this tenant has before the call.
+
+A second adoption of the same database is refused by the row that the first one
+wrote.
+
 Tasselli ships no migration and never runs DDL ([persistence
 rules](../engineering/persistence-rules.md#mappings-and-migrations)). The
 administrator credential stays in the host's code: the catalog never stores it.
@@ -892,6 +912,8 @@ With one database for all tenants the check does not change.
 - Provisioning stopped after each step and resumed; two runs at once; a host
   that returns the connection of another tenant, which must not be migrated; an
   active tenant without an identity row; a run that lost its lease.
+- Adoption with an index in use, a retired one and 0; of a database that has
+  data and no identity row; of one that another tenant adopted before.
 - A product erasure participant with rows in a suspended tenant.
 - Identity: two swapped connections, a missing row, each role, a long job with
   each way to create a context, a runtime login that cannot write the row.
@@ -906,7 +928,8 @@ With one database for all tenants the check does not change.
 
 1. Tenant scope, middleware and the closed router.
 2. Catalog, identity check and the ambient factory.
-3. Provisioning, migration and credential rotation.
+3. Provisioning, adoption of existing databases, migration and credential
+   rotation.
 4. Row filter and save check. It needs only the first part.
 5. Guides in English and Italian, with a worked example of each layout.
 
@@ -1014,6 +1037,9 @@ sensitive part alone.
   The identity row follows the same idea without a server-side procedure.
 
 ## Unresolved questions
+
+Answered on 2026-12-24 with the recommendation of each question below, which the
+text above follows.
 
 1. **Default of `MaximumStaleness`.** Recommended: 5 minutes. A lower value
    makes a suspension certain sooner; a higher one survives a longer outage.
