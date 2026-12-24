@@ -8,6 +8,9 @@
   This change does not touch the public API.
 - The analyzer in `Tasselli.Authoring` carries its debug symbols. The symbols of
   the other packages were already on the nuget.org symbol server.
+- Clear the plaintext copy that `DataProtectionSecretProtector` makes to protect
+  binary secrets, also when the protection fails, and a decrypted binary secret
+  that it refuses because it is over the caller's bound.
 
 ## 0.39.1 (2026-12-23)
 

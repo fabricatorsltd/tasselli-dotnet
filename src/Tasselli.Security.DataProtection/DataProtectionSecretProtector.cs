@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.DataProtection;
 using Tasselli.Application.Security.Secrets;
@@ -56,7 +57,16 @@ public sealed class DataProtectionSecretProtector(
         {
             throw new ArgumentException("Secret exceeds its size bound.");
         }
-        return Protector(scope).Protect(plaintext.ToArray());
+        IDataProtector protector = Protector(scope);
+        byte[] copy = plaintext.ToArray();
+        try
+        {
+            return protector.Protect(copy);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(copy);
+        }
     }
 
     /// <summary>Requires the original scope, a readable retained key and a plaintext within the bound.</summary>
@@ -81,6 +91,7 @@ public sealed class DataProtectionSecretProtector(
         byte[] plaintext = Protector(scope).Unprotect(ciphertext);
         if (plaintext.Length > maximumPlaintextBytes)
         {
+            CryptographicOperations.ZeroMemory(plaintext);
             throw new ArgumentException("Secret exceeds its size bound.");
         }
         return plaintext;

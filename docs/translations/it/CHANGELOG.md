@@ -8,6 +8,9 @@
   prima mancavano. Questa modifica non tocca l'API pubblica.
 - L'analizzatore in `Tasselli.Authoring` contiene i simboli di debug. I simboli
   degli altri pacchetti erano già sul server dei simboli di nuget.org.
+- Azzera la copia in chiaro che `DataProtectionSecretProtector` crea per proteggere i
+  segreti binari, anche quando la protezione fallisce, e un segreto binario decifrato
+  che rifiuta perché supera il limite del chiamante.
 
 ## 0.39.1 (2026-12-23)
 
