@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Tasselli.Application.Auditing;
 
 namespace Tasselli.Auditing;
@@ -125,6 +126,17 @@ public sealed record AuditVerificationReport(
     /// issue; 0 from a database.
     /// </summary>
     public long RevealedValues { get; init; }
+
+    /// <summary>
+    /// The number of issues of each kind, those cut from Issues included.
+    /// Null, and absent from the JSON, unless AuditVerificationOptions.MaximumIssues
+    /// is set.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<
+        AuditVerificationIssueKind,
+        long
+    >? IssueCounts { get; init; }
 }
 
 /// <summary>Optional inputs: a range, the head, and checkpoints known from outside the database.</summary>
@@ -169,6 +181,16 @@ public sealed record AuditVerificationOptions
 
     /// <summary>Bundles: parses the time of the origin's anchor receipt; without it the origin is RetirementUnattested.</summary>
     public IAuditReceiptTime? ReceiptTime { get; init; }
+
+    /// <summary>
+    /// How many issues the report keeps, at least 1, the first ones found;
+    /// IssueCounts then counts all of them. Unset keeps every issue.
+    /// </summary>
+    public int? MaximumIssues { get; init; }
+
+    // Set by a caller that may drop the report: it is told of a failure
+    // instead of the metric, and raises the metric when it keeps the report.
+    internal Action? Failure { get; init; }
 }
 
 /// <summary>
@@ -366,7 +388,11 @@ public sealed class AuditChainVerifier
             return AuditActivities.Tag(
                 activity,
                 report.EntriesChecked == 0
-                    ? Authenticated(report, options.ToSequence is null)
+                    ? Authenticated(
+                        report,
+                        options.ToSequence is null,
+                        options.MaximumIssues
+                    )
                     : report
             );
         }
@@ -525,7 +551,7 @@ public sealed class AuditChainVerifier
             );
             if (attestation is not null)
             {
-                report = Failed(report, attestation);
+                report = Failed(report, attestation, options);
             }
         }
         return Authenticated(
@@ -540,7 +566,8 @@ public sealed class AuditChainVerifier
                     )
                     : null,
             },
-            options.ToSequence is null
+            options.ToSequence is null,
+            options.MaximumIssues
         );
     }
 
@@ -598,6 +625,14 @@ public sealed class AuditChainVerifier
             );
         bundle.Position = start;
         options ??= new AuditVerificationOptions();
+        // A bundle is compared as a whole, so its list is cut only at the end.
+        int? limit = options.MaximumIssues;
+        ArgumentOutOfRangeException.ThrowIfLessThan(
+            limit ?? 1,
+            1,
+            nameof(options)
+        );
+        options = options with { MaximumIssues = null };
         AuditRetirement? origin = manifest.Origin;
         var uncovered = new List<AuditVerificationIssue>();
         AuditVerificationReport report = await VerifyChainAsync(
@@ -632,7 +667,7 @@ public sealed class AuditChainVerifier
         report = report with { RevealedValues = revealed };
         if (uncovered.Count > 0)
         {
-            report = Failed(report, uncovered[0]);
+            report = Failed(report, uncovered[0], options);
             report = report with
             {
                 Issues = report.Issues.AddRange(uncovered.Skip(1)),
@@ -663,7 +698,8 @@ public sealed class AuditChainVerifier
                     new(
                         AuditVerificationIssueKind.RetirementInvalid,
                         origin.ThroughSequence
-                    )
+                    ),
+                    options
                 );
             }
         }
@@ -680,29 +716,31 @@ public sealed class AuditChainVerifier
         {
             report = Failed(
                 report,
-                new(AuditVerificationIssueKind.Truncated, declared)
+                new(AuditVerificationIssueKind.Truncated, declared),
+                options
             );
         }
         // Manifest keys travel with the bundle, so they prove nothing, and a
         // bundle without entries has nothing a signature could cover, unless
         // it is the origin of a fully retired chain.
-        return
+        report =
             trustedKeys is not null
             && (
                 report.LastSequence >= report.FromSequence || origin is not null
             )
             && report.UnsignedTail == 0
             && report.CheckpointsVerified > 0
-            ? report
-            : report with
-            {
-                Issues = report.Issues.Add(
-                    new(
-                        AuditVerificationIssueKind.Unauthenticated,
-                        report.LastSequence
-                    )
-                ),
-            };
+                ? report
+                : report with
+                {
+                    Issues = report.Issues.Add(
+                        new(
+                            AuditVerificationIssueKind.Unauthenticated,
+                            report.LastSequence
+                        )
+                    ),
+                };
+        return limit is { } keep ? Cut(report, keep) : report;
     }
 
     private async Task<AuditVerificationReport> VerifyChainAsync(
@@ -718,8 +756,12 @@ public sealed class AuditChainVerifier
         ArgumentNullException.ThrowIfNull(checkpoints);
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(options);
-        ImmutableArray<AuditVerificationIssue>.Builder issues =
-            ImmutableArray.CreateBuilder<AuditVerificationIssue>();
+        ArgumentOutOfRangeException.ThrowIfLessThan(
+            options.MaximumIssues ?? 1,
+            1,
+            nameof(options)
+        );
+        var issues = new IssueCollector(options.MaximumIssues);
         long from = Math.Max(1, options.FromSequence);
         long to = options.ToSequence ?? long.MaxValue;
         bool openEnded = options.ToSequence is null;
@@ -1060,9 +1102,10 @@ public sealed class AuditChainVerifier
             checkedCount,
             verified,
             Math.Max(0, last - lastValidCheckpoint),
-            issues.ToImmutable()
+            issues.Kept()
         )
         {
+            IssueCounts = issues.Counts(),
             FirstBreak = firstBreak,
             RetiredThrough = origin?.ThroughSequence,
             RetirementPending = pending,
@@ -1070,7 +1113,7 @@ public sealed class AuditChainVerifier
         };
         if (!report.IsValid)
         {
-            AuditMetrics.VerificationFailures.Add(1);
+            CountFailure(options);
         }
         // A range ending at the origin still checks the retirement and the
         // checkpoint at its sequence; one ending before it checks nothing,
@@ -1078,12 +1121,11 @@ public sealed class AuditChainVerifier
         // Not an integrity issue, so it is added after the metric.
         if (origin is not null && !openEnded && to < origin.ThroughSequence)
         {
-            report = report with
-            {
-                Issues = report.Issues.Add(
-                    new(AuditVerificationIssueKind.RangeRetired, to)
-                ),
-            };
+            report = With(
+                report,
+                new(AuditVerificationIssueKind.RangeRetired, to),
+                options.MaximumIssues
+            );
         }
         return report;
     }
@@ -1136,23 +1178,74 @@ public sealed class AuditChainVerifier
 
     private static AuditVerificationReport Failed(
         AuditVerificationReport report,
-        AuditVerificationIssue issue
+        AuditVerificationIssue issue,
+        AuditVerificationOptions options
     )
     {
         // Counted once per report, on its first integrity issue.
         if (
-            report.Issues.All(item =>
-                item.Kind
+            (
+                report.IssueCounts?.Keys
+                ?? report.Issues.Select(item => item.Kind)
+            ).All(kind =>
+                kind
                     is AuditVerificationIssueKind.Unauthenticated
                         or AuditVerificationIssueKind.RetirementUnattested
                         or AuditVerificationIssueKind.RangeRetired
             )
         )
         {
+            CountFailure(options);
+        }
+        return With(report, issue, options.MaximumIssues);
+    }
+
+    private static void CountFailure(AuditVerificationOptions options)
+    {
+        if (options.Failure is { } told)
+        {
+            told();
+        }
+        else
+        {
             AuditMetrics.VerificationFailures.Add(1);
         }
-        return report with { Issues = report.Issues.Add(issue) };
     }
+
+    private static AuditVerificationReport With(
+        AuditVerificationReport report,
+        AuditVerificationIssue issue,
+        int? keep
+    ) =>
+        report with
+        {
+            Issues =
+                report.Issues.Length < (keep ?? int.MaxValue)
+                    ? report.Issues.Add(issue)
+                    : report.Issues,
+            IssueCounts = report.IssueCounts?.SetItem(
+                issue.Kind,
+                report.IssueCounts.GetValueOrDefault(issue.Kind) + 1
+            ),
+        };
+
+    private static AuditVerificationReport Cut(
+        AuditVerificationReport report,
+        int keep
+    ) =>
+        report with
+        {
+            Issues =
+                report.Issues.Length > keep
+                    ? [.. report.Issues.Take(keep)]
+                    : report.Issues,
+            IssueCounts = report
+                .Issues.GroupBy(issue => issue.Kind)
+                .ToImmutableDictionary(
+                    group => group.Key,
+                    group => group.LongCount()
+                ),
+        };
 
     // A range is authentic only when a trusted signature covers its last
     // sequence. Without entries that is the one before its start, which a
@@ -1161,20 +1254,20 @@ public sealed class AuditChainVerifier
     // without an end is not authentic with them.
     private static AuditVerificationReport Authenticated(
         AuditVerificationReport report,
-        bool openEnded
+        bool openEnded,
+        int? keep
     ) =>
         (report.UnsignedTail > 0 || report.CheckpointsVerified == 0)
             && (report.LastSequence >= report.FromSequence || report.IsValid)
         || openEnded && report.Waiting > 0
-            ? report with
-            {
-                Issues = report.Issues.Add(
-                    new(
-                        AuditVerificationIssueKind.Unauthenticated,
-                        report.LastSequence
-                    )
+            ? With(
+                report,
+                new(
+                    AuditVerificationIssueKind.Unauthenticated,
+                    report.LastSequence
                 ),
-            }
+                keep
+            )
             : report;
 
     // Entries precede their seal in the bundle; a seal without the entry just
@@ -1306,5 +1399,31 @@ public sealed class AuditChainVerifier
                     entryId
                 )
             );
+    }
+
+    // Holds the first issues up to the limit and counts all of them.
+    private sealed class IssueCollector(int? keep)
+    {
+        private readonly ImmutableArray<AuditVerificationIssue>.Builder _issues =
+            ImmutableArray.CreateBuilder<AuditVerificationIssue>();
+        private readonly Dictionary<AuditVerificationIssueKind, long>? _counts =
+            keep is null ? null : [];
+
+        public void Add(AuditVerificationIssue issue)
+        {
+            if (_issues.Count < (keep ?? int.MaxValue))
+            {
+                _issues.Add(issue);
+            }
+            _counts?[issue.Kind] = _counts.GetValueOrDefault(issue.Kind) + 1;
+        }
+
+        public ImmutableArray<AuditVerificationIssue> Kept() =>
+            _issues.ToImmutable();
+
+        public ImmutableDictionary<
+            AuditVerificationIssueKind,
+            long
+        >? Counts() => _counts?.ToImmutableDictionary();
     }
 }
