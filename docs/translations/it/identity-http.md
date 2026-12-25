@@ -1091,18 +1091,32 @@ public sealed class LinkMailer(IMailOutbox outbox, ProductUsers users)
 {
     public async Task SendAsync(EmailLoginLink link, CancellationToken cancellationToken)
     {
-        // Look up the address stored for link.Subject and send there, never to link.Login.
-        // Build https://app.example.test/login/link#token=... and enqueue; never send
-        // inline and never log the token.
+        string address = link.Address
+            ?? await users.EmailOfAsync(link.Subject.UserId, cancellationToken);
+        // Build https://app.example.test/login/link#token=... and enqueue it
+        // for address; never send inline and never log the token.
     }
 }
 
 services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
 ```
 
+`EmailLoginLink.Address` è il destinatario: l'indirizzo salvato che il tuo
+resolver degli account ha dato per il login, in
+[`AccountResolution.Address`](doc:passwords#report-a-blocked-account). È null
+quando il resolver non ne dà uno; in quel caso cerca l'indirizzo che conservi
+per `link.Subject`, come fa l'esempio.
+
+L'indirizzo ha da 1 a 256 caratteri, non è vuoto né fatto di soli spazi e non
+contiene caratteri di controllo. Con qualsiasi altro valore non parte alcun
+link: la richiesta risponde come per ogni login e
+`tasselli.email_link.delivery_failures` la conta. Tasselli non salva
+l'indirizzo né con il link né con il login, e non lo scrive mai nei log.
+
 `EmailLoginLink.Login` è il testo scritto nella richiesta. Può essere diverso
 dall'indirizzo salvato e risolvere comunque all'account, quindi non è mai il
-destinatario.
+destinatario. È obsoleto: `link.Login` produce l'avviso del compilatore
+`CS0618`.
 
 | Opzione (`TasselliIdentityOptions.EmailLink`) | Predefinito | Regola |
 | --- | --- | --- |
@@ -1144,8 +1158,9 @@ l'indirizzo a cui il tuo mailer lo ha inviato, quindi
 nell'[hook post-login](doc:strong-authentication#react-to-logins-and-security-events),
 che riceve `Method = EmailLink`, segna l'indirizzo che conservi per il soggetto.
 `EmailLinkLogin` è solo il login digitato nella richiesta: può essere un altro
-login dell'account o un'altra grafia, quindi non prova alcun indirizzo. Quando
-l'indirizzo di un account cambia, revoca i suoi link aperti con
+login dell'account o un'altra grafia, quindi non prova alcun indirizzo. Per un
+account con più indirizzi, segna quello che il tuo resolver dà per quel login.
+Quando l'indirizzo di un account cambia, revoca i suoi link aperti con
 `RevokeForSubjectAsync(subject, EmailLinkLoginService.Purpose)`, altrimenti un link
 inviato al vecchio indirizzo segnerebbe quello nuovo.
 

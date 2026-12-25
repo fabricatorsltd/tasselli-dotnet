@@ -171,6 +171,13 @@
   connections you already have first. `ConnectedSmtpTransport` takes a new optional
   constructor parameter, which breaks binary compatibility: recompile code that
   constructs it. A host that sets no rule sees no change.
+- Add `AccountResolution.Address` (RFC 0030), with which an account resolver gives the
+  stored address that matched a login. The email login link carries it as
+  `EmailLoginLink.Address`. With an invalid address no link goes out and
+  `tasselli.email_link.delivery_failures` counts it. `EmailLoginLink.Login` is
+  obsolete: a mailer that reads it gets the warning CS0618, an error where warnings
+  are errors. Send to `link.Address` or, when it is null, to the address you store for
+  `link.Subject`. `var (_, login, _, _) = link` gives no warning: look for it by hand.
 
 ## 0.39.2 (2026-12-24)
 

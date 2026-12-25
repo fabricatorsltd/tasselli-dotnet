@@ -319,8 +319,15 @@ private static AccountResolution? Resolve(ProductUser? user) =>
             user.Suspended ? AccountResolutionStatus.Blocked : AccountResolutionStatus.Active)
         {
             Reason = user.Suspended ? "suspended" : null,
+            Address = user.Email,
         };
 ```
+
+`Address` è facoltativo: l'indirizzo salvato che corrisponde al login, mai il
+testo della richiesta. Lo usa solo un
+[link di accesso](doc:identity-http#sign-in-by-email-link), come destinatario;
+ogni altro accesso lo ignora. L'implementazione predefinita di
+`ResolveLoginAsync` non ne dà.
 
 Sovrascrivili entrambi o nessuno. Un resolver registrato per tipo
 o per istanza che ne sovrascrive solo uno fa fallire l'avvio con una

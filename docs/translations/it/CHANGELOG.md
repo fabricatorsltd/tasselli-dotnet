@@ -185,6 +185,14 @@
   `ConnectedSmtpTransport` accetta un nuovo parametro facoltativo nel costruttore, che
   rompe la compatibilità binaria: ricompila il codice che lo costruisce. Un host che
   non imposta la regola non vede cambiamenti.
+- Aggiunto `AccountResolution.Address` (RFC 0030), con cui un resolver degli account
+  fornisce l'indirizzo salvato che corrisponde a un login. Il link di accesso via
+  email lo riporta in `EmailLoginLink.Address`. Con un indirizzo non valido non parte
+  nessun link e `tasselli.email_link.delivery_failures` lo conta.
+  `EmailLoginLink.Login` è obsoleto: un mailer che lo legge riceve l'avviso CS0618, un
+  errore dove gli avvisi sono errori. Invia a `link.Address` oppure, quando è null,
+  all'indirizzo che conservi per `link.Subject`. `var (_, login, _, _) = link` non dà
+  nessun avviso: cercalo a mano.
 
 ## 0.39.2 (2026-12-24)
 

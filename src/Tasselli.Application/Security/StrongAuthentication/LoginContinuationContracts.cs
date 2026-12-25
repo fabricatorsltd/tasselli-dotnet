@@ -63,8 +63,18 @@ public sealed record LoginContinuation(
 
     public string? EmailLinkLogin { get; init; }
 
-    /// <summary>Blocked is answered only after every factor succeeded.</summary>
-    public AccountResolution? Resolution { get; init; }
+    /// <summary>Blocked is answered only after every factor succeeded. The Address of the resolution is dropped here, so no store ever holds it.</summary>
+    public AccountResolution? Resolution
+    {
+        get;
+        init =>
+            field = value?.Address is null
+                ? value
+                : value with
+                {
+                    Address = null,
+                };
+    }
 
     /// <summary>Created by LoginFlowService.StartDeferredAsync; FinishAsync replaces it with one that carries the finish request's options.</summary>
     public bool Deferred { get; init; }

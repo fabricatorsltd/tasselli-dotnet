@@ -303,8 +303,14 @@ private static AccountResolution? Resolve(ProductUser? user) =>
             user.Suspended ? AccountResolutionStatus.Blocked : AccountResolutionStatus.Active)
         {
             Reason = user.Suspended ? "suspended" : null,
+            Address = user.Email,
         };
 ```
+
+`Address` is optional: the stored address that matched the login, never the text
+of the request. Only a [sign-in link](doc:identity-http#sign-in-by-email-link)
+uses it, as its recipient; every other sign-in ignores it. The default of
+`ResolveLoginAsync` gives none.
 
 Override both or neither. A resolver registered by type or
 instance that overrides only one fails start with an

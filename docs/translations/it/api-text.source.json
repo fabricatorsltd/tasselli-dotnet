@@ -550,7 +550,6 @@
   "An attempt was spent and some are left.",
   "An authentication_audit row that committed, with the client data of its request. AccountKey is the Tasselli subject key, null when the account is unknown.",
   "An elevation window may meet the requirement.",
-  "An email login link for the product to deliver to the address it stores for Subject. Login is the text typed in the request, not a recipient. The token is never stored; only its digest is.",
   "An endpoint's assurance floor, applied on top of the host policy: both levels must be met and the shorter age wins, so it can only tighten the policy. Level is Primary, MultiFactor or PhishingResistant; MaximumAge is 10 seconds to 1 day.",
   "An entry older than this with neither seal nor pending row is an orphan.",
   "An exception that may carry an error safe to return to the caller. UseTasselliExceptionHandler answers a non-null ClientError with its status and code instead of a 500.",
@@ -594,7 +593,6 @@
   "Begins the passkey second factor; the attempt is reserved here and the completion must name this challenge.",
   "Bind the authenticated principal to current trusted authority/resource state. Return null for a revoked, ambiguous, mismatched or inadmissible identity.",
   "Binds the context to the gate of the request. The gate calls it; a route never does.",
-  "Blocked is answered only after every factor succeeded.",
   "Blocked: the product reason code, or null when the product gave none.",
   "Blocked: the subject has a TOTP or passkey factor. Then never reveal Blocked or the reason to the client until every factor succeeded; LoginFlowService defers it so.",
   "Blocks that change only by deploy, with no expiry and no count cap.",
@@ -1232,7 +1230,6 @@
   "Product account resolution. A miss should cost about the same as a hit (one indexed read).",
   "Product authorization of an impersonation. Null denies (403 AccessDenied). Record the reason in product audit. Deny staff-to-staff by default. Called at start and again at every refresh; null at refresh ends the session.",
   "Product data for the mail, as the caller of RequestAsync or IssueForSubjectAsync passed it; null when it passed none. A read-only copy, never stored, never put in the token and never logged.",
-  "Product delivery of email login links, under the IPasswordResetMailer rules: it looks up the address the product stores for Subject and sends there, never to Login; it runs inside the padded request window, so it must only enqueue, and an exception is swallowed. Put the token in the URL fragment, so it never reaches server logs or Referer.",
   "Product delivery of reset links. It runs inside the padded request window, so it must only enqueue, for example with IMailOutbox.EnqueueAndSaveAsync, and never send inline. The product looks up the address it stores for Subject, sends there and builds the link URL; an exception is swallowed so the caller sees the unknown-login result. A staff-issued link (PasswordResetService.IssueForSubjectAsync) comes through the same method; there the exception reaches the staff caller. PasswordResetLink.Issuer tells the two apart and Context carries the caller's product data for the mail.",
   "Product facts about a subject: roles (at most 100, each 1 to 128 characters) and an optional product restriction.",
   "Product facts about the subject in one tenant. MfaEnforceFrom null means the tenant rule is in force now.",
@@ -3892,5 +3889,10 @@
   "Resolve the current configuration for an already admitted server-owned scope. It may be a disabled definition: sign-in refuses it, a connection test and a token revocation accept it.",
   "Trusted host configuration of connected SMTP.",
   "Whether a connection may go to this address; null allows every address. It is asked for every address of the server, an IPv4-mapped one as IPv4, before a mail and before a connection check. False or an exception for one of them refuses the server with InvalidConfiguration and opens no connection. With it set, nothing is downloaded to check the server's certificate: revocation is not checked, and the server must send its intermediate certificates. Keep the function quick and free of I/O.",
-  "Registers connected SMTP with the options of the host, such as the addresses it may connect to; use instead of the overload without options."
+  "Registers connected SMTP with the options of the host, such as the addresses it may connect to; use instead of the overload without options.",
+  "An email login link for the product to deliver to Address or, when that is null, to the address it stores for Subject. Login is the text typed in the request, not a recipient. The token is never stored; only its digest is.",
+  "Blocked is answered only after every factor succeeded. The Address of the resolution is dropped here, so no store ever holds it.",
+  "Product delivery of email login links, under the IPasswordResetMailer rules: it sends to the Address of the link or, when that is null, to the address the product stores for Subject, never to Login; it runs inside the padded request window, so it must only enqueue, and an exception is swallowed. Put the token in the URL fragment, so it never reaches server logs or Referer.",
+  "The stored address that matched the login, never the login as typed; null when the resolver gives none. 1 to 256 characters, not blank, without control characters. Only an email login link carries it, as EmailLoginLink.Address: with a value outside this rule no link goes out. Tasselli stores it neither with the link nor with the login, and never logs it.",
+  "The AccountResolution.Address of the login, the recipient of the link; null when the resolver gave none: look it up by Subject."
 ]

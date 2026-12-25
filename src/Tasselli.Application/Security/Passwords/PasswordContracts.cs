@@ -233,6 +233,16 @@ public sealed record AccountResolution(
     /// <summary>Product reason code, 1 to 64 of [A-Za-z0-9._-]; returned to the client only after a correct proof.</summary>
     public string? Reason { get; init; }
 
+    /// <summary>
+    /// The stored address that matched the login, never the login as typed;
+    /// null when the resolver gives none. 1 to 256 characters, not blank,
+    /// without control characters. Only an email login link carries it, as
+    /// EmailLoginLink.Address: with a value outside this rule no link goes
+    /// out. Tasselli stores it neither with the link nor with the login, and
+    /// never logs it.
+    /// </summary>
+    public string? Address { get; init; }
+
     public override string ToString() => "[account resolution]";
 }
 
@@ -475,26 +485,33 @@ public interface IPasswordResetMailer
 }
 
 /// <summary>
-/// An email login link for the product to deliver to the address it stores for
-/// Subject. Login is the text typed in the request, not a recipient. The token
-/// is never stored; only its digest is.
+/// An email login link for the product to deliver to Address or, when that is
+/// null, to the address it stores for Subject. Login is the text typed in the
+/// request, not a recipient. The token is never stored; only its digest is.
 /// </summary>
 public sealed record EmailLoginLink(
     AuthenticationSubject Subject,
-    string Login,
+    [property: Obsolete(
+        "The typed text proves no address. Send to Address, or look it up by Subject."
+    )]
+        string Login,
     string Token,
     DateTimeOffset ExpiresAt
 )
 {
+    /// <summary>The AccountResolution.Address of the login, the recipient of the link; null when the resolver gave none: look it up by Subject.</summary>
+    public string? Address { get; init; }
+
     public override string ToString() => "[email login link]";
 }
 
 /// <summary>
 /// Product delivery of email login links, under the IPasswordResetMailer
-/// rules: it looks up the address the product stores for Subject and sends
-/// there, never to Login; it runs inside the padded request window, so it must
-/// only enqueue, and an exception is swallowed. Put the token in the URL
-/// fragment, so it never reaches server logs or Referer.
+/// rules: it sends to the Address of the link or, when that is null, to the
+/// address the product stores for Subject, never to Login; it runs inside the
+/// padded request window, so it must only enqueue, and an exception is
+/// swallowed. Put the token in the URL fragment, so it never reaches server
+/// logs or Referer.
 /// </summary>
 public interface IEmailLinkLoginMailer
 {

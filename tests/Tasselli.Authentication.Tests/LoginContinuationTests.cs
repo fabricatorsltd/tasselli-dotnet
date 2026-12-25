@@ -575,6 +575,40 @@ public sealed partial class LoginContinuationTests
     }
 
     [Fact]
+    public async Task AContinuationIsStoredWithoutTheAddressOfItsResolution()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        Harness h = new(f);
+        var resolution = new AccountResolution(
+            f.Subject,
+            AccountResolutionStatus.Blocked
+        )
+        {
+            Reason = "suspended",
+        };
+
+        string token = await h.Flow.StartDeferredAsync(
+            f.Subject,
+            LoginMethods.ExternalProvider,
+            f.Clock.GetUtcNow(),
+            Epoch(AuthenticationRules.Empty(f.Subject)),
+            AuthenticationRules.Hash(PasswordFixture.NewClient().Binding),
+            null,
+            resolution with
+            {
+                Address = "stored@example.com",
+            }
+        );
+
+        LoginContinuation stored = await h.FindAsync(token);
+        Assert.DoesNotContain(
+            "stored@example.com",
+            await PayloadAsync(f, stored.Id)
+        );
+        Assert.Equal(resolution, stored.Resolution);
+    }
+
+    [Fact]
     public async Task AProductContextIsMeasuredInTheFormItIsStored()
     {
         await using PasswordFixture f = await FixtureAsync();

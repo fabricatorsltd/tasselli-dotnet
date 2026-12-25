@@ -2,12 +2,14 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OneTimeIntents;
@@ -26,6 +28,23 @@ public sealed partial class EmailLinkLoginTests
     public static TheoryData<SessionProfile> Profiles =>
         [SessionProfile.Browser, SessionProfile.Native];
 
+    // The second value is the reason of a blocked account.
+    public static TheoryData<string, string?> CarriedAddresses =>
+        new()
+        {
+            { LoginHostDefaults.Login, null },
+            { LoginHostDefaults.Login, "suspended" },
+            { new string('a', 244) + "@example.com", null },
+        };
+
+    public static TheoryData<string> RefusedAddresses =>
+        [
+            "",
+            " ",
+            new string('a', 245) + "@example.com",
+            "stored\u0001@example.com",
+        ];
+
     [Theory]
     [MemberData(nameof(Profiles))]
     public async Task ALinkSignsInOnceAndALostResponseRetryReturnsTheSameSession(
@@ -40,8 +59,9 @@ public sealed partial class EmailLinkLoginTests
         string token = await RequestAsync(client, mailer);
         Assert.Equal(LoginHostDefaults.Login, await StoredLoginAsync(host));
         EmailLoginLink link = mailer.Links.Single();
-        Assert.Equal(LoginHostDefaults.Login, link.Login);
         Assert.Equal(host.F.Subject, link.Subject);
+        // This resolver gives no address.
+        Assert.Null(link.Address);
         Assert.Equal(
             host.F.Clock.GetUtcNow() + TimeSpan.FromMinutes(15),
             link.ExpiresAt
@@ -96,6 +116,139 @@ public sealed partial class EmailLinkLoginTests
                 .GetProperty("userId")
                 .GetString()
         );
+    }
+
+    // An account with several logins: the link carries the address stored for
+    // the one typed, and only the login typed is kept until the link is used.
+    [Theory]
+    [MemberData(nameof(CarriedAddresses))]
+    public async Task TheLinkCarriesTheAddressTheResolverGives(
+        string address,
+        string? blocked
+    )
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        host.Resolver.Add("alice.alias", host.F.Subject, blocked, address);
+        LoginClient client = await host.ClientAsync(SessionProfile.Browser);
+
+        await RequestAsync(client, mailer, "alice.alias");
+
+        EmailLoginLink link = mailer.Links.Single();
+        Assert.Equal(address, link.Address);
+        Assert.Equal(host.F.Subject, link.Subject);
+        Assert.Equal("alice.alias", await StoredLoginAsync(host));
+    }
+
+    [Fact]
+    public async Task AMailerThatReadsTheObsoleteLoginStillGetsTheTextTyped()
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        host.Resolver.Add(
+            "alice.alias",
+            host.F.Subject,
+            address: LoginHostDefaults.Login
+        );
+        LoginClient client = await host.ClientAsync(SessionProfile.Browser);
+
+        await RequestAsync(client, mailer, "alice.alias");
+
+        EmailLoginLink link = mailer.Links.Single();
+#pragma warning disable CS0618 // The obsolete member is what this test is about.
+        Assert.Equal("alice.alias", link.Login);
+        PropertyInfo login = typeof(EmailLoginLink).GetProperty(
+            nameof(link.Login)
+        )!;
+#pragma warning restore CS0618
+        // A warning: a host that still reads it compiles.
+        Assert.False(login.GetCustomAttribute<ObsoleteAttribute>()!.IsError);
+    }
+
+    // A resolver that breaks the rule of the address is a fault of the host.
+    [Theory]
+    [MemberData(nameof(RefusedAddresses))]
+    public async Task AnAddressOutsideItsRuleIssuesNoLinkAndIsCounted(
+        string address
+    )
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        host.Resolver.Add(
+            LoginHostDefaults.Login,
+            host.F.Subject,
+            address: address
+        );
+        using IServiceScope scope = host.App.Services.CreateScope();
+        EmailLinkLoginService links =
+            scope.ServiceProvider.GetRequiredService<EmailLinkLoginService>();
+        // Only this test's request is counted, whatever else runs at once.
+        var mine = new AsyncLocal<bool> { Value = true };
+        long failures = 0;
+        using MeterListener listener = PostLoginHookTests.Listen(
+            "tasselli.email_link.delivery_failures",
+            value =>
+            {
+                if (mine.Value)
+                {
+                    Interlocked.Add(ref failures, value);
+                }
+            }
+        );
+
+        await links.RequestAsync(
+            LoginHostDefaults.Login,
+            PasswordFixture.NewClient(),
+            PasswordFixture.Network
+        );
+
+        Assert.Equal(1, Interlocked.Read(ref failures));
+        Assert.Empty(mailer.Links);
+        await using PrimitivesContext context =
+            host.R.Intents.CreateDbContext();
+        Assert.Equal(0, await context.Set<OneTimeIntentRecord>().CountAsync());
+    }
+
+    // A blocked account with a factor is the one resolution a link stores
+    // with its continuation.
+    [Fact]
+    public async Task TheContinuationOfALinkKeepsNoAddress()
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        host.Resolver.Add(
+            "alice.alias",
+            host.F.Subject,
+            "suspended",
+            LoginHostDefaults.Login
+        );
+        await host.SeedFactorsAsync();
+        LoginClient client = await host.ClientAsync(SessionProfile.Browser);
+        string token = await RequestAsync(client, mailer, "alice.alias");
+
+        JsonElement prompt = await LoginHost.ValueAsync(
+            await CompleteAsync(
+                client,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+
+        Assert.Equal(
+            "secondFactorRequired",
+            prompt.GetProperty("status").GetString()
+        );
+        await using PasswordContext context = host.F.Factory.CreateDbContext();
+        LoginContinuationRecord row = await context
+            .Set<LoginContinuationRecord>()
+            .SingleAsync();
+        string payload = host.F.StateProtector.Unprotect(
+            "login-continuation:" + row.Id.ToString("N"),
+            row.ProtectedPayload
+        );
+        Assert.Contains("suspended", payload);
+        Assert.Contains("alice.alias", payload);
+        Assert.DoesNotContain(LoginHostDefaults.Login, payload);
     }
 
     [Theory]
@@ -298,13 +451,29 @@ public sealed partial class EmailLinkLoginTests
     )
     {
         var mailer = new LinkMailer();
-        await using LoginHost host = await StartAsync(mailer, options =>
-            options.EmailLink.MinimumDuration = TimeSpan.FromMilliseconds(800)
+        using var logs = new LogLines();
+        await using LoginHost host = await StartAsync(
+            mailer,
+            options =>
+                options.EmailLink.MinimumDuration = TimeSpan.FromMilliseconds(
+                    800
+                ),
+            services: services =>
+            {
+                services.AddSingleton<ILoggerProvider>(logs);
+                services.Configure<LoggerFilterOptions>(options =>
+                    options.MinLevel = LogLevel.Trace
+                );
+            }
         );
+        AuthenticationSubject blocked = new("cloud", TestUserIds.Of("user-4"));
+        host.Resolver.Add("blocked@example.com", blocked, "suspended");
+        // The address its resolver gives is outside the rule: a fault of the
+        // host, which the caller cannot tell from any other login.
         host.Resolver.Add(
-            "blocked@example.com",
-            new("cloud", TestUserIds.Of("user-4")),
-            "suspended"
+            "faulty@example.com",
+            new("cloud", TestUserIds.Of("user-5")),
+            address: "stored\u0001@example.com"
         );
         LoginClient client = await host.ClientAsync(profile);
         List<string> bodies = [];
@@ -323,6 +492,7 @@ public sealed partial class EmailLinkLoginTests
                 LoginHostDefaults.Login,
                 "nobody@example.com",
                 "blocked@example.com",
+                "faulty@example.com",
                 "bad\u0001login",
             }
         )
@@ -339,8 +509,8 @@ public sealed partial class EmailLinkLoginTests
 
         // A blocked account is mailed as an active one is.
         Assert.Equal(
-            [LoginHostDefaults.Login, "blocked@example.com"],
-            mailer.Links.Select(link => link.Login)
+            [host.F.Subject, blocked],
+            mailer.Links.Select(link => link.Subject)
         );
         Assert.All(bodies, body => Assert.Equal(bodies[0], body));
         // Every answer, known login included, took at least the minimum: a
@@ -353,6 +523,10 @@ public sealed partial class EmailLinkLoginTests
                     System.Globalization.CultureInfo.InvariantCulture
                 )
             )
+        );
+        Assert.NotEmpty(logs.Lines);
+        Assert.DoesNotContain(logs.Lines, line =>
+            line.Contains("stored\u0001")
         );
     }
 
@@ -634,7 +808,8 @@ public sealed partial class EmailLinkLoginTests
             }
         );
         host.Resolver.Add("alice.alias", host.F.Subject);
-        host.Resolver.Add("decoy@example.test", decoy);
+        // No link goes to a decoy, so a faulty address does not hide it.
+        host.Resolver.Add("decoy@example.test", decoy, address: "");
         host.Resolver.Add("decoy.alias", decoy);
         catalog.AddAccount(decoy, "decoy@example.test");
         LoginClient client = await host.ClientAsync(SessionProfile.Browser);
@@ -1349,6 +1524,29 @@ public sealed partial class EmailLinkLoginTests
                     .GetString()
             );
         }
+    }
+
+    // Every line the host logs, at any level.
+    private sealed class LogLines : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public void Dispose() { }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        ) => Lines.Enqueue(formatter(state, exception) + exception);
     }
 
     private sealed class ConcurrentConsumption

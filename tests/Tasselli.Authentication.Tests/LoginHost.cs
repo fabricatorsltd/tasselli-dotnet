@@ -342,14 +342,15 @@ internal sealed class LoginResolver : IAuthenticationAccountResolver
 {
     private readonly ConcurrentDictionary<
         string,
-        (AuthenticationSubject Subject, string? Blocked)
+        (AuthenticationSubject Subject, string? Blocked, string? Address)
     > _logins = new(StringComparer.OrdinalIgnoreCase);
 
     public void Add(
         string login,
         AuthenticationSubject subject,
-        string? blockedReason = null
-    ) => _logins[login] = (subject, blockedReason);
+        string? blockedReason = null,
+        string? address = null
+    ) => _logins[login] = (subject, blockedReason, address);
 
     public Task<AuthenticationSubject?> FindByLoginAsync(
         string login,
@@ -358,7 +359,11 @@ internal sealed class LoginResolver : IAuthenticationAccountResolver
         Task.FromResult(
             _logins.TryGetValue(
                 login,
-                out (AuthenticationSubject Subject, string? Blocked) entry
+                out (
+                    AuthenticationSubject Subject,
+                    string? Blocked,
+                    string? Address
+                ) entry
             ) && entry.Blocked is null
                 ? entry.Subject
                 : null
@@ -371,7 +376,11 @@ internal sealed class LoginResolver : IAuthenticationAccountResolver
         Task.FromResult(
             _logins.TryGetValue(
                 login,
-                out (AuthenticationSubject Subject, string? Blocked) entry
+                out (
+                    AuthenticationSubject Subject,
+                    string? Blocked,
+                    string? Address
+                ) entry
             )
                 ? new AccountResolution(
                     entry.Subject,
@@ -381,6 +390,7 @@ internal sealed class LoginResolver : IAuthenticationAccountResolver
                 )
                 {
                     Reason = entry.Blocked,
+                    Address = entry.Address,
                 }
                 : null
         );

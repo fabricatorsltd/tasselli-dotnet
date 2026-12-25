@@ -408,10 +408,14 @@ public sealed class EmailLinkLoginService
         {
             // A blocked account gets its link as an active one does, so
             // neither the answer nor the mail tells them apart.
-            AuthenticationSubject? subject = (
-                await _resolver.ResolveLoginAsync(login, ct)
-            )?.Subject;
-            if (subject is null || subject.Authority != _strong.Authority)
+            AccountResolution? account = await _resolver.ResolveLoginAsync(
+                login,
+                ct
+            );
+            if (
+                account?.Subject is not { } subject
+                || subject.Authority != _strong.Authority
+            )
             {
                 // A decoy login the resolver does not know answers as any
                 // unknown login: nothing is issued or mailed.
@@ -448,6 +452,12 @@ public sealed class EmailLinkLoginService
                 ReportRequest(subject, entryId, network);
                 return;
             }
+            // Before the intent: an address outside its rule is a fault of
+            // the host, and no link is stored that no mail would carry.
+            if (account.Address is { } address)
+            {
+                AuthenticationRules.Text(address, 256);
+            }
             IssuedOneTimeIntent issued = await _intents.IssueAsync(
                 PurposeFor(client),
                 subject,
@@ -457,7 +467,10 @@ public sealed class EmailLinkLoginService
                 ct
             );
             await _mailer.SendAsync(
-                new(subject, login, issued.Token, issued.ExpiresAt),
+                new(subject, login, issued.Token, issued.ExpiresAt)
+                {
+                    Address = account.Address,
+                },
                 ct
             );
         }

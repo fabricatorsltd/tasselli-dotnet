@@ -1024,17 +1024,30 @@ public sealed class LinkMailer(IMailOutbox outbox, ProductUsers users)
 {
     public async Task SendAsync(EmailLoginLink link, CancellationToken cancellationToken)
     {
-        // Look up the address stored for link.Subject and send there, never to link.Login.
-        // Build https://app.example.test/login/link#token=... and enqueue; never send
-        // inline and never log the token.
+        string address = link.Address
+            ?? await users.EmailOfAsync(link.Subject.UserId, cancellationToken);
+        // Build https://app.example.test/login/link#token=... and enqueue it
+        // for address; never send inline and never log the token.
     }
 }
 
 services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
 ```
 
+`EmailLoginLink.Address` is the recipient: the stored address that your account
+resolver gave for the login, in
+[`AccountResolution.Address`](doc:passwords#report-a-blocked-account). It is
+null when the resolver gives none; then look up the address you store for
+`link.Subject`, as the example does.
+
+The address is 1 to 256 characters, not blank and without control characters.
+With any other value no link goes out: the request answers as it does for every
+login, and `tasselli.email_link.delivery_failures` counts it. Tasselli stores
+the address neither with the link nor with the login, and never logs it.
+
 `EmailLoginLink.Login` is the text typed in the request. It can differ from the
 stored address and still resolve to the account, so it is never the recipient.
+It is obsolete: `link.Login` gives the compiler warning `CS0618`.
 
 | Option (`TasselliIdentityOptions.EmailLink`) | Default | Rule |
 | --- | --- | --- |
@@ -1073,10 +1086,11 @@ mailer sent it to, so in the
 [post-login hook](doc:strong-authentication#react-to-logins-and-security-events),
 which receives `Method = EmailLink`, mark the address you store for the subject.
 `EmailLinkLogin` is only the login typed in the request: it can be another login
-of the account or another spelling, so it proves no address. When the address of
-an account changes, revoke its open links with `RevokeForSubjectAsync(subject,
-EmailLinkLoginService.Purpose)`, or a link sent to the old address would mark the
-new one.
+of the account or another spelling, so it proves no address. For an account with
+several addresses, mark the one your resolver gives for that login. When the
+address of an account changes, revoke its open links with
+`RevokeForSubjectAsync(subject, EmailLinkLoginService.Purpose)`, or a link sent
+to the old address would mark the new one.
 
 ## Confirm an email address
 
