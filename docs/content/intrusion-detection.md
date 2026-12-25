@@ -282,8 +282,8 @@ alerts carry a `[DRILL]` subject prefix and are not counted.
 A mail whose outcome is unknown, for example because the server took it and
 answered too late, is sent again: an alert arrives at least once, and here many
 times. A single alert is sent again at each retry until `MaxDeliveryAge`; a digest
-every 5 minutes, until a send succeeds or the node restarts. With a slow SMTP
-server, raise `SmtpOptions.TimeoutMilliseconds`, 10 seconds by default; the
+at least every 5 minutes, until a send succeeds or the node restarts. With a slow
+SMTP server, raise `SmtpOptions.TimeoutMilliseconds`, 10 seconds by default; the
 dispatcher stops a sink after 60 seconds.
 
 ### Routing
