@@ -9,6 +9,9 @@ namespace Tasselli.Authentication.OpenIdConnect;
 
 internal static class ExternalLoginRules
 {
+    // How far the clock of another node may be ahead of this one.
+    internal static readonly TimeSpan ClockSkew = TimeSpan.FromSeconds(30);
+
     internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
     // The fingerprint keys durable intents and secrets: a member added since

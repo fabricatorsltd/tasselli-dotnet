@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Tasselli.Application.Security.OpenIdConnect;
 
 /// <summary>
@@ -50,6 +52,20 @@ internal static class OidcReturnPaths
             && resolved.Authority == Probe.Authority
             && resolved.Scheme == Probe.Scheme;
     }
+
+    // The path as a Location header carries it: a server refuses a header with
+    // characters outside ASCII, so those are percent-encoded as UTF-8.
+    internal static string ToLocation(string path) =>
+        Ascii.IsValid(path)
+            ? path
+            : string.Concat(
+                path.EnumerateRunes()
+                    .Select(rune =>
+                        rune.IsAscii
+                            ? rune.ToString()
+                            : Uri.EscapeDataString(rune.ToString())
+                    )
+            );
 
     // RFC 3986 query characters, ASCII only, with percent-encoding that never
     // spells a slash, a backslash, a percent sign or a control character.

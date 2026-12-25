@@ -218,7 +218,7 @@ public sealed partial class ExternalLoginBridge
             DateTimeOffset now = _clock.GetUtcNow().ToUniversalTime();
             if (
                 properties.IssuedUtc is not { } issued
-                || issued > now
+                || issued > now + ExternalLoginRules.ClockSkew
                 || properties.ExpiresUtc is not { } expires
                 || expires <= now
                 || expires - issued > ExternalLoginRules.Lifetime
@@ -283,8 +283,7 @@ public sealed partial class ExternalLoginBridge
         catch (Exception error)
             when ((
                     error is not OperationCanceledException
-                    || test is not null
-                        && !http.RequestAborted.IsCancellationRequested
+                    || !http.RequestAborted.IsCancellationRequested
                 ) && !http.Response.HasStarted
             )
         {
@@ -409,11 +408,23 @@ public sealed partial class ExternalLoginBridge
 
         DateTimeOffset now = _clock.GetUtcNow().ToUniversalTime();
         string browserHash = ExternalLoginRules.Hash(browser!);
+        // The clock of the node that began the sign-in may be ahead, and every
+        // store refuses an intent of the future. The state, whose issue time
+        // was checked, has whole seconds only.
+        DateTimeOffset asOf = now;
+        if (
+            properties.IssuedUtc?.AddSeconds(1) is { } issued
+            && issued > now
+            && issued <= now + ExternalLoginRules.ClockSkew
+        )
+        {
+            asOf = issued;
+        }
         ExternalLoginIntent intent = await _intents.TryConsumeAsync(
             id!,
             binding,
             browserHash,
-            now,
+            asOf,
             http.RequestAborted
         ) ?? throw ExternalLoginRules.Rejected();
         if (
@@ -422,8 +433,8 @@ public sealed partial class ExternalLoginBridge
             || intent.BrowserBindingHash != browserHash
             || intent.CreatedAt.Offset != TimeSpan.Zero
             || intent.ExpiresAt.Offset != TimeSpan.Zero
-            || intent.CreatedAt > now
-            || intent.ExpiresAt <= now
+            || intent.CreatedAt > asOf
+            || intent.ExpiresAt <= asOf
             || intent.ExpiresAt - intent.CreatedAt > ExternalLoginRules.Lifetime
         )
         {
@@ -463,7 +474,9 @@ public sealed partial class ExternalLoginBridge
         );
         http.Response.Cookies.Delete(CookiePrefix + id, Cookie(now));
         ticket.HandleResponse();
-        http.Response.Redirect(intent.Context.ReturnPath);
+        http.Response.Redirect(
+            OidcReturnPaths.ToLocation(intent.Context.ReturnPath)
+        );
     }
 
     private Uri RequireOrigin(HttpContext http) =>

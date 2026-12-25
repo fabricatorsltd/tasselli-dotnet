@@ -16,6 +16,13 @@ public sealed class OidcReturnPathAndIssuerTests
     }
 
     [Theory]
+    [InlineData("/settings?q=caf%C3%A9", "/settings?q=caf%C3%A9")]
+    [InlineData("/caff\u00e8", "/caff%C3%A8")]
+    [InlineData("/\U0001F600/x", "/%F0%9F%98%80/x")]
+    public void A_location_has_only_ascii(string path, string location) =>
+        Assert.Equal(location, OidcReturnPaths.ToLocation(path));
+
+    [Theory]
     [InlineData("/settings?next=x")]
     [InlineData("/orders/42?tab=billing&step=2")]
     [InlineData("/search?q=caf%C3%A9+bar&from=%2Bhome")]
@@ -79,7 +86,10 @@ public sealed class OidcReturnPathAndIssuerTests
     [InlineData("https://accounts.google.com/", "https://accounts.google.com/")]
     [InlineData("http://accounts.google.com", "http://accounts.google.com")]
     [InlineData("ACCOUNTS.GOOGLE.COM", "ACCOUNTS.GOOGLE.COM")]
-    [InlineData("accounts.google.com.attacker.example", "accounts.google.com.attacker.example")]
+    [InlineData(
+        "accounts.google.com.attacker.example",
+        "accounts.google.com.attacker.example"
+    )]
     [InlineData(" accounts.google.com", " accounts.google.com")]
     [InlineData("accounts.google.com/", "accounts.google.com/")]
     [InlineData("https://appleid.apple.com", "https://appleid.apple.com")]

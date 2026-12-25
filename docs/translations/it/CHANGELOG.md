@@ -153,6 +153,12 @@
   avviso e da 5 minuti per un digest. Prima, un server che rispondeva sempre troppo tardi
   poteva ricevere più di cento copie dello stesso avviso in un giorno, e un digest ogni 5
   minuti.
+- Il callback di un provider di accesso a runtime rifiuta l'accesso quando
+  `IExternalProviderSource` o un altro archivio dell'host va in timeout, invece di
+  rispondere 500, e accetta un accesso iniziato su un nodo con l'orologio avanti fino
+  a 30 secondi. Il percorso di ritorno di un accesso può avere caratteri fuori da
+  ASCII, come le lettere accentate: nel redirect sono codificati con il segno di
+  percentuale, mentre prima Kestrel lo rifiutava ad accesso concluso.
 
 ## 0.39.2 (2026-12-24)
 

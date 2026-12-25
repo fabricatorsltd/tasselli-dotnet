@@ -119,7 +119,7 @@ public sealed partial class ExternalLoginBridge
             || _host.TestResult.Unprotect(encoded) is not { } result
             || result.GetString("owner") != TestOwner(owner, key)
             || result.IssuedUtc is not { } finished
-            || finished > now.AddSeconds(30)
+            || finished > now + ExternalLoginRules.ClockSkew
             || now - finished > ExternalLoginRules.Lifetime
         )
         {
@@ -285,7 +285,9 @@ public sealed partial class ExternalLoginBridge
             result.Methods.IsEmpty ? null : string.Join('\n', result.Methods)
         );
         string encoded = _host.TestResult.Protect(properties);
-        http.Response.Redirect(test.State.ReturnPath);
+        http.Response.Redirect(
+            OidcReturnPaths.ToLocation(test.State.ReturnPath)
+        );
         http.Response.Cookies.Delete(
             CookiePrefix + test.State.FlowId,
             Cookie(result.FinishedAt)

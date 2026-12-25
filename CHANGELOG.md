@@ -141,6 +141,12 @@
   alert and from 5 minutes for a digest. Before, a server that always answered too late
   could get more than a hundred copies of one alert in a day, and a digest every 5
   minutes.
+- The callback of a runtime sign-in provider refuses the sign-in when
+  `IExternalProviderSource` or another store of the host times out, instead of
+  answering 500, and takes a sign-in that began on a node whose clock is up to 30
+  seconds ahead. The return path of a sign-in may have characters outside ASCII, such
+  as accented letters: they are percent-encoded in the redirect, which Kestrel refused
+  at the end of the sign-in.
 
 ## 0.39.2 (2026-12-24)
 

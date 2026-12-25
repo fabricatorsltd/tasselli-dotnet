@@ -227,7 +227,9 @@ public sealed partial class OidcLoginBridge(
             );
         }
         context.HandleResponse();
-        http.Response.Redirect(intent.Context.ReturnPath);
+        http.Response.Redirect(
+            OidcReturnPaths.ToLocation(intent.Context.ReturnPath)
+        );
     }
 
     internal static Task FailAsync(

@@ -280,6 +280,89 @@ public sealed class ExternalLoginBridgeGuardTests
         await AssertOutcomeAsync(fixture, response, accepted);
     }
 
+    // The node that began the sign-in may be ahead of the one that ends it.
+    [Theory]
+    [InlineData(29_000, true)]
+    [InlineData(28_900, true)]
+    [InlineData(200, true)]
+    [InlineData(31_000, false)]
+    public async Task CallbackTakesASignInFromAClockUpToThirtySecondsAhead(
+        int milliseconds,
+        bool accepted
+    )
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync();
+        DateTimeOffset now = fixture.Clock.Now;
+        fixture.Clock.Now = now.AddMilliseconds(milliseconds);
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+        fixture.Clock.Now = now;
+
+        using HttpResponseMessage response = await fixture.CompleteAsync(start);
+
+        await AssertOutcomeAsync(fixture, response, accepted);
+    }
+
+    [Fact]
+    public async Task CallbackWhoseProviderSourceTimesOutIsRefused()
+    {
+        SlowProviderSource? source = null;
+        await using ExternalRuntimeFixture fixture =
+            await ExternalRuntimeFixture.StartAsync(
+                services: (f, services) =>
+                {
+                    source = new(f.Source);
+                    services.AddSingleton<IExternalProviderSource>(source);
+                }
+            );
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+        ExternalCallback callback = await fixture.AuthorizeAsync(start);
+        source!.TimesOut = true;
+
+        using HttpResponseMessage response = await fixture.CallbackAsync(
+            callback,
+            start.Cookies
+        );
+
+        await AssertOutcomeAsync(fixture, response, false);
+    }
+
+    // Kestrel refuses a Location header with characters outside ASCII. Read on
+    // the server, since HttpClient encodes what it receives.
+    [Fact]
+    public async Task CallbackEncodesAReturnPathOutsideAscii()
+    {
+        string? location = null;
+        await using ExternalRuntimeFixture fixture =
+            await ExternalRuntimeFixture.StartAsync(
+                services: (_, services) =>
+                    services.AddSingleton<IExternalLoginIntentStore>(
+                        new AlteringIntentStore(intent =>
+                            intent with
+                            {
+                                Context = intent.Context with
+                                {
+                                    ReturnPath = "/caff\u00e8",
+                                },
+                            }
+                        )
+                    ),
+                pipeline: app =>
+                    app.Use(
+                        async (http, next) =>
+                        {
+                            await next(http);
+                            location = http.Response.Headers.Location;
+                        }
+                    )
+            );
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+
+        using HttpResponseMessage response = await fixture.CompleteAsync(start);
+
+        await AssertOutcomeAsync(fixture, response, true);
+        Assert.Equal("/caff%C3%A8", location);
+    }
+
     [Theory]
     [InlineData("count", 16, true)]
     [InlineData("count", 17, false)]
@@ -693,6 +776,21 @@ internal sealed class RecordingProviderSource(RuntimeProviderSource inner)
         _keys.Enqueue(key);
         return inner.GetAsync(key, cancellationToken);
     }
+}
+
+/// <summary>A source whose own timeout passes, as a database command's does.</summary>
+internal sealed class SlowProviderSource(RuntimeProviderSource inner)
+    : IExternalProviderSource
+{
+    public bool TimesOut { get; set; }
+
+    public Task<ExternalProviderDefinition?> GetAsync(
+        ExternalProviderKey key,
+        CancellationToken cancellationToken
+    ) =>
+        TimesOut
+            ? throw new TaskCanceledException()
+            : inner.GetAsync(key, cancellationToken);
 }
 
 /// <summary>A store that hands back the consumed intent as the test alters it.</summary>
