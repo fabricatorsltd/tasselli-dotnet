@@ -1,7 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Scoping;
+using Tasselli.Infrastructure.Persistence;
 using Tasselli.Tenancy.Rows;
 
 namespace Tasselli.Integrations.Tests;
@@ -153,6 +156,14 @@ public sealed class TenantRowsSaveTests
         JoinRowsAsync(server: true);
 
     [Fact]
+    public Task An_import_updates_the_rows_of_the_tenant() =>
+        ImportAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task An_import_updates_the_rows_of_the_tenant_on_the_test_server() =>
+        ImportAsync(server: true);
+
+    [Fact]
     public async Task A_shared_row_needs_no_tenant()
     {
         await using RowsFixture fixture = await RowsFixture.CreateAsync();
@@ -297,6 +308,87 @@ public sealed class TenantRowsSaveTests
         });
 
         Assert.Equal(before, await fixture.SnapshotAsync());
+    }
+
+    // The key does not contain the tenant.
+    private static async Task ImportAsync(bool server)
+    {
+        await using RowsFixture fixture = await RowsFixture.CreateAsync(server);
+        var upserter = new EfBatchUpserter<RowsDb, Contract, string>(
+            fixture.Services.GetRequiredService<IDbContextFactory<RowsDb>>(),
+            new EfUpsertMap<RowsDb, Contract, string>(
+                static context => context.Set<Contract>(),
+                static contract => contract.Title
+            ),
+            NullLogger<EfBatchUpserter<RowsDb, Contract, string>>.Instance
+        );
+        Task UpsertAsync(params Contract[] contracts) =>
+            upserter.UpsertBatchAsync(
+                contracts,
+                static _ => true,
+                CancellationToken.None
+            );
+        async Task<string[]> StoredAsync() =>
+            [
+                .. (await fixture.StoredAsync<Contract>())
+                    .Select(row =>
+                        $"{(row.TenantId == RowsFixture.A ? "A" : "B")}: {row.Title}, {row.Years}"
+                    )
+                    .Order(StringComparer.Ordinal),
+            ];
+
+        // Across tenants the row of A is found, and it does not move to B.
+        await fixture.AcrossAsync(_ =>
+            Assert.ThrowsAsync<InvalidOperationException>(() =>
+                UpsertAsync(
+                    new Contract
+                    {
+                        TenantId = RowsFixture.B,
+                        Title = "A contract",
+                        Years = 9,
+                    }
+                )
+            )
+        );
+        Assert.Equal(
+            ["A: A contract, 0", "B: B contract, 0"],
+            await StoredAsync()
+        );
+
+        await fixture.InAsync(RowsFixture.B, _ =>
+            UpsertAsync(new Contract { Title = "A contract", Years = 1 })
+        );
+        await fixture.InAsync(RowsFixture.A, _ => UpsertAsync(
+                new Contract { Title = "A contract", Years = 2 },
+                new Contract
+                {
+                    TenantId = RowsFixture.A,
+                    Title = "A second",
+                    Years = 3,
+                }
+            ));
+        await fixture.InAsync(RowsFixture.A, _ =>
+            Assert.ThrowsAsync<TenantRowException>(() =>
+                UpsertAsync(
+                    new Contract
+                    {
+                        TenantId = RowsFixture.B,
+                        Title = "A contract",
+                        Years = 9,
+                    }
+                )
+            )
+        );
+
+        Assert.Equal(
+            [
+                "A: A contract, 2",
+                "A: A second, 3",
+                "B: A contract, 1",
+                "B: B contract, 0",
+            ],
+            await StoredAsync()
+        );
     }
 
     private static async Task OwnRowsAsync(bool server)

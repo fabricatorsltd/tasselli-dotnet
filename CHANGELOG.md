@@ -127,6 +127,15 @@
   before it cancels `RequestAborted`. The handler now waits for the abort, for a second
   at most, and the request ends like any other client abort: ASP.NET Core logs it at
   Debug, with status 499 if the response had not started.
+- Fix `IBatchUpserter` on stored rows with a column that the entity has no property for.
+  Every update set a nullable shadow column, such as a foreign key without a property,
+  to null without an error, and a nullable column mapped to a field too. A shadow column
+  now keeps its value, and a field takes the incoming one. Values already lost do not
+  come back: look for nulls in such columns of the tables that you fill this way. An
+  entity with a discriminator, a required shadow column or a column that is read-only
+  after the insert, such as the tenant of `IsTenantOwned`, could be inserted but not
+  updated. It can now: a read-only column keeps its value, and an incoming row with
+  another value there is refused, with nothing written.
 
 ## 0.39.2 (2026-12-24)
 

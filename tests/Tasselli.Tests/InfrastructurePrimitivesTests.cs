@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Infrastructure.DomainEvents;
@@ -273,6 +274,78 @@ public sealed class InfrastructurePrimitivesTests
         Assert.All(results, rows => Assert.Equal(["a 1 old", "b 1 new"], rows));
     }
 
+    [Fact]
+    public async Task Batch_upserter_keeps_the_columns_that_an_incoming_row_does_not_carry()
+    {
+        string stored = await UpsertReportAsync("a");
+
+        Assert.Equal("a new, signed new, folder 7, 12 pages", stored);
+    }
+
+    // The stored report belongs to a, and its owner is read-only.
+    [Fact]
+    public async Task Batch_upserter_updates_a_row_with_a_read_only_column()
+    {
+        Assert.StartsWith("a new", await UpsertReportAsync("a"));
+        Assert.StartsWith("a new", await UpsertReportAsync(""));
+        Assert.StartsWith(
+            "a old",
+            await UpsertReportAsync("b", static upsert =>
+                Assert.ThrowsAsync<InvalidOperationException>(upsert)
+            )
+        );
+    }
+
+    private static async Task<string> UpsertReportAsync(
+        string owner,
+        Func<Func<Task>, Task>? check = null
+    )
+    {
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync();
+        DbContextOptions<ReportContext> options =
+            new DbContextOptionsBuilder<ReportContext>()
+                .UseSqlite(connection)
+                .Options;
+        await using (ReportContext seed = new(options))
+        {
+            await seed.Database.EnsureCreatedAsync();
+            Report report = New("a", "old");
+            seed.Add(report);
+            seed.Entry(report).Property("FolderId").CurrentValue = 7;
+            seed.Entry(report).Property("Pages").CurrentValue = 12;
+            await seed.SaveChangesAsync();
+        }
+        EfBatchUpserter<ReportContext, Report, string> upserter = new(
+            new ReportFactory(options),
+            new EfUpsertMap<ReportContext, Report, string>(
+                static context => context.Reports,
+                static report => report.Number
+            ),
+            NullLogger<EfBatchUpserter<ReportContext, Report, string>>.Instance
+        );
+        Task Upsert() =>
+            upserter.UpsertBatchAsync(
+                [New(owner, "new")],
+                static _ => true,
+                CancellationToken.None
+            );
+        await (check is null ? Upsert() : check(Upsert));
+
+        await using ReportContext verify = new(options);
+        Report stored = await verify.Reports.SingleAsync();
+        object? Shadow(string name) =>
+            verify.Entry(stored).Property(name).CurrentValue;
+        return $"{stored.Owner} {stored.Title}, signed {stored.Signature()}, folder {Shadow("FolderId")}, {Shadow("Pages")} pages";
+
+        static Report New(string owner, string text)
+        {
+            YearlyReport report = new() { Owner = owner, Title = text };
+            report.Sign(text);
+            return report;
+        }
+    }
+
     // One incoming row, for a stored invoice of tenant b.
     private static async Task<string[]> UpsertInvoicesAsync<TKey>(
         Expression<Func<Invoice, TKey>> key,
@@ -409,6 +482,51 @@ public sealed class InfrastructurePrimitivesTests
         public DateOnly Day { get; set; }
 
         public byte[] Hash { get; set; } = [1, 2];
+    }
+
+    private abstract class Report
+    {
+        private string _signature = string.Empty;
+
+        public int Id { get; set; }
+
+        public string Number { get; set; } = "1";
+
+        public string Owner { get; set; } = string.Empty;
+
+        public string Title { get; set; } = string.Empty;
+
+        public string Signature() => _signature;
+
+        public void Sign(string signature) => _signature = signature;
+    }
+
+    private sealed class YearlyReport : Report;
+
+    private sealed class ReportContext(DbContextOptions<ReportContext> options)
+        : DbContext(options)
+    {
+        public DbSet<Report> Reports => Set<Report>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<YearlyReport>();
+            modelBuilder.Entity<Report>(static report =>
+            {
+                report
+                    .Property(static row => row.Owner)
+                    .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
+                report.Property<string>("_signature");
+                report.Property<int?>("FolderId");
+                report.Property<int>("Pages");
+            });
+        }
+    }
+
+    private sealed class ReportFactory(DbContextOptions<ReportContext> options)
+        : IDbContextFactory<ReportContext>
+    {
+        public ReportContext CreateDbContext() => new(options);
     }
 
     private readonly record struct InvoiceKey(string TenantId, string Number);

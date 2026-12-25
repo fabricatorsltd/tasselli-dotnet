@@ -184,13 +184,31 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
         foreach (PropertyEntry property in targetEntry.Properties)
         {
             IProperty metadata = property.Metadata;
-            if (metadata.IsKey() || metadata.ValueGenerated != ValueGenerated.Never)
+
+            // An incoming row says nothing about a shadow column, such as a
+            // discriminator or a foreign key without a property.
+            if (metadata.IsKey()
+                || metadata.ValueGenerated != ValueGenerated.Never
+                || metadata.IsShadowProperty())
             {
                 continue;
             }
 
-            property.CurrentValue = metadata.PropertyInfo?.GetValue(sourceEntity);
-            property.IsModified = true;
+            object? value = metadata.PropertyInfo is { } member
+                ? member.GetValue(sourceEntity)
+                : metadata.FieldInfo!.GetValue(sourceEntity);
+            if (metadata.GetAfterSaveBehavior() == PropertySaveBehavior.Save)
+            {
+                property.CurrentValue = value;
+                property.IsModified = true;
+            }
+            // Read-only after the insert, such as the tenant of a row: EF Core
+            // refuses the mark alone. An empty value names none, and a different
+            // one stays for EF Core to refuse.
+            else if (value is not "" && !Equals(value, metadata.Sentinel))
+            {
+                property.CurrentValue = value;
+            }
         }
     }
 

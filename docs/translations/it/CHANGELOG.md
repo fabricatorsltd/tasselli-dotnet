@@ -138,6 +138,16 @@
   massimo per un secondo, e la richiesta finisce come ogni altro abort del client:
   ASP.NET Core lo registra a livello Debug, con stato 499 se la risposta non era
   iniziata.
+- Corretto `IBatchUpserter` sulle righe salvate con una colonna per cui l'entità non ha
+  una proprietà. Ogni aggiornamento metteva a null, senza errori, una colonna shadow
+  facoltativa, come una chiave esterna senza proprietà, e anche una colonna facoltativa
+  mappata su un campo. Ora una colonna shadow mantiene il suo valore, e un campo prende
+  quello in arrivo. I valori già persi non tornano: cerca i null in colonne del genere
+  nelle tabelle che riempi in questo modo. Un'entità con un discriminatore, una colonna
+  shadow obbligatoria o una colonna di sola lettura dopo l'inserimento, come il tenant
+  di `IsTenantOwned`, si poteva inserire ma non aggiornare. Ora si può: una colonna di
+  sola lettura mantiene il suo valore, e una riga in arrivo che ne porta un altro è
+  rifiutata, senza scrivere nulla.
 
 ## 0.39.2 (2026-12-24)
 
