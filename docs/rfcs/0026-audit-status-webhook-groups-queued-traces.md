@@ -1,10 +1,10 @@
 # RFC 0026: Audit status, webhook groups and queued traces
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/56
-- Tracking issue: None
+- Tracking issue: [#61](https://github.com/fabricatorsltd/tasselli-dotnet/issues/61)
 - Supersedes: None
 - Superseded by: None
 
@@ -452,6 +452,8 @@ Without this change adopters go on reading the audit tables directly.
   is null, which is what request 3 opens.
 
 ## Unresolved questions
+
+Accepted on 2026-12-25 with the recommendation of each question below.
 
 1. **Request 2: an index on request, or for every host?** Recommendation: on
    request. A host that forgets the call gets a slow filter. For everybody, each
