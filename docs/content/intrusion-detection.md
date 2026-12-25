@@ -939,7 +939,8 @@ Alerts are deduplicated per decoy and source for one hour, and `honeypot.hits`
 per source for one hour. The first alert is immediate; later hits raise the count
 of that alert. At the end of the window, Tasselli sends an **update alert**
 with the total count when it grew. An update alert reports the window end as
-`lastSeenAt`: the marker keeps no exact time.
+`lastSeenAt`: the marker keeps no exact time. The count stops at 2,147,483,647,
+the largest number its column holds, and later signals are stored as usual.
 
 The rules marked "once per client network partition per hour" store one signal
 per clock hour on each node, so the count of their alert does not grow with

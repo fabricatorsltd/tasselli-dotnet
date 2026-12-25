@@ -992,7 +992,9 @@ per origine per un'ora. Il primo avviso è immediato; gli accessi successivi
 aumentano il conteggio di quell'avviso. Alla fine della finestra, Tasselli
 invia un **avviso di aggiornamento** con il conteggio totale se è cresciuto. Un
 avviso di aggiornamento riporta la fine della finestra come `lastSeenAt`: il
-marcatore non conserva un orario esatto.
+marcatore non conserva un orario esatto. Il conteggio si ferma a 2.147.483.647,
+il numero più grande che la sua colonna contiene, e i segnali successivi vengono
+salvati come sempre.
 
 Le regole segnate "una volta per partizione di rete del client ogni ora" salvano
 un segnale per ora di orologio su ogni nodo, quindi il conteggio del loro avviso

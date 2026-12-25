@@ -172,6 +172,8 @@
   Finché il messaggio esiste e la sottoscrizione è attiva, `RedeliverAsync` lo invia
   di nuovo; un messaggio di prova o una challenge vanno rifatti con `SendTestAsync` o
   `SendChallengeAsync`.
+- Corretto un avviso il cui conteggio è arrivato a 2.147.483.647: il conteggio si
+  ferma lì e i segnali successivi vengono scritti.
 
 ## 0.39.2 (2026-12-24)
 

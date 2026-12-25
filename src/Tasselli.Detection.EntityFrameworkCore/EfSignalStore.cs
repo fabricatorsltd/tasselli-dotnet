@@ -580,13 +580,18 @@ internal sealed class EfSignalStore<TContext>(
                 if (entry.Exists)
                 {
                     int delta = entry.Delta;
+                    // The count stops at the largest number its column holds.
+                    int last = int.MaxValue - delta;
                     await Markers
                         .Where(row => row.Key == key)
                         .ExecuteUpdateAsync(
                             update =>
                                 update.SetProperty(
                                     row => row.Count,
-                                    row => row.Count + delta
+                                    row =>
+                                        row.Count > last
+                                            ? int.MaxValue
+                                            : row.Count + delta
                                 ),
                             cancellationToken
                         );

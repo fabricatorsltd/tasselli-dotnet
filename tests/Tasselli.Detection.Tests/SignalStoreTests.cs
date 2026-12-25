@@ -1018,6 +1018,36 @@ public sealed class SignalStoreTests
         Assert.Single(await fixture.AlertsAsync());
     }
 
+    // The count stays at the largest number its column holds, and the
+    // signals that follow are written.
+    [Fact]
+    public async Task ACountAtItsMaximumStaysThereAndSignalsAreWritten()
+    {
+        await using var fixture = new SignalFixture();
+        await fixture.Store.WriteAsync([Signal()], default);
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<SecurityAlertMarkerRecord>()
+                .Where(marker => marker.AlertId != null)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(marker => marker.Count, int.MaxValue - 1)
+                );
+        }
+
+        await fixture.Store.WriteAsync([Signal(), Signal()], default);
+        await fixture.Store.WriteAsync([Signal()], default);
+
+        SecurityAlertMarkerRecord marker = Assert.Single(
+            await fixture.MarkersAsync(),
+            item => item.AlertId is not null
+        );
+        Assert.Equal(int.MaxValue, marker.Count);
+        Assert.Equal(4, (await fixture.SignalRowsAsync()).Count);
+
+        SecuritySignal Signal() => fixture.Signal(source: "ip:198.51.100.7");
+    }
+
     [Fact]
     public async Task AWindowWhoseFirstAlertIsGoneIsClaimedWithoutAnUpdate()
     {

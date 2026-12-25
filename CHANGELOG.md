@@ -159,6 +159,8 @@
   version as `Failed` with `Unreadable`. While the message exists and the subscription
   is enabled, `RedeliverAsync` sends it again; send a test message or a challenge anew
   with `SendTestAsync` or `SendChallengeAsync`.
+- Fix an alert whose count reached 2,147,483,647: the count stays there and later
+  signals are written.
 
 ## 0.39.2 (2026-12-24)
 
