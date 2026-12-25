@@ -121,6 +121,12 @@
   pause the sender. `RequeueUnknownAsync` sends a mail that was left behind while its
   payload is kept, for `UnknownPayloadRetention`; if the server had taken the mail, it
   arrives twice.
+- Fix the outcome of a request whose client resets the connection in the middle of the
+  body. Behind `UseTasselliExceptionHandler` it could end as an unhandled exception with
+  status 500 and an Error in the log, because the server can report the reset an instant
+  before it cancels `RequestAborted`. The handler now waits for the abort, for a second
+  at most, and the request ends like any other client abort: ASP.NET Core logs it at
+  Debug, with status 499 if the response had not started.
 
 ## 0.39.2 (2026-12-24)
 

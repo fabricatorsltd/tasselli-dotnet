@@ -83,8 +83,20 @@ Nel percorso dopo l'avvio della risposta, un abort del client, cioè una
 `RequestAborted`, arriva comunque ad ASP.NET Core, che lo registra a livello
 Debug senza l'eccezione. Il log delle richieste di
 `UseTasselliRequestDiagnosticsWithPolicy` continua a registrare il nome del tipo
-dell'eccezione. A parte quelle intestazioni di cache, la risposta è la stessa in
-ogni modalità.
+dell'eccezione, come Error. A parte quelle intestazioni di cache, la risposta è la
+stessa in ogni modalità.
+
+Un client può chiudere la connessione con un reset a metà del corpo di una
+richiesta. Il server può segnalarlo al codice che legge il corpo un istante prima
+che si attivi `RequestAborted`. In ogni modalità Tasselli allora lo aspetta, al
+massimo per un secondo, così ASP.NET Core vede un abort del client: lo registra a
+livello Debug, con stato 499 se la risposta non era iniziata. Se non segue nessun
+abort, l'eccezione è non gestita come le altre.
+
+Alcune richieste possono ancora finire come eccezione non gestita anche se il client
+se n'è andato: con HTTP/1.1, quelle il cui client chiude la connessione senza reset
+prima che il corpo sia arrivato tutto; con HTTP/2, di rado, quelle che il client
+annulla tenendo aperta la connessione.
 
 Non coperti: un servizio `IExceptionHandler` registrato da te, un middleware
 posto prima di `UseTasselliExceptionHandler`, le callback

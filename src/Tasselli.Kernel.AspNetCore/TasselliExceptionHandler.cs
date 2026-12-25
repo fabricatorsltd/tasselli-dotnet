@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -62,6 +63,8 @@ public static partial class TasselliExceptionHandler
 
     private const int MaxLoggedExceptions = 16;
 
+    private static readonly TimeSpan AbortLimit = TimeSpan.FromSeconds(1);
+
     private static readonly JsonSerializerOptions JsonOptions =
         new JsonSerializerOptions(
             JsonSerializerDefaults.Web
@@ -77,12 +80,13 @@ public static partial class TasselliExceptionHandler
     {
         ArgumentNullException.ThrowIfNull(app);
         return app.UseExceptionHandler(
-            new ExceptionHandlerOptions
-            {
-                ExceptionHandler = WriteAsync,
-                AllowStatusCode404Response = true,
-            }
-        );
+                new ExceptionHandlerOptions
+                {
+                    ExceptionHandler = WriteAsync,
+                    AllowStatusCode404Response = true,
+                }
+            )
+            .Use(AwaitAbort);
     }
 
     /// <summary>
@@ -107,7 +111,7 @@ public static partial class TasselliExceptionHandler
         switch (options.Logging)
         {
             case TasselliExceptionLogging.Full:
-                return app.UseExceptionHandler(handler);
+                return app.UseExceptionHandler(handler).Use(AwaitAbort);
             case TasselliExceptionLogging.Redacted:
             {
                 ILogger redacted = app
@@ -143,8 +147,34 @@ public static partial class TasselliExceptionHandler
         return app.UseExceptionHandler(handler)
             .Use(next =>
                 context => AbortStartedResponseAsync(context, next, logger)
-            );
+            )
+            .Use(AwaitAbort);
     }
+
+    // The server can report the loss of a connection to the read of the body an instant before it cancels
+    // RequestAborted. The abort gets a moment to arrive, or ASP.NET Core logs a client that left as an error.
+    private static RequestDelegate AwaitAbort(RequestDelegate next) =>
+        async context =>
+        {
+            try
+            {
+                await next(context);
+            }
+            catch (IOException exception)
+                when (IsConnectionLoss(exception)
+                    && !context.RequestAborted.IsCancellationRequested
+                )
+            {
+                await Task.Delay(AbortLimit, context.RequestAborted)
+                    .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                throw;
+            }
+        };
+
+    // Kestrel throws the first over HTTP/1.1, and an IOException around the second over HTTP/2.
+    private static bool IsConnectionLoss(IOException exception) =>
+        exception is ConnectionResetException
+        || exception.InnerException is ConnectionAbortedException;
 
     private static Task WriteAsync(HttpContext context)
     {

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -222,6 +223,73 @@ public sealed class ExceptionLogContainmentTests
         );
     }
 
+    // The server can report the loss of a connection to the read of the body
+    // before it cancels RequestAborted. The three routes keep that order. Null
+    // is the overload without options.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(TasselliExceptionLogging.Full)]
+    [InlineData(TasselliExceptionLogging.Redacted)]
+    [InlineData(TasselliExceptionLogging.None)]
+    public async Task AConnectionLostBeforeTheAbortIsAClientAbort(
+        TasselliExceptionLogging? logging
+    )
+    {
+        using var logs = new CaptureLogs();
+        await using (WebApplication app = await StartAsync(logs, logging))
+        {
+            Assert.Equal("499  0 ", await SendAsync(app, "/reset"));
+            Assert.Equal("499  0 ", await SendAsync(app, "/http2-reset"));
+            await SendAsync(app, "/started-reset");
+            await app.StopAsync();
+        }
+
+        Assert.Equal(
+            3,
+            logs.Entries.Count(entry =>
+                entry
+                    is {
+                        Category: MiddlewareCategory,
+                        EventId: 4,
+                        Level: LogLevel.Debug
+                    }
+            )
+        );
+        Assert.DoesNotContain(logs.Entries, entry =>
+            entry.Category == TasselliCategory || entry.Level >= LogLevel.Error
+        );
+    }
+
+    [Fact]
+    public async Task AResetWithoutAnAbortStaysAnError()
+    {
+        using var logs = new CaptureLogs();
+        await using (
+            WebApplication app = await StartAsync(
+                logs,
+                TasselliExceptionLogging.Redacted
+            )
+        )
+        {
+            Assert.StartsWith(
+                "500 ",
+                await SendAsync(app, "/reset-elsewhere"),
+                StringComparison.Ordinal
+            );
+            await app.StopAsync();
+        }
+
+        LogEntry error = Assert.Single(logs.Entries, entry =>
+            entry.Level >= LogLevel.Error
+        );
+        Assert.Equal(TasselliCategory, error.Category);
+        Assert.StartsWith(
+            "Unhandled exception " + typeof(ConnectionResetException).FullName,
+            error.Text,
+            StringComparison.Ordinal
+        );
+    }
+
     [Fact]
     public async Task ContainedPathsRecordTheErrorTypeWithoutTheMessage()
     {
@@ -291,7 +359,7 @@ public sealed class ExceptionLogContainmentTests
 
     private static async Task<WebApplication> StartAsync(
         CaptureLogs logs,
-        TasselliExceptionLogging logging,
+        TasselliExceptionLogging? logging,
         Action<WebApplication>? before = null
     )
     {
@@ -308,9 +376,16 @@ public sealed class ExceptionLogContainmentTests
             .AddProvider(logs);
         WebApplication app = builder.Build();
         before?.Invoke(app);
-        app.UseTasselliExceptionHandler(
-            new TasselliExceptionHandlerOptions { Logging = logging }
-        );
+        if (logging is { } mode)
+        {
+            app.UseTasselliExceptionHandler(
+                new TasselliExceptionHandlerOptions { Logging = mode }
+            );
+        }
+        else
+        {
+            app.UseTasselliExceptionHandler();
+        }
         app.MapGet("/started", async Task (HttpContext context) =>
         {
             await context.Response.WriteAsync("partial");
@@ -330,8 +405,41 @@ public sealed class ExceptionLogContainmentTests
             context.Abort();
             throw new OperationCanceledException(context.RequestAborted);
         });
+        app.MapGet("/reset", Task (HttpContext context) =>
+            throw ResetBeforeAbort(context)
+        );
+        // The exception of Kestrel for a connection lost over HTTP/2.
+        app.MapGet("/http2-reset", Task (HttpContext context) =>
+            throw new IOException(
+                "secret-original-detail",
+                new ConnectionAbortedException(
+                    "secret-inner-detail",
+                    ResetBeforeAbort(context)
+                )
+            )
+        );
+        app.MapGet("/started-reset", async Task (HttpContext context) =>
+        {
+            await context.Response.WriteAsync("partial");
+            await context.Response.Body.FlushAsync();
+            throw ResetBeforeAbort(context);
+        });
+        app.MapGet("/reset-elsewhere", Task () =>
+            throw new ConnectionResetException("secret-original-detail")
+        );
         await app.StartAsync();
         return app;
+    }
+
+    private static ConnectionResetException ResetBeforeAbort(
+        HttpContext context
+    )
+    {
+        var abort = new CancellationTokenSource();
+        context.Response.RegisterForDispose(abort);
+        context.RequestAborted = abort.Token;
+        abort.CancelAfter(TimeSpan.FromMilliseconds(50));
+        return new ConnectionResetException("secret-original-detail");
     }
 
     // Status, Cache-Control, Content-Length and body, or "aborted" when the

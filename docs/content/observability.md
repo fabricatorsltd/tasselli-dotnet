@@ -71,7 +71,19 @@ On the path after the response started, a client abort, an
 `OperationCanceledException` or `IOException` once `RequestAborted` fired, still
 reaches ASP.NET Core, which logs it at Debug without the exception. The request
 log of `UseTasselliRequestDiagnosticsWithPolicy` keeps recording the exception type
-name. Apart from those cache headers, the response is the same in every mode.
+name, as an Error. Apart from those cache headers, the response is the same in every
+mode.
+
+A client can reset its connection in the middle of a request body. The server may
+report that to the code that reads the body an instant before `RequestAborted`
+fires. In every mode Tasselli then waits for it, for a second at most, so ASP.NET
+Core sees a client abort: it logs it at Debug, with status 499 if the response had
+not started. If no abort follows, the exception is an unhandled one like any other.
+
+Some requests can still end as an unhandled exception although the client left: over
+HTTP/1.1, those whose client closes the connection without a reset before the whole
+body arrived; over HTTP/2, rarely, those that the client cancels while it keeps the
+connection open.
 
 Not covered: an `IExceptionHandler` service you register yourself, middleware
 placed before `UseTasselliExceptionHandler`, `Response.OnStarting` and

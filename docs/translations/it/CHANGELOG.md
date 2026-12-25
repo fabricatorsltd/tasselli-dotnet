@@ -131,6 +131,13 @@
   questo tipo ora mettono in pausa il mittente. `RequeueUnknownAsync` invia una mail
   rimasta indietro finché il suo contenuto è conservato, per
   `UnknownPayloadRetention`; se il server l'aveva già accettata, arriva due volte.
+- Corretto l'esito di una richiesta il cui client chiude la connessione con un reset a
+  metà del corpo. Dietro `UseTasselliExceptionHandler` poteva finire come eccezione non
+  gestita, con stato 500 e un Error nei log, perché il server può segnalare il reset un
+  istante prima di annullare `RequestAborted`. Ora il gestore aspetta l'annullamento, al
+  massimo per un secondo, e la richiesta finisce come ogni altro abort del client:
+  ASP.NET Core lo registra a livello Debug, con stato 499 se la risposta non era
+  iniziata.
 
 ## 0.39.2 (2026-12-24)
 
