@@ -216,6 +216,12 @@
   `MailOutboxEntry.TraceId` shows it. No mail carries the id, and the erasure clears it.
   Apply the migration before the code. A host without the call has no migration, and
   nothing is stored.
+- Add `ApplyTasselliNotificationTraceId`, opt-in (RFC 0026), a model call that adds the
+  nullable column `TraceId` and its index to `notifications`. A notification then keeps
+  the W3C trace id of the request that published it, and a mail made from it takes the
+  same id when the outbox has its column. The mail of a digest has none. The erasure
+  clears the id on the notifications that it keeps. Apply the migration before the code.
+  A host without the call has no migration, and nothing is stored.
 
 ## 0.39.2 (2026-12-24)
 

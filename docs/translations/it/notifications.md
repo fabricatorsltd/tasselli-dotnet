@@ -249,6 +249,41 @@ Un link è un percorso che inizia con un solo `/` (senza `//`, `\`, caratteri di
 controllo o di formato), oppure un URL `https` senza informazioni utente la cui
 origine è in `AllowedLinkOrigins`.
 
+### Trovare le notifiche di una richiesta
+
+Un'altra chiamata sul modello conserva su ogni notifica il trace id della richiesta:
+
+```csharp
+modelBuilder.ApplyTasselliNotifications(schema: "notify");
+modelBuilder.ApplyTasselliNotificationTraceId();
+```
+
+Genera la migrazione: aggiunge a `notifications` la colonna nullable `TraceId` (32
+caratteri) e il suo indice. Applicala prima di distribuire il codice con la chiamata, in
+ogni database che contiene notifiche, e su una tabella grande costruisci l'indice online.
+La colonna è una proprietà shadow, quindi la leggi nel tuo contesto:
+
+```csharp
+NotificationRecord[] found = await db.Set<NotificationRecord>()
+    .Where(row => EF.Property<string?>(row, "TraceId") == traceId)
+    .ToArrayAsync(ct);
+```
+
+- **Ciò che viene salvato** è il trace id W3C dell'activity corrente quando pubblichi,
+  come per la [posta in coda](doc:background-work#find-the-mail-of-a-request). Una chiave
+  sorgente già pubblicata conserva l'id della prima pubblicazione.
+- **Una mail creata dalla notifica** ne prende l'id quando anche la outbox ha la colonna,
+  e nessuno senza questa. Non prende mai la traccia del dispatcher.
+- **Un digest** ha molte origini, quindi la sua mail non ha un id. Ogni notifica che
+  contiene conserva il proprio.
+- **Nessuno fuori dall'host lo vede.** L'inbox, le sue route e l'hub non lo
+  restituiscono. La [cancellazione](doc:notifications#erasure) lo azzera sulle notifiche
+  che conserva, e alla fine della durata sparisce con la notifica.
+
+Senza la chiamata non viene salvato nulla e nessun errore lo segnala: le mail create dalle
+notifiche semplicemente non hanno un id. La chiamata genera un errore quando esiste già
+una tua colonna `TraceId`.
+
 ### Testi
 
 I testi sono memorizzati nel locale predefinito più i locale dei destinatari:
@@ -1184,7 +1219,7 @@ dell'account:
 | Righe | Azione |
 | --- | --- |
 | Notifiche indirizzate al soggetto | Eliminate con testi, menzioni, letture, consegne (compreso lo snapshot dell'indirizzo) e righe dei destinatari |
-| Notifiche scritte dal soggetto (`Actor`, o un valore di `ActorKeys`) o che lo menzionano | Conservate: autore rimosso, ogni valore di `MailAddresses` sostituito con `erased@erased.invalid` e ogni valore di `PreviewTexts` con `[redacted]` in titoli e testi (tagliati a 160 e 1000 caratteri), parametri impostati a `{}`, la riga di menzione del soggetto eliminata; il link resta, perché lo controlla il tuo prodotto |
+| Notifiche scritte dal soggetto (`Actor`, o un valore di `ActorKeys`) o che lo menzionano | Conservate: autore rimosso, ogni valore di `MailAddresses` sostituito con `erased@erased.invalid` e ogni valore di `PreviewTexts` con `[redacted]` in titoli e testi (tagliati a 160 e 1000 caratteri), parametri impostati a `{}`, il [trace id](doc:notifications#find-the-notifications-of-a-request) azzerato, la riga di menzione del soggetto eliminata; il link resta, perché lo controlla il tuo prodotto |
 | Notifiche `tasselli:account` la cui chiave sorgente nomina il soggetto come membro dello staff di un'impersonificazione (la sua chiave dell'account, o lo SHA-256 di uno degli `ActorKeys`) | Conservate e oscurate come sopra; quella chiave nella chiave sorgente sostituita con un token casuale `erased-` |
 | Snapshot dell'indirizzo delle consegne uguali a uno dei `MailAddresses` | Rimossi |
 | Letture, watermark di lettura, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione del soggetto | Eliminati |

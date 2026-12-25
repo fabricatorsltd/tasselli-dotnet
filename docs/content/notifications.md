@@ -236,6 +236,41 @@ A link is a path starting with a single `/` (no `//`, `\`, control or format
 characters), or an `https` URL without user info whose origin is in
 `AllowedLinkOrigins`.
 
+### Find the notifications of a request
+
+One more model call keeps the trace id of the request on each notification:
+
+```csharp
+modelBuilder.ApplyTasselliNotifications(schema: "notify");
+modelBuilder.ApplyTasselliNotificationTraceId();
+```
+
+Generate the migration: it adds the nullable column `TraceId` (32 characters) and its
+index to `notifications`. Apply it before you deploy the code with the call, in every
+database that holds notifications, and build the index online on a large table. The
+column is a shadow property, so you read it in your own context:
+
+```csharp
+NotificationRecord[] found = await db.Set<NotificationRecord>()
+    .Where(row => EF.Property<string?>(row, "TraceId") == traceId)
+    .ToArrayAsync(ct);
+```
+
+- **What is stored** is the W3C trace id of the activity that is current when you
+  publish, as for [queued mail](doc:background-work#find-the-mail-of-a-request). A
+  source key that is already published keeps the id of the first publication.
+- **A mail made from the notification** takes its id when the outbox has the column too,
+  and none without this one. It never takes the trace of the dispatcher.
+- **A digest** has many origins, so its mail has no id. Each notification in it keeps its
+  own.
+- **Nobody outside the host sees it.** The inbox, its routes and the hub do not return
+  it. The [erasure](doc:notifications#erasure) clears it on the notifications that it
+  keeps, and it goes with the notification at the end of its lifetime.
+
+Without the call nothing is stored and no error says so: the mails made from the
+notifications just have no id. The call throws when a `TraceId` column of your own is
+already there.
+
 ### Texts
 
 Texts are stored in the default locale plus the recipients' locales: the
@@ -1104,7 +1139,7 @@ the subject by its account key:
 | Rows | Action |
 | --- | --- |
 | Notifications addressed to the subject | Deleted with their texts, mentions, reads, deliveries (address snapshot included) and recipient rows |
-| Notifications the subject wrote (`Actor`, or an `ActorKeys` value) or that mention it | Kept: author cleared, each `MailAddresses` value replaced with `erased@erased.invalid` and each `PreviewTexts` value with `[redacted]` in titles and texts (cut to 160 and 1000 characters), parameters set to `{}`, the subject's mention row deleted; the link stays, since your product controls it |
+| Notifications the subject wrote (`Actor`, or an `ActorKeys` value) or that mention it | Kept: author cleared, each `MailAddresses` value replaced with `erased@erased.invalid` and each `PreviewTexts` value with `[redacted]` in titles and texts (cut to 160 and 1000 characters), parameters set to `{}`, the [trace id](doc:notifications#find-the-notifications-of-a-request) cleared, the subject's mention row deleted; the link stays, since your product controls it |
 | `tasselli:account` notifications whose source key names the subject as the staff member of an impersonation (its account key, or the SHA-256 of one of `ActorKeys`) | Kept and redacted as above; that key in the source key replaced with a random `erased-` token |
 | Delivery address snapshots equal to one of `MailAddresses` | Cleared |
 | Reads, read-all watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets of the subject | Deleted |

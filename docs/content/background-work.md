@@ -157,8 +157,10 @@ OffsetPage<MailOutboxEntry> mails = await outbox.QueryAsync(
   too. A background job gives its own, and code without a W3C activity gives none.
 - **A duplicate** leaves the first row as it is, so a repeated request finds nothing
   under its own id.
-- **The mails of the notification dispatcher** have no id: they never take the trace
-  of the worker that makes them.
+- **The mail of a notification** takes the
+  [id of the notification](doc:notifications#find-the-notifications-of-a-request), or
+  none when that column is not mapped. A digest has many origins, so its mail has none.
+  Neither takes the trace of the worker that makes it.
 - **Rows without an id**, from before the call or from a node of an older version, stay
   as they are: nothing is filled in later.
 - **The id stays in the host.** No header and no text of a mail carries it, and the

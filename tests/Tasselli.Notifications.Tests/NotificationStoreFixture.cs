@@ -107,9 +107,14 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         bool realOutbox = false,
         Action<IServiceCollection>? extra = null,
         string prefix = "notify",
-        bool catalog = false
+        bool catalog = false,
+        Func<
+            DbContextOptions<TenantStoreContext>,
+            TenantStoreContext
+        >? context = null
     )
     {
+        context ??= options => new TenantStoreContext(options);
         var fixture = new NotificationStoreFixture(server, prefix)
         {
             Tenants = tenants,
@@ -120,23 +125,17 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             fixture._openers[0] = fixture.Database<AccountStoreContext>(
                 options => new AccountStoreContext(options)
             );
-            fixture._openers[1] = fixture.Database<TenantStoreContext>(
-                options => new TenantStoreContext(options)
-            );
-            fixture._openers[2] = fixture.Database<TenantStoreContext>(
-                options => new TenantStoreContext(options)
-            );
+            fixture._openers[1] = fixture.Database(context);
+            fixture._openers[2] = fixture.Database(context);
         }
         else
         {
-            fixture._openers[0] = fixture.Database<TenantStoreContext>(
-                options => new TenantStoreContext(options)
-            );
+            fixture._openers[0] = fixture.Database(context);
         }
         foreach (Func<DbContext> open in fixture._openers.Values)
         {
-            await using DbContext context = open();
-            await context.Database.EnsureCreatedAsync();
+            await using DbContext created = open();
+            await created.Database.EnsureCreatedAsync();
         }
         fixture.Router = fixture.CreateRouter();
         if (catalog)
@@ -489,7 +488,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         return () => create(options);
     }
 
-    internal sealed class TenantStoreContext(
+    internal class TenantStoreContext(
         DbContextOptions<TenantStoreContext> options
     ) : DbContext(options)
     {

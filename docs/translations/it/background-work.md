@@ -166,8 +166,10 @@ OffsetPage<MailOutboxEntry> mails = await outbox.QueryAsync(
   non ne dà nessuno.
 - **Un duplicato** lascia la prima riga com'è, quindi una richiesta ripetuta non trova
   nulla con il proprio id.
-- **La posta del dispatcher delle notifiche** non ha un id: non prende mai la traccia
-  del worker che la crea.
+- **La mail di una notifica** prende
+  l'[id della notifica](doc:notifications#find-the-notifications-of-a-request), o nessuno
+  quando quella colonna non è mappata. Un digest ha molte origini, quindi la sua mail non
+  ne ha. Nessuna delle due prende la traccia del worker che la crea.
 - **Le righe senza id**, precedenti alla chiamata o scritte da un nodo di una versione
   più vecchia, restano come sono: nulla viene riempito dopo.
 - **L'id resta nell'host.** Nessuna intestazione e nessun testo di una mail lo contiene,

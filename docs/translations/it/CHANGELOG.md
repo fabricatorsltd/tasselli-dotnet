@@ -233,6 +233,13 @@
   la trova e `MailOutboxEntry.TraceId` lo mostra. Nessuna mail contiene l'id, e la
   cancellazione lo azzera. Applica la migrazione prima del codice. Un host senza la
   chiamata non ha migrazioni, e non viene salvato nulla.
+- Aggiunta `ApplyTasselliNotificationTraceId`, opt-in (RFC 0026), una chiamata sul modello
+  che aggiunge a `notifications` la colonna nullable `TraceId` e il suo indice. Una
+  notifica conserva allora il trace id W3C della richiesta che l'ha pubblicata, e una mail
+  creata da essa prende lo stesso id quando la outbox ha la sua colonna. La mail di un
+  digest non ne ha. La cancellazione azzera l'id sulle notifiche che conserva. Applica la
+  migrazione prima del codice. Un host senza la chiamata non ha migrazioni, e non viene
+  salvato nulla.
 
 ## 0.39.2 (2026-12-24)
 

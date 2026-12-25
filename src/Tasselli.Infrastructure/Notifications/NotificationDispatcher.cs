@@ -1300,6 +1300,19 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 .Where(row => row.NotificationId == notificationId)
                 .ToArrayAsync(cancellationToken)
         ).ToDictionary(row => row.Locale, StringComparer.Ordinal);
+        // The mails keep the id of the publication, or none without its
+        // column, and never the trace of this worker.
+        var origin = new MailTraceOrigin(
+            QueuedTraceId.IsMapped<NotificationRecord>(context)
+                ? await context
+                    .Set<NotificationRecord>()
+                    .Where(row => row.Id == notificationId)
+                    .Select(row =>
+                        EF.Property<string?>(row, QueuedTraceId.Column)
+                    )
+                    .FirstOrDefaultAsync(cancellationToken)
+                : null
+        );
         int enqueued = 0;
         foreach (RecipientPlan[] batch in pending.Chunk(ImmediateBatch))
         {
@@ -1332,7 +1345,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 NotificationRecipientRecord row = rows[plan.Key];
                 if (
                     plan.Address is null
-                    || MailItem(notification, texts, plan, row.Id)
+                    || MailItem(notification, texts, plan, row.Id, origin)
                         is not { } item
                 )
                 {
@@ -1438,7 +1451,8 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         NotificationRecord notification,
         Dictionary<string, NotificationTextRecord> texts,
         RecipientPlan plan,
-        Guid recipientId
+        Guid recipientId,
+        MailTraceOrigin origin
     )
     {
         if (PickText(texts, plan.Recipient?.Locale) is not { } text)
@@ -1464,8 +1478,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         {
             Locale = text.Locale,
             DeduplicationKey = "tn:" + recipientId.ToString("N"),
-            // Never the trace of this worker.
-            Origin = new MailTraceOrigin(null),
+            Origin = origin,
             Subject = plan.Subject,
         };
     }

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Infrastructure.Mailing;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Infrastructure.Notifications;
 
@@ -45,6 +46,25 @@ public static class NotificationModel
                 new NotificationUnsubscribeTargetConfiguration(schema)
             );
     }
+
+    /// <summary>
+    /// Adds the nullable column TraceId and its index to notifications: every
+    /// publication then stores the W3C trace id of its request, and a mail
+    /// made from the notification takes it when ApplyTasselliMailTraceId maps
+    /// the outbox. Read it with EF.Property. Call it after
+    /// ApplyTasselliNotifications, and generate the migration. It throws when
+    /// the notifications are not mapped yet or already have such a column.
+    /// </summary>
+    /// <param name="modelBuilder">The model builder of the context.</param>
+    /// <returns>The model builder.</returns>
+    public static ModelBuilder ApplyTasselliNotificationTraceId(
+        this ModelBuilder modelBuilder
+    ) =>
+        QueuedTraceId.Map<NotificationRecord>(
+            modelBuilder,
+            nameof(ApplyTasselliNotificationTraceId),
+            nameof(ApplyTasselliNotifications)
+        );
 }
 
 public sealed class NotificationConfiguration(

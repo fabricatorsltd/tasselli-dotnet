@@ -472,34 +472,35 @@ internal sealed class EfNotificationWriter(
         var id = Guid.CreateVersion7(now);
         TimeSpan lifetime = publication.Lifetime
             ?? options.Value.DefaultLifetime;
-        context
-            .Set<NotificationRecord>()
-            .Add(
-                new()
-                {
-                    Id = id,
-                    Scope = publication.Scope,
-                    PublisherApp = publication.PublisherApp,
-                    Type = publication.Type,
-                    Tone = publication.Tone,
-                    AudienceKind = publication.Audience.Kind,
-                    AudienceKey = publication.Audience.Subject is { } subject
-                        ? NotificationSubjects.Key(subject)
-                        : publication.Audience.Group!,
-                    ActorKey = publication.Actor is { } actor
-                        ? NotificationSubjects.Key(actor)
-                        : null,
-                    SourceKey = publication.SourceKey,
-                    Params =
-                        publication.Params.ValueKind == JsonValueKind.Undefined
-                            ? null
-                            : publication.Params.GetRawText(),
-                    Link = publication.Link,
-                    Mandatory = type.Mandatory,
-                    CreatedUtcTicks = ticks,
-                    ExpiresUtcTicks = ticks + lifetime.Ticks,
-                }
-            );
+        var record = new NotificationRecord
+        {
+            Id = id,
+            Scope = publication.Scope,
+            PublisherApp = publication.PublisherApp,
+            Type = publication.Type,
+            Tone = publication.Tone,
+            AudienceKind = publication.Audience.Kind,
+            AudienceKey = publication.Audience.Subject is { } subject
+                ? NotificationSubjects.Key(subject)
+                : publication.Audience.Group!,
+            ActorKey = publication.Actor is { } actor
+                ? NotificationSubjects.Key(actor)
+                : null,
+            SourceKey = publication.SourceKey,
+            Params =
+                publication.Params.ValueKind == JsonValueKind.Undefined
+                    ? null
+                    : publication.Params.GetRawText(),
+            Link = publication.Link,
+            Mandatory = type.Mandatory,
+            CreatedUtcTicks = ticks,
+            ExpiresUtcTicks = ticks + lifetime.Ticks,
+        };
+        context.Set<NotificationRecord>().Add(record);
+        if (QueuedTraceId.IsMapped<NotificationRecord>(context))
+        {
+            QueuedTraceId.Set(context, record, QueuedTraceId.Current());
+        }
         foreach (NotificationText text in resolved)
         {
             context

@@ -26,11 +26,11 @@ public static class NotificationErasureRegistration
     /// notifications it wrote, that mention it or that name it as impersonating
     /// staff in their source key are kept with the author cleared, the staff
     /// key in the source key replaced, the MailAddresses and PreviewTexts
-    /// replaced in their titles and texts and their parameters emptied;
-    /// delivery address snapshots equal to one of the MailAddresses are
-    /// cleared; its reads, read marks, preferences, digest settings, digests,
-    /// recipient rows and unsubscribe targets are deleted. Requires
-    /// AddTasselliNotifications.
+    /// replaced in their titles and texts, their parameters emptied and their
+    /// trace id cleared; delivery address snapshots equal to one of the
+    /// MailAddresses are cleared; its reads, read marks, preferences, digest
+    /// settings, digests, recipient rows and unsubscribe targets are deleted.
+    /// Requires AddTasselliNotifications.
     /// </summary>
     public static IServiceCollection AddTasselliNotificationErasure(
         this IServiceCollection services
@@ -343,8 +343,9 @@ internal sealed class EfNotificationErasure(
     }
 
     // Notifications the subject wrote, is mentioned in or is named by as
-    // staff, by batch: texts redacted, parameters emptied, the author
-    // cleared, the source key rewritten and the mention deleted in one save.
+    // staff, by batch: texts redacted, parameters emptied, the author and the
+    // trace id, which leads to the logs of the request, cleared, the source
+    // key rewritten and the mention deleted in one save.
     // Each handle is found by its own indexed query and the ids are joined
     // here. A batch that would change none of them stops the loop and
     // leaves the database Partial, so a provider that matches what this
@@ -480,9 +481,14 @@ internal sealed class EfNotificationErasure(
                 counts.Stuck = true;
                 return;
             }
+            bool traced = QueuedTraceId.IsMapped<NotificationRecord>(context);
             foreach (NotificationRecord row in rows)
             {
                 row.Params = Emptied;
+                if (traced)
+                {
+                    QueuedTraceId.Set(context, row, null);
+                }
             }
             foreach (NotificationTextRecord text in localized)
             {
