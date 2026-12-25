@@ -234,6 +234,26 @@ anything besides its options.
 | Context with a tenant or user field, for example for a query filter | No |
 | Contexts that the router opens for [a database per tenant](doc:tenant-databases#a-database-per-tenant) | Tasselli builds them: do not register the tenant context yourself |
 
+## SQL Server isolation
+
+Turn on `READ_COMMITTED_SNAPSHOT` for every SQL Server database that Tasselli
+uses, the databases of tenants included. EF Core turns it on only in a database
+that it creates itself. The first statement shows the setting and the second one
+changes it. That one disconnects other sessions, so run it in a maintenance
+window:
+
+```sql
+SELECT is_read_committed_snapshot_on FROM sys.databases WHERE name = DB_NAME();
+ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+```
+
+Without it a read waits for open writes, and two requests can block each other.
+In our tests on SQL Server 2022, parallel refreshes of one session then failed
+with a deadlock (error 1205), and the audit sealer waited for an open transaction
+until its command timed out. [Retries](doc:production#command-timeouts-and-retries)
+repeat a request that lost a deadlock, but they do not end such a wait.
+PostgreSQL needs no setting for this.
+
 ## Command timeouts and retries
 
 A command times out after 30 seconds by default on Npgsql and SqlClient. Set a

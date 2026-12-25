@@ -246,6 +246,26 @@ pool un contesto il cui costruttore riceve altro oltre alle sue opzioni.
 | Contesto con un campo tenant o utente, per esempio per un filtro delle query | No |
 | Contesti che il router apre per [un database per tenant](doc:tenant-databases#a-database-per-tenant) | Li costruisce Tasselli: non registrare tu il contesto del tenant |
 
+## Isolamento su SQL Server
+
+Attiva `READ_COMMITTED_SNAPSHOT` in ogni database SQL Server usato da Tasselli,
+compresi quelli dei tenant. EF Core lo attiva solo in un database che crea da sé.
+La prima istruzione mostra l'impostazione e la seconda la cambia. Quest'ultima
+disconnette le altre sessioni, quindi eseguila in una finestra di manutenzione:
+
+```sql
+SELECT is_read_committed_snapshot_on FROM sys.databases WHERE name = DB_NAME();
+ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+```
+
+Senza, una lettura aspetta le scritture aperte e due richieste possono bloccarsi a
+vicenda. Nei nostri test su SQL Server 2022, i refresh paralleli di una stessa
+sessione fallivano per un deadlock (errore 1205), e il sealer dell'audit aspettava
+una transazione aperta fino allo scadere del suo comando. I
+[nuovi tentativi](doc:production#command-timeouts-and-retries) ripetono una
+richiesta che ha perso un deadlock, ma non mettono fine a un'attesa del genere.
+PostgreSQL non richiede nessuna impostazione per questo.
+
 ## Timeout dei comandi e nuovi tentativi
 
 Un comando scade dopo 30 secondi per impostazione predefinita, sia su Npgsql sia
