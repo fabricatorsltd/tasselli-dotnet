@@ -1637,7 +1637,8 @@ app.MapTasselliAuditEntries(options =>
 - L'elenco accetta `entityType` (esatto, oppure un prefisso che termina con
   `.` come `sales.`), `entityKey` (il testo dell'array JSON memorizzato, con
   un `entityType` esatto), `action` (`created`, `modified`, `deleted`,
-  `annotated`), `fromUtc` (incluso), `toUtc` (escluso), `order`, `limit` (da 1
+  `annotated`), `reasonCode` (vedi "Filtrare per il codice di un atto"),
+  `fromUtc` (incluso), `toUtc` (escluso), `order`, `limit` (da 1
   a 100, predefinito 50) e `cursor`. Un cursore appartiene alla query che lo
   ha restituito; un'altra query risponde 400. Gli errori usano il result
   envelope di Tasselli: 400 per una partizione, una query o un cursore non
@@ -1673,6 +1674,39 @@ app.MapTasselliAuditEntries(options =>
   risponde 404. Ogni query filtra su `Records:{partition}`, quindi un id
   dell'azienda B chiesto sotto l'azienda A risponde 404 anche nello stesso
   database.
+
+### Filtrare per il codice di un atto
+
+"Tutti i rimborsi" è una domanda sul codice che hai dato all'atto con
+`AuditReason`, per esempio `order.refunded`. `AuditEntryQuery.ReasonCode`, e
+`reasonCode` sull'elenco e sulla rivelazione di un elenco, accettano il codice
+intero, da 1 a 100 caratteri; un'altra lunghezza risponde 400. Il filtro resta
+dentro la partizione e si combina con gli altri. Il codice lo confronta il database:
+con una collation che ignora maiuscole e minuscole, quella predefinita di SQL
+Server, corrisponde anche `Order.Refunded`. L'hash della query, in una consultazione
+o rivelazione registrata, comprende il codice.
+
+Il filtro funziona anche senza indice, solo più lento: il database percorre la chain
+dalla voce più recente finché la pagina è piena, quindi un codice raro legge tutta la
+chain, e può volerci più del timeout dei tuoi comandi. Un host che filtra per codice
+aggiunge l'indice, dopo la chiamata che mappa le tabelle, e genera una migrazione:
+
+```csharp
+modelBuilder.ApplyTasselliAuditTables("audit");
+modelBuilder.ApplyTasselliAuditReasonCodeIndex();
+```
+
+- Ogni riga sottoposta ad audit costa allora una scrittura di indice in più. Per
+  questo l'indice ha una chiamata sua.
+- L'indice dà l'ordine predefinito, `recorded`. Con `order=sequence` il database può
+  ancora percorrere tutta la chain per un codice raro, quindi con questo filtro usa
+  `recorded`.
+- Su una tabella grande costruisci l'indice senza bloccare le scritture: modifica la
+  migrazione generata come in "Migrazione" più sotto, con `CREATE INDEX CONCURRENTLY`
+  su PostgreSQL e `ONLINE = ON` su SQL Server dove l'edizione lo prevede.
+- Aggiorna ogni nodo prima che un client invii `reasonCode`: un nodo di una versione
+  precedente lo ignora e risponde, o rivela, la pagina senza il filtro. Un tuo
+  `IAuditEntryReader` deve applicare `ReasonCode` da sé.
 
 ### Rivelare i valori protetti
 

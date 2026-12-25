@@ -235,6 +235,13 @@
   row-level security give it the new role `audit_status` of the guide; where the
   script of the guide already ran, the guide has the statements that add the role to
   the existing policies. A host that does not call it sees no change.
+- Add `AuditEntryQuery.ReasonCode`, and `reasonCode` on the audit entry list and on
+  its reveal, which find the acts with one code (RFC 0026). A host that filters by
+  code calls `ApplyTasselliAuditReasonCodeIndex()` after `ApplyTasselliAuditTables`
+  and generates a migration; without the index the filter is slower, and a host that
+  does not call it needs no migration. Upgrade notes: update every node before a
+  client sends `reasonCode`, since an older one ignores it and answers, or reveals,
+  the page without the filter. An `IAuditEntryReader` of your own has to apply it.
 
 ## 0.39.2 (2026-12-24)
 

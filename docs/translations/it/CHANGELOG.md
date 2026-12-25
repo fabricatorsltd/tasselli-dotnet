@@ -254,6 +254,14 @@
   della guida; dove lo script della guida è già stato eseguito, la guida ha le
   istruzioni che aggiungono il ruolo alle policy esistenti. Un host che non lo chiama
   non vede cambiamenti.
+- Aggiunti `AuditEntryQuery.ReasonCode`, e `reasonCode` sull'elenco delle voci di
+  audit e sulla sua rivelazione, che trovano gli atti con un certo codice (RFC 0026).
+  Un host che filtra per codice chiama `ApplyTasselliAuditReasonCodeIndex()` dopo
+  `ApplyTasselliAuditTables` e genera una migrazione; senza l'indice il filtro è più
+  lento, e un host che non lo chiama non ha bisogno di migrazioni. Note di
+  aggiornamento: aggiorna ogni nodo prima che un client invii `reasonCode`, perché uno
+  precedente lo ignora e risponde, o rivela, la pagina senza il filtro. Un tuo
+  `IAuditEntryReader` deve applicarlo da sé.
 
 ## 0.39.2 (2026-12-24)
 

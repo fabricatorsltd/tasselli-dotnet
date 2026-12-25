@@ -712,6 +712,7 @@ public static class AuditEntryEndpoints
             EntityType = Single("entityType"),
             EntityKey = Single("entityKey"),
             Action = action,
+            ReasonCode = Single("reasonCode"),
             FromUtc = from,
             ToUtc = to,
             Order = order,

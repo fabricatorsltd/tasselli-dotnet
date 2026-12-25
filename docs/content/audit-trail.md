@@ -1540,7 +1540,7 @@ app.MapTasselliAuditEntries(options =>
 - The list takes `entityType` (exact, or a prefix ending in `.` such as
   `sales.`), `entityKey` (the stored JSON array text, with an exact
   `entityType`), `action` (`created`, `modified`, `deleted`, `annotated`),
-  `fromUtc` (inclusive), `toUtc` (exclusive), `order`, `limit` (1 to 100,
+  `reasonCode` (see "Filter by the code of an act"), `fromUtc` (inclusive), `toUtc` (exclusive), `order`, `limit` (1 to 100,
   default 50) and `cursor`. A cursor belongs to the query that returned it;
   another query answers 400. Errors use the Tasselli result envelope: 400 for
   an invalid partition, query or cursor, 403 without a permission or the
@@ -1574,6 +1574,38 @@ app.MapTasselliAuditEntries(options =>
   query filters on
   `Records:{partition}`, so an id of company B asked under company A answers
   404 even in the same database.
+
+### Filter by the code of an act
+
+"Every refund" is a question about the code you gave to the act with
+`AuditReason`, such as `order.refunded`. `AuditEntryQuery.ReasonCode`, and
+`reasonCode` on the list and on the reveal of a list, take the whole code, 1 to
+100 characters; another length answers 400. The filter stays inside the partition
+and combines with the others. The database compares the code: with a
+case-insensitive collation, the default of SQL Server, `Order.Refunded` matches
+too. A recorded view or reveal covers the code in its query hash.
+
+The filter works without an index, only slower: the database walks the chain from
+the newest entry until the page is full, so a rare code reads the whole chain,
+which can take longer than your command timeout. A host that filters by code adds
+the index, after the call that maps the tables, and generates a migration:
+
+```csharp
+modelBuilder.ApplyTasselliAuditTables("audit");
+modelBuilder.ApplyTasselliAuditReasonCodeIndex();
+```
+
+- Every audited row then costs one more index write. That is why the index has a
+  call of its own.
+- The index gives the default order, `recorded`. With `order=sequence` the
+  database can still walk the whole chain for a rare code, so use `recorded` with
+  this filter.
+- On a large table build the index without blocking writes: edit the generated
+  migration as under "Migration" below, with `CREATE INDEX CONCURRENTLY` on
+  PostgreSQL and `ONLINE = ON` on SQL Server where the edition has it.
+- Update every node before a client sends `reasonCode`: a node of an older version
+  ignores it and answers, or reveals, the page without the filter. An
+  `IAuditEntryReader` of your own has to apply `ReasonCode` itself.
 
 ### Reveal protected values
 

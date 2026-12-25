@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Tasselli.Application.Auditing;
 
@@ -395,6 +396,48 @@ public static class AuditModelExtensions
         return modelBuilder.ApplyConfiguration(
             new AuditRetirementConfiguration(schema)
         );
+    }
+
+    /// <summary>
+    /// Adds the index (ChainId, ReasonCode, RecordedUtcTicks, Id) to
+    /// audit_entries, for AuditEntryQuery.ReasonCode in the Recorded order.
+    /// Call it after ApplyTasselliAuditTables. Every audited row then costs
+    /// one more index write; without it the filter answers the same, slower.
+    /// </summary>
+    public static ModelBuilder ApplyTasselliAuditReasonCodeIndex(
+        this ModelBuilder modelBuilder
+    )
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        string[] columns =
+        [
+            nameof(AuditEntryRecord.ChainId),
+            nameof(AuditEntryRecord.ReasonCode),
+            nameof(AuditEntryRecord.RecordedUtcTicks),
+            nameof(AuditEntryRecord.Id),
+        ];
+        IMutableEntityType entries = modelBuilder.Model.FindEntityType(
+            typeof(AuditEntryRecord)
+        )
+            ?? throw new InvalidOperationException(
+                "Call ApplyTasselliAuditTables before ApplyTasselliAuditReasonCodeIndex."
+            );
+        if (
+            entries
+                .GetIndexes()
+                .Any(index =>
+                    index
+                        .Properties.Select(property => property.Name)
+                        .SequenceEqual(columns)
+                )
+        )
+        {
+            throw new InvalidOperationException(
+                "The audit entries already have the index of ApplyTasselliAuditReasonCodeIndex."
+            );
+        }
+        modelBuilder.Entity<AuditEntryRecord>().HasIndex(columns);
+        return modelBuilder;
     }
 }
 

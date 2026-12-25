@@ -250,6 +250,112 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AuditEntriesAndTheirRevealTakeAReasonCode()
+    {
+        await using AuditFixture records = await EntryDataAsync();
+        await using var chain = AccessChainFixture.WithContext();
+        await chain.InitializeAsync();
+        await using var host = new HttpFixture();
+        await StartEntriesAsync(host, records, chain);
+        (Caller caller, string secret) = await MultiFactorCallerAsync(host);
+        string id = (await records.EntriesAsync())[1].Id.ToString();
+        await using (AuditTestContext context = records.CreateDbContext())
+        {
+            Assert.Equal(
+                1,
+                await context
+                    .Set<AuditEntryRecord>()
+                    .Where(row => row.Id == new Guid(id))
+                    .ExecuteUpdateAsync(update =>
+                        update.SetProperty(
+                            row => row.ReasonCode,
+                            "order.refunded"
+                        )
+                    )
+            );
+        }
+        const string filter = "&reasonCode=order.refunded";
+
+        JsonElement listed = await JsonOfAsync(
+            await caller.SendAsync("/audit-viewed" + EntryList + filter)
+        );
+        JsonElement revealed = await JsonOfAsync(
+            await caller.SendAsync(
+                "/audit" + EntryReveal + filter,
+                null,
+                (StepUpHeader, await FreshProofAsync(host, caller, secret))
+            )
+        );
+
+        foreach (JsonElement page in new[] { listed, revealed })
+        {
+            Assert.Equal(
+                id,
+                Assert
+                    .Single(page.GetProperty("items").EnumerateArray())
+                    .GetProperty("id")
+                    .GetString()
+            );
+        }
+        // Each record names the query with its code.
+        AuditEntryQuery query = new("default")
+        {
+            ReasonCode = "order.refunded",
+        };
+        await using (AccessChainContext db = chain.CreateDbContext())
+        {
+            Assert.Equal(
+                [
+                    "reveal:"
+                        + (
+                            query with
+                            {
+                                Limit = AuditEntryQuery.MaximumRevealLimit,
+                            }
+                        ).Hash(),
+                    "view:" + query.Hash(),
+                ],
+                await db.Set<AuthenticationAuditInspectionRecord>()
+                    .Select(row => row.Format)
+                    .OrderBy(format => format)
+                    .ToListAsync()
+            );
+        }
+        foreach (
+            string refused in new[]
+            {
+                "&reasonCode=",
+                "&reasonCode=" + new string('a', 101),
+                filter + filter,
+            }
+        )
+        {
+            await StatusAsync(
+                caller,
+                "/audit" + EntryList + refused,
+                HttpStatusCode.BadRequest
+            );
+        }
+        // The filter stays inside the partition and behind its access.
+        Assert.Empty(
+            (
+                await JsonOfAsync(
+                    await caller.SendAsync(
+                        "/audit/records/entries?partition=other" + filter
+                    )
+                )
+            )
+                .GetProperty("items")
+                .EnumerateArray()
+        );
+        await StatusAsync(
+            caller,
+            "/audit/records/entries?partition=nobody" + filter,
+            HttpStatusCode.NotFound
+        );
+    }
+
+    [Fact]
     public async Task AuditViewsAreRecordedOnlyWithRecordViews()
     {
         await using AuditFixture records = await EntryDataAsync();

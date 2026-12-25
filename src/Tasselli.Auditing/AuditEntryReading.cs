@@ -55,6 +55,15 @@ public sealed record AuditEntryQuery(string Partition)
     public string? EntityType { get; init; }
     public string? EntityKey { get; init; }
     public AuditAction? Action { get; init; }
+
+    /// <summary>
+    /// The whole AuditReason.Code of the act, 1 to 100 characters, as the
+    /// database compares it: under a case-insensitive collation another case
+    /// matches too. A rare code reads the whole chain unless the context
+    /// applies ApplyTasselliAuditReasonCodeIndex, which serves the Recorded
+    /// order.
+    /// </summary>
+    public string? ReasonCode { get; init; }
     public DateTimeOffset? FromUtc { get; init; }
     public DateTimeOffset? ToUtc { get; init; }
     public AuditEntryOrder Order { get; init; }
@@ -69,6 +78,8 @@ public sealed record AuditEntryQuery(string Partition)
         && ValidText(EntityKey)
         && (EntityKey is null || EntityType is not null && !IsPrefix)
         && (Action is null || Enum.IsDefined(Action.Value))
+        && ReasonCode is not { Length: > AuditReason.MaximumCodeLength }
+        && ValidText(ReasonCode)
         && (FromUtc is null || ToUtc is null || FromUtc <= ToUtc)
         && Enum.IsDefined(Order)
         && Limit is >= 1 and <= MaximumLimit
@@ -93,8 +104,9 @@ public sealed record AuditEntryQuery(string Partition)
         || value.Length is > 0 and <= MaximumTextLength
             && AuditCanonicalWriter.IsValid(value);
 
-    private AuditCanonicalWriter Canonical(string structure) =>
-        new AuditCanonicalWriter(structure)
+    private AuditCanonicalWriter Canonical(string structure)
+    {
+        AuditCanonicalWriter writer = new AuditCanonicalWriter(structure)
             .Text(Partition)
             .Text(EntityType)
             .Text(EntityKey)
@@ -102,6 +114,10 @@ public sealed record AuditEntryQuery(string Partition)
             .NullableNumber64(FromUtc?.UtcTicks)
             .NullableNumber64(ToUtc?.UtcTicks)
             .Number32((int)Order);
+        // Only when set: a query without it keeps the hash and the cursors it
+        // had before the filter existed.
+        return ReasonCode is null ? writer : writer.Text(ReasonCode);
+    }
 }
 
 /// <summary>One stored entry as read; Payload is the stored text, Protected values still encrypted.</summary>

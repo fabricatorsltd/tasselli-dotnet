@@ -261,6 +261,10 @@ internal sealed class EfAuditEntryReader(
         {
             entries = entries.Where(entry => entry.Action == action);
         }
+        if (query.ReasonCode is { } code)
+        {
+            entries = entries.Where(entry => entry.ReasonCode == code);
+        }
         if (query.FromUtc is { } from)
         {
             long ticks = from.UtcTicks;
