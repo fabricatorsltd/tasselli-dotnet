@@ -234,3 +234,24 @@ Accepted on 2026-12-25 with the recommendation of each question below.
 ## Future possibilities
 
 A general mechanism for long operations, if a second one needs it.
+
+## Implementation notes
+
+Where the code differs from the text above or goes beyond it:
+
+- **The 429 names the whole address.** `value` has the `id`, the `stream` and the `partition` of the
+  active verification. The id alone does not reach a row of another chain.
+- **A dead node.** Its row is taken again when its lease ends, after at most 2 minutes. The wait of
+  one minute is for an attempt that throws.
+- **A retirement during the walk** uses one of the 3 attempts, so it cannot repeat without end. The
+  next attempt starts at once.
+- **`Retention` counts again at each renewal of the lease**, so a row does not expire while its
+  attempt runs.
+- **The options of the worker** are `AuditVerificationWorkerOptions`. The verifier already has an
+  `AuditVerificationOptions`, which gains `MaximumIssues`.
+- **The start check** looks at the model of the context, not at the database or its grants. The guide
+  has the grant for separate logins.
+- **`issueCounts`** has the names of the kinds as keys, while `issues[].kind` is a number with the
+  default JSON options, as on the synchronous route.
+- **A range that ends before its start** is not refused, because the synchronous route does not refuse
+  it either.
