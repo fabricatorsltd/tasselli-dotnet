@@ -2177,7 +2177,12 @@ public sealed class WebhookManagementTests
             subscription.Id.ToString("D"),
             Encoding.UTF8.GetString(
                 fixture.Runtime.Payloads.Unprotect(
-                    WebhookProtection.Message("webhooks", 0, message.Id),
+                    WebhookProtection.Message(
+                        "webhooks",
+                        0,
+                        message.Id,
+                        "tenant"
+                    ),
                     message.Sealed,
                     10_000
                 )

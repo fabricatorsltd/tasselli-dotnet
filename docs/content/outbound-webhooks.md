@@ -129,7 +129,10 @@ belong to Tasselli. `IWebhookPublisher.PublishAndSaveAsync` saves in a context
 of its own, for a caller with no business transaction.
 
 The payload is sealed in the database under the scope, the database and the
-message id, so a payload copied to another row does not open. Set
+message id, so a payload copied to another row does not open, and neither does
+one whose row names another scope: it is not delivered. A message
+stored by 0.39 or earlier has the earlier form of the seal and still opens,
+until it is deleted at the end of `Retention`. Set
 `SubjectKeys` (account keys, at most 8) whenever `data` names a person: the
 subject erasure finds messages by them.
 

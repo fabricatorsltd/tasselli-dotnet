@@ -129,7 +129,11 @@ controlla la forma e non legge nulla dal database; un errore di forma lancia
 salva in un contesto proprio, per chi non ha una transazione di business.
 
 Il payload è sigillato nel database sotto lo scope, il database e l'id del
-messaggio, quindi un payload copiato in un'altra riga non si apre. Imposta
+messaggio, quindi un payload copiato in un'altra riga non si apre, e nemmeno uno
+la cui riga indica un altro scope: non viene consegnato. Un
+messaggio salvato dalla 0.39 o da una versione precedente ha la forma precedente
+del sigillo e si apre ancora, finché non viene eliminato alla fine di
+`Retention`. Imposta
 `SubjectKeys` (chiavi account, al massimo 8) ogni volta che `data` nomina una
 persona: la cancellazione del soggetto trova i messaggi da esse.
 

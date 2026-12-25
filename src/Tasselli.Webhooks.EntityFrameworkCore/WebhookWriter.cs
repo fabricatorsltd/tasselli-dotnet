@@ -102,7 +102,8 @@ internal static class WebhookProtection
     public static SecretProtectionScope Message(
         string authority,
         short database,
-        string messageId
+        string messageId,
+        string scope
     ) =>
         new(
             authority,
@@ -110,8 +111,48 @@ internal static class WebhookProtection
                 "message",
                 database.ToString(CultureInfo.InvariantCulture),
                 messageId,
+                scope,
             ]
         );
+
+    // Opens the payload of a message under the scope of its row. A message
+    // stored by 0.39 or earlier has the earlier seal, without the scope, and
+    // is read until its retention ends; a newer one never opens that way.
+    public static byte[] OpenMessage(
+        IBinarySecretProtector protector,
+        WebhookOptions options,
+        short database,
+        string messageId,
+        string scope,
+        byte[] sealedPayload
+    )
+    {
+        SecretProtectionScope bound = Message(
+            options.ProtectionAuthority,
+            database,
+            messageId,
+            scope
+        );
+        try
+        {
+            return protector.Unprotect(
+                bound,
+                sealedPayload,
+                MaximumPayload(options)
+            );
+        }
+        catch (CryptographicException error) when (DoesNotOpen(error))
+        {
+            return protector.Unprotect(
+                bound with
+                {
+                    Purposes = bound.Purposes[..^1],
+                },
+                sealedPayload,
+                MaximumPayload(options)
+            );
+        }
+    }
 
     public static SecretProtectionScope Secret(
         string authority,
@@ -330,7 +371,8 @@ internal sealed class EfWebhookWriter(
             WebhookProtection.Message(
                 settings.ProtectionAuthority,
                 database.Index,
-                id
+                id,
+                webhookEvent.Scope
             ),
             prepared.Payload.Span,
             WebhookProtection.MaximumPayload(settings)

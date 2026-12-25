@@ -836,6 +836,22 @@ public sealed class WebhookDeliveryTests
         Assert.Empty(fixture.Receiver.Requests);
     }
 
+    [Fact]
+    public Task APayloadOpensOnlyInTheScopeItWasPublishedIn() =>
+        OwnScopeAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerAPayloadOpensOnlyInTheScopeItWasPublishedIn() =>
+        OwnScopeAsync(true);
+
+    [Fact]
+    public Task AMessageWithTheEarlierSealIsDelivered() =>
+        EarlierSealAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerAMessageWithTheEarlierSealIsDelivered() =>
+        EarlierSealAsync(true);
+
     // Data Protection reports a key store it cannot reach with the type of a
     // value that does not open; the delivery waits for its lease instead.
     [Theory]
@@ -892,6 +908,64 @@ public sealed class WebhookDeliveryTests
             );
             services.AddSingleton<ISecretProtector>(payload ? other : cold);
         }
+    }
+
+    private static async Task OwnScopeAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        await fixture.SubscribeAsync(scope: "tenant-b");
+        await fixture.PublishAsync();
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            await context
+                .Set<WebhookMessageRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Scope, "tenant-b")
+                );
+        }
+
+        await fixture.PassAsync();
+
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryState.Failed, delivery.State);
+        Assert.Equal(WebhookDeliveryEndReason.Unreadable, delivery.EndReason);
+        Assert.Empty(fixture.Receiver.Requests);
+    }
+
+    private static async Task EarlierSealAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        await fixture.SubscribeAsync();
+        WebhookPublishResult published = await fixture.PublishAsync();
+        byte[] earlier = fixture.Runtime.Payloads.Protect(
+            new("webhooks", ["message", "0", published.MessageId]),
+            "{\"type\":\"invoice.paid\"}"u8,
+            1_000
+        );
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            await context
+                .Set<WebhookMessageRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Sealed, earlier)
+                );
+        }
+
+        await fixture.PassAsync();
+
+        WebhookDeliveryRecord delivery = Assert.Single(
+            await fixture.DeliveriesAsync()
+        );
+        Assert.Equal(WebhookDeliveryState.Delivered, delivery.State);
+        Assert.Single(fixture.Receiver.Requests);
     }
 
     private static async Task DeliveredAsync(bool server)

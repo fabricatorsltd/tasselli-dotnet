@@ -164,6 +164,14 @@
 - Corretti i fattori in base a cui viene valutato un accesso. Il secondo fattore
   richiesto, e se la nuova sessione deve configurarne uno, ora seguono i fattori
   dell'account stesso e non le colonne di riepilogo della sua riga.
+- Corretto il sigillo dei contenuti dei webhook salvati: copre lo scope del messaggio,
+  come dice la guida. I messaggi salvati da una versione precedente vengono consegnati
+  finché dura la loro `Retention`. Nota di aggiornamento: ferma tutti i nodi vecchi
+  prima di avviarne uno nuovo. Un nodo precedente, anche dopo un rollback, chiude la
+  consegna di un messaggio salvato da questa versione come `Failed` con `Unreadable`.
+  Finché il messaggio esiste e la sottoscrizione è attiva, `RedeliverAsync` lo invia
+  di nuovo; un messaggio di prova o una challenge vanno rifatti con `SendTestAsync` o
+  `SendChallengeAsync`.
 
 ## 0.39.2 (2026-12-24)
 

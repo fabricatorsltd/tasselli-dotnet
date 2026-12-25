@@ -487,14 +487,13 @@ internal sealed partial class WebhookWorker(
         byte[] body;
         try
         {
-            body = runtime.Payloads.Unprotect(
-                WebhookProtection.Message(
-                    Settings.ProtectionAuthority,
-                    database.Index,
-                    row.MessageId
-                ),
-                loaded.Sealed,
-                WebhookProtection.MaximumPayload(Settings)
+            body = WebhookProtection.OpenMessage(
+                runtime.Payloads,
+                Settings,
+                database.Index,
+                row.MessageId,
+                loaded.Scope,
+                loaded.Sealed
             );
         }
         catch (CryptographicException error)
@@ -1180,6 +1179,7 @@ internal sealed partial class WebhookWorker(
                 subscription.Version,
                 subscription.FailureCount,
                 subscription.PausedUntilUtcTicks,
+                message.Scope,
                 message.Type,
                 message.CreatedUtcTicks,
                 message.Sealed,
@@ -1212,6 +1212,7 @@ internal sealed partial class WebhookWorker(
             loaded.PausedUntilUtcTicks > now
                 ? Math.Max(1, loaded.FailureCount)
                 : loaded.FailureCount + 1,
+            loaded.Scope,
             loaded.Type,
             loaded.CreatedUtcTicks,
             loaded.Sealed,
@@ -2084,6 +2085,7 @@ internal sealed partial class WebhookWorker(
         long Version,
         // The number of this attempt among the failures in a row, if it fails.
         int Failure,
+        string Scope,
         string Type,
         long MessageCreated,
         byte[] Sealed,

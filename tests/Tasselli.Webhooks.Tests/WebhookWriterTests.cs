@@ -78,7 +78,12 @@ public sealed class WebhookWriterTests
         Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(
             () =>
                 fixture.Runtime.Payloads.Unprotect(
-                    WebhookProtection.Message("webhooks", 0, second.MessageId),
+                    WebhookProtection.Message(
+                        "webhooks",
+                        0,
+                        second.MessageId,
+                        "tenant"
+                    ),
                     sealedFirst,
                     1_000_000
                 )
@@ -86,9 +91,26 @@ public sealed class WebhookWriterTests
         Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(
             () =>
                 fixture.Runtime.Payloads.Unprotect(
-                    WebhookProtection.Message("webhooks", 1, first.MessageId),
+                    WebhookProtection.Message(
+                        "webhooks",
+                        1,
+                        first.MessageId,
+                        "tenant"
+                    ),
                     sealedFirst,
                     1_000_000
+                )
+        );
+        // Neither in another scope nor as a payload that names none.
+        Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(
+            () =>
+                WebhookProtection.OpenMessage(
+                    fixture.Runtime.Payloads,
+                    fixture.Runtime.Options,
+                    0,
+                    first.MessageId,
+                    "tenant-b",
+                    sealedFirst
                 )
         );
     }
@@ -268,7 +290,12 @@ public sealed class WebhookWriterTests
         );
         string payload = Encoding.UTF8.GetString(
             fixture.Runtime.Payloads.Unprotect(
-                WebhookProtection.Message("webhooks", 0, result.MessageId),
+                WebhookProtection.Message(
+                    "webhooks",
+                    0,
+                    result.MessageId,
+                    "tenant"
+                ),
                 message.Sealed,
                 1_000_000
             )

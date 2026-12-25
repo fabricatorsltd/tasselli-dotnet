@@ -152,6 +152,13 @@
 - Fix the factors a sign-in is judged by. The second factor it asks for, and whether
   the new session has to set one up, now follow the factors of the account itself and
   not the summary columns of its row.
+- Fix the seal of stored webhook payloads: it covers the scope of the message, as the
+  guide says. Messages stored by an earlier version are delivered until their
+  `Retention` ends. Upgrade note: stop every old node before you start a new one. An
+  older node, also after a rollback, ends a delivery of a message stored by this
+  version as `Failed` with `Unreadable`. While the message exists and the subscription
+  is enabled, `RedeliverAsync` sends it again; send a test message or a challenge anew
+  with `SendTestAsync` or `SendChallengeAsync`.
 
 ## 0.39.2 (2026-12-24)
 

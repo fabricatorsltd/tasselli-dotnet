@@ -530,7 +530,8 @@ internal sealed partial class EfWebhookSubscriptions
                                 WebhookProtection.Message(
                                     runtime.Options.ProtectionAuthority,
                                     database.Index,
-                                    messageId
+                                    messageId,
+                                    scope
                                 ),
                                 buffer.WrittenSpan,
                                 WebhookProtection.MaximumPayload(
