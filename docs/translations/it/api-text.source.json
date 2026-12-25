@@ -3506,7 +3506,6 @@
   "ConfigurationExternalProviderSecretSource as IExternalProviderSecretSource, bound to section (a \"ClientSecrets\" array of TenantId, ProviderId, ClientNamespace, Revision and Secret under section).",
   "ConfigurationOidcClientSecretSource as IOidcClientSecretSource, bound to section (for example a \"ClientSecrets\" object keyed by provider id under section). Keep the values in a secret store or environment variables, not in committed settings.",
   "Register trusted drivers once. Products supply source, revision-scoped secrets, durable intents and completion; OAuth readers are keyed by driver ID.",
-  "Install after trusted BFF-origin and product authentication middleware, before authorization/endpoints. Anonymous login callbacks remain supported. Only the fixed callback is handled. Start requests remain product-owned, CSRF-protected POSTs using server-admitted tenant/provider keys.",
   "Install before authentication on the BFF-only pipeline. authenticateProxy must verify server-to-server provenance (mTLS or a verified credential), never browser cookies, Origin, Host, or caller-supplied forwarded headers. No request is passed downstream until that check succeeds. Product CSRF, callback correlation and local account/session admission remain mandatory.",
   "Select an allowlisted public origin only after authenticating the proxy. Map each verified BFF credential to its own origin; forwarded browser headers alone must never choose the public site.",
   "Call from a CSRF-protected product POST with a trusted, currently authorized context. Linking must already require fresh authentication. No endpoint or anonymous user/context binding is registered by this package.",
@@ -3944,5 +3943,9 @@
   "Options of AddTasselliValidation, for every request it validates.",
   "Returns each failure that has a property name as a Tasselli.Kernel.Common.FieldValidationError, with the property path in camel case, such as lines[0].postalCode. Off by default, because the answer gains a member.",
   "Validates with the registered options.",
-  "Registers the validators of the approved assemblies and sets the options. The options are those of the application: they also apply to validators that another call registered."
+  "Registers the validators of the approved assemblies and sets the options. The options are those of the application: they also apply to validators that another call registered.",
+  "Install after trusted BFF-origin and product authentication middleware, before authorization/endpoints. Anonymous login callbacks remain supported. Only the shared callback and every path of the form that ExternalLoginBridge.CallbackPathFor returns are handled. Start requests remain product-owned, CSRF-protected POSTs using server-admitted tenant/provider keys.",
+  "Login through Tasselli for runtime external providers (any OIDC or OAuth driver registered with AddTasselliExternalProviders), the twin of TasselliOidcLogin. The product's begin route makes the context with TasselliOidcLogin.CreateContext and passes it to ExternalLoginBridge.BeginAsync; the callback, /auth/external/callback or the provider's own one, stores the same login continuation, and POST /login/browser/oidc/complete issues the session or the second-factor prompt. The account is resolved through ILoginProviderLinks by the provider's stable namespace, issuer and subject, never by email.",
+  "The provider answers on its own address, ExternalLoginBridge.CallbackPathFor(Key). Register that one with the provider and remove the shared one.",
+  "The own path of a provider, without PublicPathBase. Its definition uses it when UseOwnCallback is true."
 ]

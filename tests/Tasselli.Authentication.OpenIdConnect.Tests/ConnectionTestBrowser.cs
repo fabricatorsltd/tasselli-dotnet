@@ -49,7 +49,9 @@ internal sealed class ConnectionTestBrowser : IAsyncDisposable
         bool formPost = false,
         ProviderTokenRetention tokenRetention = ProviderTokenRetention.None,
         Action<ExternalRuntimeFixture, IServiceCollection>? services = null,
-        Action<WebApplication>? pipeline = null
+        Action<WebApplication>? pipeline = null,
+        string publicPathBase = "",
+        Uri? origin = null
     )
     {
         var browser = new ConnectionTestBrowser
@@ -70,7 +72,9 @@ internal sealed class ConnectionTestBrowser : IAsyncDisposable
             },
             map: browser.Map,
             pipeline: pipeline,
-            tokenRetention: tokenRetention
+            tokenRetention: tokenRetention,
+            publicPathBase: publicPathBase,
+            origin: origin
         );
         return browser;
     }
@@ -154,19 +158,19 @@ internal sealed class ConnectionTestBrowser : IAsyncDisposable
 
     public async Task<HttpResponseMessage> CallbackAsync(
         Dictionary<string, string?> answer,
-        bool? post = null
+        bool? post = null,
+        string path = "/auth/external/callback"
     )
     {
-        const string Path = "/auth/external/callback";
         using HttpRequestMessage request =
             post ?? _formPost
-                ? new(HttpMethod.Post, Path)
+                ? new(HttpMethod.Post, path)
                 {
                     Content = new FormUrlEncodedContent(answer),
                 }
                 : new(
                     HttpMethod.Get,
-                    QueryHelpers.AddQueryString(Path, answer)
+                    QueryHelpers.AddQueryString(path, answer)
                 );
         return await SendAsync(request);
     }
@@ -186,7 +190,10 @@ internal sealed class ConnectionTestBrowser : IAsyncDisposable
                 answer[name] = value;
             }
         }
-        using HttpResponseMessage response = await CallbackAsync(answer);
+        using HttpResponseMessage response = await CallbackAsync(
+            answer,
+            path: Fixture.CallbackPathOf(start.AuthorizationUrl!)
+        );
         return await ResultAsync(response);
     }
 

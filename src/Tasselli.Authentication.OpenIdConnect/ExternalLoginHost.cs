@@ -19,7 +19,7 @@ internal sealed class ExternalLoginHost : IDisposable
     > Drivers { get; }
     internal PropertiesDataFormat State { get; }
     internal PropertiesDataFormat TestResult { get; }
-    internal string CallbackPath => "/auth/external/callback";
+    internal string CallbackPath => ExternalLoginRules.SharedCallback;
 
     internal ExternalLoginHost(
         OidcBffOptions publicOptions,

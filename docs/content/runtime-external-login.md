@@ -101,9 +101,11 @@ Install `UseTasselliOidcBff` with verified server-to-server provenance on a
 BFF-only pipeline. Install product `UseAuthentication` when configured, then
 `UseTasselliExternalLoginCallbacks` before authorization/endpoints. This lets
 a product completion adapter inspect its current session without requiring a
-local login for the external-login callback. The fixed callback is `/auth/external/callback`, prefixed by
+local login for the external-login callback. The shared callback is `/auth/external/callback`, prefixed by
 the configured public BFF path base: the example registers
-`https://app.example.test/api/auth/external/callback` with the provider.
+`https://app.example.test/api/auth/external/callback` with the provider. A provider can
+also have [a return address of its own](doc:runtime-external-login#give-a-provider-its-own-return-address), which is
+the right choice for every new definition.
 See [BFF transport](doc:bff-authentication); arbitrary forwarded browser headers
 cannot establish the public origin or an admitted tenant.
 
@@ -121,7 +123,8 @@ credential retrieval and completion; altered or disabled configurations fail
 closed. Configuration rotation requires a new login attempt, without an implicit
 old-secret fallback. Unrelated tenant flows remain independent.
 
-Every runtime provider answers on the same callback. An authorization response can
+A provider answers on the address its definition uses, shared or own, and the bridge
+refuses an answer that arrived on another one. An authorization response can also
 name its issuer in the `iss` parameter
 ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), and the bridge compares it
 with the definition of the provider before it uses the code:
@@ -139,7 +142,8 @@ with the definition of the provider before it uses the code:
 An empty, repeated or different `iss` answers `Authentication.ExternalRejected`
 like every other refusal, without a call to the token endpoint.
 
-A response that goes on without `iss` is not checked, and nothing proves the
+Between two definitions on the shared address, a response that goes on without `iss` is
+not checked: only an own address tells them apart. Nothing proves the
 definition itself. Before you save a definition that somebody else supplies, make
 sure that its `Issuer` belongs to that provider.
 
@@ -164,6 +168,101 @@ age are mandatory. The product must recheck session epochs and action admission.
 OAuth cannot satisfy this purpose: use the account's local passkey/TOTP or another
 approved fresh-authentication method instead. Provider `amr`/`acr` does not confer
 local MFA. Keep mail/CRM consent and stored grants separate from login consent.
+
+## Give a provider its own return address
+
+A definition with `UseOwnCallback` answers on a return address (redirect URI) of its own.
+An answer that arrives on another address is refused before its code is used, also when it
+carries no `iss`:
+
+```csharp
+new ExternalProviderDefinition(
+    new("acme", "entra"), "oidc", "app-1", "4", clientId, issuer)
+{
+    MetadataAddress = metadata,
+    UseOwnCallback = true,
+};
+```
+
+Use it for every new definition, and above all for those that somebody else supplies. A
+host that takes definitions from its customers sets the option itself, for example in its
+`IExternalProviderSource`, and does not offer it as a choice. It applies to sign-in,
+account linking, reauthentication and the connection test. A definition that does not set
+it keeps the shared address and its fingerprint.
+
+The BFF has to forward the new path before you turn the option on: see
+[forward the runtime provider callback](doc:bff-authentication#forward-the-runtime-provider-callback).
+On the SvelteKit Kit this is the route of `oidcOwnCallback`.
+
+### Show the address to register
+
+The administrator registers this address with the provider:
+
+```text
+https://app.example.test/api/auth/external/return/2535f027bd2100c17b063c72c27286a547fcec3c81488d14f5a7358f53d0a31a
+```
+
+The last segment is the SHA-256 of the tenant id, a zero byte and the provider id. It
+depends on nothing else, so the page can show the address before there is a client id, and
+a new secret, revision or client keeps it. Show it next to the button of the
+[connection test](doc:runtime-external-login#test-a-provider-before-you-enable-it):
+
+```csharp
+string path = definition.UseOwnCallback
+    ? ExternalLoginBridge.CallbackPathFor(definition.Key)
+    : "/auth/external/callback";
+string address = new Uri(publicOrigin, publicPathBase + path).AbsoluteUri;
+```
+
+The page has to show the address in use, so it follows the option; during a move it shows
+both. An application with several public origins shows and registers one address for each.
+`CallbackPathFor` throws `Authentication.ExternalRejected` for a key that a sign-in would
+refuse, and for an id that is not valid Unicode.
+
+The address is not a secret and gives no access, but it appears in the browser, at the
+provider and in logs, and whoever can guess both ids can confirm the guess. Use random ids
+where they must stay private.
+
+**Register exact addresses, and switch off an existing wildcard**, also for a definition
+that stays on the shared address. GitHub, for example, [keeps wildcard matching on for older
+apps](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#redirect-urls)
+until somebody turns it off. A wildcard on a higher path or on the whole site includes every
+address of the application, the own ones too.
+
+### Move a provider in use
+
+1. Update the BFF and mount its new route. Then update every .NET node.
+2. At the provider, register the own address **next to** the shared one, and switch off a
+   wildcard if there is one.
+3. Store the secret under a new `Revision`. Then save the definition with that revision and
+   `UseOwnCallback = true`. If you copy definitions into a table of your own, store the option
+   too: without it the provider stays on the shared address, and no error says so.
+4. When every node reads the new definition, run the connection test on it. If it fails,
+   turn the option off: the shared address still works. A test that crosses two nodes with
+   different copies ends with `Configuration`, and one on old copies alone tries the shared
+   address: run it again later.
+5. **Remove the shared address** from the registration at the provider.
+
+**Without step 5 the protection is not there:** the provider would still answer on the
+shared address, which stays open for the definitions that use it. Tasselli cannot see what
+is registered, so no test finds a forgotten address.
+
+With the own address registered correctly, people can sign in during the whole move. Two
+kinds of sign-in are refused once and have to begin again: those under way at step 3, for at
+most five minutes, and those that cross two nodes while only one has read the change. A mistake in step 2 stops the sign-ins of this
+provider from step 3 until step 4 finds it, so choose a quiet moment.
+
+Before you go back to a .NET release or a BFF without this feature, register the shared
+address again and turn the option off.
+
+### Change the issuer or the ids
+
+The address stays the same when a definition gets another issuer or driver under its old
+key, and the old provider may still have it registered. Give the new issuer a new key, or
+first remove the address at the old provider.
+
+Another tenant or provider id is another address: register it before you use the new key.
+The account links change too, because they contain both ids.
 
 ## Sign in through Tasselli
 
@@ -209,7 +308,7 @@ audit row. Only a product completion that calls
 path's single `Authentication.ExternalLoginRejected` row.
 
 The begin, callback and finish steps are those of the fixed path. The callback is
-`/auth/external/callback`; the completion turns the validated identity into an
+`/auth/external/callback`, or the provider's own address; the completion turns the validated identity into an
 `OidcExternalIdentity` and calls `ILoginProviderLinks.ResolveAsync`:
 
 | Member | Value |
@@ -342,7 +441,7 @@ app.MapGet("/settings/sign-in/{provider}/test", async (
 ```
 
 The page posts JSON with `fetch` and opens `authorizationUrl`. The provider sends the
-browser to the same callback as for a sign-in, the bridge redirects it to `ReturnPath`,
+browser to the same address as for a sign-in, shared or own, the bridge redirects it to `ReturnPath`,
 and that page reads the second route. `TestView` is a type of your own, with your texts.
 
 - **Who may test** is your decision. Admit the people who may change the provider, and
@@ -372,13 +471,16 @@ and that page reads the second route. `TestView` is a type of your own, with you
 | `Profile` | The claims or the profile do not form a valid identity | "The provider sent no usable profile. Check what the application may read there." |
 | `Other` | Anything else | "The test did not finish. Try again." |
 
+`Other` at every test of a definition with its own return address means that the BFF does not
+forward the answer on [the path where it arrived](doc:bff-authentication).
+
 `ProviderError` is the error code that the provider sent, such as `invalid_client`, or
 null. The name, the email, the methods and the code are text from outside: escape them on
 the page.
 
 **Some mistakes never come back.** When the client id or the callback address is wrong,
 the provider shows an error page of its own and does not send the browser back. Next to
-the button, show the callback address to register, and say that an error on the page of
+the button, show [the address to register](doc:runtime-external-login#show-the-address-to-register), and say that an error on the page of
 the provider usually means one of these two values.
 
 `Methods` is what the provider signed in `amr`, and an empty list is a normal result.
@@ -392,6 +494,11 @@ To try a new secret while people sign in with the old one, return the draft unde
 of its own, such as `entra-draft`, with `Enabled` false. After a good test, copy the
 values to the definition in use and give it a new `Revision`. A test links no account,
 so nothing is tied to the key of the draft.
+
+A draft with `UseOwnCallback` has an address of its own, because its key is another one.
+Register that address for the test and remove it afterwards. The draft proves the client and
+the secret, not the registration of the address in use: for that, test the definition in use
+once more after the change.
 
 For the provider the test is a sign-in like any other. It appears in the log there, a
 consent given during it remains, and the tokens stay valid until they expire. The

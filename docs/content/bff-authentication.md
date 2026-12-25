@@ -102,22 +102,32 @@ provider principal directly into the application's session.
 
 A runtime provider (see
 [sign in through Tasselli](doc:runtime-external-login#sign-in-through-tasselli))
-redirects the browser to one fixed callback for every tenant, driver and
-provider. Register `https://<public origin><PublicPathBase>/auth/external/callback`
-with the provider, for example `https://app.example.test/api/auth/external/callback`
-when `OidcBffOptions` is `("https://app.example.test", "/api")`. The BFF, such as
+redirects the browser to the shared callback, one for every tenant, driver and
+provider, or, when its definition sets `UseOwnCallback`, to
+[an address of its own](doc:runtime-external-login#give-a-provider-its-own-return-address).
+Register `https://<public origin><PublicPathBase>` and that path with the provider, for
+example `https://app.example.test/api/auth/external/callback` when `OidcBffOptions` is
+`("https://app.example.test", "/api")`. The BFF, such as
 a SvelteKit server route on a Worker that reaches the API over a private service
-binding, forwards it as follows:
+binding, forwards both as follows:
 
 | Step | Contract |
 | --- | --- |
-| Public route | `GET <PublicPathBase>/auth/external/callback` with the query unchanged; `POST` with `application/x-www-form-urlencoded` only for a provider configured with `UseFormPost` |
-| Upstream route | `/auth/external/callback`, with `PublicPathBase` removed, over the authenticated server-to-server transport that `UseTasselliOidcBff` admits and maps to the public origin; never a forwarded browser `Host` or `Origin` |
+| Public routes | `<PublicPathBase>/auth/external/callback`, and `<PublicPathBase>/auth/external/return/` followed by exactly 64 lowercase hexadecimal characters: `GET` with the query unchanged; `POST` with `application/x-www-form-urlencoded` only for a provider configured with `UseFormPost` |
+| Upstream route | The path on which the answer arrived, unchanged, with `PublicPathBase` removed, over the authenticated server-to-server transport that `UseTasselliOidcBff` admits and maps to the public origin; never a forwarded browser `Host` or `Origin` |
 | Parameters | `state` and exactly one of `code` or `error`, plus whatever else the provider sends (`iss`, `scope`, `error_description`); forward them all unchanged. At most 16 single-valued parameters, 16,384 characters each, `code` at most 4,096, form field names at most 64 characters and the query or body at most 32,768. A request with `id_token` or `access_token`, a `GET` with a body or a `POST` with a query is refused |
 | Request cookies | Every `__Host-tasselli.external.*` cookie: the intent cookie `__Host-tasselli.external.<intent>` and the `correlation.` and `nonce.` cookies the begin call set. They are `SameSite=None`, so the browser sends them on the provider's cross-site redirect or form POST |
 | Success | 302 with a local `Location` (the `returnPath` of `CreateContext`, such as `/dashboard`) and `Set-Cookie` for `__Host-tasselli-continuation` (`SameSite=Lax`, 5 minutes) plus the deletions of the flow cookies. Return the 302 to the browser as it is, resolved against the public origin, with each `Set-Cookie` header kept separate |
 | Failure | 401 JSON `{ "code": "Authentication.ExternalRejected", "traceId": ... }` with `Cache-Control: no-store`. The BFF may show its own page, but still forwards the `Set-Cookie` headers |
 | Unadmitted proxy | 403 JSON `{ "code": "Authentication.BffRejected", "traceId": ... }` from `UseTasselliOidcBff` when the server-to-server credential is missing or wrong; the bridge never runs and the intent stays unconsumed. It means a BFF configuration error, not a user failure |
+
+**Forward the path of the request**, never one taken from the flow in progress or from the
+configuration of the provider. The API refuses an answer that arrived on another address
+than the one its provider uses, and it can only do so if the BFF tells where it arrived.
+
+Rules written for `/auth/external/callback`, such as a route of a reverse proxy or a request
+limit, do not cover `/auth/external/return/`: add it. Every path of that form gets the same
+refusal, whether a provider has it or not, so the request limit has to count them together.
 
 The callback runs before product authorization and needs no session cookie: the
 client binding travels in the protected state and the sealed continuation cookie.

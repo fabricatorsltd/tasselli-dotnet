@@ -44,6 +44,13 @@ public sealed partial class ExternalLoginBridge
         _clock = clock;
     }
 
+    /// <summary>
+    /// The own path of a provider, without PublicPathBase. Its definition uses it when
+    /// UseOwnCallback is true.
+    /// </summary>
+    public static string CallbackPathFor(ExternalProviderKey key) =>
+        ExternalLoginRules.OwnCallback(key);
+
     public async Task BeginAsync(
         HttpContext http,
         ExternalProviderKey key,
@@ -248,6 +255,13 @@ public sealed partial class ExternalLoginBridge
             }
 
             test?.Step = ExternalLoginTestFailure.Other;
+            // The handler declines another path too, but only after the checks
+            // of the method and of iss.
+            if (!ExternalLoginRules.ArrivedAt(http.Request.Path, definition))
+            {
+                throw ExternalLoginRules.Rejected();
+            }
+
             if (
                 definition.UseFormPost
                 != HttpMethods.IsPost(http.Request.Method)
@@ -348,6 +362,11 @@ public sealed partial class ExternalLoginBridge
             definition = definition with { Enabled = true };
         }
         ExternalLoginRules.Validate(definition, driver);
+        if (definition.UseOwnCallback)
+        {
+            // Refuses an id without an own address before a sign-in begins.
+            ExternalLoginRules.OwnCallback(definition.Key);
+        }
         return (
             definition,
             driver,

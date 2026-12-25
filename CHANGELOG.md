@@ -252,6 +252,18 @@
 - `AddTasselliValidation` takes options. With `NameFields = true` the failure of a
   validator carries the field it belongs to, such as `lines[0].postalCode`, so a form can
   show it in the right place. Without it the answer stays as it is (RFC 0029).
+- Add `ExternalProviderDefinition.UseOwnCallback`, opt-in: a provider of
+  `AddTasselliExternalProviders` answers on a return address of its own, which
+  `ExternalLoginBridge.CallbackPathFor` gives, and an answer that arrives on another
+  address is refused before its code is used. Use it for every new definition, above all
+  for those that somebody else supplies. For a provider in use, register the own address,
+  turn the option on and then remove the shared address at the provider: until you do, the
+  protection is not there. A site on the SvelteKit Kit needs the Kit release that has
+  `oidcOwnCallback`, mounted before the option is turned on, and another BFF has to forward
+  the new path. A definition that does not set the option keeps its address and its
+  fingerprint. For every host that calls `UseTasselliExternalLoginCallbacks`, a request to
+  `/auth/external/return/` and 64 lowercase hexadecimal characters now gets the refusal of
+  the callback, where the host answered it before, normally with 404 (RFC 0031).
 
 ## 0.39.2 (2026-12-24)
 

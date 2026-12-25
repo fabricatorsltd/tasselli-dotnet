@@ -37,6 +37,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
     private readonly bool _oidcReauthentication;
     private readonly bool _oidcFormPost;
     private readonly bool _multipleOrigins;
+    private readonly string _publicPathBase;
     private readonly ProviderTokenRetention _tokenRetention;
     private readonly Action<
         ExternalRuntimeFixture,
@@ -110,6 +111,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         bool oidcReauthentication,
         bool oidcFormPost,
         bool multipleOrigins,
+        string publicPathBase,
         ProviderTokenRetention tokenRetention,
         Action<ExternalRuntimeFixture, IServiceCollection>? services = null,
         Action<ExternalRuntimeFixture, WebApplication>? map = null,
@@ -124,6 +126,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         _oidcReauthentication = oidcReauthentication;
         _oidcFormPost = oidcFormPost;
         _multipleOrigins = multipleOrigins;
+        _publicPathBase = publicPathBase;
         CompletionStore = new RuntimeCompletion(SourceStore);
         _tls = new HttpClientHandler
         {
@@ -234,7 +237,9 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         Action<ExternalRuntimeFixture, IServiceCollection>? services = null,
         Action<ExternalRuntimeFixture, WebApplication>? map = null,
         Action<WebApplication>? pipeline = null,
-        ProviderTokenRetention tokenRetention = ProviderTokenRetention.None
+        ProviderTokenRetention tokenRetention = ProviderTokenRetention.None,
+        string publicPathBase = "",
+        Uri? origin = null
     )
     {
         var fixture = new ExternalRuntimeFixture(
@@ -242,6 +247,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             oidcReauthentication,
             oidcFormPost,
             multipleOrigins,
+            publicPathBase,
             tokenRetention,
             services,
             map,
@@ -250,7 +256,8 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         try
         {
             await fixture._issuer.StartAsync();
-            fixture.Origin = new Uri(fixture._issuer.Urls.Single());
+            // Another node of a product uses the provider of the first one.
+            fixture.Origin = origin ?? new Uri(fixture._issuer.Urls.Single());
             fixture.Source.Set(fixture.Oidc("tenant-a", "same"));
             fixture.Source.Set(fixture.Oidc("tenant-b", "same"));
             fixture.Source.Set(fixture.OAuth("tenant-a", "oauth"));
@@ -393,8 +400,18 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
     public async Task<HttpResponseMessage> CompleteAsync(ExternalStart start)
     {
         ExternalCallback callback = await AuthorizeAsync(start);
-        return await CallbackAsync(callback, start.Cookies);
+        return await CallbackAsync(
+            callback,
+            start.Cookies,
+            path: CallbackPathOf(start.Url)
+        );
     }
+
+    /// <summary>Where the provider sends the browser back to, as the BFF forwards it.</summary>
+    public string CallbackPathOf(Uri authorization) =>
+        new Uri(
+            QueryHelpers.ParseQuery(authorization.Query)["redirect_uri"]!
+        ).AbsolutePath[_publicPathBase.Length..];
 
     public async Task<ExternalCallback> AuthorizeAsync(ExternalStart start)
     {
@@ -413,7 +430,8 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
     public async Task<HttpResponseMessage> CallbackAsync(
         ExternalCallback callback,
         string cookies,
-        bool duplicateState = false
+        bool duplicateState = false,
+        string path = "/auth/external/callback"
     )
     {
         var values = new Dictionary<string, string?>
@@ -428,25 +446,19 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             {
                 throw new InvalidOperationException();
             }
-            request = new(
-                HttpMethod.Post,
-                new Uri(PublicOrigin, "/auth/external/callback")
-            )
+            request = new(HttpMethod.Post, new Uri(PublicOrigin, path))
             {
                 Content = new FormUrlEncodedContent(values),
             };
         }
         else
         {
-            string path = QueryHelpers.AddQueryString(
-                "/auth/external/callback",
-                values
-            );
+            string address = QueryHelpers.AddQueryString(path, values);
             if (duplicateState)
             {
-                path += "&state=" + Uri.EscapeDataString(callback.State);
+                address += "&state=" + Uri.EscapeDataString(callback.State);
             }
-            request = new(HttpMethod.Get, new Uri(PublicOrigin, path));
+            request = new(HttpMethod.Get, new Uri(PublicOrigin, address));
         }
         using (request)
         {
@@ -515,7 +527,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             CompletionStore
         );
         productBuilder.Services.AddTasselliExternalProviders(
-            new(new Uri("https://login.example.test"))
+            new(new Uri("https://login.example.test"), _publicPathBase)
             {
                 AdditionalPublicOrigins = _multipleOrigins
                     ? [new Uri("https://second.example.test")]

@@ -83,6 +83,37 @@ public sealed class ExternalProviderFingerprintTests
         }
     }
 
+    [Fact]
+    public void TheOwnCallbackChangesTheFingerprintOnlyWhenItIsSet()
+    {
+        foreach (
+            (
+                ExternalProviderDefinition value,
+                ExternalProviderDriver policy
+            ) in new[]
+            {
+                (OidcDefinition(), OidcDriver()),
+                (OAuthDefinition(), OAuthDriver()),
+            }
+        )
+        {
+            string unset = ExternalLoginRules.Bind(value, policy).Fingerprint;
+
+            Assert.Equal(
+                unset,
+                ExternalLoginRules
+                    .Bind(value with { UseOwnCallback = false }, policy)
+                    .Fingerprint
+            );
+            Assert.NotEqual(
+                unset,
+                ExternalLoginRules
+                    .Bind(value with { UseOwnCallback = true }, policy)
+                    .Fingerprint
+            );
+        }
+    }
+
     private static ExternalProviderDriver OidcDriver() =>
         new("oidc", ExternalLoginProtocol.OpenIdConnect)
         {

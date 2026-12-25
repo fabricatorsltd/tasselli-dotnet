@@ -24,6 +24,13 @@ public sealed record ExternalProviderDefinition(
     public Uri? RevocationEndpoint { get; init; }
     public bool UsePkce { get; init; } = true;
     public bool UseFormPost { get; init; }
+
+    /// <summary>
+    /// The provider answers on its own address, ExternalLoginBridge.CallbackPathFor(Key).
+    /// Register that one with the provider and remove the shared one.
+    /// </summary>
+    public bool UseOwnCallback { get; init; }
+
     public bool SupportsReauthentication { get; init; }
     public ImmutableArray<string> ValidAlgorithms { get; init; } = ["RS256"];
 

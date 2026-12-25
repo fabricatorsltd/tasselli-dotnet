@@ -158,6 +158,48 @@ public sealed class ExternalTasselliLoginTests
         Assert.Single(hook.Logins);
     }
 
+    // Once the provider has come back, the finish does not compare the
+    // fingerprint: a change of the address does not stop it.
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("same", false)]
+    [InlineData("oauth", true)]
+    [InlineData("oauth", false)]
+    public async Task AProviderWithItsOwnAddressSignsIn(
+        string provider,
+        bool stays
+    )
+    {
+        await using Harness h = await Harness.StartAsync();
+        h.Link("tenant-a", provider, h.Subject(provider), h.Host.F.Subject);
+        var key = new ExternalProviderKey("tenant-a", provider);
+        ExternalProviderDefinition definition =
+            provider == "oauth"
+                ? h.Runtime.OAuth(key.TenantId, key.ProviderId)
+                : h.Runtime.Oidc(key.TenantId, key.ProviderId);
+        h.Runtime.Source.Set(definition with { UseOwnCallback = true });
+        RuntimeBrowser browser = await h.BrowserAsync();
+
+        ExternalStart start = await h.BeginAsync(browser, "tenant-a", provider);
+        Assert.Equal(
+            ExternalLoginBridge.CallbackPathFor(key),
+            h.Runtime.CallbackPathOf(start.Url)
+        );
+        using (
+            HttpResponseMessage callback = await h.Runtime.CompleteAsync(start)
+        )
+        {
+            Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+            browser.Record(callback);
+        }
+        h.Runtime.Source.Set(definition with { UseOwnCallback = stays });
+        JsonElement signedIn = await LoginHost.ValueAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId())
+        );
+
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+    }
+
     // The real completion, links, intents and audit of a host that also signs
     // in: a test of the connection leaves nothing in any of them.
     [Theory]

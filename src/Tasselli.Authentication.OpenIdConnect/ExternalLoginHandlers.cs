@@ -27,9 +27,10 @@ public sealed partial class ExternalLoginBridge
         IAuthenticationHandler handler;
         IDataProtectionProvider protection =
             http.RequestServices.GetRequiredService<IDataProtectionProvider>();
+        string callbackPath = ExternalLoginRules.Callback(definition);
         string callback = new Uri(
             RequireOrigin(http),
-            _host.Public.PublicPathBase + _host.CallbackPath
+            _host.Public.PublicPathBase + callbackPath
         ).AbsoluteUri;
         async Task<string> SecretAsync()
         {
@@ -75,7 +76,7 @@ public sealed partial class ExternalLoginBridge
             var options = new OpenIdConnectOptions
             {
                 ClientId = definition.ClientId,
-                CallbackPath = _host.CallbackPath,
+                CallbackPath = callbackPath,
                 SignInScheme = "tasselli.external.no-session",
                 SignOutScheme = "tasselli.external.no-session",
                 RemoteSignOutPath = "",
@@ -282,7 +283,7 @@ public sealed partial class ExternalLoginBridge
             {
                 ClientId = definition.ClientId,
                 ClientSecret = "resolved-at-code-exchange",
-                CallbackPath = _host.CallbackPath,
+                CallbackPath = callbackPath,
                 SignInScheme = "tasselli.external.no-session",
                 AuthorizationEndpoint = definition
                     .AuthorizationEndpoint!

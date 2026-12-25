@@ -158,8 +158,9 @@ public static class ExternalLoginRegistration
     /// <summary>
     /// Install after trusted BFF-origin and product authentication middleware,
     /// before authorization/endpoints. Anonymous login callbacks remain supported.
-    /// Only the fixed callback is handled. Start requests remain product-owned,
-    /// CSRF-protected POSTs using server-admitted tenant/provider keys.
+    /// Only the shared callback and every path of the form that
+    /// ExternalLoginBridge.CallbackPathFor returns are handled. Start requests remain
+    /// product-owned, CSRF-protected POSTs using server-admitted tenant/provider keys.
     /// </summary>
     public static IApplicationBuilder UseTasselliExternalLoginCallbacks(
         this IApplicationBuilder app
@@ -171,7 +172,10 @@ public static class ExternalLoginRegistration
             {
                 ExternalLoginHost host =
                     http.RequestServices.GetRequiredService<ExternalLoginHost>();
-                if (http.Request.Path != host.CallbackPath)
+                if (
+                    http.Request.Path != host.CallbackPath
+                    && !ExternalLoginRules.IsOwnCallback(http.Request.Path)
+                )
                 {
                     await next(http);
                     return;

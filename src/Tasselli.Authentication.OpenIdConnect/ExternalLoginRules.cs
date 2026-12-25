@@ -1,18 +1,36 @@
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Microsoft.AspNetCore.Http;
 using Tasselli.Application.Security.OpenIdConnect;
 
 namespace Tasselli.Authentication.OpenIdConnect;
 
 internal static class ExternalLoginRules
 {
+    internal const string SharedCallback = "/auth/external/callback";
+
     // How far the clock of another node may be ahead of this one.
     internal static readonly TimeSpan ClockSkew = TimeSpan.FromSeconds(30);
 
     internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+
+    // Not below the shared one: a registration that accepts every path below
+    // that address does not include these.
+    private const string OwnCallbacks = "/auth/external/return/";
+
+    private static readonly SearchValues<char> LowerHex = SearchValues.Create(
+        "0123456789abcdef"
+    );
+
+    // Replaces nothing: two keys never give the same bytes.
+    private static readonly UTF8Encoding Utf8 = new(
+        encoderShouldEmitUTF8Identifier: false,
+        throwOnInvalidBytes: true
+    );
 
     // The fingerprint keys durable intents and secrets: a member added since
     // 0.36.0 enters it only when it is set, so a provider that does not use it
@@ -28,6 +46,7 @@ internal static class ExternalLoginRules
     private static readonly string[] Added =
     [
         nameof(ExternalProviderDefinition.RevocationEndpoint),
+        nameof(ExternalProviderDefinition.UseOwnCallback),
         nameof(ExternalProviderDriver.TokenRetention),
         nameof(ExternalProviderDriver.RevocationEndpoints),
         nameof(ExternalProviderDriver.RevocationOrigins),
@@ -78,6 +97,47 @@ internal static class ExternalLoginRules
         || driver.Protocol == ExternalLoginProtocol.OAuth2
             && Uri.TryCreate(iss, UriKind.Absolute, out Uri? issuer)
             && Allowed(issuer, [definition.AuthorizationEndpoint!]);
+
+    // This form is registered with third parties: it can never change.
+    internal static string OwnCallback(ExternalProviderKey key)
+    {
+        ValidateKey(key);
+        try
+        {
+            return OwnCallbacks
+                + Convert.ToHexStringLower(
+                    SHA256.HashData(
+                        Utf8.GetBytes(key.TenantId + "\0" + key.ProviderId)
+                    )
+                );
+        }
+        catch (EncoderFallbackException)
+        {
+            throw Rejected();
+        }
+    }
+
+    internal static string Callback(ExternalProviderDefinition definition) =>
+        definition.UseOwnCallback
+            ? OwnCallback(definition.Key)
+            : SharedCallback;
+
+    // Whether a path has the form of an own callback, of any provider or none.
+    internal static bool IsOwnCallback(PathString path) =>
+        path.Value is { } value
+        && value.Length == OwnCallbacks.Length + 64
+        && value.StartsWith(OwnCallbacks, StringComparison.Ordinal)
+        && !value.AsSpan(OwnCallbacks.Length).ContainsAnyExcept(LowerHex);
+
+    // Whether a response arrived on the address its provider uses. PathString
+    // ignores the case, as the shared address always did.
+    internal static bool ArrivedAt(
+        PathString path,
+        ExternalProviderDefinition definition
+    ) =>
+        definition.UseOwnCallback
+            ? path.Value == OwnCallback(definition.Key)
+            : path == SharedCallback;
 
     internal static string Hash(string value) =>
         Convert.ToHexStringLower(

@@ -74,9 +74,11 @@ prodotto (`UseAuthentication`, quando configurata), installare
 `UseTasselliExternalLoginCallbacks` prima di autorizzazione ed endpoint.
 Questo permette di leggere la sessione corrente quando serve, mantenendo
 accessibile anche la callback di login anonimo. La callback
-fissa è `/auth/external/callback`, sotto l'eventuale prefisso pubblico del BFF:
+condivisa è `/auth/external/callback`, sotto l'eventuale prefisso pubblico del BFF:
 con origine `https://app.example.test` e prefisso `/api` diventa
-`https://app.example.test/api/auth/external/callback`.
+`https://app.example.test/api/auth/external/callback`. Un provider può anche avere
+[un indirizzo di ritorno proprio](doc:runtime-external-login#give-a-provider-its-own-return-address), che
+è la scelta giusta per ogni definizione nuova.
 
 Un POST JSON del prodotto, protetto da CSRF, risolve il tenant/provider dopo le
 verifiche di ammissione e chiama `ExternalLoginBridge.BeginAsync`. Non si deve
@@ -89,8 +91,9 @@ correlazione del protocollo sia il cookie di binding del browser. Un provider
 modificato o disabilitato durante il flusso viene rifiutato; la rotazione richiede
 un nuovo tentativo, senza fallback implicito al vecchio secret.
 
-Tutti i provider runtime rispondono sulla stessa callback. Una risposta di
-autorizzazione può indicare il proprio emittente nel parametro `iss`
+Un provider risponde sull'indirizzo che la sua definizione usa, condiviso o proprio, e il
+bridge rifiuta una risposta arrivata su un altro. Una risposta di
+autorizzazione può anche indicare il proprio emittente nel parametro `iss`
 ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), e il bridge lo confronta con
 la definizione del provider prima di usare il codice:
 
@@ -109,7 +112,8 @@ la definizione del provider prima di usare il codice:
 Un `iss` vuoto, ripetuto o diverso risponde `Authentication.ExternalRejected`,
 come ogni altro rifiuto, senza chiamare il token endpoint.
 
-Una risposta che prosegue senza `iss` non viene controllata, e niente dimostra la
+Tra due definizioni sull'indirizzo condiviso, una risposta che prosegue senza `iss` non
+viene controllata: solo un indirizzo proprio le distingue. Niente dimostra la
 definizione stessa. Prima di salvare una definizione fornita da altri, accertati che
 il suo `Issuer` appartenga a quel provider.
 
@@ -134,6 +138,104 @@ attesi, sessione/azione correnti e limiti di età. Il consumer verifica anche le
 versioni della sessione. OAuth non può soddisfare questa richiesta: occorre un
 metodo locale adeguato, ad esempio passkey o TOTP. Le claim del provider non
 conferiscono MFA locale. Consensi e token per mailbox/CRM restano separati.
+
+## Dare a un provider un indirizzo di ritorno proprio
+
+Una definizione con `UseOwnCallback` risponde su un indirizzo di ritorno (redirect URI)
+proprio. Una risposta che arriva su un altro indirizzo viene rifiutata prima di usare il suo
+codice, anche quando non contiene `iss`:
+
+```csharp
+new ExternalProviderDefinition(
+    new("acme", "entra"), "oidc", "app-1", "4", clientId, issuer)
+{
+    MetadataAddress = metadata,
+    UseOwnCallback = true,
+};
+```
+
+Usala per ogni definizione nuova, e soprattutto per quelle fornite da altri. Un host che
+riceve le definizioni dai suoi clienti imposta l'opzione da sé, per esempio nel suo
+`IExternalProviderSource`, e non la offre come scelta. Vale per l'accesso, il collegamento
+di un account, la riautenticazione e la prova di connessione. Una definizione che non la
+imposta mantiene l'indirizzo condiviso e il suo fingerprint.
+
+Il BFF deve inoltrare il nuovo percorso prima che tu attivi l'opzione: vedi
+[inoltrare la callback del provider runtime](doc:bff-authentication#forward-the-runtime-provider-callback).
+Nel Kit SvelteKit è la route di `oidcOwnCallback`.
+
+### Mostrare l'indirizzo da registrare
+
+L'amministratore registra questo indirizzo presso il provider:
+
+```text
+https://app.example.test/api/auth/external/return/2535f027bd2100c17b063c72c27286a547fcec3c81488d14f5a7358f53d0a31a
+```
+
+L'ultimo segmento è lo SHA-256 dell'id del tenant, di un byte zero e dell'id del provider.
+Non dipende da altro, quindi la pagina può mostrare l'indirizzo prima che esista un client
+id, e un nuovo segreto, una nuova revisione o un nuovo client lo mantengono. Mostralo
+accanto al pulsante della [prova di connessione](doc:runtime-external-login#test-a-provider-before-you-enable-it):
+
+```csharp
+string path = definition.UseOwnCallback
+    ? ExternalLoginBridge.CallbackPathFor(definition.Key)
+    : "/auth/external/callback";
+string address = new Uri(publicOrigin, publicPathBase + path).AbsoluteUri;
+```
+
+La pagina deve mostrare l'indirizzo in uso, quindi segue l'opzione; durante un passaggio li
+mostra entrambi. Un'applicazione con più origini pubbliche mostra e registra un indirizzo
+per ognuna. `CallbackPathFor` genera `Authentication.ExternalRejected` per una chiave che un
+accesso rifiuterebbe, e per un id che non è Unicode valido.
+
+L'indirizzo non è un segreto e non dà nessun accesso, ma compare nel browser, presso il
+provider e nei log, e chi riesce a indovinare entrambi gli id può averne conferma. Usa id
+casuali dove devono restare privati.
+
+**Registra indirizzi esatti, e disattiva una wildcard esistente**, anche per una
+definizione che resta sull'indirizzo condiviso. GitHub, per esempio, [mantiene attivo il
+confronto con wildcard per le app più
+vecchie](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#redirect-urls)
+finché qualcuno non lo disattiva. Una wildcard su un percorso superiore o sull'intero
+sito comprende ogni indirizzo dell'applicazione, anche quelli propri.
+
+### Spostare un provider in uso
+
+1. Aggiorna il BFF e monta la sua nuova route. Poi aggiorna ogni nodo .NET.
+2. Presso il provider, registra l'indirizzo proprio **accanto a** quello condiviso, e
+   disattiva una wildcard se c'è.
+3. Salva il segreto con una nuova `Revision`. Poi salva la definizione con quella revisione
+   e `UseOwnCallback = true`. Se copi le definizioni in una tua tabella, salva anche l'opzione:
+   senza, il provider resta sull'indirizzo condiviso e nessun errore lo segnala.
+4. Quando ogni nodo legge la nuova definizione, esegui su di essa la prova di connessione. Se
+   fallisce, disattiva l'opzione: l'indirizzo condiviso funziona ancora. Una prova che
+   attraversa due nodi con copie diverse termina con `Configuration`, e una eseguita solo su
+   copie vecchie prova l'indirizzo condiviso: ripetila più tardi.
+5. **Rimuovi l'indirizzo condiviso** dalla registrazione presso il provider.
+
+**Senza il passo 5 la protezione non c'è:** il provider risponderebbe ancora sull'indirizzo
+condiviso, che resta aperto per le definizioni che lo usano. Tasselli non può vedere che
+cosa è registrato, quindi nessuna prova trova un indirizzo dimenticato.
+
+Con l'indirizzo proprio registrato correttamente, le persone possono accedere per tutta la
+durata del passaggio. Due tipi di accesso vengono rifiutati una volta e devono ricominciare:
+quelli in corso al passo 3, per al massimo cinque minuti, e quelli che attraversano due nodi
+quando solo uno ha letto la modifica. Un errore
+nel passo 2 blocca gli accessi di questo provider dal passo 3 finché il passo 4 non lo
+trova, quindi scegli un momento tranquillo.
+
+Prima di tornare a una versione .NET o a un BFF senza questa funzione, registra di nuovo
+l'indirizzo condiviso e disattiva l'opzione.
+
+### Cambiare l'issuer o gli id
+
+L'indirizzo resta lo stesso quando una definizione riceve un altro issuer o un altro driver
+sotto la vecchia chiave, e il vecchio provider può averlo ancora registrato. Dai al nuovo
+issuer una nuova chiave, oppure prima rimuovi l'indirizzo presso il vecchio provider.
+
+Un altro id del tenant o del provider è un altro indirizzo: registralo prima di usare la
+nuova chiave. Cambiano anche i collegamenti degli account, perché contengono entrambi gli id.
 
 ## Accedere tramite Tasselli
 
@@ -180,7 +282,7 @@ audit. Solo un completamento di prodotto che chiama
 singola riga `Authentication.ExternalLoginRejected` del percorso fisso.
 
 I passi di inizio, callback e finish sono quelli del percorso fisso. La callback è
-`/auth/external/callback`; il completamento trasforma l'identità validata in un
+`/auth/external/callback`, o l'indirizzo proprio del provider; il completamento trasforma l'identità validata in un
 `OidcExternalIdentity` e chiama `ILoginProviderLinks.ResolveAsync`:
 
 | Membro | Valore |
@@ -322,7 +424,7 @@ app.MapGet("/settings/sign-in/{provider}/test", async (
 ```
 
 La pagina invia JSON con `fetch` e apre `authorizationUrl`. Il provider rimanda il
-browser alla stessa callback di un accesso, il bridge lo reindirizza a `ReturnPath` e
+browser allo stesso indirizzo di un accesso, condiviso o proprio, il bridge lo reindirizza a `ReturnPath` e
 quella pagina legge la seconda route. `TestView` è un tipo tuo, con i tuoi testi.
 
 - **Chi può provare** lo decidi tu. Ammetti chi può modificare il provider, e dai alle
@@ -353,13 +455,16 @@ quella pagina legge la seconda route. `TestView` è un tipo tuo, con i tuoi test
 | `Profile` | I claim o il profilo non formano un'identità valida | "Il provider non ha inviato un profilo utilizzabile. Controlla che cosa può leggere l'applicazione." |
 | `Other` | Qualsiasi altra cosa | "La prova non è terminata. Riprova." |
 
+`Other` a ogni prova di una definizione con il proprio indirizzo di ritorno significa che il
+BFF non inoltra la risposta sul [percorso su cui è arrivata](doc:bff-authentication).
+
 `ProviderError` è il codice di errore inviato dal provider, come `invalid_client`, oppure
 null. Il nome, l'email, i metodi e il codice sono testo che arriva da fuori: fai l'escape
 sulla pagina.
 
 **Alcuni errori non tornano mai indietro.** Quando il client id o l'indirizzo di callback
 è sbagliato, il provider mostra una propria pagina di errore e non rimanda il browser.
-Accanto al pulsante mostra l'indirizzo di callback da registrare, e spiega che un errore
+Accanto al pulsante mostra [l'indirizzo da registrare](doc:runtime-external-login#show-the-address-to-register), e spiega che un errore
 sulla pagina del provider di solito riguarda uno di questi due valori.
 
 `Methods` è ciò che il provider ha firmato in `amr`, e un elenco vuoto è un risultato
@@ -373,6 +478,11 @@ Per provare un nuovo segreto mentre le persone accedono con quello vecchio, rest
 bozza con una chiave propria, come `entra-draft`, e `Enabled` false. Dopo una prova
 riuscita copia i valori nella definizione in uso e dalle una nuova `Revision`. Una prova
 non collega nessun account, quindi niente resta legato alla chiave della bozza.
+
+Una bozza con `UseOwnCallback` ha un indirizzo proprio, perché la sua chiave è un'altra.
+Registra quell'indirizzo per la prova e rimuovilo dopo. La bozza dimostra il client e il
+segreto, non la registrazione dell'indirizzo in uso: per quella, prova ancora una volta la
+definizione in uso dopo la modifica.
 
 Per il provider la prova è un accesso come gli altri. Compare nel suo log, un consenso dato
 durante la prova resta, e i token restano validi fino alla scadenza. Il Kit SvelteKit non

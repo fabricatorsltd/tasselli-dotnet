@@ -10,11 +10,11 @@ namespace Tasselli.Authentication.AspNetCore;
 /// driver registered with AddTasselliExternalProviders), the twin of
 /// TasselliOidcLogin. The product's begin route makes the context with
 /// TasselliOidcLogin.CreateContext and passes it to
-/// ExternalLoginBridge.BeginAsync; the callback /auth/external/callback stores
-/// the same login continuation, and POST /login/browser/oidc/complete issues
-/// the session or the second-factor prompt. The account is resolved through
-/// ILoginProviderLinks by the provider's stable namespace, issuer and subject,
-/// never by email.
+/// ExternalLoginBridge.BeginAsync; the callback, /auth/external/callback or the
+/// provider's own one, stores the same login continuation, and POST
+/// /login/browser/oidc/complete issues the session or the second-factor
+/// prompt. The account is resolved through ILoginProviderLinks by the
+/// provider's stable namespace, issuer and subject, never by email.
 /// </summary>
 public static class TasselliExternalLogin
 {
