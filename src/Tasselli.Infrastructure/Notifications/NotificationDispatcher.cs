@@ -1464,6 +1464,8 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         {
             Locale = text.Locale,
             DeduplicationKey = "tn:" + recipientId.ToString("N"),
+            // Never the trace of this worker.
+            Origin = new MailTraceOrigin(null),
             Subject = plan.Subject,
         };
     }

@@ -135,6 +135,59 @@ un `CreateIndex` su `mail_outbox`. Un host che non può ancora aggiungere la
 colonna chiama `Ignore(r => r.SubjectKey)` nell'hook `customize`; così non
 salva alcuna chiave e la cancellazione trova la sua posta solo per grafia.
 
+### Trovare la posta di una richiesta
+
+Il dispatcher invia una mail più tardi, fuori dalla traccia della richiesta che l'ha
+accodata. Un'altra chiamata sul modello, dopo la mappatura della outbox, conserva sulla
+riga il trace id della richiesta:
+
+```csharp
+modelBuilder.ApplyConfiguration(new MailOutboxConfiguration("mail"));
+modelBuilder.ApplyTasselliMailTraceId();
+```
+
+Genera la migrazione: aggiunge a `mail_outbox` la colonna nullable `TraceId` (32
+caratteri) e il suo indice. Applicala prima di distribuire il codice con la chiamata, e
+su una tabella grande costruisci l'indice online. L'`X-Tasselli-TraceId` citato da un
+utente porta allora alla posta, e `MailOutboxEntry.TraceId` porta da una mail ai log
+della sua richiesta:
+
+```csharp
+OffsetPage<MailOutboxEntry> mails = await outbox.QueryAsync(
+    new MailOutboxFilter { TraceId = traceId },
+    page,
+    ct
+);
+```
+
+- **Ciò che viene salvato** è il trace id W3C dell'activity corrente al momento
+  dell'accodamento, e nient'altro della traccia. Anche una richiesta non campionata dà
+  il suo id. Un lavoro in background dà il proprio, e il codice senza un'activity W3C
+  non ne dà nessuno.
+- **Un duplicato** lascia la prima riga com'è, quindi una richiesta ripetuta non trova
+  nulla con il proprio id.
+- **La posta del dispatcher delle notifiche** non ha un id: non prende mai la traccia
+  del worker che la crea.
+- **Le righe senza id**, precedenti alla chiamata o scritte da un nodo di una versione
+  più vecchia, restano come sono: nulla viene riempito dopo.
+- **L'id resta nell'host.** Nessuna intestazione e nessun testo di una mail lo contiene,
+  e l'elemento che ricevono un renderer o un resolver del locale ha null al suo posto.
+  La cancellazione lo azzera sulle righe che conserva, e alla fine della retention
+  sparisce con la riga.
+- **La ricerca legge tutto il database**, come ogni filtro di questa tabella, che non ha
+  un tenant. In un database condiviso un id può restituire la posta di più tenant.
+- **È una chiave di ricerca, mai un permesso.** Se non
+  [scegli di chi accettare il contesto di traccia](doc:observability#trust-incoming-trace-context),
+  ogni chiamante può scegliere il trace id della propria richiesta.
+
+Senza la chiamata non viene salvato nulla, e una query con `TraceId` genera una
+`InvalidOperationException` che la nomina. La chiamata genera un errore quando esiste
+già una tua colonna `TraceId`; senza la chiamata quella colonna resta tua. Un tuo
+`IMailOutbox` deve applicare il filtro e un tuo `IMailOutboxWriter` deve salvare l'id:
+nessun errore segnala che uno dei due non lo fa. Quel writer non può vedere da quale
+notifica viene una mail. Lascia null l'id della posta creata dal worker delle notifiche:
+lì l'activity corrente è quella del worker.
+
 ### Allegare file a una mail in coda
 
 `MailOutboxItem.Attachments` accetta gli stessi record `MailAttachment`
@@ -664,7 +717,8 @@ chiave di un altro soggetto non viene mai toccata ed è contata in
 inviate vengono eliminate. Quelle inviate o forse inviate mantengono la
 scadenza. Il destinatario diventa `erased@erased.invalid`, i payload vengono
 rimossi, la chiave di account viene azzerata e gli errori diventano `erased:<ErasureId>`, come
-l'oggetto (`Subject`) nel log di consegna. Anche ciò che hai scritto sull'elemento
+l'oggetto (`Subject`) nel log di consegna. Il [trace id](doc:background-work#find-the-mail-of-a-request)
+della richiesta viene azzerato. Anche ciò che hai scritto sull'elemento
 sparisce: `CorrelationKey`, `Context`, `SupersedeKey` e `DeduplicationKey` diventano
 null, e così la `CorrelationKey` del log di consegna, quindi nessuna delle due tabelle
 si può più cercare con quei valori. Il marcatore di ognuno di questi elementi viene

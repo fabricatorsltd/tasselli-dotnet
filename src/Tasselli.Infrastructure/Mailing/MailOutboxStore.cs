@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -5,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Kernel.Common.Pagination;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Infrastructure.Mailing;
 
@@ -19,6 +21,45 @@ internal sealed class MailOutboxStore(
 ) : IMailOutbox
 {
     public const int MaximumPageSize = 100;
+
+    private static readonly Expression<
+        Func<MailOutboxRecord, MailOutboxEntry>
+    > Entry = row => new MailOutboxEntry(
+        row.Id,
+        row.AppId,
+        row.TemplateKey,
+        row.Recipient,
+        row.Locale,
+        row.Sender,
+        row.MessageId,
+        row.State,
+        row.Attempts,
+        row.CorrelationKey,
+        row.Context,
+        new DateTimeOffset(row.CreatedUtcTicks, TimeSpan.Zero)
+    );
+
+    // The entry with its trace id, for a context that maps the column.
+    private static readonly Expression<
+        Func<MailOutboxRecord, MailOutboxEntry>
+    > TracedEntry = Expression.Lambda<Func<MailOutboxRecord, MailOutboxEntry>>(
+        Expression.MemberInit(
+            (NewExpression)Entry.Body,
+            Expression.Bind(
+                typeof(MailOutboxEntry).GetProperty(
+                    nameof(MailOutboxEntry.TraceId)
+                )!,
+                Expression.Call(
+                    typeof(EF),
+                    nameof(EF.Property),
+                    [typeof(string)],
+                    Entry.Parameters[0],
+                    Expression.Constant(QueuedTraceId.Column)
+                )
+            )
+        ),
+        Entry.Parameters
+    );
 
     // A host's own writer keeps one transaction per item, each marked before
     // the next: it may ignore the deduplication key.
@@ -286,26 +327,27 @@ internal sealed class MailOutboxStore(
             long ticks = to.UtcTicks;
             rows = rows.Where(row => row.CreatedUtcTicks < ticks);
         }
+        if (filter.TraceId is { } traceId)
+        {
+            QueuedTraceId.Require<MailOutboxRecord>(
+                context,
+                nameof(MailModelBuilderExtensions.ApplyTasselliMailTraceId)
+            );
+            rows = rows.Where(row =>
+                EF.Property<string?>(row, QueuedTraceId.Column) == traceId
+            );
+        }
         MailOutboxEntry[] window = await rows.OrderByDescending(row =>
                 row.CreatedUtcTicks
             )
             .ThenByDescending(row => row.Id)
             .Skip(page.Offset)
             .Take(page.WindowSize)
-            .Select(row => new MailOutboxEntry(
-                row.Id,
-                row.AppId,
-                row.TemplateKey,
-                row.Recipient,
-                row.Locale,
-                row.Sender,
-                row.MessageId,
-                row.State,
-                row.Attempts,
-                row.CorrelationKey,
-                row.Context,
-                new DateTimeOffset(row.CreatedUtcTicks, TimeSpan.Zero)
-            ))
+            .Select(
+                QueuedTraceId.IsMapped<MailOutboxRecord>(context)
+                    ? TracedEntry
+                    : Entry
+            )
             .ToArrayAsync(cancellationToken);
         return OffsetPage<MailOutboxEntry>.FromWindow(page, window);
     }

@@ -20,7 +20,8 @@ internal sealed class MailOutboxContext(
     string modelKey = "",
     Action<EntityTypeBuilder<MailOutboxRecord>>? outbox = null,
     Action<EntityTypeBuilder<MailOutboxMarkerRecord>>? markers = null,
-    Action<EntityTypeBuilder<MailDeliveryLogRecord>>? log = null
+    Action<EntityTypeBuilder<MailDeliveryLogRecord>>? log = null,
+    bool traceId = false
 ) : DbContext(options)
 {
     public string ModelKey { get; } = modelKey;
@@ -41,6 +42,10 @@ internal sealed class MailOutboxContext(
         // For the databases of the tenants behind the catalog router.
         modelBuilder.ApplyTasselliTenantIdentity();
         modelBuilder.Entity<OutboxNote>().ToTable("outbox_notes");
+        if (traceId)
+        {
+            modelBuilder.ApplyTasselliMailTraceId();
+        }
     }
 }
 
@@ -81,6 +86,9 @@ internal sealed class MailOutboxFixture
     public TestClock Clock { get; } = new(Start);
 
     public Action<EntityTypeBuilder<MailDeliveryLogRecord>>? Log { get; init; }
+
+    // The context makes the model call of the trace id.
+    public bool TraceId { get; init; }
 
     public MailOutboxFixture(
         bool postgres = false,
@@ -129,10 +137,11 @@ internal sealed class MailOutboxFixture
     public MailOutboxContext CreateDbContext() =>
         new(
             _options,
-            Log is null ? _modelKey : _logKey,
+            Log is null && !TraceId ? _modelKey : _logKey,
             _outbox,
             _markers,
-            Log
+            Log,
+            TraceId
         );
 
     public async Task InitializeAsync()

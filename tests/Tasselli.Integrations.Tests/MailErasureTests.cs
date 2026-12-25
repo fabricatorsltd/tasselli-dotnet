@@ -1288,13 +1288,14 @@ internal sealed class MailHarness : IAsyncDisposable
     public IMailOutbox Outbox => _provider.GetRequiredService<IMailOutbox>();
 
     public MailHarness(bool postgres, params IInterceptor[] interceptors)
-        : this(postgres, null, null, null, interceptors) { }
+        : this(postgres, null, null, null, false, interceptors) { }
 
     public MailHarness(
         bool postgres,
         Action<EntityTypeBuilder<MailOutboxRecord>>? outbox,
         Action<EntityTypeBuilder<MailDeliveryLogRecord>>? log = null,
         Action<EntityTypeBuilder<MailOutboxMarkerRecord>>? markers = null,
+        bool traceId = false,
         params IInterceptor[] interceptors
     )
     {
@@ -1306,6 +1307,7 @@ internal sealed class MailHarness : IAsyncDisposable
         )
         {
             Log = log,
+            TraceId = traceId,
         };
         _provider = Fixture.Services(Transport);
         Settings = _provider.GetRequiredService<IOptions<MailOutboxOptions>>();

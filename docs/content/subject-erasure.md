@@ -255,7 +255,7 @@ of every slice: the erasure is complete when each part of it was.
 | Detection signals of the subject | Deleted after source and detail are removed from the deliveries of their alerts |
 | Other signals naming one of `ActorKeys` | Actor removed |
 | Unsent mail (`Pending`, `Failed`, `Superseded`, `Cancelled`) keyed to the subject, or without a key at a named spelling | Deleted |
-| Sent or possibly sent mail (`Accepted`, `UnknownOutcome`, retried `Pending`) found the same way | Kept until its retention; recipient replaced with `erased@erased.invalid`, payloads, account key, `CorrelationKey`, `Context`, `SupersedeKey` and `DeduplicationKey` removed |
+| Sent or possibly sent mail (`Accepted`, `UnknownOutcome`, retried `Pending`) found the same way | Kept until its retention; recipient replaced with `erased@erased.invalid`, payloads, account key, [trace id](doc:background-work#find-the-mail-of-a-request), `CorrelationKey`, `Context`, `SupersedeKey` and `DeduplicationKey` removed |
 | Error texts of those mail rows, and subjects and error texts of their delivery log rows | The `CorrelationKey` of the log is removed; the texts are replaced with `erased:<ErasureId>`; the delivery log of a row found by key is found through `OutboxItemId`, whatever its spelling |
 | Outbox rows at a named spelling keyed to another subject | Untouched; counted in `Protected` |
 | Delivery log rows at a named spelling whose outbox row is still stored and keyed to another subject | Untouched; counted in `Protected`. When ownership cannot be proven (the log does not map `OutboxItemId`, the row has none, or its outbox row was already purged) the row is redacted by spelling, as for mail without a key |

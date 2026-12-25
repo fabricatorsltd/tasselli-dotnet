@@ -698,8 +698,9 @@ internal sealed partial class MailErasureCore(
     }
 
     // The texts the host gave the item: they often name the person the mail is
-    // for. No unique index holds them, and the row is never sent again. Only
-    // the columns the host maps are written.
+    // for. The trace id leads to the logs of the request. No unique index holds
+    // them, and the row is never sent again. Only the columns the host maps are
+    // written.
     private static UpdateSettersBuilder<MailOutboxRecord> ClearKeys(
         DbContext context,
         UpdateSettersBuilder<MailOutboxRecord> update
@@ -722,6 +723,13 @@ internal sealed partial class MailErasureCore(
                     (string?)null
                 );
             }
+        }
+        if (QueuedTraceId.IsMapped<MailOutboxRecord>(context))
+        {
+            update.SetProperty(
+                value => EF.Property<string?>(value, QueuedTraceId.Column),
+                (string?)null
+            );
         }
         return update;
     }

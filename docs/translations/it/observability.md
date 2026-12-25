@@ -145,6 +145,10 @@ record di log OpenTelemetry contengono nativamente il trace id. Tasselli
 mantiene `IncludeScopes` disabilitato per OTLP perché lo scope di hosting di
 ASP.NET Core contiene il percorso grezzo della richiesta.
 
+Il lavoro in coda viene eseguito più tardi, in una traccia propria o senza traccia. Dove
+lo chiedi, la sua riga conserva il trace id della richiesta, così l'id vi porta: vedi la
+[posta](doc:background-work#find-the-mail-of-a-request).
+
 ## Fidarsi del contesto di traccia in ingresso
 
 ASP.NET Core crea l'activity della richiesta da `traceparent`, `tracestate` e

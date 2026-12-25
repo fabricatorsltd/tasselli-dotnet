@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Tasselli.Application.Mailing;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Infrastructure.Mailing;
 
@@ -115,6 +116,28 @@ public sealed class MailOutboxConfiguration(
         builder.HasIndex(row => row.SubjectKey);
         customize?.Invoke(builder);
     }
+}
+
+/// <summary>Optional additions to the mail tables.</summary>
+public static class MailModelBuilderExtensions
+{
+    /// <summary>
+    /// Adds the nullable column TraceId and its index to mail_outbox: every
+    /// enqueue then stores the W3C trace id of its request, for
+    /// MailOutboxFilter.TraceId and MailOutboxEntry.TraceId. Call it after
+    /// MailOutboxConfiguration is applied, and generate the migration. It
+    /// throws when the outbox is not mapped yet or already has such a column.
+    /// </summary>
+    /// <param name="modelBuilder">The model builder of the context.</param>
+    /// <returns>The model builder.</returns>
+    public static ModelBuilder ApplyTasselliMailTraceId(
+        this ModelBuilder modelBuilder
+    ) =>
+        QueuedTraceId.Map<MailOutboxRecord>(
+            modelBuilder,
+            nameof(ApplyTasselliMailTraceId),
+            nameof(MailOutboxConfiguration)
+        );
 }
 
 /// <summary>

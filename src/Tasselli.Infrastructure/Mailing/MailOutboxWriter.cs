@@ -278,6 +278,16 @@ internal sealed class EfMailOutboxWriter(
                 : null,
         };
         context.Set<MailOutboxRecord>().Add(record);
+        if (QueuedTraceId.IsMapped<MailOutboxRecord>(context))
+        {
+            QueuedTraceId.Set(
+                context,
+                record,
+                item.Origin is { } origin
+                    ? origin.TraceId
+                    : QueuedTraceId.Current()
+            );
+        }
         if (item.DeduplicationKey is not null)
         {
             TrackMarker(context, item.DeduplicationKey, id, ticks, settings);

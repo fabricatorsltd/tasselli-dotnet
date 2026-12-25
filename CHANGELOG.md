@@ -210,6 +210,12 @@
   and then the option. With the documented row-level security, give both roles their
   rights on the table; the dispatcher only reads it. A host that makes no call has no
   migration and sends the same queries.
+- Add `ApplyTasselliMailTraceId`, opt-in (RFC 0026), a model call that adds the nullable
+  column `TraceId` and its index to `mail_outbox`. Every queued mail then keeps the W3C
+  trace id of its request, `MailOutboxFilter.TraceId` finds it and
+  `MailOutboxEntry.TraceId` shows it. No mail carries the id, and the erasure clears it.
+  Apply the migration before the code. A host without the call has no migration, and
+  nothing is stored.
 
 ## 0.39.2 (2026-12-24)
 

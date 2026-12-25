@@ -227,6 +227,12 @@
   e poi l'opzione. Con la row-level security documentata, dai a entrambi i ruoli i loro
   diritti sulla tabella; il dispatcher la legge soltanto. Un host che non fa la chiamata
   non ha migrazioni e invia le stesse query.
+- Aggiunta `ApplyTasselliMailTraceId`, opt-in (RFC 0026), una chiamata sul modello che
+  aggiunge a `mail_outbox` la colonna nullable `TraceId` e il suo indice. Ogni mail
+  accodata conserva allora il trace id W3C della sua richiesta, `MailOutboxFilter.TraceId`
+  la trova e `MailOutboxEntry.TraceId` lo mostra. Nessuna mail contiene l'id, e la
+  cancellazione lo azzera. Applica la migrazione prima del codice. Un host senza la
+  chiamata non ha migrazioni, e non viene salvato nulla.
 
 ## 0.39.2 (2026-12-24)
 

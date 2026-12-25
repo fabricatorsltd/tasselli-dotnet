@@ -64,8 +64,14 @@ public sealed record MailOutboxItem(
     /// </summary>
     public AuthenticationSubject? Subject { get; init; }
 
+    // The origin of a mail that a worker queues for somebody's request. Null
+    // means the activity that queues it; an origin without an id means none.
+    internal MailTraceOrigin? Origin { get; init; }
+
     public override string ToString() => "[mail outbox item]";
 }
+
+internal readonly record struct MailTraceOrigin(string? TraceId);
 
 public enum MailOutboxState
 {
@@ -98,6 +104,14 @@ public sealed record MailOutboxEntry(
     /// <summary>The database the row was read in; set by the dispatcher, null on a host without tenant databases.</summary>
     public short? DatabaseIndex { get; init; }
 
+    /// <summary>
+    /// The trace id of the request that queued the mail, 32 lowercase hex
+    /// characters. QueryAsync sets it when the host calls
+    /// ApplyTasselliMailTraceId; null for a mail queued before that or without
+    /// a trace, and always null in the dispatcher, so no mail carries it.
+    /// </summary>
+    public string? TraceId { get; init; }
+
     public override string ToString() => "[mail outbox entry]";
 }
 
@@ -126,6 +140,13 @@ public sealed record MailOutboxFilter
     public string? CorrelationKey { get; init; }
     public DateTimeOffset? From { get; init; }
     public DateTimeOffset? To { get; init; }
+
+    /// <summary>
+    /// The trace id of a request, as in X-Tasselli-TraceId. Without
+    /// ApplyTasselliMailTraceId in the context the query throws an
+    /// InvalidOperationException.
+    /// </summary>
+    public string? TraceId { get; init; }
 
     public override string ToString() => "[mail outbox filter]";
 }

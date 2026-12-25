@@ -127,6 +127,58 @@ and its index: generate the migration, which holds one `AddColumn` and one
 `Ignore(r => r.SubjectKey)` in the `customize` hook; it then stores no key
 and the erasure matches its mail by spelling only.
 
+### Find the mail of a request
+
+The dispatcher sends a mail later, outside the trace of the request that queued it.
+One more model call, after the outbox is mapped, keeps the trace id of the request on
+the row:
+
+```csharp
+modelBuilder.ApplyConfiguration(new MailOutboxConfiguration("mail"));
+modelBuilder.ApplyTasselliMailTraceId();
+```
+
+Generate the migration: it adds the nullable column `TraceId` (32 characters) and its
+index to `mail_outbox`. Apply it before you deploy the code with the call, and build
+the index online on a large table. The `X-Tasselli-TraceId` that a user quotes then
+leads to the mail, and `MailOutboxEntry.TraceId` leads from a mail to the logs of its
+request:
+
+```csharp
+OffsetPage<MailOutboxEntry> mails = await outbox.QueryAsync(
+    new MailOutboxFilter { TraceId = traceId },
+    page,
+    ct
+);
+```
+
+- **What is stored** is the W3C trace id of the activity that is current at the
+  enqueue, and nothing else of the trace. A request that was not sampled gives its id
+  too. A background job gives its own, and code without a W3C activity gives none.
+- **A duplicate** leaves the first row as it is, so a repeated request finds nothing
+  under its own id.
+- **The mails of the notification dispatcher** have no id: they never take the trace
+  of the worker that makes them.
+- **Rows without an id**, from before the call or from a node of an older version, stay
+  as they are: nothing is filled in later.
+- **The id stays in the host.** No header and no text of a mail carries it, and the
+  entry that a renderer or a locale resolver receives has null there. The erasure
+  clears it on the rows that it keeps, and it goes with the row at the end of the
+  retention.
+- **The search reads the whole database**, like every filter of this table, which has no
+  tenant. In a shared database one id can return the mail of several tenants.
+- **It is a search key, never a permission.** Unless you
+  [choose whose trace context to trust](doc:observability#trust-incoming-trace-context),
+  every caller can choose the trace id of its request.
+
+Without the call nothing is stored, and a query with `TraceId` throws an
+`InvalidOperationException` that names it. The call throws when a `TraceId` column of
+your own is already there; without the call that column stays yours. An `IMailOutbox` of
+your own must apply the filter, and an `IMailOutboxWriter` of your own must store the
+id: no error says that one does not. That writer cannot see which notification a mail
+comes from. Leave the id null for the mail that the notification worker makes: the
+current activity there is the one of the worker.
+
 ### Attach files to a queued mail
 
 `MailOutboxItem.Attachments` takes the same `MailAttachment` records
@@ -622,7 +674,9 @@ becomes `erased@erased.invalid`, both payloads go (so an `UnknownOutcome` row
 can never be sent again, and `RequeueUnknownAsync` answers `PayloadPurged`),
 the account key is cleared, and every non-null `LastError`, `Error` and
 `ProviderErrorCode` becomes `erased:<ErasureId>`, like the rendered `Subject` in the
-delivery log. What you wrote on the item goes too: `CorrelationKey`, `Context`,
+delivery log. The [trace id](doc:background-work#find-the-mail-of-a-request) of the
+request is cleared.
+What you wrote on the item goes too: `CorrelationKey`, `Context`,
 `SupersedeKey` and `DeduplicationKey` become null, and so does the `CorrelationKey`
 of the delivery log, so neither table can be searched by them any more. The marker of
 each of these items is deleted, found by its `ItemId` or, in a table that does not map

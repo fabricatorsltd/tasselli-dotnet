@@ -1096,6 +1096,8 @@ internal sealed partial class NotificationDispatcher
             {
                 Locale = _locales.Chain(locale)[0],
                 DeduplicationKey = "td:" + digestId.ToString("N"),
+                // A digest has many origins, so its mail keeps none.
+                Origin = new MailTraceOrigin(null),
             },
             [.. sent]
         );
