@@ -115,3 +115,4 @@ Proposed until a change accepts it.
 | [0027](0027-look-at-a-registration.md) | Look at a registration before the sign-up | Proposed | Not scheduled |
 | [0028](0028-files-through-the-bff.md) | Files through the BFF | Proposed | Not scheduled |
 | [0029](0029-small-kit-additions.md) | Seven small Kit additions | Proposed | Not scheduled |
+| [0031](0031-own-provider-callback.md) | An own return address for each sign-in provider | Proposed | Not scheduled |
