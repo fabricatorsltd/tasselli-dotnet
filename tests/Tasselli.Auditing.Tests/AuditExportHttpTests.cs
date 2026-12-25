@@ -201,8 +201,39 @@ public sealed partial class SessionHttpTests
                 "Access:default",
                 json.RootElement.GetProperty("chainId").GetString()
             );
+            Assert.Equal(0, json.RootElement.GetProperty("waiting").GetInt64());
+            Assert.Equal(
+                JsonValueKind.Null,
+                json.RootElement.GetProperty("waitingSince").ValueKind
+            );
         }
         Assert.Equal(1, await chain.CountAsync(AuditInspection.Verified));
+
+        // The event of that call is on this chain and waits for its seal.
+        using (
+            HttpResponseMessage report = await caller.SendAsync(
+                "/audit/access/verify?partition=default",
+                new { },
+                (StepUpHeader, await StepUpAsync(caller))
+            )
+        )
+        {
+            report.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(
+                await report.Content.ReadAsStringAsync()
+            );
+            Assert.False(json.RootElement.GetProperty("isValid").GetBoolean());
+            Assert.Equal(1, json.RootElement.GetProperty("waiting").GetInt64());
+            Assert.Equal(
+                (await chain.AuditsAsync())
+                    .First(row => row.EventCode == AuditInspection.Verified)
+                    .OccurredUtcTicks,
+                json.RootElement.GetProperty("waitingSince")
+                    .GetDateTimeOffset()
+                    .UtcTicks
+            );
+        }
+        Assert.Equal(2, await chain.CountAsync(AuditInspection.Verified));
 
         // Access events have no protected values, and partitions are
         // restricted to [a-z0-9._-]. A range given without a value is refused:
@@ -346,11 +377,16 @@ public sealed partial class SessionHttpTests
         }
 
         // The anchored copy, kept outside the database, authenticates the
-        // chain up to its sequence.
+        // chain up to its sequence; the events of the calls above wait after
+        // it.
         Assert.Empty(
             await IssueKindsAsync(
                 caller,
-                new { trustedCheckpoints = new[] { anchored } }
+                new
+                {
+                    toSequence = anchored.Sequence,
+                    trustedCheckpoints = new[] { anchored },
+                }
             )
         );
     }

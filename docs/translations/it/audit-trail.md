@@ -586,11 +586,13 @@ Una chain chiusa non riceve altri sigilli né checkpoint: il lease della sua
 testa resta per sempre al proprietario `tasselli:closed:s{Index}`, che
 registra il database in cui è stata chiusa. Il prefisso di proprietario
 `tasselli:closed` è riservato: un sealer che lo usa viene rifiutato, quindi
-nessun nodo può rilasciare o riaprire una chain chiusa. Le voci in attesa che arrivano a
-una chain chiusa restano non sigillate e vengono contate su
+nessun nodo può rilasciare o riaprire una chain chiusa. Le voci in attesa che
+arrivano a una chain chiusa restano non sigillate e vengono contate su
 `tasselli.audit.closed_chain_pending`. La chain si esporta e si verifica
-ancora; il suo checkpoint finale ancorato e l'indice registrato distinguono le
-copie in database diversi. Completa il passaggio di ogni scrittore a
+ancora; quando ci sono voci così in attesa, verificala fino al suo checkpoint
+finale (`ToSequence`), perché fino in fondo resta `Unauthenticated`. Il
+checkpoint finale ancorato e l'indice registrato distinguono le copie in
+database diversi. Completa il passaggio di ogni scrittore a
 partizioni con prefisso prima dell'aggiornamento, altrimenti le voci scritte
 in una chain legacy dopo la chiusura non vengono mai sigillate.
 
@@ -1122,6 +1124,10 @@ if (report.Issues.Any(issue => issue.Kind != AuditVerificationIssueKind.Unauthen
 {
     logger.LogError("Audit chain broken at {Sequence}.", report.FirstBreak);
 }
+else if (report.WaitingSince < DateTimeOffset.UtcNow - TimeSpan.FromMinutes(5))
+{
+    logger.LogError("Entries unsealed since {Since}.", report.WaitingSince);
+}
 else if (report.EntriesChecked == 0 && report.RetiredThrough is null)
 {
     logger.LogError("Audit chain {ChainId} has no entries.", report.ChainId);
@@ -1150,13 +1156,42 @@ report è valido solo quando un checkpoint firmato copre la sua ultima sequenza.
 Tra due checkpoint quel problema è atteso; imposta un avviso quando
 `UnsignedTail` supera il tuo intervallo di checkpoint.
 
-Una chain senza voci risponde `Unauthenticated` con `EntriesChecked` a 0: una
-partizione sottoposta ad audit in cui nulla è ancora stato sigillato, un nome di
-partizione con un errore di battitura e una chain le cui righe sono state tutte
-cancellate, testa compresa, appaiono uguali. Crea un allarme, come fa l'esempio, per
-ogni partizione che sai avere voci. Due intervalli vuoti sono validi, perché un
-checkpoint firmato copre la sequenza che li precede: quello che inizia subito dopo un
-checkpoint e quello di una chain ritirata fino alla fine.
+`Waiting` è il numero di voci della chain che aspettano il sigillo, e
+`WaitingSince` è quando è stata registrata la più vecchia. Non hanno ancora una
+sequenza, quindi finché ce ne sono una verifica senza `ToSequence` risponde
+`Unauthenticated`, anche subito dopo un checkpoint. In una chain in uso
+è atteso: una voce aspetta il sealer per qualche secondo, e dopo un periodo di
+quiete fino al suo `IdleInterval` (5 secondi, 60 per un database di tenant). Per
+verificare una chain in uso:
+
+- Non impostare un avviso su `IsValid`. Impostalo su ogni problema tranne
+  `Unauthenticated`, su `UnsignedTail` e su un `WaitingSince` vecchio di qualche
+  minuto: il sealer non è in esecuzione, o non tiene il passo.
+- Per un esito che non dipende dal momento, chiudi l'intervallo a un checkpoint.
+  La sua sequenza è `LastSequence` meno `UnsignedTail` di un primo report, o
+  quella di `source.LastCheckpointAsync(chainId, cancellationToken)`. Con questo
+  `ToSequence`, `Waiting` conta ancora tutta la chain e non cambia l'esito.
+- Fai lo stesso con `toSequence` quando verifichi lo stream `access` con la
+  route. Lo step-up di chi chiama è una voce di quello stream, e lo è anche
+  l'evento `Audit.Verified` che ogni chiamata registra dopo la verifica.
+
+Entrambi sono null quando la sorgente non può dirlo: un file esportato, che
+contiene solo voci sigillate, o un `IAuditChainSource` scritto da te. Le voci
+orfane non sono in questo conteggio; sono su `tasselli.audit.orphan_entries`. Il
+conteggio legge `audit_pending` (`access_pending` per la access chain), quindi
+l'utente del database che verifica ha bisogno di `SELECT` su quella tabella,
+come negli script di "Concedere i permessi del database". Con la row-level
+security conta le righe che quell'utente può vedere.
+
+Una chain senza voci risponde `Unauthenticated` con `EntriesChecked` a 0: un
+nome di partizione con un errore di battitura, una partizione sottoposta ad
+audit in cui nulla è ancora stato registrato e una chain le cui righe sono state
+tutte cancellate, testa compresa, appaiono uguali. Crea un allarme, come fa
+l'esempio, per ogni partizione che sai avere voci. Con `Waiting` sopra 0 le voci
+sono state registrate e nessuna ha il sigillo. Due intervalli vuoti sono validi
+finché nessuna voce aspetta, perché un checkpoint firmato copre la sequenza che
+li precede: quello che inizia subito dopo un checkpoint e quello di una chain
+ritirata fino alla fine.
 
 Senza un anchor esterno, la cancellazione dei checkpoint non è rilevabile.
 Conserva i checkpoint fuori dal database (un `IAuditCheckpointAnchor`, o i
@@ -1867,9 +1902,10 @@ database senza la chain di accesso, o un bundle senza una ricevuta con marca
 temporale. Come `Unauthenticated` non è un problema di integrità.
 
 Una chain ritirata del tutto (`S` è la testa) è valida senza voci quando lo è
-la sua origine. Un host di retention che cancella prima del passo 6 lascia una
-chain con voci mancanti e senza origine finché il ritiro non esiste; una
-verifica pianificata con un avviso limita quella finestra.
+la sua origine e nessuna voce aspetta il sigillo. Un host di retention che
+cancella prima del passo 6 lascia una chain con voci mancanti e senza origine
+finché il ritiro non esiste; una verifica pianificata con un avviso limita
+quella finestra.
 
 Un secondo residuo: il principal di retention ha `DELETE` su `audit_entries` e
 `audit_pending`, quindi può cancellare righe registrate ma non ancora

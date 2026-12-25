@@ -56,6 +56,24 @@ public sealed class EfAccessChainSource<TContext>(
         CancellationToken cancellationToken
     ) => ListPendingAsync(limit, excluded, cancellationToken);
 
+    async Task<AuditPendingCount> IAuditPendingSource.CountPendingAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await Pending(context)
+            .Where(row => row.ChainId == chainId)
+            .GroupBy(row => row.ChainId)
+            .Select(group => new AuditPendingCount(
+                group.LongCount(),
+                group.Min(row => row.OccurredUtcTicks)
+            ))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(
         int limit,
         CancellationToken cancellationToken
@@ -674,23 +692,10 @@ public sealed class EfAccessChainSource<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        IQueryable<AuthenticationAuditChainRecord> chains =
-            context.Set<AuthenticationAuditChainRecord>();
-        IQueryable<AuthenticationAuditRecord> audits =
-            context.Set<AuthenticationAuditRecord>();
-        IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
         // Oldest backlog first, so busy partitions cannot starve the rest;
         // rows that ReadPendingAsync never returns take no place.
-        return await context
-            .Set<AccessPendingRecord>()
-            .Where(row =>
-                chains.Any(chain =>
-                    chain.AuditId == row.AuditId && chain.ChainId == row.ChainId
-                )
-                && audits.Any(audit => audit.Id == row.AuditId)
-                && !seals.Any(seal => seal.AuditId == row.AuditId)
-                && !skip.Contains(row.ChainId)
-            )
+        return await Pending(context)
+            .Where(row => !skip.Contains(row.ChainId))
             .GroupBy(row => row.ChainId)
             .Select(group => new
             {
@@ -702,6 +707,25 @@ public sealed class EfAccessChainSource<TContext>(
             .Take(limit)
             .Select(row => new AuditPendingChain(row.ChainId, row.Oldest))
             .ToListAsync(cancellationToken);
+    }
+
+    // The pending rows that ReadPendingAsync returns, of every chain.
+    private static IQueryable<AccessPendingRecord> Pending(TContext context)
+    {
+        IQueryable<AuthenticationAuditChainRecord> chains =
+            context.Set<AuthenticationAuditChainRecord>();
+        IQueryable<AuthenticationAuditRecord> audits =
+            context.Set<AuthenticationAuditRecord>();
+        IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
+        return context
+            .Set<AccessPendingRecord>()
+            .Where(row =>
+                chains.Any(chain =>
+                    chain.AuditId == row.AuditId && chain.ChainId == row.ChainId
+                )
+                && audits.Any(audit => audit.Id == row.AuditId)
+                && !seals.Any(seal => seal.AuditId == row.AuditId)
+            );
     }
 
     // Without content, for the walks that compare hashes only.

@@ -61,6 +61,22 @@ public sealed class EfRecordsChainSource<TContext>
         CancellationToken cancellationToken
     ) => ListPendingAsync(limit, excluded, cancellationToken);
 
+    async Task<AuditPendingCount> IAuditPendingSource.CountPendingAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return await Pending(context)
+            .Where(row => row.ChainId == chainId)
+            .GroupBy(row => row.ChainId)
+            .Select(group => new AuditPendingCount(
+                group.LongCount(),
+                group.Min(row => row.RecordedUtcTicks)
+            ))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(
         int limit,
         CancellationToken cancellationToken
@@ -643,15 +659,7 @@ public sealed class EfRecordsChainSource<TContext>
     )
     {
         await using DbContext context = await _open(cancellationToken);
-        IQueryable<AuditEntryRecord> entries = context.Set<AuditEntryRecord>();
-        IQueryable<AuditSealRecord> seals = context.Set<AuditSealRecord>();
-        IQueryable<AuditPendingRecord> pending = context
-            .Set<AuditPendingRecord>()
-            .Where(row =>
-                entries.Any(entry =>
-                    entry.Id == row.EntryId && entry.ChainId == row.ChainId
-                ) && !seals.Any(seal => seal.EntryId == row.EntryId)
-            );
+        IQueryable<AuditPendingRecord> pending = Pending(context);
         if (excluded.Count > 0)
         {
             string[] skip = [.. excluded];
@@ -1053,6 +1061,20 @@ public sealed class EfRecordsChainSource<TContext>
         {
             return new string('0', 64);
         }
+    }
+
+    // The pending rows that ReadPendingAsync returns, of every chain.
+    private static IQueryable<AuditPendingRecord> Pending(DbContext context)
+    {
+        IQueryable<AuditEntryRecord> entries = context.Set<AuditEntryRecord>();
+        IQueryable<AuditSealRecord> seals = context.Set<AuditSealRecord>();
+        return context
+            .Set<AuditPendingRecord>()
+            .Where(row =>
+                entries.Any(entry =>
+                    entry.Id == row.EntryId && entry.ChainId == row.ChainId
+                ) && !seals.Any(seal => seal.EntryId == row.EntryId)
+            );
     }
 
     private static IQueryable<SealedRow> SealedPage(

@@ -178,6 +178,17 @@
   obsolete: a mailer that reads it gets the warning CS0618, an error where warnings
   are errors. Send to `link.Address` or, when it is null, to the address you store for
   `link.Subject`. `var (_, login, _, _) = link` gives no warning: look for it by hand.
+- An audit verification reports how many entries of the chain wait for their seal
+  (`Waiting`) and since when (`WaitingSince`; RFC 0030), also in the answer of `POST
+  {prefix}/{stream}/verify`. While there are any, a verification without `ToSequence`
+  answers `Unauthenticated`. Upgrade notes: a job that alerts on `IsValid` sees false
+  while entries wait, and always for a closed legacy chain with queued entries. End
+  the range at a checkpoint with `ToSequence`, or alert on the other issues,
+  `UnsignedTail` and an old `WaitingSince`. Do the same with `toSequence` for the
+  `access` stream over the route, where the step-up of the caller is an entry. A
+  database login of your own that only verifies needs `SELECT` on `audit_pending` or
+  `access_pending`; the documented grants already give it to the application and to
+  retention. The span `tasselli.audit.verify` counts this issue too.
 
 ## 0.39.2 (2026-12-24)
 

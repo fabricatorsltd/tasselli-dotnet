@@ -544,12 +544,14 @@ below records the index.
 A closed chain gets no further seal or checkpoint: its head lease is held for
 good by the owner `tasselli:closed:s{Index}`, which records the database it
 was closed in. The `tasselli:closed` owner prefix is reserved: a sealer that
-passes it is refused, so no node can release or reopen a closed chain. Pending entries that reach a closed chain stay unsealed and are
-counted on `tasselli.audit.closed_chain_pending`. The chain still exports and
-verifies; its anchored final checkpoint and the recorded index tell copies in
-different databases apart. Finish moving every writer to prefixed partitions
-before the upgrade, or entries written to a legacy chain after it closed are
-never sealed.
+passes it is refused, so no node can release or reopen a closed chain. Pending
+entries that reach a closed chain stay unsealed and are counted on
+`tasselli.audit.closed_chain_pending`. The chain still exports and verifies;
+once such entries wait, verify it up to its final checkpoint (`ToSequence`),
+because to its end it stays `Unauthenticated`. The anchored final checkpoint and
+the recorded index tell copies in different databases apart. Finish moving every
+writer to prefixed partitions before the upgrade, or entries written to a legacy
+chain after it closed are never sealed.
 
 ### Partition from the execution scope
 
@@ -1047,6 +1049,10 @@ if (report.Issues.Any(issue => issue.Kind != AuditVerificationIssueKind.Unauthen
 {
     logger.LogError("Audit chain broken at {Sequence}.", report.FirstBreak);
 }
+else if (report.WaitingSince < DateTimeOffset.UtcNow - TimeSpan.FromMinutes(5))
+{
+    logger.LogError("Entries unsealed since {Since}.", report.WaitingSince);
+}
 else if (report.EntriesChecked == 0 && report.RetiredThrough is null)
 {
     logger.LogError("Audit chain {ChainId} has no entries.", report.ChainId);
@@ -1074,12 +1080,41 @@ report is valid only when a signed checkpoint covers its last sequence. Between
 two checkpoints that issue is expected; alert when `UnsignedTail` grows beyond
 your checkpoint interval.
 
-A chain without entries answers `Unauthenticated` with `EntriesChecked` 0: an
-audited partition where nothing was sealed yet, a partition name with a typo, and
-a chain whose rows were all deleted, head included, look the same. Alert on it, as
-the sample does, for every partition you know has entries. Two empty ranges are
-valid, because a signed checkpoint covers the sequence before them: one that starts
-right after a checkpoint, and that of a chain retired to its end.
+`Waiting` is the number of entries of the chain that wait for their seal, and
+`WaitingSince` is when the oldest of them was recorded. They have no sequence
+yet, so while there are any, a verification without `ToSequence` answers
+`Unauthenticated`, also right after a checkpoint. In a chain in use that
+is expected: an entry waits a few seconds for the sealer, and after a quiet time
+up to its `IdleInterval` (5 seconds, 60 for a tenant database). To verify such a
+chain:
+
+- Do not alert on `IsValid`. Alert on every issue but `Unauthenticated`, on
+  `UnsignedTail`, and on a `WaitingSince` that is some minutes old: the sealer
+  does not run, or does not keep up.
+- For a verdict that does not depend on the moment, end the range at a
+  checkpoint. Its sequence is `LastSequence` minus `UnsignedTail` of a first
+  report, or that of `source.LastCheckpointAsync(chainId, cancellationToken)`.
+  With this `ToSequence`, `Waiting` still counts the whole chain and changes
+  nothing in the outcome.
+- Do the same with `toSequence` when you verify the `access` stream over the
+  route. The step-up of the caller is an entry of that stream, and so is the
+  `Audit.Verified` event that every call records after its verification.
+
+Both are null when the source cannot tell: an exported file, which holds sealed
+entries only, or an `IAuditChainSource` of your own. Orphaned entries are not in
+the count; they are on `tasselli.audit.orphan_entries`. The count reads
+`audit_pending` (`access_pending` for the access chain), so the database user
+that verifies needs `SELECT` on it, as in the scripts under "Grant database
+permissions". Under row-level security it counts the rows that user may see.
+
+A chain without entries answers `Unauthenticated` with `EntriesChecked` 0: a
+partition name with a typo, an audited partition where nothing was recorded yet,
+and a chain whose rows were all deleted, head included, look the same. Alert on
+it, as the sample does, for every partition you know has entries. With `Waiting`
+above 0, entries were recorded and none has its seal. Two empty ranges are valid
+while no entry waits, because a signed checkpoint covers the sequence before
+them: one that starts right after a checkpoint, and that of a chain retired to
+its end.
 
 Without an external anchor, deleting checkpoints cannot be detected. Keep the
 checkpoints outside the database (an `IAuditCheckpointAnchor`, or the
@@ -1744,9 +1779,9 @@ the database without the access chain, or a bundle without a time-stamped
 receipt. Like `Unauthenticated` it is not an integrity issue.
 
 A fully retired chain (`S` is the head) is valid with no entries when its origin
-is. A retention host that deletes before step 6 leaves a chain with missing
-entries and no origin until the retirement exists; scheduled verification with
-an alert bounds that window.
+is and no entry waits for its seal. A retention host that deletes before step 6
+leaves a chain with missing entries and no origin until the retirement exists;
+scheduled verification with an alert bounds that window.
 
 A second residual: the retention principal holds `DELETE` on `audit_entries`
 and `audit_pending`, so it can delete rows that were recorded but not yet sealed.

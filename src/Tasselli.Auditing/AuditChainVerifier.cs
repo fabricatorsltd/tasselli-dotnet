@@ -48,7 +48,8 @@ public enum AuditVerificationIssueKind
     /// no trusted keys given. The range is consistent, but someone with database write
     /// access could have rewritten it and deleted the checkpoints that would
     /// show it; only checkpoints kept outside the database (anchors) bound
-    /// that.
+    /// that. Also reported while entries wait for their seal (Waiting), by a
+    /// verification without ToSequence.
     /// </summary>
     Unauthenticated = 10,
 
@@ -107,6 +108,16 @@ public sealed record AuditVerificationReport(
 
     /// <summary>Trusted anchors below the origin; their entries are gone, so they are not checked.</summary>
     public int AnchorsRetired { get; init; }
+
+    /// <summary>
+    /// Entries of the whole chain that wait for their seal; null when the
+    /// source cannot tell, as with an exported file. Above 0, a verification
+    /// without ToSequence is Unauthenticated.
+    /// </summary>
+    public long? Waiting { get; init; }
+
+    /// <summary>When the oldest entry in Waiting was recorded; null when there is none.</summary>
+    public DateTimeOffset? WaitingSince { get; init; }
 }
 
 /// <summary>Optional inputs: a range, the head, and checkpoints known from outside the database.</summary>
@@ -346,7 +357,9 @@ public sealed class AuditChainVerifier
             );
             return AuditActivities.Tag(
                 activity,
-                report.EntriesChecked == 0 ? Authenticated(report) : report
+                report.EntriesChecked == 0
+                    ? Authenticated(report, options.ToSequence is null)
+                    : report
             );
         }
         catch (Exception error) when (AuditActivities.Fail(activity, error))
@@ -446,6 +459,12 @@ public sealed class AuditChainVerifier
     {
         ArgumentNullException.ThrowIfNull(source);
         options ??= new AuditVerificationOptions();
+        // Read before the head: an entry sealed meanwhile is counted here and
+        // checked below, never missed.
+        AuditPendingCount? waiting = await source.CountPendingAsync(
+            chainId,
+            cancellationToken
+        );
         AuditChainHead? head = options.Head
             ?? await source.ReadHeadAsync(chainId, cancellationToken);
         AuditRetirement? origin = options.Origin
@@ -501,7 +520,20 @@ public sealed class AuditChainVerifier
                 report = Failed(report, attestation);
             }
         }
-        return Authenticated(report);
+        return Authenticated(
+            report with
+            {
+                Waiting = waiting?.Entries,
+                // The pending row may hold any number; a date may not.
+                WaitingSince = waiting?.OldestUtcTicks is { } oldest
+                    ? new DateTimeOffset(
+                        Math.Clamp(oldest, 0, DateTimeOffset.MaxValue.UtcTicks),
+                        TimeSpan.Zero
+                    )
+                    : null,
+            },
+            options.ToSequence is null
+        );
     }
 
     private async Task<AuditVerificationReport> VerifyBundleCoreAsync(
@@ -1112,11 +1144,15 @@ public sealed class AuditChainVerifier
     // A range is authentic only when a trusted signature covers its last
     // sequence. Without entries that is the one before its start, which a
     // chain with nothing sealed does not have; any other issue says more.
+    // Entries that wait for their seal will follow that sequence, so a range
+    // without an end is not authentic with them.
     private static AuditVerificationReport Authenticated(
-        AuditVerificationReport report
+        AuditVerificationReport report,
+        bool openEnded
     ) =>
         (report.UnsignedTail > 0 || report.CheckpointsVerified == 0)
-        && (report.LastSequence >= report.FromSequence || report.IsValid)
+            && (report.LastSequence >= report.FromSequence || report.IsValid)
+        || openEnded && report.Waiting > 0
             ? report with
             {
                 Issues = report.Issues.Add(

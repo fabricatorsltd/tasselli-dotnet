@@ -193,6 +193,18 @@
   errore dove gli avvisi sono errori. Invia a `link.Address` oppure, quando è null,
   all'indirizzo che conservi per `link.Subject`. `var (_, login, _, _) = link` non dà
   nessun avviso: cercalo a mano.
+- Una verifica dell'audit riporta quante voci della catena aspettano il sigillo
+  (`Waiting`) e da quando (`WaitingSince`; RFC 0030), anche nella risposta di `POST
+  {prefix}/{stream}/verify`. Finché ce ne sono, una verifica senza `ToSequence`
+  risponde `Unauthenticated`. Note di aggiornamento: un job che segnala in base a
+  `IsValid` vede false mentre ci sono voci in attesa, e sempre per una vecchia catena
+  chiusa con voci in coda. Termina l'intervallo a un checkpoint con `ToSequence`,
+  oppure segnala in base agli altri problemi, a `UnsignedTail` e a un `WaitingSince`
+  vecchio. Fai lo stesso con `toSequence` per lo stream `access` via route, dove lo
+  step-up di chi chiama è una voce. Un tuo login di database che fa solo verifiche ha
+  bisogno di `SELECT` su `audit_pending` o `access_pending`; i permessi documentati lo
+  danno già all'applicazione e alla retention. Anche lo span `tasselli.audit.verify`
+  conta questo problema.
 
 ## 0.39.2 (2026-12-24)
 

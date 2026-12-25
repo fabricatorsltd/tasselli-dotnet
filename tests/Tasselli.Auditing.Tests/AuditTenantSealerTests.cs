@@ -1406,7 +1406,7 @@ public sealed class AuditTenantSealerTests
         );
 
         // An old node writes again: the entry stays pending, unsealed, and
-        // the chain still verifies at its final checkpoint.
+        // the chain still verifies up to its final checkpoint.
         await tenants.WriteAsync(1, "default");
         Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[0]));
         // Listed again without the excluded closed chain.
@@ -1462,9 +1462,23 @@ public sealed class AuditTenantSealerTests
         );
         Assert.Equal("tasselli:closed:s1", await tenants.HeadOwnerAsync(1));
         Assert.Equal(4, await tenants.SealedAsync(1));
+        AuditVerificationReport whole = await tenants.VerifyAsync(
+            tenants.Tenant(1),
+            "Records:default"
+        );
+        Assert.Equal(1, whole.Waiting);
+        Assert.Equal(
+            new(AuditVerificationIssueKind.Unauthenticated, 4),
+            Assert.Single(whole.Issues)
+        );
         Assert.Empty(
             (
-                await tenants.VerifyAsync(tenants.Tenant(1), "Records:default")
+                await new AuditChainVerifier([]).VerifySourceAsync(
+                    legacy,
+                    "Records:default",
+                    tenants.Signer.PublicKeys,
+                    new AuditVerificationOptions { ToSequence = 4 }
+                )
             ).Issues
         );
     }
