@@ -841,8 +841,12 @@ accepts at most AuthenticationFactorSummary.MaximumBatchSize (500) distinct IDs
 and rejects invalid ones. Users without stored state report no factors and
 version 0. The EF store answers with one query over non-secret summary columns
 of authentication_accounts and does not decrypt account payloads. Every account
-write keeps those columns in step with the payload. The summary is a status view: authorization
-decisions still read the account through the service.
+write keeps those columns in step with the payload.
+
+A sign-in reads the factors from the account itself. Later checks, such as the
+check of a session on each request, use the summary. A sign-in can use the
+summary too when the host has its own store, or its own
+`ISessionPrincipalSource` around the one of Tasselli.
 
 Rows written before the summary columns existed have them empty. The store
 decrypts only those rows, in a second bounded query, until they are rewritten.

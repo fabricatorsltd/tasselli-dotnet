@@ -810,6 +810,9 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             target,
             cancellationToken
         );
+        // The policy judges the login by this account. A login nobody has
+        // hands over an empty one, so both cost the same reads.
+        _identity?.Opened(account ?? AuthenticationRules.Empty(target));
         PasswordCredential? credential = await _passwords.ReadAsync(
             target,
             cancellationToken

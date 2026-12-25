@@ -1276,6 +1276,7 @@ public sealed partial class InteractiveSessionService(
         {
             AccessContextAccessor.AddClientReportedCore(loginInformation);
         }
+        (principals as TasselliSessionPrincipalSource)?.SignsIn(subject);
         SessionPrincipal principal = await PrincipalAsync(
             subject,
             NativeClientId(client),

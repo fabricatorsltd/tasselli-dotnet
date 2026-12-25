@@ -15,6 +15,19 @@ internal interface IAccountCommitStore
     );
 }
 
+// The EF account store, for a sign-in: ReadAsync with the password-change
+// marker, which only the row of the account holds.
+internal interface IMarkedAccountReader
+{
+    Task<(
+        AuthenticationAccount? Account,
+        bool PasswordChangeRequired
+    )> ReadMarkedAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    );
+}
+
 // The EF password store: whether a subject has a password, without reading
 // or decrypting its hash. For what the UI shows; a check that protects the
 // last login method reads the credential, so a hash that cannot be decrypted

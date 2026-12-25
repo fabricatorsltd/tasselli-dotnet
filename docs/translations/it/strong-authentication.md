@@ -927,8 +927,12 @@ di ciascun membro. Accetta al massimo AuthenticationFactorSummary.MaximumBatchSi
 risultano senza fattori e con versione 0. Lo store EF risponde con una sola query
 sulle colonne di riepilogo non segrete di authentication_accounts e non decifra i
 payload degli account. Ogni scrittura dell'account mantiene quelle colonne
-allineate al payload. Il riepilogo è una vista di stato: le decisioni di autorizzazione
-continuano a leggere l'account tramite il servizio.
+allineate al payload.
+
+Un accesso legge i fattori dall'account stesso. I controlli successivi, come
+quello della sessione a ogni richiesta, usano il riepilogo. Anche un accesso può
+usarlo quando l'host ha uno store proprio, o una propria
+`ISessionPrincipalSource` attorno a quella di Tasselli.
 
 Le righe scritte prima delle colonne di riepilogo le hanno vuote. Lo store
 decifra solo quelle righe, in una seconda query limitata, finché non vengono

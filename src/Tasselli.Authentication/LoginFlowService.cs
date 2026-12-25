@@ -1870,9 +1870,7 @@ public sealed class LoginFlowService
     {
         bool force = Forced(access);
         bool blocked = resolution?.Status == AccountResolutionStatus.Blocked;
-        AuthenticationAccount account = read
-            ?? await _accounts.ReadAsync(subject, ct)
-            ?? AuthenticationRules.Empty(subject);
+        AuthenticationAccount account = await AccountAsync(subject, read, ct);
         StrongAuthenticationMethods enrolled =
             (account.Totp is null ? default : StrongAuthenticationMethods.Totp)
             | (
@@ -2323,10 +2321,11 @@ public sealed class LoginFlowService
         {
             throw Error("Authentication.InvalidProof");
         }
-        AuthenticationAccount account = await _accounts.ReadAsync(
+        AuthenticationAccount account = await AccountAsync(
             current.Subject,
+            null,
             ct
-        ) ?? AuthenticationRules.Empty(current.Subject);
+        );
         if (
             account.SecurityVersion != current.Epoch.SecurityVersion
             || account.SessionVersion != current.Epoch.SessionVersion
@@ -2810,12 +2809,23 @@ public sealed class LoginFlowService
         SessionClient? client,
         CancellationToken ct
     ) =>
-        await FactorsAsync(
-            await _accounts.ReadAsync(subject, ct)
-                ?? AuthenticationRules.Empty(subject),
-            client,
-            ct
-        ) != StrongAuthenticationMethods.None;
+        await FactorsAsync(await AccountAsync(subject, null, ct), client, ct)
+        != StrongAuthenticationMethods.None;
+
+    // The account of a step, handed to the policy too: a sign-in is judged
+    // by the factors of the account, not by the summary of its row.
+    private async Task<AuthenticationAccount> AccountAsync(
+        AuthenticationSubject subject,
+        AuthenticationAccount? read,
+        CancellationToken ct
+    )
+    {
+        AuthenticationAccount account = read
+            ?? await _accounts.ReadAsync(subject, ct)
+            ?? AuthenticationRules.Empty(subject);
+        _evaluator?.Opened(account);
+        return account;
+    }
 
     // The native client a device key counts on; null for a browser.
     private static string? NativeClientId(SessionClient? client) =>

@@ -149,6 +149,9 @@
   at the end of the sign-in.
 - The check of an SMTP connection without TLS passes when the server accepted the sign-in
   and then does not answer `QUIT`.
+- Fix the factors a sign-in is judged by. The second factor it asks for, and whether
+  the new session has to set one up, now follow the factors of the account itself and
+  not the summary columns of its row.
 
 ## 0.39.2 (2026-12-24)
 

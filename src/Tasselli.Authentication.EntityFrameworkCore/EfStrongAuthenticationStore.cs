@@ -14,6 +14,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
     : IStrongAuthenticationStore,
         IInteractiveSessionStore,
         IAccountCommitStore,
+        IMarkedAccountReader,
         ISessionShortcuts
     where TContext : DbContext
 {
@@ -62,6 +63,20 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
     public async Task<AuthenticationAccount?> ReadAsync(
         AuthenticationSubject subject,
         CancellationToken cancellationToken
+    ) =>
+        (
+            await ((IMarkedAccountReader)this).ReadMarkedAsync(
+                subject,
+                cancellationToken
+            )
+        ).Account;
+
+    async Task<(
+        AuthenticationAccount? Account,
+        bool PasswordChangeRequired
+    )> IMarkedAccountReader.ReadMarkedAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
     )
     {
         await using TContext context = await factory.CreateDbContextAsync(
@@ -74,7 +89,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
         );
         if (row is null)
         {
-            return null;
+            return (null, false);
         }
 
         AuthenticationAccount account = DecodeAccount(row);
@@ -83,7 +98,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
             throw InvalidState();
         }
 
-        return account;
+        return (account, row.PasswordChangeRequiredUtcTicks is not null);
     }
 
     public async Task<bool> HoldsDeviceKeyAsync(

@@ -161,6 +161,9 @@
   percentuale, mentre prima Kestrel lo rifiutava ad accesso concluso.
 - La verifica di una connessione SMTP senza TLS riesce quando il server ha accettato
   l'accesso e poi non risponde a `QUIT`.
+- Corretti i fattori in base a cui viene valutato un accesso. Il secondo fattore
+  richiesto, e se la nuova sessione deve configurarne uno, ora seguono i fattori
+  dell'account stesso e non le colonne di riepilogo della sua riga.
 
 ## 0.39.2 (2026-12-24)
 

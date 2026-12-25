@@ -92,6 +92,10 @@ public sealed class AuthenticationPolicyEvaluator
         AuthenticationFactorState
     > _factors = [];
 
+    // The subjects this scope signs in. Their factors are read from the
+    // account itself, not from the summary of its row.
+    private readonly HashSet<AuthenticationSubject> _signIns = [];
+
     private readonly Dictionary<
         (
             AuthenticationSubject Subject,
@@ -779,20 +783,7 @@ public sealed class AuthenticationPolicyEvaluator
             // Dropped before the read, so a read that throws leaves no stale
             // facts for a later cached read in the same scope.
             _principals.Remove(subject);
-            // Removing while enumerating is allowed on Dictionary.
-            foreach (
-                (
-                    AuthenticationSubject Subject,
-                    string? TenantId,
-                    AuthenticationSubject? Actor
-                ) key in _mfa.Keys
-            )
-            {
-                if (key.Subject == subject)
-                {
-                    _mfa.Remove(key);
-                }
-            }
+            ForgetPolicies(subject);
         }
         AuthenticationPrincipalFacts? facts =
             subject.Authority != _strong.Authority ? null
@@ -813,7 +804,36 @@ public sealed class AuthenticationPolicyEvaluator
         return facts;
     }
 
-    /// <summary>From the summary columns, or the decoded account when the store has no summaries; cached for the scope unless fresh. The device key owners are read for a native client or when owners is set. A seed stands in for the summary read of a fresh call when it is of this subject and of the evaluator's own store.</summary>
+    /// <summary>Judges the sign-in of account's subject by the factors of account, which the caller has read.</summary>
+    internal void Opened(AuthenticationAccount account)
+    {
+        AuthenticationSubject subject = account.Subject;
+        if (_signIns.Add(subject))
+        {
+            // Resolved from the factors read before.
+            ForgetPolicies(subject);
+        }
+        _factors[subject] = Listed(State(account)) with
+        {
+            // Only the row has the marker; the session start reads it.
+            PasswordChangeRequired = _factors
+                .GetValueOrDefault(subject)
+                ?.PasswordChangeRequired
+                ?? false,
+        };
+    }
+
+    /// <summary>As Opened for a caller that has not read the account: the next read of the subject's factors reads it in place of the summary. A store of the host's own keeps answering with its summary.</summary>
+    internal void SignsIn(AuthenticationSubject subject)
+    {
+        if (_store is IMarkedAccountReader && _signIns.Add(subject))
+        {
+            _factors.Remove(subject);
+            ForgetPolicies(subject);
+        }
+    }
+
+    /// <summary>From the account itself for a subject this scope signs in; else from the summary columns, or the decoded account when the store has no summaries. Cached for the scope unless fresh. The device key owners are read for a native client or when owners is set. A seed stands in for the summary read of a fresh call when it is of this subject and of the evaluator's own store.</summary>
     internal async Task<AuthenticationFactorState> FactorsAsync(
         AuthenticationSubject subject,
         CancellationToken cancellationToken,
@@ -840,19 +860,21 @@ public sealed class AuthenticationPolicyEvaluator
             return cached;
         }
         AuthenticationFactorState state = Listed(
-            await ReadFactorsAsync(
-                _store,
-                subject,
-                owners,
-                cancellationToken,
-                fresh
-                && seed is not null
-                && seed.Subject == subject
-                && _store is IAccountSource own
-                && ReferenceEquals(own.AccountSource, seed.AccountSource)
-                    ? seed.Summary
-                    : null
-            )
+            _signIns.Contains(subject) && _store is IMarkedAccountReader reader
+                ? await ReadAccountAsync(reader, subject, cancellationToken)
+                : await ReadFactorsAsync(
+                    _store,
+                    subject,
+                    owners,
+                    cancellationToken,
+                    fresh
+                    && seed is not null
+                    && seed.Subject == subject
+                    && _store is IAccountSource own
+                    && ReferenceEquals(own.AccountSource, seed.AccountSource)
+                        ? seed.Summary
+                        : null
+                )
         );
         _factors[subject] = state;
         return state;
@@ -915,20 +937,7 @@ public sealed class AuthenticationPolicyEvaluator
                 subject,
                 cancellationToken
             );
-            return new(
-                account?.Totp is not null,
-                account?.Passkeys.Length ?? 0,
-                account is { RecoveryHashes.IsDefaultOrEmpty: false }
-            )
-            {
-                DeviceKeyCount = account?.DeviceKeys.Length ?? 0,
-                DeviceKeyClients =
-                [
-                    .. (account?.DeviceKeys ?? [])
-                        .Select(key => key.ClientId)
-                        .Distinct(StringComparer.Ordinal),
-                ],
-            };
+            return State(account);
         }
     }
 
@@ -1118,6 +1127,35 @@ public sealed class AuthenticationPolicyEvaluator
                 ],
             };
 
+    private void ForgetPolicies(AuthenticationSubject subject)
+    {
+        // Removing while enumerating is allowed on Dictionary.
+        foreach (
+            (
+                AuthenticationSubject Subject,
+                string? TenantId,
+                AuthenticationSubject? Actor
+            ) key in _mfa.Keys
+        )
+        {
+            if (key.Subject == subject)
+            {
+                _mfa.Remove(key);
+            }
+        }
+    }
+
+    private static async Task<AuthenticationFactorState> ReadAccountAsync(
+        IMarkedAccountReader reader,
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    )
+    {
+        (AuthenticationAccount? account, bool marked) =
+            await reader.ReadMarkedAsync(subject, cancellationToken);
+        return State(account) with { PasswordChangeRequired = marked };
+    }
+
     private static AuthenticationFactorState State(
         AuthenticationFactorSummary? summary
     ) =>
@@ -1129,6 +1167,26 @@ public sealed class AuthenticationPolicyEvaluator
         {
             PasswordChangeRequired = summary?.PasswordChangeRequired ?? false,
             DeviceKeyCount = summary?.DeviceKeyCount ?? 0,
+        };
+
+    private static AuthenticationFactorState State(
+        AuthenticationAccount? account
+    ) =>
+        new(
+            account?.Totp is not null,
+            account is { Passkeys.IsDefault: false }
+                ? account.Passkeys.Length
+                : 0,
+            account is { RecoveryHashes.IsDefaultOrEmpty: false }
+        )
+        {
+            DeviceKeyCount = account?.DeviceKeys.Length ?? 0,
+            DeviceKeyClients =
+            [
+                .. (account?.DeviceKeys ?? [])
+                    .Select(key => key.ClientId)
+                    .Distinct(StringComparer.Ordinal),
+            ],
         };
 
     private static bool InForce(DateTimeOffset? from, DateTimeOffset now) =>
@@ -1167,6 +1225,10 @@ public sealed class TasselliAuthenticationPolicy(
         AuthenticationSubject known = subject
             ?? actor.Subject
             ?? throw AuthenticationPolicyEvaluator.Denied();
+        if (operation == AuthenticationOperation.Login)
+        {
+            evaluator.SignsIn(known);
+        }
         // A device key lifts only the step-up of its own client, and an
         // approval that of a browser; a login or a factor change is judged
         // without them, so they never make either stricter.
@@ -1337,6 +1399,11 @@ public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
         CancellationToken cancellationToken
     ) =>
         ResolveAsync(subject, applicationId, clientId, null, cancellationToken);
+
+    // A session of subject starts: the resolution that follows judges it by
+    // the factors of the account itself.
+    internal void SignsIn(AuthenticationSubject subject) =>
+        _evaluator.SignsIn(subject);
 
     // seed: the factor summary read with the session a moment ago, in place
     // of the read below. Only the first resolution after that read gets it,

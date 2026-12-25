@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -153,6 +154,212 @@ public sealed class SessionRoundTripTests
         // The factor is seen, so nothing asks for a setup.
         Assert.Null(identity.Session.Restriction);
         Assert.True(h.Commands.Count == 3, h.Commands.ToString());
+    }
+
+    // The summary columns disagree with the account here: the start of a
+    // session follows the account.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task ASessionStartFollowsTheFactorsOfTheAccount(bool enrolled) =>
+        SessionStartAsync(postgres: false, enrolled);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task ServerASessionStartFollowsTheFactorsOfTheAccount()
+    {
+        await SessionStartAsync(postgres: true, enrolled: true);
+        await SessionStartAsync(postgres: true, enrolled: false);
+    }
+
+    // An account the sign-in read is judged without a statement; one it has
+    // not read is read once, in place of the summary.
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task ALoginPolicyFollowsTheFactorsOfTheAccount(
+        bool read,
+        int statements
+    )
+    {
+        await using var h = new Harness();
+        await h.InitializeAsync();
+        await h.EnrollAsync();
+        await h.SummarizeAsync(totp: false);
+        using IServiceScope scope = h.Base.NewScope();
+        AuthenticationPolicyEvaluator evaluator =
+            scope.ServiceProvider.GetRequiredService<AuthenticationPolicyEvaluator>();
+        // An earlier read in the scope, as the admission of a live session.
+        Assert.False(
+            (await evaluator.FactorsAsync(h.Subject, default)).HasTotp
+        );
+        if (read)
+        {
+            evaluator.Opened(
+                (await h.Base.Store.ReadAsync(h.Subject, default))!
+            );
+        }
+
+        h.Commands.Clear();
+        AuthenticationPolicy policy = await new TasselliAuthenticationPolicy(
+            evaluator
+        ).AuthorizeAsync(
+            h.Base.Authority.Actor,
+            h.Subject,
+            AuthenticationOperation.Login
+        );
+
+        Assert.Equal(
+            AuthenticationAssurance.Recovery,
+            policy.RequiredAssurance
+        );
+        Assert.True(h.Commands.Count == statements, h.Commands.ToString());
+    }
+
+    // A policy of the host that looks at the enrolled factors is asked again
+    // for the sign-in, with the factors of the account.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASignInAsksTheHostPolicyWithTheFactorsOfTheAccount(
+        bool read
+    )
+    {
+        var policies = new RecordingPolicies();
+        await using var h = new Harness(policies: policies);
+        await h.InitializeAsync();
+        await h.EnrollAsync();
+        await h.SummarizeAsync(totp: false);
+        using IServiceScope scope = h.Base.NewScope();
+        AuthenticationPolicyEvaluator evaluator =
+            scope.ServiceProvider.GetRequiredService<AuthenticationPolicyEvaluator>();
+        await evaluator.MfaPolicyAsync(h.Subject, default);
+
+        if (read)
+        {
+            evaluator.Opened(
+                (await h.Base.Store.ReadAsync(h.Subject, default))!
+            );
+        }
+        else
+        {
+            evaluator.SignsIn(h.Subject);
+        }
+        await evaluator.MfaPolicyAsync(h.Subject, default);
+        await evaluator.MfaPolicyAsync(h.Subject, default);
+
+        Assert.Equal(
+            [
+                StrongAuthenticationMethods.None,
+                StrongAuthenticationMethods.Totp,
+            ],
+            policies.Enrolled
+        );
+    }
+
+    // The marker is on the row alone: an account handed over keeps the one
+    // the scope read before, and a session start reads it again.
+    [Fact]
+    public async Task ASignInKeepsThePasswordChangeMarker()
+    {
+        await using var h = new Harness();
+        await h.InitializeAsync();
+        await h.EnrollAsync();
+        await using (PasswordContext context = h.Base.Factory.CreateDbContext())
+        {
+            await context
+                .Set<AuthenticationAccountRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.PasswordChangeRequiredUtcTicks,
+                        (long?)1
+                    )
+                );
+        }
+        AuthenticationAccount account = (
+            await h.Base.Store.ReadAsync(h.Subject, default)
+        )!;
+        using IServiceScope scope = h.Base.NewScope();
+        AuthenticationPolicyEvaluator evaluator =
+            scope.ServiceProvider.GetRequiredService<AuthenticationPolicyEvaluator>();
+
+        await evaluator.FactorsAsync(h.Subject, default);
+        evaluator.Opened(account);
+        Assert.True(
+            (
+                await evaluator.FactorsAsync(h.Subject, default)
+            ).PasswordChangeRequired
+        );
+
+        using IServiceScope other = h.Base.NewScope();
+        evaluator =
+            other.ServiceProvider.GetRequiredService<AuthenticationPolicyEvaluator>();
+        evaluator.Opened(account);
+        AuthenticationFactorState started = await evaluator.FactorsAsync(
+            h.Subject,
+            default,
+            fresh: true
+        );
+        Assert.True(started.PasswordChangeRequired);
+        Assert.True(started.HasTotp);
+    }
+
+    // The password check hands the account it read to the policy.
+    [Fact]
+    public async Task ALoginPolicyAfterAPasswordCheckReadsNothing()
+    {
+        await using var h = new Harness();
+        await h.InitializeAsync();
+        await h.Base.SeedAsync();
+        await h.EnrollAsync();
+        await h.SummarizeAsync(totp: false);
+        using IServiceScope scope = h.Base.NewScope();
+        PasswordLoginResult login = await scope
+            .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+            .VerifyLoginAsync(
+                new(
+                    "alice@example.com",
+                    PasswordFixture.Password,
+                    PasswordFixture.NewClient()
+                ),
+                false,
+                default
+            );
+        Assert.Equal(h.Subject, login.Subject);
+
+        h.Commands.Clear();
+        AuthenticationPolicy policy = await new TasselliAuthenticationPolicy(
+            scope.ServiceProvider.GetRequiredService<AuthenticationPolicyEvaluator>()
+        ).AuthorizeAsync(
+            h.Base.Authority.Actor,
+            h.Subject,
+            AuthenticationOperation.Login
+        );
+
+        Assert.Equal(
+            AuthenticationAssurance.Recovery,
+            policy.RequiredAssurance
+        );
+        Assert.True(h.Commands.Count == 0, h.Commands.ToString());
+    }
+
+    // As many statements as with the summary: the account is read in its
+    // place, then once more under the lock.
+    [Fact]
+    public async Task ASessionStartReadsTheAccountInPlaceOfItsSummary()
+    {
+        await using var h = new Harness();
+        await h.InitializeAsync();
+        await h.LoginAsync();
+
+        await h.LoginAsync(proven: ClearAsync);
+
+        Assert.True(h.Commands.Count == 11, h.Commands.ToString());
+
+        Task ClearAsync()
+        {
+            h.Commands.Clear();
+            return Task.CompletedTask;
+        }
     }
 
     // Only the subject the summary was read for, and only an evaluator over
@@ -347,6 +554,35 @@ public sealed class SessionRoundTripTests
         );
     }
 
+    private static async Task SessionStartAsync(bool postgres, bool enrolled)
+    {
+        await using var h = new Harness(postgres);
+        await h.InitializeAsync();
+        h.Mfa.Required = true;
+        if (enrolled)
+        {
+            await h.EnrollAsync();
+            Assert.Equal(
+                "Authentication.StepUpRequired",
+                await CodeAsync(() => h.LoginAsync(proven: DisagreeAsync))
+            );
+        }
+
+        SessionGrant grant = await h.LoginAsync(
+            assurance: enrolled
+                ? AuthenticationAssurance.MultiFactor
+                : AuthenticationAssurance.Primary,
+            proven: DisagreeAsync
+        );
+
+        Assert.Equal(
+            enrolled ? null : SessionRestrictionKind.SetupRequired,
+            grant.Session.Restriction?.Kind
+        );
+
+        Task DisagreeAsync() => h.SummarizeAsync(totp: !enrolled);
+    }
+
     private static SessionClient Client(SessionGrant grant) =>
         new(grant.Session.Profile, grant.Session.ClientId, grant.Binding);
 
@@ -365,7 +601,10 @@ public sealed class SessionRoundTripTests
         // Runs once, inside the next read of the product facts.
         public Func<Task>? Reading { get; set; }
 
-        public Harness(bool postgres = false)
+        public Harness(
+            bool postgres = false,
+            IIdentityPolicyProvider? policies = null
+        )
         {
             Facts.Principals[Subject] = new(Subject, []);
             Base = new(
@@ -380,6 +619,10 @@ public sealed class SessionRoundTripTests
                         options.Authority = "cloud";
                         options.ApplicationId = "test-product";
                     });
+                    if (policies is not null)
+                    {
+                        services.AddSingleton(policies);
+                    }
                     services.AddTasselliIdentityPolicy(options =>
                         options.Mfa = Mfa
                     );
@@ -392,7 +635,8 @@ public sealed class SessionRoundTripTests
 
         public async Task<SessionGrant> LoginAsync(
             SessionProfile profile = SessionProfile.Browser,
-            AuthenticationAssurance assurance = AuthenticationAssurance.Primary
+            AuthenticationAssurance assurance = AuthenticationAssurance.Primary,
+            Func<Task>? proven = null
         )
         {
             var client = new SessionClient(
@@ -409,6 +653,10 @@ public sealed class SessionRoundTripTests
             AuthenticationTicket proof = await scope
                 .ServiceProvider.GetRequiredService<StrongAuthenticationService>()
                 .CompletePrimaryLoginAsync();
+            if (proven is not null)
+            {
+                await proven();
+            }
             return await scope
                 .ServiceProvider.GetRequiredService<InteractiveSessionService>()
                 .LoginAsync(
@@ -416,6 +664,18 @@ public sealed class SessionRoundTripTests
                     proof.Token,
                     InteractiveSessionService.NewRequestId(),
                     client
+                );
+        }
+
+        // Changes the summary column alone, not the account.
+        public async Task SummarizeAsync(bool totp)
+        {
+            await using PasswordContext context =
+                Base.Factory.CreateDbContext();
+            await context
+                .Set<AuthenticationAccountRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.HasTotp, (bool?)totp)
                 );
         }
 
@@ -497,6 +757,25 @@ public sealed class SessionRoundTripTests
         }
 
         public ValueTask DisposeAsync() => Base.DisposeAsync();
+    }
+
+    private sealed class RecordingPolicies : IIdentityPolicyProvider
+    {
+        public List<StrongAuthenticationMethods> Enrolled { get; } = [];
+
+        public ValueTask<PasswordPolicy> GetPasswordPolicyAsync(
+            IdentityPolicyContext context,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult(new PasswordPolicy(8, 128));
+
+        public ValueTask<MfaPolicy> GetMfaPolicyAsync(
+            IdentityPolicyContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            Enrolled.Add(context.EnrolledFactors);
+            return ValueTask.FromResult(new MfaPolicy());
+        }
     }
 
     private sealed class HookedFacts(Harness h) : IAuthenticationFactsSource
