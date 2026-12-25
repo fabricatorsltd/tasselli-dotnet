@@ -399,6 +399,22 @@ public static class AuditModelExtensions
     }
 
     /// <summary>
+    /// Applies audit_verifications, the table of
+    /// AddTasselliAuditVerifications, in the context that records the audit
+    /// inspections.
+    /// </summary>
+    public static ModelBuilder ApplyTasselliAuditVerifications(
+        this ModelBuilder modelBuilder,
+        string? schema = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        return modelBuilder.ApplyConfiguration(
+            new AuditVerificationConfiguration(schema)
+        );
+    }
+
+    /// <summary>
     /// Adds the index (ChainId, ReasonCode, RecordedUtcTicks, Id) to
     /// audit_entries, for AuditEntryQuery.ReasonCode in the Recorded order.
     /// Call it after ApplyTasselliAuditTables. Every audited row then costs

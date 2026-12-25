@@ -242,7 +242,12 @@ public static class AuditExportEndpoints
                         return Results.Forbid();
                     }
                     if (
-                        await SourceAsync(http, options, chainId, database) is
+                        await SourceAsync(
+                            http,
+                            options.LegacyChainPermission,
+                            chainId,
+                            database
+                        ) is
                         { Refused: { } refused }
                     )
                     {
@@ -318,7 +323,12 @@ public static class AuditExportEndpoints
                     }
                     IServiceProvider services = http.RequestServices;
                     (IAuditChainSource? source, IResult? refused) =
-                        await SourceAsync(http, options, chainId, database);
+                        await SourceAsync(
+                            http,
+                            options.LegacyChainPermission,
+                            chainId,
+                            database
+                        );
                     if (source is null)
                     {
                         return refused!;
@@ -329,32 +339,17 @@ public static class AuditExportEndpoints
                             [],
                             services.GetService<IAuditCheckpointSigner>()
                         );
-                    // A retired chain's origin is checked with the
-                    // retention keys and minimum retention, and its time
-                    // against the Audit.Retired seal in the access chain.
-                    IAuditChainSource? access =
-                        services.GetService<IAuditChainSources>() is { } chains
-                            ? await chains.ForChainAsync(
-                                AuditChains.ChainId(
-                                    AuditStream.Access,
-                                    partition
-                                ),
-                                http.RequestAborted
-                            )
-                            : null;
-                    AuditVerificationReport report = await services
-                        .GetRequiredService<AuditChainVerifier>()
-                        .VerifySourceAsync(
+                    AuditVerificationReport report =
+                        await AuditVerificationRun.VerifyAsync(
+                            services.GetRequiredService<AuditChainVerifier>(),
                             source,
                             chainId,
-                            keys.Keys,
+                            keys,
+                            services.GetService<IAuditChainSources>(),
                             new AuditVerificationOptions
                             {
                                 FromSequence = input.FromSequence ?? 1,
                                 ToSequence = input.ToSequence,
-                                RetentionKeys = keys.RetentionKeys,
-                                MinimumRetention = keys.MinimumRetention,
-                                AccessSource = access,
                                 TrustedCheckpoints =
                                 [
                                     .. (
@@ -393,7 +388,7 @@ public static class AuditExportEndpoints
         return group;
     }
 
-    private static string? ChainId(string stream, string partition)
+    internal static string? ChainId(string stream, string partition)
     {
         AuditStream? parsed = stream switch
         {
@@ -410,12 +405,12 @@ public static class AuditExportEndpoints
     // host configured LegacyChainPermission and the caller holds it; the
     // checks run before anything is read or recorded. 404 when no source or
     // database holds the chain.
-    private static async Task<(
+    internal static async Task<(
         IAuditChainSource? Source,
         IResult? Refused
     )> SourceAsync(
         HttpContext http,
-        AuditExportRouteOptions options,
+        string legacyPermission,
         string chainId,
         short? database
     )
@@ -423,7 +418,7 @@ public static class AuditExportEndpoints
         if (database is { } index)
         {
             if (
-                string.IsNullOrWhiteSpace(options.LegacyChainPermission)
+                string.IsNullOrWhiteSpace(legacyPermission)
                 || index < 0
                 || !AuditChains.TryParse(
                     chainId,
@@ -436,7 +431,7 @@ public static class AuditExportEndpoints
             {
                 return (null, Results.BadRequest());
             }
-            if (!await GrantedAsync(http, options.LegacyChainPermission))
+            if (!await GrantedAsync(http, legacyPermission))
             {
                 return (null, Results.Forbid());
             }
@@ -448,6 +443,25 @@ public static class AuditExportEndpoints
             ? await chains.ForDatabaseAsync(chainId, value, http.RequestAborted)
             : await chains.ForChainAsync(chainId, http.RequestAborted);
         return source is null ? (null, Results.NotFound()) : (source, null);
+    }
+
+    // The human present: the registered IAuditActorSource (the Tasselli
+    // session actor names the staff member of an impersonation session and
+    // the impersonated subject as on-behalf-of), else the signed-in subject.
+    internal static async Task<(
+        string? Subject,
+        string? OnBehalfOf
+    )> InspectorAsync(HttpContext http)
+    {
+        if (
+            http.RequestServices.GetService<IAuditActorSource>() is { } source
+            && await source.GetCurrentAsync(http.RequestAborted)
+                is { Kind: AuditActorKind.User } actor
+        )
+        {
+            return (Key(actor.SubjectKey), Key(actor.OnBehalfOfKey));
+        }
+        return (Subject(http.User), null);
     }
 
     private static async Task<bool> GrantedAsync(
@@ -471,25 +485,6 @@ public static class AuditExportEndpoints
             "csv" => AuditExportFormat.Csv,
             _ => null,
         };
-
-    // The human present: the registered IAuditActorSource (the Tasselli
-    // session actor names the staff member of an impersonation session and
-    // the impersonated subject as on-behalf-of), else the signed-in subject.
-    private static async Task<(
-        string? Subject,
-        string? OnBehalfOf
-    )> InspectorAsync(HttpContext http)
-    {
-        if (
-            http.RequestServices.GetService<IAuditActorSource>() is { } source
-            && await source.GetCurrentAsync(http.RequestAborted)
-                is { Kind: AuditActorKind.User } actor
-        )
-        {
-            return (Key(actor.SubjectKey), Key(actor.OnBehalfOfKey));
-        }
-        return (Subject(http.User), null);
-    }
 
     private static string? Key(string? value) =>
         value is { Length: <= 128 } ? value : null;

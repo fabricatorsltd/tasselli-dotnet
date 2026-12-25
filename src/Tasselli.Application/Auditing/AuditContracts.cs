@@ -253,6 +253,9 @@ public static class AuditErrorCodes
     public const string InvalidPartition = "Audit.InvalidPartition";
     public const string PartitionChanged = "Audit.PartitionChanged";
     public const string InvalidValue = "Audit.InvalidValue";
+    public const string VerificationBusy = "Audit.VerificationBusy";
+    public const string VerificationTimedOut = "Audit.VerificationTimedOut";
+    public const string VerificationFailed = "Audit.VerificationFailed";
 }
 
 /// <summary>A save or append refused by the audit trail; nothing was written.</summary>
