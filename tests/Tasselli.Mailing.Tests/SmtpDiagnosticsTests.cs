@@ -101,6 +101,51 @@ public sealed class SmtpDiagnosticsTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AServerThatDoesNotAnswerQuitPassesTheCheckUnlessCancelled(
+        bool cancelled
+    )
+    {
+        using var stop = new CancellationTokenSource();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var transport = new SmtpMailTransport(
+            Options.Create(
+                new SmtpOptions
+                {
+                    Host = "127.0.0.1",
+                    Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+                    Security = SmtpSecurity.UnencryptedLoopback,
+                    TimeoutMilliseconds = cancelled ? 60_000 : 5000,
+                }
+            ),
+            TimeProvider.System
+        );
+        Task check = transport.VerifyConnectionAsync(stop.Token);
+        using TcpClient client = await listener.AcceptTcpClientAsync();
+        using var reader = new StreamReader(client.GetStream());
+        await using var writer = new StreamWriter(client.GetStream())
+        {
+            AutoFlush = true,
+            NewLine = "\r\n",
+        };
+        await writer.WriteLineAsync("220 ready");
+        Assert.StartsWith("EHLO", await reader.ReadLineAsync());
+        await writer.WriteLineAsync("250 ready");
+        Assert.Equal("QUIT", await reader.ReadLineAsync());
+        if (cancelled)
+        {
+            await stop.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                check.WaitAsync(TimeSpan.FromSeconds(60))
+            );
+            return;
+        }
+        await check.WaitAsync(TimeSpan.FromSeconds(60));
+    }
+
     // Over TLS the timeout arrives inside an IOException.
     [Theory]
     [InlineData(false)]

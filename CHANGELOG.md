@@ -147,6 +147,8 @@
   seconds ahead. The return path of a sign-in may have characters outside ASCII, such
   as accented letters: they are percent-encoded in the redirect, which Kestrel refused
   at the end of the sign-in.
+- The check of an SMTP connection without TLS passes when the server accepted the sign-in
+  and then does not answer `QUIT`.
 
 ## 0.39.2 (2026-12-24)
 

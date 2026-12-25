@@ -159,6 +159,8 @@
   a 30 secondi. Il percorso di ritorno di un accesso può avere caratteri fuori da
   ASCII, come le lettere accentate: nel redirect sono codificati con il segno di
   percentuale, mentre prima Kestrel lo rifiutava ad accesso concluso.
+- La verifica di una connessione SMTP senza TLS riesce quando il server ha accettato
+  l'accesso e poi non risponde a `QUIT`.
 
 ## 0.39.2 (2026-12-24)
 

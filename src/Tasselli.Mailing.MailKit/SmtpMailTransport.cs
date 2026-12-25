@@ -209,7 +209,16 @@ public sealed class SmtpMailTransport(
             accessToken,
             cancellationToken
         );
-        await client.DisconnectAsync(true, cancellationToken);
+        try
+        {
+            await client.DisconnectAsync(true, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            // The sign-in was accepted: no answer to QUIT says nothing more.
+        }
+        // MailKit takes a cancelled QUIT for a disconnect.
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private static SmtpOptions RequireOptions(IOptions<SmtpOptions> options)
