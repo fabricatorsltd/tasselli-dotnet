@@ -48,6 +48,9 @@ public sealed class WebhookOptions
     /// <summary>Answers true for an address to refuse at the URL check and at every delivery; null by default. True or an exception refuses it.</summary>
     public Func<IPAddress, bool>? DenyAddress { get; set; }
 
+    /// <summary>Resolves the host name of a new or changed URL and checks its addresses; default true. False skips only that, for a process without DNS that manages subscriptions: the other rules of the URL check stay, and every delivery still resolves the name and refuses its addresses as before.</summary>
+    public bool ResolveNamesAtUrlCheck { get; set; } = true;
+
     /// <summary>The timeout of one delivery request; 1 to 30 seconds, default 15.</summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(15);
 

@@ -501,7 +501,8 @@ erasure work as before, and their rows wait for a process that dispatches.
   types and options and the same protection keys: a secret sealed with keys the
   dispatching process does not have ends its deliveries `Unreadable`.
 - **URL check.** It runs in the process that serves the create or the change,
-  so that process needs DNS and your `AllowedDestinations` callback. The
+  so that process needs your `AllowedDestinations` callback and, unless you turn
+  [name resolution off](doc:outbound-webhooks#check-urls-without-dns), DNS. The
   binding check stays at every connect of the dispatching process.
 - **Start** still fails without the router, the protectors or with invalid
   options. `Dispatch` is read once, when the webhook services are first
@@ -517,6 +518,32 @@ off needs no proof. The attempt and completion counters,
 `tasselli.webhook.address-refused` and the `IWebhookSubscriptionObserver` calls
 come from the dispatching process, and `HostOptions.ShutdownTimeout` matters
 only there.
+
+### Check URLs without DNS
+
+The URL check resolves the host name, so the process that creates subscriptions
+needs DNS. When that process runs without it on purpose, leave the name to the
+process that delivers:
+
+```csharp
+options.ResolveNamesAtUrlCheck = false;
+```
+
+Only the resolution is skipped. The scheme, the port, the refused names such as
+`.internal` and `AllowedDestinations` are checked as before, and an IP address in
+the URL still has to pass the address rule, `DeniedNetworks` and `DenyAddress`. For
+a name, these apply at every connect of the delivering process, which checks them
+whatever the option says: a name with a private address is accepted at create and
+never reached.
+
+- **A wrong name is accepted too.** The tenant sees it later: each attempt in the
+  delivery log is `Unreachable`, as for a server that is down, and after
+  `DisableAfter` the subscription is disabled.
+- **Turn [`VerifyEndpoints`](doc:outbound-webhooks#verify-endpoints) on with it.**
+  The subscription then stays `Unverified`, its challenge ends `Attempted`, and a
+  wrong name never gets an event.
+- **`tasselli.webhook.address-refused`** then also comes for a name that always had a
+  private address, and not only for one that changed after the check.
 
 ## Tenancy and erasure
 
@@ -900,7 +927,8 @@ routes (or your own code) ask `IWebhookAccess` first.
   single-label host, no `.localhost`, `.local`, `.internal` or `.home.arpa`,
   address literals through the address rule), then one resolution whose
   addresses must all pass the rule, `DeniedNetworks` and `DenyAddress`, and
-  your `AllowedDestinations` callback.
+  your `AllowedDestinations` callback. A process without DNS can
+  [leave the resolution out](doc:outbound-webhooks#check-urls-without-dns).
   Every failure, DNS included, is the same `Webhooks.InvalidUrl` with no
   detail. The check is a courtesy: the binding one runs at every connect.
 - **Limits.** 20 subscriptions per scope (`MaximumSubscriptionsPerScope`, up to
@@ -1192,7 +1220,7 @@ audited; it is recommended.
 
 | Rule | Severity | When |
 | --- | --- | --- |
-| `tasselli.webhook.address-refused` | Medium | A delivery's resolution returned a non-public or denied address for a URL that passed the check at create or change: DNS rebinding or a probe. The detail names the subscription id. Once per subscription and hour |
+| `tasselli.webhook.address-refused` | Medium | A delivery's resolution returned a non-public or denied address for a URL that passed the check at create or change: DNS rebinding, a probe or, with `ResolveNamesAtUrlCheck` off, a name that never had a public address. The detail names the subscription id. Once per subscription and hour |
 | `tasselli.webhook.url-refused` | Low | A create or change refused for its URL; the detail names the subscription id of a change. Once per scope and hour |
 
 **Counters** on a `Tasselli.Webhooks` meter:

@@ -526,9 +526,10 @@ le loro righe aspettano un processo che consegna.
   sigillato con chiavi che il processo che consegna non ha fa finire le sue
   consegne `Unreadable`.
 - **Controllo dell'URL.** Avviene nel processo che serve la creazione o il
-  cambio, che quindi ha bisogno del DNS e della tua callback
-  `AllowedDestinations`. Il controllo vincolante resta a ogni connessione del
-  processo che consegna.
+  cambio, che quindi ha bisogno della tua callback `AllowedDestinations` e, se non
+  [spegni la risoluzione dei nomi](doc:outbound-webhooks#check-urls-without-dns),
+  del DNS. Il controllo vincolante resta a ogni connessione del processo che
+  consegna.
 - **L'avvio** fallisce ancora senza il router, senza i protettori o con opzioni
   non valide. `Dispatch` è letto una volta sola, quando i servizi dei webhook
   sono risolti per la prima volta, di norma all'avvio: una configurazione
@@ -543,6 +544,32 @@ tramite uno con l'opzione spenta non richiede una prova. I contatori dei
 tentativi e dei completamenti, `tasselli.webhook.address-refused` e le chiamate
 a `IWebhookSubscriptionObserver` arrivano dal processo che consegna, e
 `HostOptions.ShutdownTimeout` conta solo lì.
+
+### Controllare gli URL senza DNS
+
+Il controllo dell'URL risolve il nome dell'host, quindi il processo che crea le
+sottoscrizioni ha bisogno del DNS. Quando quel processo ne è privo di proposito,
+lascia il nome al processo che consegna:
+
+```csharp
+options.ResolveNamesAtUrlCheck = false;
+```
+
+Viene saltata solo la risoluzione. Lo schema, la porta, i nomi rifiutati come
+`.internal` e `AllowedDestinations` sono controllati come prima, e un indirizzo IP
+nell'URL deve ancora passare la regola degli indirizzi, `DeniedNetworks` e
+`DenyAddress`. Per un nome, questi valgono a ogni connessione del processo che
+consegna, che li controlla qualunque sia l'opzione: un nome con un indirizzo privato
+è accettato alla creazione e mai raggiunto.
+
+- **Anche un nome sbagliato è accettato.** Il tenant lo vede dopo: ogni tentativo nel
+  log delle consegne è `Unreachable`, come per un server spento, e dopo
+  `DisableAfter` la sottoscrizione viene disabilitata.
+- **Accendi insieme [`VerifyEndpoints`](doc:outbound-webhooks#verify-endpoints).** La
+  sottoscrizione resta allora `Unverified`, la sua challenge finisce `Attempted` e un
+  nome sbagliato non riceve mai un evento.
+- **`tasselli.webhook.address-refused`** arriva allora anche per un nome che ha sempre
+  avuto un indirizzo privato, e non solo per uno cambiato dopo il controllo.
 
 ## Tenancy e cancellazione
 
@@ -933,7 +960,9 @@ route (o il tuo codice) chiedono prima a `IWebhookAccess`.
   `.localhost`, `.local`, `.internal` o `.home.arpa`, indirizzi letterali
   tramite la regola degli indirizzi), poi una risoluzione i cui indirizzi devono
   passare tutti la regola, `DeniedNetworks` e `DenyAddress`, e la tua callback
-  `AllowedDestinations`. Ogni errore, DNS incluso, è lo stesso
+  `AllowedDestinations`. Un processo senza DNS può
+  [omettere la risoluzione](doc:outbound-webhooks#check-urls-without-dns). Ogni
+  errore, DNS incluso, è lo stesso
   `Webhooks.InvalidUrl` senza dettagli. Il controllo è una cortesia: quello
   vincolante gira a ogni connessione.
 - **Limiti.** 20 sottoscrizioni per scope (`MaximumSubscriptionsPerScope`, fino
@@ -1240,7 +1269,7 @@ Senza l'audit trail nulla è registrato; è consigliato.
 
 | Regola | Gravità | Quando |
 | --- | --- | --- |
-| `tasselli.webhook.address-refused` | Medium | La risoluzione di una consegna ha restituito un indirizzo non pubblico o vietato per un URL che aveva passato il controllo alla creazione o al cambio: DNS rebinding o una sonda. Il dettaglio riporta l'id della sottoscrizione. Una volta per sottoscrizione e ora |
+| `tasselli.webhook.address-refused` | Medium | La risoluzione di una consegna ha restituito un indirizzo non pubblico o vietato per un URL che aveva passato il controllo alla creazione o al cambio: DNS rebinding, una sonda o, con `ResolveNamesAtUrlCheck` spento, un nome che non ha mai avuto un indirizzo pubblico. Il dettaglio riporta l'id della sottoscrizione. Una volta per sottoscrizione e ora |
 | `tasselli.webhook.url-refused` | Low | Una creazione o un cambio rifiutati per l'URL; il dettaglio riporta l'id della sottoscrizione di un cambio. Una volta per scope e ora |
 
 **Contatori** su un meter `Tasselli.Webhooks`:

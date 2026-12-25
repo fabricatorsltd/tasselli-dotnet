@@ -24,7 +24,7 @@ internal sealed class SystemNameResolver : IWebhookNameResolver
 // The courtesy check of a subscription URL at create and change: the guarded
 // client's pre-network rules with the host's options, one resolution whose
 // addresses must all pass the address rule and the host's denials, and the
-// destination callback.
+// destination callback. ResolveNamesAtUrlCheck off leaves out the resolution.
 // Every failure, DNS included, is the same false. The binding check runs at
 // every connect.
 internal sealed class WebhookUrlChecker(
@@ -63,7 +63,10 @@ internal sealed class WebhookUrlChecker(
             {
                 return false;
             }
-            if (url.HostNameType == UriHostNameType.Dns)
+            if (
+                settings.ResolveNamesAtUrlCheck
+                && url.HostNameType == UriHostNameType.Dns
+            )
             {
                 IPAddress[] addresses = await resolver.ResolveAsync(
                     url.IdnHost,

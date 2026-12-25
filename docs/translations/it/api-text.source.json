@@ -3898,5 +3898,6 @@
   "Entries of the whole chain that wait for their seal; null when the source cannot tell, as with an exported file. Above 0, a verification without ToSequence is Unauthenticated.",
   "When the oldest entry in Waiting was recorded; null when there is none.",
   "Decrypted values in an exported file, the old and the new one of a field counted apart. The chain covers their ciphertext only. Not an issue; 0 from a database.",
-  "True adds no trace context and no baggage header to the requests, for a receiver that is not part of the host's trace; false by default. A header the code sets on a request is still sent. With true .NET records no client span either, while the HTTP metrics stay: start an activity around the call for a span."
+  "True adds no trace context and no baggage header to the requests, for a receiver that is not part of the host's trace; false by default. A header the code sets on a request is still sent. With true .NET records no client span either, while the HTTP metrics stay: start an activity around the call for a span.",
+  "Resolves the host name of a new or changed URL and checks its addresses; default true. False skips only that, for a process without DNS that manages subscriptions: the other rules of the URL check stay, and every delivery still resolves the name and refuses its addresses as before."
 ]

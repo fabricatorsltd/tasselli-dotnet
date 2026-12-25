@@ -197,6 +197,10 @@
 - Add `GuardedHttpOptions.SuppressActivityHeaders`, opt-in (RFC 0026), with which the
   guarded client sends no trace context and no baggage. .NET records no client span
   for these requests either; the HTTP metrics stay.
+- Add `WebhookOptions.ResolveNamesAtUrlCheck`, on by default (RFC 0026). Off, a
+  process without DNS can create subscriptions: the host name of a URL is resolved
+  and checked only at every delivery, which refuses the same addresses as before. A
+  wrong name is then accepted; turn `VerifyEndpoints` on with it.
 
 ## 0.39.2 (2026-12-24)
 
