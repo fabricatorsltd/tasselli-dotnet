@@ -1178,13 +1178,48 @@ exported file:
 - `revealed`, the decrypted values of an export made with
   `IncludeProtectedValues`. The chain covers their ciphertext. The verifier
   reports a revealed value that stands for no `Protect` field of its entry, but it
-  has no key to compare the value itself. To rely on one, decrypt the ciphertext in
-  `payload` with the system that holds the key.
+  has no key to compare the value itself. `RevealedValues` in the report counts
+  them, the old and the new value of a field as two; they are not an issue. To
+  rely on one, decrypt the ciphertext in `payload` with the system that holds
+  the key, as below.
 - That nobody took away a `revealed` member, or the `contentHash` inside the
   `content` of an entry: the verifier does not notice that one is missing. It does
   report a `contentHash` that was changed.
 - The manifest: its range is checked against the entries, the rest of it is a label.
 - `sealedUtcTicks` of a seal, `id` and `externalReceipt` of a checkpoint.
+
+The system that holds the key compares the revealed values with the ciphertext
+that the chain covers, once `VerifyBundleAsync` found the file valid. Every
+entry of an export made with `IncludeProtectedValues` has the `revealed` member,
+so this finds a missing one too:
+
+```csharp
+bundle.Position = 0;
+IAsyncEnumerable<JsonElement> lines =
+    AuditBundleFormat.ReadLinesAsync(bundle, cancellationToken);
+await foreach (JsonElement line in lines)
+{
+    if (line.GetProperty("type").GetString() != "entry")
+    {
+        continue;
+    }
+    JsonElement content = line.GetProperty("content");
+    JsonElement recorded = AuditPayload.Reveal(
+        content.GetProperty("payload").GetString()!,
+        protector, // The registered ISecretProtector.
+        "default", // The partition of the chain.
+        content.GetProperty("entityType").GetString()!
+    );
+    if (
+        !line.TryGetProperty("revealed", out JsonElement revealed)
+        || !JsonElement.DeepEquals(revealed, recorded)
+    )
+    {
+        string? id = content.GetProperty("id").GetString();
+        logger.LogError("Entry {Id} shows other values.", id);
+    }
+}
+```
 
 ## Export for inspection
 
@@ -1589,7 +1624,8 @@ Entries that end before the manifest's `toSequence` also report `Truncated`,
 and an export without entries is never valid. `--json` prints the result as one JSON
 document with `status` (`valid`, `unauthenticated`, `retired` or `broken`), the chain, the
 range, the counts, the first break and every issue with its `kind`, `sequence`
-and `entryId`.
+and `entryId`. Among the counts, `revealedValues` is how many decrypted values
+the file shows; they are not proven.
 
 | Exit code | Meaning |
 | --- | --- |

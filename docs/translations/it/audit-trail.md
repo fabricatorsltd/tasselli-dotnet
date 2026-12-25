@@ -1259,13 +1259,48 @@ esportato la chain non dimostra quattro cose:
 - `revealed`, i valori decifrati di un export fatto con `IncludeProtectedValues`. La
   chain copre il loro testo cifrato. Il verificatore segnala un valore rivelato che
   non corrisponde a nessun campo `Protect` della sua voce, ma non ha una chiave per
-  confrontare il valore stesso. Per farvi affidamento, decifra il testo cifrato in
-  `payload` con il sistema che possiede la chiave.
+  confrontare il valore stesso. `RevealedValues` nel report li conta, il valore
+  vecchio e quello nuovo di un campo come due; non sono un problema. Per farvi
+  affidamento, decifra il testo cifrato in `payload` con il sistema che possiede
+  la chiave, come sotto.
 - Che nessuno abbia tolto un membro `revealed`, o il `contentHash` dentro il
   `content` di una voce: il verificatore non si accorge che ne manca uno. Segnala
   invece un `contentHash` modificato.
 - Il manifest: il suo intervallo è confrontato con le voci, il resto è un'etichetta.
 - `sealedUtcTicks` di un sigillo, `id` ed `externalReceipt` di un checkpoint.
+
+Il sistema che possiede la chiave confronta i valori rivelati con il testo
+cifrato coperto dalla chain, dopo che `VerifyBundleAsync` ha trovato valido il
+file. Ogni voce di un export fatto con `IncludeProtectedValues` ha il membro
+`revealed`, quindi così si trova anche uno che manca:
+
+```csharp
+bundle.Position = 0;
+IAsyncEnumerable<JsonElement> lines =
+    AuditBundleFormat.ReadLinesAsync(bundle, cancellationToken);
+await foreach (JsonElement line in lines)
+{
+    if (line.GetProperty("type").GetString() != "entry")
+    {
+        continue;
+    }
+    JsonElement content = line.GetProperty("content");
+    JsonElement recorded = AuditPayload.Reveal(
+        content.GetProperty("payload").GetString()!,
+        protector, // The registered ISecretProtector.
+        "default", // The partition of the chain.
+        content.GetProperty("entityType").GetString()!
+    );
+    if (
+        !line.TryGetProperty("revealed", out JsonElement revealed)
+        || !JsonElement.DeepEquals(revealed, recorded)
+    )
+    {
+        string? id = content.GetProperty("id").GetString();
+        logger.LogError("Entry {Id} shows other values.", id);
+    }
+}
+```
 
 ## Esportare per l'ispezione
 
@@ -1695,7 +1730,8 @@ solo i checkpoint fino alla sua fine. Anche voci che finiscono prima del
 mai valido. `--json` stampa il
 risultato come un unico documento JSON con `status` (`valid`, `unauthenticated`,
 `retired` o `broken`), la catena, l'intervallo, i conteggi, la prima rottura e ogni
-problema con `kind`, `sequence` ed `entryId`.
+problema con `kind`, `sequence` ed `entryId`. Tra i conteggi, `revealedValues` è
+quanti valori decifrati mostra il file; non sono dimostrati.
 
 | Codice di uscita | Significato |
 | --- | --- |

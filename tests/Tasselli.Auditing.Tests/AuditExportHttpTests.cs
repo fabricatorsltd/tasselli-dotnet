@@ -206,6 +206,10 @@ public sealed partial class SessionHttpTests
                 JsonValueKind.Null,
                 json.RootElement.GetProperty("waitingSince").ValueKind
             );
+            Assert.Equal(
+                0,
+                json.RootElement.GetProperty("revealedValues").GetInt64()
+            );
         }
         Assert.Equal(1, await chain.CountAsync(AuditInspection.Verified));
 

@@ -126,6 +126,14 @@ public sealed partial class AuditToolTests : IAsyncLifetime
             (await VerifyAsync(plain.Bundle)).Output,
             StringComparison.Ordinal
         );
+        Assert.Equal(
+            1,
+            RevealedValues(await VerifyAsync(shown.Bundle, "--json"))
+        );
+        Assert.Equal(
+            0,
+            RevealedValues(await VerifyAsync(plain.Bundle, "--json"))
+        );
 
         // A value for a field that holds no protected one.
         ToolResult altered = await VerifyAsync(
@@ -139,13 +147,52 @@ public sealed partial class AuditToolTests : IAsyncLifetime
         Assert.Contains("Issue: ContentAltered sequence=1", altered.Output);
         Assert.Contains("Result: BROKEN", altered.Output);
 
-        Task<ToolResult> VerifyAsync(string bundle) =>
-            RunToolAsync(
+        Task<ToolResult> VerifyAsync(string bundle, params string[] more) =>
+            RunToolAsync([
                 "verify",
                 Write("bundle.jsonl", bundle),
                 "--keys",
-                shown.KeysFile
-            );
+                shown.KeysFile,
+                .. more,
+            ]);
+    }
+
+    // Such an export names the field also where it holds no value.
+    [Fact]
+    public async Task AnExportWithNothingToRevealNamesNoValues()
+    {
+        await using AuditFixture fixture = new();
+        await fixture.InitializeAsync();
+        await fixture.AddBatchesAsync("a", "b", "c");
+        BundleData data = await ExportedAsync(fixture, reveal: true);
+        Assert.Contains(
+            "\"revealed\":{\"Note\":{}}",
+            data.Bundle,
+            StringComparison.Ordinal
+        );
+        string bundle = Write("bundle.jsonl", data.Bundle);
+
+        ToolResult text = await RunToolAsync(
+            "verify",
+            bundle,
+            "--keys",
+            data.KeysFile
+        );
+        ToolResult json = await RunToolAsync(
+            "verify",
+            bundle,
+            "--keys",
+            data.KeysFile,
+            "--json"
+        );
+
+        Assert.Equal(0, text.ExitCode);
+        Assert.DoesNotContain(
+            "Revealed values",
+            text.Output,
+            StringComparison.Ordinal
+        );
+        Assert.Equal(0, RevealedValues(json));
     }
 
     [Fact]
@@ -572,6 +619,12 @@ public sealed partial class AuditToolTests : IAsyncLifetime
     {
         using var document = JsonDocument.Parse(result.Output);
         return document.RootElement.GetProperty("status").GetString()!;
+    }
+
+    private static long RevealedValues(ToolResult result)
+    {
+        using var document = JsonDocument.Parse(result.Output);
+        return document.RootElement.GetProperty("revealedValues").GetInt64();
     }
 
     private static string[] IssueKinds(ToolResult result)

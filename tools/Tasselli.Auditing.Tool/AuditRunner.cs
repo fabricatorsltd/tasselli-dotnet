@@ -122,7 +122,7 @@ internal static class AuditRunner
         // A bundle that starts after a retirement needs the retention keys
         // and the minimum retention of its class; without them the origin
         // could not be checked, so nothing is verified.
-        (AuditBundleManifest manifest, bool revealed) = await ReadManifestAsync(
+        AuditBundleManifest manifest = await ReadManifestAsync(
             bundle,
             cancellationToken
         );
@@ -171,9 +171,7 @@ internal static class AuditRunner
         }
         else
         {
-            await stdout.WriteAsync(
-                ToText(report, status, keys is null, revealed)
-            );
+            await stdout.WriteAsync(ToText(report, status, keys is null));
         }
         return report.IsValid ? ExitCodes.Valid : ExitCodes.Issues;
     }
@@ -208,14 +206,12 @@ internal static class AuditRunner
     }
 
     // The manifest is the last line; the stream is rewound for the verifier.
-    // Revealed: an entry line shows decrypted values.
-    private static async Task<(
-        AuditBundleManifest Manifest,
-        bool Revealed
-    )> ReadManifestAsync(Stream bundle, CancellationToken cancellationToken)
+    private static async Task<AuditBundleManifest> ReadManifestAsync(
+        Stream bundle,
+        CancellationToken cancellationToken
+    )
     {
         AuditBundleManifest? manifest = null;
-        bool revealed = false;
         await foreach (
             JsonElement line in AuditBundleFormat.ReadLinesAsync(
                 bundle,
@@ -223,13 +219,9 @@ internal static class AuditRunner
             )
         )
         {
-            if (line.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-            revealed |= line.TryGetProperty("revealed", out _);
             if (
-                line.TryGetProperty("type", out JsonElement type)
+                line.ValueKind == JsonValueKind.Object
+                && line.TryGetProperty("type", out JsonElement type)
                 && type.ValueKind == JsonValueKind.String
                 && type.GetString() == "manifest"
             )
@@ -238,9 +230,8 @@ internal static class AuditRunner
             }
         }
         bundle.Position = 0;
-        return manifest is null
-            ? throw new InvalidDataException("The bundle has no manifest.")
-            : (manifest, revealed);
+        return manifest
+            ?? throw new InvalidDataException("The bundle has no manifest.");
     }
 
     private static async Task<IReadOnlyList<AuditPublicKey>> ReadKeysAsync(
@@ -327,8 +318,7 @@ internal static class AuditRunner
     private static string ToText(
         AuditVerificationReport report,
         string status,
-        bool manifestKeys,
-        bool revealed
+        bool manifestKeys
     )
     {
         var text = new StringBuilder();
@@ -358,7 +348,7 @@ internal static class AuditRunner
                     ? "Keys: from the bundle (not trusted)\n"
                     : "Keys: from the keys file\n"
             );
-        if (revealed)
+        if (report.RevealedValues > 0)
         {
             text.Append(
                 "Revealed values: present, not proven (the chain covers their ciphertext only)\n"
@@ -422,6 +412,7 @@ internal static class AuditRunner
                 firstBreak = report.FirstBreak,
                 retiredThrough = report.RetiredThrough,
                 anchorsRetired = report.AnchorsRetired,
+                revealedValues = report.RevealedValues,
                 issues = report.Issues.Select(issue => new
                 {
                     kind = issue.Kind.ToString(),

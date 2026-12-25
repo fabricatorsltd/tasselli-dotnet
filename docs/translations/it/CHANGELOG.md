@@ -205,6 +205,11 @@
   bisogno di `SELECT` su `audit_pending` o `access_pending`; i permessi documentati lo
   danno già all'applicazione e alla retention. Anche lo span `tasselli.audit.verify`
   conta questo problema.
+- La verifica di un'esportazione dell'audit conta i valori decifrati che il file
+  mostra, in `RevealedValues` e in `revealedValues` di `tasselli-audit --json` (RFC
+  0030). Lo riporta anche la risposta della route di verifica, sempre a 0. L'output
+  testuale dello strumento cambia: nomina i valori rivelati solo quando ce n'è almeno
+  uno, non più per ogni esportazione fatta con `IncludeProtectedValues`.
 
 ## 0.39.2 (2026-12-24)
 

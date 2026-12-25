@@ -88,6 +88,17 @@ internal static class AuditBundleCover
             );
     }
 
+    // What an entry line shows decrypted, the old and the new value of a field
+    // apart. Never throws: an entry of another shape is reported by Entry.
+    public static long RevealedValues(JsonElement line) =>
+        line.TryGetProperty("revealed", out JsonElement revealed)
+        && revealed.ValueKind == JsonValueKind.Object
+            ? revealed
+                .EnumerateObject()
+                .Where(field => field.Value.ValueKind == JsonValueKind.Object)
+                .Sum(field => field.Value.EnumerateObject().LongCount())
+            : 0;
+
     private static bool Only(JsonElement line, string[] members)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);

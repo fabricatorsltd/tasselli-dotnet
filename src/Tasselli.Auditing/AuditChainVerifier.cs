@@ -118,6 +118,13 @@ public sealed record AuditVerificationReport(
 
     /// <summary>When the oldest entry in Waiting was recorded; null when there is none.</summary>
     public DateTimeOffset? WaitingSince { get; init; }
+
+    /// <summary>
+    /// Decrypted values in an exported file, the old and the new one of a
+    /// field counted apart. The chain covers their ciphertext only. Not an
+    /// issue; 0 from a database.
+    /// </summary>
+    public long RevealedValues { get; init; }
 }
 
 /// <summary>Optional inputs: a range, the head, and checkpoints known from outside the database.</summary>
@@ -285,8 +292,9 @@ public sealed class AuditChainVerifier
     /// does not write, an entry without its seal, and revealed values that
     /// stand for no protected field are ContentAltered; members of the
     /// manifest, which nothing signs, are not checked. That a revealed value
-    /// is the one its ciphertext holds cannot be checked without its key. A
-    /// bundle without entries is never valid.
+    /// is the one its ciphertext holds cannot be checked without its key;
+    /// RevealedValues counts such values. A bundle without entries is never
+    /// valid.
     /// </summary>
     public Task<AuditVerificationReport> VerifyBundleAsync(
         Stream bundle,
@@ -555,6 +563,7 @@ public sealed class AuditChainVerifier
         long start = bundle.Position;
         var checkpoints = new List<AuditCheckpoint>();
         AuditBundleManifest? manifest = null;
+        long revealed = 0;
         await foreach (
             JsonElement line in AuditBundleFormat.ReadLinesAsync(
                 bundle,
@@ -564,6 +573,9 @@ public sealed class AuditChainVerifier
         {
             switch (line.GetProperty("type").GetString())
             {
+                case "entry":
+                    revealed += AuditBundleCover.RevealedValues(line);
+                    break;
                 case "checkpoint":
                     checkpoints.Add(AuditBundleFormat.ReadCheckpoint(line));
                     break;
@@ -617,6 +629,7 @@ public sealed class AuditChainVerifier
             },
             cancellationToken
         );
+        report = report with { RevealedValues = revealed };
         if (uncovered.Count > 0)
         {
             report = Failed(report, uncovered[0]);

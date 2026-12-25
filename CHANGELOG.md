@@ -189,6 +189,11 @@
   database login of your own that only verifies needs `SELECT` on `audit_pending` or
   `access_pending`; the documented grants already give it to the application and to
   retention. The span `tasselli.audit.verify` counts this issue too.
+- The verification of an audit export counts the decrypted values that the file shows,
+  in `RevealedValues` and in `revealedValues` of `tasselli-audit --json` (RFC 0030).
+  The answer of the verify route has it too, always 0. The text output of the tool
+  changes: it names revealed values only when there is at least one, no longer for
+  every export made with `IncludeProtectedValues`.
 
 ## 0.39.2 (2026-12-24)
 
