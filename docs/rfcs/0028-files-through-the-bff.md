@@ -1,10 +1,10 @@
 # RFC 0028: Files through the BFF
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/57
-- Tracking issue: None
+- Tracking issue: [#63](https://github.com/fabricatorsltd/tasselli-dotnet/issues/63)
 - Supersedes: None
 - Superseded by: None
 
@@ -413,6 +413,8 @@ person, so there is no new audit entry.
 - GitHub serves raw files with `nosniff` and the same sandbox policy.
 
 ## Unresolved questions
+
+Accepted on 2026-12-25 with the recommendation of each question below.
 
 1. **Is 10 MiB enough for an upload?** Recommended: yes, on both runtimes. With more, one
    large file fills the budget of an isolate. Raising it later breaks nobody.
