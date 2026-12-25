@@ -1,10 +1,10 @@
 # RFC 0032: Audit verification in the background
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/66
-- Tracking issue: None
+- Tracking issue: [#67](https://github.com/fabricatorsltd/tasselli-dotnet/issues/67)
 - Supersedes: None
 - Superseded by: None
 
@@ -221,6 +221,8 @@ starts them one after the other.
   draft, is for requests that must not run twice. This one may.
 
 ## Unresolved questions
+
+Accepted on 2026-12-25 with the recommendation of each question below.
 
 1. **May the report be read without a new step-up?** Recommended: yes. A step-up of five minutes can
    end before the work does, and the report has no value of an entry.

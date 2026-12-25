@@ -116,4 +116,4 @@ Proposed until a change accepts it.
 | [0028](0028-files-through-the-bff.md) | Files through the BFF | Accepted | Not scheduled |
 | [0029](0029-small-kit-additions.md) | Seven small Kit additions | Accepted | Not scheduled |
 | [0031](0031-own-provider-callback.md) | An own return address for each sign-in provider | Accepted | Not scheduled |
-| [0032](0032-audit-verification-in-the-background.md) | Audit verification in the background | Proposed | Not scheduled |
+| [0032](0032-audit-verification-in-the-background.md) | Audit verification in the background | Accepted | Not scheduled |
