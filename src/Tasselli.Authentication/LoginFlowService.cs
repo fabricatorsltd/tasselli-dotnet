@@ -106,6 +106,7 @@ public sealed class LoginFlowService
     );
 
     private const int MaximumAttempts = 5;
+    private const int RegistrationAttempts = 1;
 
     // The Authentication package has no logging dependency; operators read
     // these through the "Tasselli.Authentication" meter.
@@ -732,57 +733,31 @@ public sealed class LoginFlowService
         );
     }
 
-    // Check order as for continuations (token, binding, application,
-    // unconsumed, unexpired): a caller without the handle or the client
-    // binding spends nothing. One reserve with a limit of one attempt is the
-    // single winner; every failure is InvalidProof.
+    // One reserve with a limit of one attempt is the single winner; every
+    // failure is InvalidProof.
     internal async Task<OidcExternalIdentity> RedeemRegistrationAsync(
         string handle,
         SessionClient client,
         CancellationToken ct
     )
     {
-        ArgumentNullException.ThrowIfNull(client);
+        (
+            LoginContinuation current,
+            OidcExternalIdentity identity,
+            DateTimeOffset now
+        ) = await OpenRegistrationAsync(handle, client, ct);
         if (
-            !OneTimeIntentService.TryParse(
-                handle,
-                out Guid id,
-                out string secret
-            )
-        )
-        {
-            throw Error("Authentication.InvalidProof");
-        }
-        LoginContinuation? current = await Continuations().FindAsync(id, ct);
-        if (
-            current is null
-            || !Same(current.TokenHash, RegistrationHash(secret))
-            || !Same(
-                current.BindingHash,
-                AuthenticationRules.Hash(client.Binding)
-            )
-            || current.ApplicationId != _session.ApplicationId
-            || current.Subject != RegistrationSubject
-            || current.ExternalIdentity is not { } identity
-        )
-        {
-            throw Error("Authentication.InvalidProof");
-        }
-        DateTimeOffset now = _clock.GetUtcNow();
-        if (
-            current.ConsumedAt is not null
-            || current.ExpiresAt <= now
-            || await Continuations()
+            await Continuations()
                 .TryReserveAttemptAsync(
                     current.Id,
                     current.Version,
                     RegistrationChallenge,
                     null,
                     now,
-                    1,
+                    RegistrationAttempts,
                     ct
                 )
-                is null
+            is null
         )
         {
             throw Error("Authentication.InvalidProof");
@@ -790,6 +765,25 @@ public sealed class LoginFlowService
         await Continuations()
             .DiscardAsync(current.Id, now, CancellationToken.None);
         return identity;
+    }
+
+    // The checks of the redeem without its writes. A reserved attempt whose
+    // redeem never finished leaves a handle nobody can redeem, so the look
+    // refuses what the reserve would.
+    internal async Task<(
+        OidcExternalIdentity Identity,
+        DateTimeOffset ExpiresAt
+    )> PeekRegistrationAsync(
+        string handle,
+        SessionClient client,
+        CancellationToken ct
+    )
+    {
+        (LoginContinuation current, OidcExternalIdentity identity, _) =
+            await OpenRegistrationAsync(handle, client, ct);
+        return current.Attempts < RegistrationAttempts
+            ? (identity, current.ExpiresAt)
+            : throw Error("Authentication.InvalidProof");
     }
 
     // read: the account PasswordCredentialService read before the hash, used
@@ -2337,6 +2331,51 @@ public sealed class LoginFlowService
             throw Error("Authentication.InvalidProof");
         }
         return (current, null);
+    }
+
+    // Check order as for continuations (token, binding, application,
+    // unconsumed, unexpired): a caller without the handle or the client
+    // binding learns and spends nothing. Reads only.
+    private async Task<(
+        LoginContinuation Row,
+        OidcExternalIdentity Identity,
+        DateTimeOffset Now
+    )> OpenRegistrationAsync(
+        string handle,
+        SessionClient client,
+        CancellationToken ct
+    )
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        if (
+            !OneTimeIntentService.TryParse(
+                handle,
+                out Guid id,
+                out string secret
+            )
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        LoginContinuation? current = await Continuations().FindAsync(id, ct);
+        if (
+            current is null
+            || !Same(current.TokenHash, RegistrationHash(secret))
+            || !Same(
+                current.BindingHash,
+                AuthenticationRules.Hash(client.Binding)
+            )
+            || current.ApplicationId != _session.ApplicationId
+            || current.Subject != RegistrationSubject
+            || current.ExternalIdentity is not { } identity
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        return current.ConsumedAt is null && current.ExpiresAt > now
+            ? (current, identity, now)
+            : throw Error("Authentication.InvalidProof");
     }
 
     // A loser re-reads: the same requestId still in flight is a double

@@ -243,7 +243,8 @@ login was validated.
   next, and a failed registration starts again with a new provider login. The
   redeemed registration lives only in that request, so redeem, create, link and
   `ContinueLoginAsync` belong in one product route; a multi-step sign-up form
-  collects its fields before it posts the handle.
+  collects its fields before it posts the handle, and can
+  [check the identity](doc:oidc-login#check-an-identity-before-the-sign-up) first.
 - Both calls throw `StrongAuthenticationException`; the 400 and 403 answers
   above come from `UseTasselliExceptionHandler`. Without it the route answers
   500.
@@ -269,6 +270,104 @@ and provider `amr` and `acr` never count as local MFA. An OIDC link begin
 (`OidcLoginPurpose.Link`) inside an impersonation session answers 409
 `Impersonation.ActorRefused`, because linking an identity the staff member
 controls to the target would outlive the impersonation.
+
+### Check an identity before the sign-up
+
+`RedeemAsync` spends the handle, so an application that redeems to check the identity
+has nothing left for the confirm. `TasselliOidcRegistration.PeekAsync` returns what the
+provider said about the person and leaves the handle as it is: the page can refuse a
+sign-up before the person fills in the form. The page posts the handle to a check, and
+later to the confirm:
+
+```csharp
+app.MapPost("/account/register-external/check", async (
+    HttpContext http, RegisterExternalInput input, SignUpRules rules, CancellationToken ct) =>
+{
+    OidcRegistrationPreview seen =
+        await TasselliOidcRegistration.PeekAsync(http, input.Handle, ct);
+    string? refusal = await rules.RefuseAsync(Applicant.Of(seen), ct);
+    return Results.Ok(new { refusal }); // the decision, not the identity
+}).AddEndpointFilter(RegistrationErrors.Forbid).RequireRateLimiting("sign-up");
+
+app.MapPost("/account/register-external", async (
+    HttpContext http, RegisterExternalInput input, SignUpRules rules,
+    AccountService accounts, CancellationToken ct) =>
+{
+    RedeemedOidcRegistration registration =
+        await TasselliOidcRegistration.RedeemAsync(http, input.Handle, ct);
+    // The same rules again: the answer of the check may be out of date.
+    if (await rules.RefuseAsync(Applicant.Of(registration.Identity), ct) is { } refusal)
+    {
+        return Results.Conflict(new { refusal });
+    }
+    await accounts.CreateAndLinkAsync(registration.Identity, input, ct);
+    await TasselliOidcRegistration.ContinueLoginAsync(http, registration, ct);
+    return Results.NoContent();
+}).AddEndpointFilter(RegistrationErrors.Forbid).RequireRateLimiting("sign-up");
+
+// The values the rules need, the same for the look and for the redeem.
+public sealed record Applicant(
+    string ProviderId, string Issuer, string Subject, string? VerifiedEmail)
+{
+    public static Applicant Of(OidcRegistrationPreview seen) =>
+        new(seen.ProviderId, seen.Issuer, seen.Subject,
+            seen.EmailVerified ? seen.Email : null);
+
+    public static Applicant Of(OidcExternalIdentity identity) =>
+        new(identity.ProviderId, identity.Issuer, identity.Subject,
+            identity.EmailVerified ? identity.Email : null);
+}
+
+// UseTasselliExceptionHandler answers 400 for Authentication.InvalidProof and has no
+// status for these three codes.
+public static class RegistrationErrors
+{
+    public static async ValueTask<object?> Forbid(
+        EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        try
+        {
+            return await next(context);
+        }
+        catch (StrongAuthenticationException error) when (error.Code
+            is "Authentication.MethodUnavailable"
+                or "Authentication.ClientRejected"
+                or "Authentication.CsrfRejected")
+        {
+            // The same envelope as the exception handler, with status 403.
+            return Result
+                .Failure(Error.Forbidden(error.Code, "The request was refused."))
+                .ToApiResult();
+        }
+    }
+}
+```
+
+The check is a JSON `POST` with `X-Session-CSRF` from the same browser, like the
+confirm. The look refuses what the redeem refuses, with the same codes:
+`Authentication.InvalidProof` for a handle that is unknown, spent, expired or of another
+client or application, and `Authentication.MethodUnavailable` when external sign-in is
+off or a runtime provider is no longer active. A refused look does not spend the handle
+either.
+
+- **A look is advice, and the confirm decides.** Run every rule again after the redeem,
+  and keep a unique key on the link (provider, issuer and subject) and on the address.
+  A sign-up that the confirm refuses has spent its handle, and starts again at the
+  provider.
+- **Do not search for an unverified address.** At some providers a person can enter any
+  address, so "this address has an account" would tell strangers who your users are. A
+  verified address is worth as much as its provider: for one that a customer of yours
+  configures, do not reveal accounts outside that customer.
+- **The time does not stop.** A look does not extend the handle. `ExpiresAt` is the
+  `registrationExpiresAt` the page already has, so it can say when the person has to
+  sign in again.
+- A look writes nothing and does not call `ILoginProviderLinks`. To learn whether the
+  identity was linked meanwhile, look up provider, issuer and subject in your own link
+  table.
+- `OidcRegistrationPreview` is no `OidcExternalIdentity`, and `ContinueLoginAsync` does
+  not accept it. Create the account only from the redeemed registration.
+- Tasselli does not limit the looks. Give the route the rate limit of the other sign-up
+  routes.
 
 ## Provider profiles
 

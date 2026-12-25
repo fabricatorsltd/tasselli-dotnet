@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
@@ -12,6 +13,7 @@ using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.Access;
 using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Authentication.OpenIdConnect;
 using Tasselli.Kernel.Common;
 
@@ -943,6 +945,145 @@ public sealed class OidcTasselliLoginTests
         );
     }
 
+    // RFC 0027: the look before the sign-up.
+    [Fact]
+    public async Task ALookReturnsTheIdentityAndLeavesTheHandle()
+    {
+        await using Harness h = await Harness.StartAsync();
+        h.Oidc.ProfileClaims["name"] = "Owner Example";
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+        JsonElement error = await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountNotLinked"
+        );
+        string handle = error.GetProperty("registration").GetString()!;
+        int resolved = h.Links.Resolved.Count;
+        int audited = await h.AuditCountAsync();
+
+        using HttpResponseMessage first = await browser.LookAsync(handle);
+        Assert.False(first.Headers.Contains("Set-Cookie"));
+        JsonElement seen = await LoginHost.ValueAsync(first);
+        h.Oidc.Clock.Now += TimeSpan.FromMinutes(1);
+        JsonElement again = await LoginHost.ValueAsync(
+            await browser.LookAsync(handle)
+        );
+
+        Assert.Equal(seen.GetRawText(), again.GetRawText());
+        Assert.Equal(
+            error.GetProperty("registrationExpiresAt").GetDateTimeOffset(),
+            seen.GetProperty("expiresAt").GetDateTimeOffset()
+        );
+        Assert.Equal(
+            "Owner Example",
+            seen.GetProperty("displayName").GetString()
+        );
+        // The look asks no link and leaves no trace.
+        Assert.Equal(resolved, h.Links.Resolved.Count);
+        Assert.Equal(audited, await h.AuditCountAsync());
+
+        JsonElement registered = await LoginHost.ValueAsync(
+            await browser.RegisterAsync(handle, link: true)
+        );
+        foreach (JsonProperty value in seen.EnumerateObject())
+        {
+            if (value.Name != "expiresAt")
+            {
+                Assert.Equal(
+                    registered.GetProperty(value.Name).GetRawText(),
+                    value.Value.GetRawText()
+                );
+            }
+        }
+        await ErrorAsync(
+            await browser.LookAsync(handle),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    [Fact]
+    public async Task ALookIsRefusedWhileTheMethodIsDisabledAndSpendsNothing()
+    {
+        var options = new List<TasselliIdentityOptions>();
+        await using Harness h = await Harness.StartAsync(identity: options.Add);
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+
+        ExternalLogin(options, false);
+        await ErrorAsync(
+            await browser.LookAsync(handle),
+            HttpStatusCode.BadRequest,
+            "Authentication.MethodUnavailable"
+        );
+
+        ExternalLogin(options, true);
+        await LoginHost.ValueAsync(await browser.LookAsync(handle));
+        await LoginHost.ValueAsync(
+            await browser.RegisterAsync(handle, link: true)
+        );
+    }
+
+    [Fact]
+    public async Task ALookNeedsTheOwnBrowserClientAndItsCsrfToken()
+    {
+        await using Harness h = await Harness.StartAsync();
+        OidcBrowser owner = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(owner);
+        OidcBrowser other = await h.BrowserAsync();
+
+        await ErrorAsync(
+            await other.LookAsync(handle),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        await ErrorAsync(
+            await owner.LookAsync(handle, csrf: ""),
+            HttpStatusCode.BadRequest,
+            "Authentication.ClientRejected"
+        );
+        await ErrorAsync(
+            await owner.LookAsync(handle, csrf: other.Csrf),
+            HttpStatusCode.BadRequest,
+            "Authentication.CsrfRejected"
+        );
+        // A native client: its binding header, no cookies and no Origin.
+        using HttpResponseMessage context =
+            await h.Oidc.Browser.PostAsJsonAsync(
+                "/auth/session/native/ios/context",
+                new { }
+            );
+        context.EnsureSuccessStatusCode();
+        JsonElement native =
+            await context.Content.ReadFromJsonAsync<JsonElement>();
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "/tasselli/look"
+        )
+        {
+            Content = JsonContent.Create(new { handle }),
+        };
+        request.Headers.Add(
+            SessionHttpTransport.BindingHeader,
+            native.GetProperty("binding").GetString()
+        );
+        await ErrorAsync(
+            await h.Oidc.Browser.SendAsync(request),
+            HttpStatusCode.BadRequest,
+            "Authentication.ClientRejected"
+        );
+
+        // The owner still looks and redeems.
+        await LoginHost.ValueAsync(await owner.LookAsync(handle));
+        await LoginHost.ValueAsync(
+            await owner.RegisterAsync(handle, link: true)
+        );
+    }
+
     // RFC 0002, Composition with existing policy, OIDC login: the callback is
     // a request of the user's browser and is the primary step of the Login
     // point; the finish route is the next step.
@@ -1281,6 +1422,13 @@ public sealed class OidcTasselliLoginTests
             return error.GetProperty("registration").GetString()!;
         }
 
+        public async Task<int> AuditCountAsync()
+        {
+            await using PasswordContext context =
+                Host.F.Factory.CreateDbContext();
+            return await context.Set<AuthenticationAuditRecord>().CountAsync();
+        }
+
         public async ValueTask DisposeAsync()
         {
             if (Oidc is not null)
@@ -1395,6 +1543,40 @@ public sealed class OidcTasselliLoginTests
                             }
                         }
                     );
+                    // The product's check before the sign-up.
+                    app.MapPost(
+                        "/tasselli/look",
+                        async (HttpContext http, LookInput input) =>
+                        {
+                            http.Response.Headers.CacheControl = "no-store";
+                            try
+                            {
+                                return Results.Json(
+                                    new ResultEnvelope<OidcRegistrationPreview>(
+                                        true,
+                                        await TasselliOidcRegistration.PeekAsync(
+                                            http,
+                                            input.Handle
+                                        ),
+                                        null
+                                    ),
+                                    RegisterJson
+                                );
+                            }
+                            catch (StrongAuthenticationException error)
+                            {
+                                return Results.Json(
+                                    new ResultEnvelope<object>(
+                                        false,
+                                        null,
+                                        Error.Failure(error.Code, error.Code)
+                                    ),
+                                    RegisterJson,
+                                    statusCode: StatusCodes.Status400BadRequest
+                                );
+                            }
+                        }
+                    );
                     // The product's begin route.
                     app.MapPost(
                         "/tasselli/start",
@@ -1433,7 +1615,8 @@ public sealed class OidcTasselliLoginTests
         private readonly Dictionary<string, string> _cookies = new(
             StringComparer.Ordinal
         );
-        private string _csrf = "";
+
+        public string Csrf { get; private set; } = "";
 
         public async Task BeginAsync()
         {
@@ -1448,7 +1631,7 @@ public sealed class OidcTasselliLoginTests
             using var json = JsonDocument.Parse(
                 await response.Content.ReadAsStringAsync()
             );
-            _csrf = json.RootElement.GetProperty("csrfToken").GetString()!;
+            Csrf = json.RootElement.GetProperty("csrfToken").GetString()!;
         }
 
         public Dictionary<string, string> Save() => new(_cookies);
@@ -1471,6 +1654,12 @@ public sealed class OidcTasselliLoginTests
             bool link
         ) => PostAsync("/tasselli/register", new { handle, link });
 
+        // csrf: null for the own token, "" for no header.
+        public Task<HttpResponseMessage> LookAsync(
+            string handle,
+            string? csrf = null
+        ) => PostAsync("/tasselli/look", new { handle }, csrf: csrf);
+
         public Task<HttpResponseMessage> FinishAsync(string requestId) =>
             PostAsync(
                 "/auth/identity/login/browser/oidc/complete",
@@ -1480,7 +1669,8 @@ public sealed class OidcTasselliLoginTests
         public async Task<HttpResponseMessage> PostAsync(
             string path,
             object body,
-            bool record = true
+            bool record = true,
+            string? csrf = null
         )
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, path)
@@ -1488,7 +1678,13 @@ public sealed class OidcTasselliLoginTests
                 Content = JsonContent.Create(body),
             };
             request.Headers.Add("Origin", origin);
-            request.Headers.Add(SessionHttpTransport.CsrfHeader, _csrf);
+            if (csrf is not { Length: 0 })
+            {
+                request.Headers.Add(
+                    SessionHttpTransport.CsrfHeader,
+                    csrf ?? Csrf
+                );
+            }
             if (_cookies.Count > 0)
             {
                 request.Headers.Add(
@@ -1579,4 +1775,6 @@ public sealed class OidcTasselliLoginTests
     }
 
     private sealed record RegisterInput(string Handle, bool Link);
+
+    private sealed record LookInput(string Handle);
 }

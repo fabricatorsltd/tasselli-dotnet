@@ -110,6 +110,12 @@ public interface ILoginContinuationStore
         CancellationToken cancellationToken
     );
 
+    /// <summary>
+    /// The stored continuation, or null for an unknown id. The read has no
+    /// side effect and returns the current Attempts and ConsumedAt and the
+    /// full ExternalIdentity.ExternalAccount: TasselliOidcRegistration.PeekAsync
+    /// decides on them alone, while a redeem also makes a conditional write.
+    /// </summary>
     Task<LoginContinuation?> FindAsync(
         Guid id,
         CancellationToken cancellationToken

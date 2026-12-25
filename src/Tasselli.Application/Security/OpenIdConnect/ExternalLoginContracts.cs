@@ -113,8 +113,8 @@ public sealed record ExternalAccountNamespace(
 
 /// <summary>
 /// Whether a runtime provider namespace may still complete a login: rechecked
-/// when Tasselli issues the session and when a registration handle is redeemed,
-/// so a provider disabled after its callback cannot finish.
+/// when Tasselli issues the session and when a registration handle is looked at
+/// or redeemed, so a provider disabled after its callback cannot finish.
 /// AddTasselliExternalProviders registers one over IExternalProviderSource.
 /// </summary>
 public interface IExternalAccountAdmission

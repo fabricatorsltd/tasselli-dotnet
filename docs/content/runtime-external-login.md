@@ -287,7 +287,7 @@ take a while: the finish, a second factor (up to `ContinuationLifetime`) or a
 registration handle (up to `OidcRegistrationLifetime`), all bounded by
 `StepUpMaximumAge` after the provider login. So Tasselli checks the provider again
 through `IExternalAccountAdmission` right before it issues the session, after a
-second factor too, and when a registration handle is redeemed.
+second factor too, and when a registration handle is looked at or redeemed.
 `AddTasselliExternalProviders` registers the default, which reads
 `IExternalProviderSource` and requires the namespace's provider to be configured,
 enabled, under the same driver, protocol and client namespace; a host can
@@ -295,7 +295,9 @@ register its own first. A provider disabled or recreated in between answers 403
 `Authentication.MethodUnavailable` at the finish or second-factor route and ends
 the continuation. `TasselliOidcRegistration.RedeemAsync` throws
 `StrongAuthenticationException` with the same code and registers nothing; the
-product's route chooses the status (403 recommended). Two cases are deliberate:
+product's route chooses the status (403 recommended). `PeekAsync` throws the same and
+leaves the handle, which works again if the provider is enabled in time. Two cases are
+deliberate:
 - When the finish hands off to a second factor, the provider is checked only
   when the factor completes, so a user may enter the factor and be refused then.
   No session is issued; it costs only that extra step.

@@ -2402,7 +2402,8 @@ public sealed partial class LoginContinuationTests
                 TasselliIdentityOptions,
                 AuthenticationPolicyEvaluator
             >? evaluator = null,
-            IAuthenticationAttemptLimiter? limiter = null
+            IAuthenticationAttemptLimiter? limiter = null,
+            string applicationId = "test-product"
         )
         {
             var identity = new TasselliIdentityOptions();
@@ -2412,7 +2413,7 @@ public sealed partial class LoginContinuationTests
                 new InteractiveSessionOptions
                 {
                     Authority = "cloud",
-                    ApplicationId = "test-product",
+                    ApplicationId = applicationId,
                 }
             );
             Store = new(f.Factory, f.StateProtector);

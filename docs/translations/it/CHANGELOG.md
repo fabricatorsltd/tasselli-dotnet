@@ -116,6 +116,14 @@
   stesso browser per cinque minuti. Per questo `IExternalProviderSource` deve restituire
   anche le definizioni disabilitate, che l'accesso continua a rifiutare. Un host che non
   chiama i due metodi non vede nessun cambiamento (RFC 0024).
+- Aggiunge `TasselliOidcRegistration.PeekAsync`, che legge l'identità dietro un handle
+  di registrazione e lascia l'handle utilizzabile. Un'applicazione può rifiutare una
+  registrazione prima che la persona compili il modulo, e riscatta l'handle alla
+  conferma come prima. L'`OidcRegistrationPreview` che restituisce non apre nessuna
+  sessione. La consultazione non scrive nulla e rifiuta ciò che `RedeemAsync` rifiuta,
+  con gli stessi codici. Un `ILoginContinuationStore` personalizzato non richiede
+  modifiche se il suo `FindAsync` restituisce i valori correnti di `Attempts` e
+  `ConsumedAt`. Un host che non lo chiama non vede nessun cambiamento (RFC 0027).
 - Corretto l'esito di una mail quando il server SMTP non risponde entro
   `SmtpOptions.TimeoutMilliseconds`. Senza TLS, o prima del suo handshake, un timeout
   del genere non era riconosciuto: di default l'outbox lasciava la mail in

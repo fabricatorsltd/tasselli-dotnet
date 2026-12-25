@@ -360,6 +360,27 @@ public static class TasselliOidcLogin
 public static class TasselliOidcRegistration
 {
     /// <summary>
+    /// Reads a registration and leaves its handle usable. It refuses what RedeemAsync
+    /// refuses, with the same codes. The answer can be out of date at the confirm.
+    /// </summary>
+    public static async Task<OidcRegistrationPreview> PeekAsync(
+        HttpContext http,
+        string handle,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        IServiceProvider services = http.RequestServices;
+        SessionClient client = RequireClient(http);
+        (OidcExternalIdentity identity, DateTimeOffset expiresAt) =
+            await services
+                .GetRequiredService<LoginFlowService>()
+                .PeekRegistrationAsync(handle, client, ct);
+        await RequireActiveAsync(services, identity, ct);
+        return new(identity, expiresAt);
+    }
+
+    /// <summary>
     /// Consumes the handle and returns the identity the provider asserted. A
     /// handle that is unknown, already redeemed, expired, or issued to another
     /// client context or application throws Authentication.InvalidProof; a
@@ -373,29 +394,11 @@ public static class TasselliOidcRegistration
     {
         ArgumentNullException.ThrowIfNull(http);
         IServiceProvider services = http.RequestServices;
-        SessionClient client = SessionEndpoints.ClientForWrite(
-            http,
-            services.GetRequiredService<SessionHttpTransport>(),
-            SessionProfile.Browser
-        );
-        TasselliOidcLogin.RequireEnabled(services);
+        SessionClient client = RequireClient(http);
         OidcExternalIdentity identity = await services
             .GetRequiredService<LoginFlowService>()
             .RedeemRegistrationAsync(handle, client, ct);
-        // A runtime provider disabled since the callback registers nothing.
-        if (
-            identity.ExternalAccount is { } account
-            && !await LoginFlowService.IsActiveAsync(
-                services.GetService<IExternalAccountAdmission>(),
-                account,
-                ct
-            )
-        )
-        {
-            throw new StrongAuthenticationException(
-                "Authentication.MethodUnavailable"
-            );
-        }
+        await RequireActiveAsync(services, identity, ct);
         return new(identity, AuthenticationRules.Hash(client.Binding));
     }
 
@@ -415,12 +418,7 @@ public static class TasselliOidcRegistration
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(registration);
         IServiceProvider services = http.RequestServices;
-        SessionClient client = SessionEndpoints.ClientForWrite(
-            http,
-            services.GetRequiredService<SessionHttpTransport>(),
-            SessionProfile.Browser
-        );
-        TasselliOidcLogin.RequireEnabled(services);
+        SessionClient client = RequireClient(http);
         string binding = AuthenticationRules.Hash(client.Binding);
         if (
             !CryptographicOperations.FixedTimeEquals(
@@ -462,6 +460,41 @@ public static class TasselliOidcRegistration
         );
     }
 
+    // A write of a browser client, while external sign-in is enabled.
+    private static SessionClient RequireClient(HttpContext http)
+    {
+        IServiceProvider services = http.RequestServices;
+        SessionClient client = SessionEndpoints.ClientForWrite(
+            http,
+            services.GetRequiredService<SessionHttpTransport>(),
+            SessionProfile.Browser
+        );
+        TasselliOidcLogin.RequireEnabled(services);
+        return client;
+    }
+
+    // A runtime provider disabled since the callback registers nothing.
+    private static async Task RequireActiveAsync(
+        IServiceProvider services,
+        OidcExternalIdentity identity,
+        CancellationToken ct
+    )
+    {
+        if (
+            identity.ExternalAccount is { } account
+            && !await LoginFlowService.IsActiveAsync(
+                services.GetService<IExternalAccountAdmission>(),
+                account,
+                ct
+            )
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.MethodUnavailable"
+            );
+        }
+    }
+
     // The tokens of this login were stored unbound, before the registration
     // gave the identity a subject; bind them now so the pruner does not
     // revoke a grant of a person who finished. A failure leaves the rows
@@ -498,6 +531,55 @@ public static class TasselliOidcRegistration
                 );
         }
     }
+}
+
+/// <summary>
+/// What the provider asserted, for a check before the sign-up. It proves nothing at the confirm.
+/// </summary>
+public sealed class OidcRegistrationPreview
+{
+    public string ProviderId { get; }
+
+    public string Issuer { get; }
+
+    public string Subject { get; }
+
+    public ExternalAccountNamespace? ExternalAccount { get; }
+
+    public string? Email { get; }
+
+    /// <summary>False also when the provider does not say.</summary>
+    public bool EmailVerified { get; }
+
+    public bool? EmailDomainOwnerVerified { get; }
+
+    public bool? IsPrivateEmail { get; }
+
+    public string? DisplayName { get; }
+
+    public Uri? PictureUrl { get; }
+
+    public DateTimeOffset ExpiresAt { get; }
+
+    internal OidcRegistrationPreview(
+        OidcExternalIdentity identity,
+        DateTimeOffset expiresAt
+    )
+    {
+        ProviderId = identity.ProviderId;
+        Issuer = identity.Issuer;
+        Subject = identity.Subject;
+        ExternalAccount = identity.ExternalAccount;
+        Email = identity.Email;
+        EmailVerified = identity.EmailVerified;
+        EmailDomainOwnerVerified = identity.EmailDomainOwnerVerified;
+        IsPrivateEmail = identity.IsPrivateEmail;
+        DisplayName = identity.DisplayName;
+        PictureUrl = identity.PictureUrl;
+        ExpiresAt = expiresAt;
+    }
+
+    public override string ToString() => "[OIDC registration preview]";
 }
 
 /// <summary>A redeemed OIDC registration: the identity exactly as the provider asserted it; its email proves nothing unless EmailVerified is true.</summary>

@@ -533,6 +533,115 @@ public sealed class ExternalTasselliLoginTests
         Assert.Empty(h.Links.Created);
     }
 
+    // RFC 0027: the look before the sign-up.
+    [Theory]
+    [MemberData(nameof(Providers))]
+    public async Task ALookReturnsTheRuntimeIdentityAndLeavesTheHandle(
+        string provider
+    )
+    {
+        await using Harness h = await Harness.StartAsync();
+        RuntimeBrowser browser = await h.BrowserAsync();
+        string handle = await h.NotLinkedHandleAsync(browser, provider);
+        int resolved = h.Links.Resolved.Count;
+        int audited = await h.AuditCountAsync();
+
+        JsonElement seen = await LoginHost.ValueAsync(
+            await browser.LookAsync(handle)
+        );
+        JsonElement again = await LoginHost.ValueAsync(
+            await browser.LookAsync(handle)
+        );
+
+        Assert.Equal(seen.GetRawText(), again.GetRawText());
+        Assert.Equal(resolved, h.Links.Resolved.Count);
+        Assert.Equal(audited, await h.AuditCountAsync());
+        using HttpResponseMessage registered = await browser.PostAsync(
+            "/tasselli/register",
+            new { handle }
+        );
+        registered.EnsureSuccessStatusCode();
+        JsonElement created = JsonSerializer.SerializeToElement(
+            Assert.Single(h.Links.Created),
+            RegisterJson
+        );
+        Assert.Equal(
+            provider,
+            seen.GetProperty("externalAccount")
+                .GetProperty("providerId")
+                .GetString()
+        );
+        foreach (JsonProperty value in seen.EnumerateObject())
+        {
+            if (value.Name != "expiresAt")
+            {
+                Assert.Equal(
+                    created.GetProperty(value.Name).GetRawText(),
+                    value.Value.GetRawText()
+                );
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ALookAtADisabledProviderIsRefusedAndLeavesTheHandle()
+    {
+        await using Harness h = await Harness.StartAsync();
+        RuntimeBrowser browser = await h.BrowserAsync();
+        string handle = await h.NotLinkedHandleAsync(browser, "same");
+        ExternalProviderDefinition enabled = h.Runtime.Oidc("tenant-a", "same");
+
+        h.Runtime.Source.Set(enabled with { Enabled = false });
+        await ErrorAsync(
+            await browser.LookAsync(handle),
+            HttpStatusCode.BadRequest,
+            "Authentication.MethodUnavailable"
+        );
+
+        h.Runtime.Source.Set(enabled);
+        await LoginHost.ValueAsync(await browser.LookAsync(handle));
+        using HttpResponseMessage registered = await browser.PostAsync(
+            "/tasselli/register",
+            new { handle }
+        );
+        registered.EnsureSuccessStatusCode();
+        Assert.Single(h.Links.Created);
+    }
+
+    [Fact]
+    public async Task ALookWhoseAdmissionThrowsFailsAndLeavesTheHandle()
+    {
+        var admission = new FailingAdmission();
+        await using Harness h = await Harness.StartAsync(admission: admission);
+        RuntimeBrowser browser = await h.BrowserAsync();
+        string handle = await h.NotLinkedHandleAsync(browser, "same");
+
+        // The provider is checked only after the client matched.
+        RuntimeBrowser other = await h.BrowserAsync();
+        await ErrorAsync(
+            await other.LookAsync(handle),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        Assert.Equal(0, admission.Calls);
+
+        admission.Failing = true;
+        await ErrorAsync(
+            await browser.LookAsync(handle),
+            HttpStatusCode.InternalServerError,
+            "Test.ProviderSourceDown"
+        );
+        Assert.Equal(1, admission.Calls);
+
+        admission.Failing = false;
+        await LoginHost.ValueAsync(await browser.LookAsync(handle));
+        using HttpResponseMessage registered = await browser.PostAsync(
+            "/tasselli/register",
+            new { handle }
+        );
+        registered.EnsureSuccessStatusCode();
+    }
+
     [Fact]
     public async Task TheCallbackWorksThroughTheTrustedBffAndRefusesAnUnadmittedProxy()
     {
@@ -728,7 +837,8 @@ public sealed class ExternalTasselliLoginTests
 
         public static async Task<Harness> StartAsync(
             IPostLoginHook? hook = null,
-            bool oidcReauthentication = false
+            bool oidcReauthentication = false,
+            IExternalAccountAdmission? admission = null
         )
         {
             Harness harness = new();
@@ -742,6 +852,10 @@ public sealed class ExternalTasselliLoginTests
                         if (hook is not null)
                         {
                             services.AddSingleton(hook);
+                        }
+                        if (admission is not null)
+                        {
+                            services.AddSingleton(admission);
                         }
                     }
                 );
@@ -841,6 +955,22 @@ public sealed class ExternalTasselliLoginTests
             HttpResponseMessage callback = await Runtime.CompleteAsync(start);
             browser.Record(callback);
             return callback;
+        }
+
+        public async Task<string> NotLinkedHandleAsync(
+            RuntimeBrowser browser,
+            string provider
+        )
+        {
+            (await SignInAsync(browser, "tenant-a", provider)).Dispose();
+            JsonElement error = await ErrorAsync(
+                await browser.FinishAsync(
+                    InteractiveSessionService.NewRequestId()
+                ),
+                HttpStatusCode.Forbidden,
+                "Authentication.AccountNotLinked"
+            );
+            return error.GetProperty("registration").GetString()!;
         }
 
         public async Task<bool> AdmitAsync(ExternalAccountNamespace account)
@@ -1035,6 +1165,55 @@ public sealed class ExternalTasselliLoginTests
                             }
                         }
                     );
+                    // The product's check before the sign-up.
+                    app.MapPost(
+                        "/tasselli/look",
+                        async (HttpContext http, LookInput input) =>
+                        {
+                            http.Response.Headers.CacheControl = "no-store";
+                            try
+                            {
+                                return Results.Json(
+                                    new ResultEnvelope<OidcRegistrationPreview>(
+                                        true,
+                                        await TasselliOidcRegistration.PeekAsync(
+                                            http,
+                                            input.Handle
+                                        ),
+                                        null
+                                    ),
+                                    RegisterJson
+                                );
+                            }
+                            catch (StrongAuthenticationException error)
+                            {
+                                return Results.Json(
+                                    new ResultEnvelope<object>(
+                                        false,
+                                        null,
+                                        Error.Failure(error.Code, error.Code)
+                                    ),
+                                    RegisterJson,
+                                    statusCode: StatusCodes.Status400BadRequest
+                                );
+                            }
+                            catch (InvalidOperationException error)
+                            {
+                                return Results.Json(
+                                    new ResultEnvelope<object>(
+                                        false,
+                                        null,
+                                        Error.Failure(
+                                            error.Message,
+                                            error.Message
+                                        )
+                                    ),
+                                    RegisterJson,
+                                    statusCode: StatusCodes.Status500InternalServerError
+                                );
+                            }
+                        }
+                    );
                     // The product's registration route: redeem, create and
                     // link the account by namespace, issuer and subject, then
                     // let Tasselli continue the login.
@@ -1130,6 +1309,9 @@ public sealed class ExternalTasselliLoginTests
                 "/auth/identity/login/browser/oidc/complete",
                 new { requestId }
             );
+
+        public Task<HttpResponseMessage> LookAsync(string handle) =>
+            PostAsync("/tasselli/look", new { handle });
 
         public async Task<HttpResponseMessage> PostAsync(
             string path,
@@ -1237,5 +1419,25 @@ public sealed class ExternalTasselliLoginTests
         }
     }
 
+    private sealed class FailingAdmission : IExternalAccountAdmission
+    {
+        public bool Failing { get; set; }
+
+        public int Calls { get; private set; }
+
+        public Task<bool> IsActiveAsync(
+            ExternalAccountNamespace account,
+            CancellationToken cancellationToken
+        )
+        {
+            Calls++;
+            return Failing
+                ? throw new InvalidOperationException("Test.ProviderSourceDown")
+                : Task.FromResult(true);
+        }
+    }
+
     private sealed record RegisterInput(string Handle);
+
+    private sealed record LookInput(string Handle);
 }

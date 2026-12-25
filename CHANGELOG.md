@@ -107,6 +107,13 @@
   the same browser for five minutes. `IExternalProviderSource` has to return disabled
   definitions for it, which sign-in keeps refusing. A host that does not call the two
   methods sees no change (RFC 0024).
+- Add `TasselliOidcRegistration.PeekAsync`, which reads the identity behind a
+  registration handle and leaves the handle usable. An application can refuse a
+  sign-up before the person fills in the form, and redeems at the confirm as before.
+  The `OidcRegistrationPreview` it returns opens no session. A look writes nothing and
+  refuses what `RedeemAsync` refuses, with the same codes. A custom
+  `ILoginContinuationStore` needs no change if its `FindAsync` returns the current
+  `Attempts` and `ConsumedAt`. A host that does not call it sees no change (RFC 0027).
 - Fix the outcome of a mail when the SMTP server does not answer within
   `SmtpOptions.TimeoutMilliseconds`. Without TLS, or before its handshake, such a
   timeout was not recognized: by default the outbox left the mail `UnknownOutcome`

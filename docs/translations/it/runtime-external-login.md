@@ -264,7 +264,7 @@ di registrazione (fino a `OidcRegistrationLifetime`), tutti limitati da
 `StepUpMaximumAge` dopo il login presso il provider. Per questo Tasselli
 ricontrolla il provider con `IExternalAccountAdmission` subito prima di emettere
 la sessione, anche dopo un secondo fattore, e quando un handle di registrazione
-viene riscattato. `AddTasselliExternalProviders` registra l'implementazione
+viene consultato o riscattato. `AddTasselliExternalProviders` registra l'implementazione
 predefinita, che legge `IExternalProviderSource` e richiede che il provider del
 namespace sia configurato, abilitato, con lo stesso driver, protocollo e
 namespace del client; un host può registrarne una propria prima. Un provider
@@ -272,7 +272,9 @@ disattivato o ricreato nel frattempo risponde 403
 `Authentication.MethodUnavailable` alla route di finish o del secondo fattore e
 chiude la continuazione. `TasselliOidcRegistration.RedeemAsync` solleva
 `StrongAuthenticationException` con lo stesso codice e non registra nulla; lo
-stato lo sceglie la route del prodotto (403 consigliato). Due casi sono voluti:
+stato lo sceglie la route del prodotto (403 consigliato). `PeekAsync` solleva la
+stessa eccezione e lascia intatto l'handle, che torna utilizzabile se il provider viene
+riabilitato in tempo. Due casi sono voluti:
 - Quando il finish passa a un secondo fattore, il provider viene controllato
   solo al completamento del fattore, quindi l'utente può inserire il fattore ed
   essere rifiutato allora. Nessuna sessione viene emessa; costa solo quel passo.
