@@ -99,6 +99,20 @@
   says why: `ErrorType` of its result, or `Reason` of `TenantProvisioningException`.
   With the audit trail registered, each change of a tenant adds an entry in the same
   transaction. A host that does not call it sees no change.
+- Fix the outcome of a mail when the SMTP server does not answer within
+  `SmtpOptions.TimeoutMilliseconds`. Without TLS, or before its handshake, such a
+  timeout was not recognized: by default the outbox left the mail `UnknownOutcome`
+  after one attempt, a security alert ended `Failed` and a connection check threw a
+  bare `TimeoutException`. A timeout before `MAIL FROM` is now `Unavailable`, like a
+  refused connection: the outbox tries again, and after `MaxAttempts` the mail is
+  `Failed`; an alert is tried again until `MaxDeliveryAge`; the check throws
+  `MailConnectionVerificationException`. From `MAIL FROM` on the outcome is unknown:
+  the outbox does not send the mail again by default, but the retries of an alert go
+  on, so it can arrive many times, as it already could over TLS. The cause is
+  `Timeout` over TLS too, where it was `Tls` or `Io`, so three such sends in a row now
+  pause the sender. `RequeueUnknownAsync` sends a mail that was left behind while its
+  payload is kept, for `UnknownPayloadRetention`; if the server had taken the mail, it
+  arrives twice.
 
 ## 0.39.2 (2026-12-24)
 

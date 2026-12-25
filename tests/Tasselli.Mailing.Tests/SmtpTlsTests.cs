@@ -106,6 +106,33 @@ public sealed class SmtpTlsTests
         Assert.Null(failure.InnerException);
     }
 
+    [Theory]
+    [InlineData(SmtpSecurity.Tls, false)]
+    [InlineData(SmtpSecurity.Tls, true)]
+    [InlineData(SmtpSecurity.StartTls, true)]
+    public async Task AServerThatGoesSilentIsATimeoutBeforeAndAfterTheHandshake(
+        SmtpSecurity security,
+        bool handshake
+    )
+    {
+        await using var server = new TlsFixture(security, handshake);
+        SmtpOptions options = Settings(
+            server,
+            security,
+            SmtpCertificateValidation.InsecureAcceptAny
+        );
+        options.TimeoutMilliseconds = 1000;
+        MailSubmissionException failure =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                new SmtpMailTransport(
+                    Options.Create(options),
+                    TimeProvider.System
+                ).SubmitAsync(Message())
+            );
+        Assert.Equal(MailFailure.Unavailable, failure.Failure);
+        Assert.Equal(new(MailTransportCause.Timeout), failure.Diagnostics);
+    }
+
     [Fact]
     public async Task InsecureCertificatePolicyDoesNotDowngradeRequiredStartTls()
     {
@@ -115,6 +142,7 @@ public sealed class SmtpTlsTests
             Host = "127.0.0.1",
             Port = server.Port,
             CertificateValidation = SmtpCertificateValidation.InsecureAcceptAny,
+            TimeoutMilliseconds = 60_000,
         };
         var transport = new SmtpMailTransport(
             Options.Create(options),
@@ -152,6 +180,8 @@ public sealed class SmtpTlsTests
             Port = server.Port,
             Security = security,
             CertificateValidation = validation,
+            // Only a test about the timeout may reach it on a loaded machine.
+            TimeoutMilliseconds = 60_000,
         };
 
     private static OutgoingMail Message() =>
@@ -167,7 +197,7 @@ public sealed class SmtpTlsTests
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new(
-            TimeSpan.FromSeconds(10)
+            TimeSpan.FromSeconds(60)
         );
         private readonly X509Certificate2 _certificate = Certificate();
         private readonly Task _completion;
@@ -179,10 +209,11 @@ public sealed class SmtpTlsTests
         public TaskCompletionSource<string> Authentication { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public TlsFixture(SmtpSecurity security)
+        // Silent before the handshake with false, after it with true.
+        public TlsFixture(SmtpSecurity security, bool? silentAfter = null)
         {
             _listener.Start();
-            _completion = ServeAsync(security);
+            _completion = ServeAsync(security, silentAfter);
         }
 
         public async ValueTask DisposeAsync()
@@ -203,47 +234,63 @@ public sealed class SmtpTlsTests
             }
         }
 
-        private async Task ServeAsync(SmtpSecurity security)
+        private async Task ServeAsync(SmtpSecurity security, bool? silentAfter)
         {
             CancellationToken token = _stop.Token;
             using TcpClient connection = await _listener.AcceptTcpClientAsync(
                 token
             );
             await using NetworkStream network = connection.GetStream();
-            if (security == SmtpSecurity.StartTls)
-            {
-                using var reader = new StreamReader(
-                    network,
-                    Encoding.ASCII,
-                    leaveOpen: true
-                );
-                await using var writer = new StreamWriter(
-                    network,
-                    Encoding.ASCII,
-                    leaveOpen: true
-                )
-                {
-                    AutoFlush = true,
-                    NewLine = "\r\n",
-                };
-                await writer.WriteLineAsync(
-                    "220 fixture ESMTP".AsMemory(),
-                    token
-                );
-                Assert.StartsWith("EHLO", await reader.ReadLineAsync(token));
-                await writer.WriteLineAsync(
-                    "250-fixture\r\n250 STARTTLS".AsMemory(),
-                    token
-                );
-                Assert.Equal("STARTTLS", await reader.ReadLineAsync(token));
-                await writer.WriteLineAsync("220 begin TLS".AsMemory(), token);
-            }
-            await using var tls = new SslStream(
-                network,
-                leaveInnerStreamOpen: true
-            );
             try
             {
+                if (security == SmtpSecurity.StartTls)
+                {
+                    using var reader = new StreamReader(
+                        network,
+                        Encoding.ASCII,
+                        leaveOpen: true
+                    );
+                    await using var writer = new StreamWriter(
+                        network,
+                        Encoding.ASCII,
+                        leaveOpen: true
+                    )
+                    {
+                        AutoFlush = true,
+                        NewLine = "\r\n",
+                    };
+                    await writer.WriteLineAsync(
+                        "220 fixture ESMTP".AsMemory(),
+                        token
+                    );
+                    // A client that gave up has closed the connection.
+                    if (await reader.ReadLineAsync(token) is not { } greeting)
+                    {
+                        return;
+                    }
+                    Assert.StartsWith("EHLO", greeting);
+                    await writer.WriteLineAsync(
+                        "250-fixture\r\n250 STARTTLS".AsMemory(),
+                        token
+                    );
+                    if (await reader.ReadLineAsync(token) is not { } command)
+                    {
+                        return;
+                    }
+                    Assert.Equal("STARTTLS", command);
+                    await writer.WriteLineAsync(
+                        "220 begin TLS".AsMemory(),
+                        token
+                    );
+                }
+                await using var tls = new SslStream(
+                    network,
+                    leaveInnerStreamOpen: true
+                );
+                if (silentAfter == false)
+                {
+                    await Task.Delay(Timeout.Infinite, token);
+                }
                 await tls.AuthenticateAsServerAsync(
                     new SslServerAuthenticationOptions
                     {
@@ -254,6 +301,10 @@ public sealed class SmtpTlsTests
                     token
                 );
                 Encrypted = tls.IsEncrypted;
+                if (silentAfter == true)
+                {
+                    await Task.Delay(Timeout.Infinite, token);
+                }
                 await MailTests.ServeSessionAsync(
                     tls,
                     Body,

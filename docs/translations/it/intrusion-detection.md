@@ -289,6 +289,14 @@ volte `MaxMailsPerHour` prima del digest e una flotta di N nodi N volte tanto. G
 avvisi dell'esercitazione portano il prefisso `[DRILL]` nell'oggetto e non vengono
 contati.
 
+Un'email dall'esito sconosciuto, per esempio perché il server l'ha accettata ma ha
+risposto troppo tardi, parte di nuovo: un avviso arriva almeno una volta, e in
+questo caso molte. Un avviso singolo parte di nuovo a ogni tentativo fino a
+`MaxDeliveryAge`; un digest ogni 5 minuti, finché un invio riesce o il nodo si
+riavvia. Con un server SMTP lento, aumenta `SmtpOptions.TimeoutMilliseconds`, 10
+secondi per impostazione predefinita; il dispatcher interrompe un sink dopo 60
+secondi.
+
 ### Instradamento
 
 Il router predefinito invia ogni avviso a ogni sink. Per instradare per regola o

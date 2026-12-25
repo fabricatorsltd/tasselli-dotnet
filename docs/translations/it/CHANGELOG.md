@@ -107,6 +107,21 @@
   `TenantProvisioningException`. Con l'audit trail registrato, ogni modifica di un
   tenant aggiunge una voce nella stessa transazione. Un host che non lo chiama non
   vede cambiamenti.
+- Corretto l'esito di una mail quando il server SMTP non risponde entro
+  `SmtpOptions.TimeoutMilliseconds`. Senza TLS, o prima del suo handshake, un timeout
+  del genere non era riconosciuto: di default l'outbox lasciava la mail in
+  `UnknownOutcome` dopo un solo tentativo, un avviso di sicurezza finiva in `Failed` e
+  la verifica di una connessione lanciava una semplice `TimeoutException`. Un timeout
+  prima di `MAIL FROM` ora è `Unavailable`, come una connessione rifiutata: l'outbox
+  riprova, e dopo `MaxAttempts` la mail è `Failed`; per un avviso i tentativi
+  continuano fino a `MaxDeliveryAge`; la verifica lancia
+  `MailConnectionVerificationException`. Da `MAIL FROM` in poi l'esito è sconosciuto:
+  di default l'outbox non invia di nuovo la mail, mentre i tentativi di un avviso
+  continuano, quindi può arrivare molte volte, come già poteva con TLS. La causa è
+  `Timeout` anche con TLS, dove era `Tls` o `Io`, quindi tre invii di fila di
+  questo tipo ora mettono in pausa il mittente. `RequeueUnknownAsync` invia una mail
+  rimasta indietro finché il suo contenuto è conservato, per
+  `UnknownPayloadRetention`; se il server l'aveva già accettata, arriva due volte.
 
 ## 0.39.2 (2026-12-24)
 

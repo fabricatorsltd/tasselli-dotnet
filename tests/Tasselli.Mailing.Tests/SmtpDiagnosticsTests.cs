@@ -54,4 +54,76 @@ public sealed class SmtpDiagnosticsTests
         Assert.DoesNotContain("private-body-canary", send.ToString());
         Assert.DoesNotContain("127.0.0.1", probe.ToString());
     }
+
+    [Fact]
+    public async Task AServerThatNeverAnswersIsATimeoutThatSentNothing()
+    {
+        // The system takes the connection for the listener, and nobody greets.
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var transport = new SmtpMailTransport(
+            Options.Create(
+                new SmtpOptions
+                {
+                    Host = "127.0.0.1",
+                    Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+                    Security = SmtpSecurity.UnencryptedLoopback,
+                    TimeoutMilliseconds = 1000,
+                }
+            ),
+            TimeProvider.System
+        );
+        MailSubmissionException send =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                transport.SubmitAsync(
+                    new(
+                        "failure@example.test",
+                        "sender@example.test",
+                        ["recipient@example.test"],
+                        "Subject",
+                        "Body"
+                    )
+                )
+            );
+        MailConnectionVerificationException probe =
+            await Assert.ThrowsAsync<MailConnectionVerificationException>(() =>
+                transport.VerifyConnectionAsync()
+            );
+        Assert.Equal(MailFailure.Unavailable, send.Failure);
+        Assert.Equal(MailFailure.Unavailable, probe.Failure);
+        Assert.Equal(new(MailTransportCause.Timeout), send.Diagnostics);
+        Assert.Equal(send.Diagnostics, probe.Diagnostics);
+        // On a busy machine a connection may never have reached the queue.
+        while (listener.Pending())
+        {
+            using Socket accepted = await listener.AcceptSocketAsync();
+            Assert.Equal(0, await accepted.ReceiveAsync(new byte[1]));
+        }
+    }
+
+    // Over TLS the timeout arrives inside an IOException.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATimeoutAfterTheContentLeavesAnUnknownOutcome(
+        bool encrypted
+    )
+    {
+        Exception timeout = new TimeoutException();
+        MailSubmissionException send =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                SmtpOperation.RunAsync<bool>(
+                    submitting =>
+                    {
+                        submitting();
+                        throw encrypted
+                            ? new IOException("Read failed.", timeout)
+                            : timeout;
+                    },
+                    CancellationToken.None
+                )
+            );
+        Assert.Equal(MailFailure.UnknownOutcome, send.Failure);
+        Assert.Equal(new(MailTransportCause.Timeout), send.Diagnostics);
+    }
 }

@@ -356,6 +356,21 @@ public sealed class MailAlertSinkTests
         await Hold(harness, failing(4));
     }
 
+    // At least once: a mail that may not have arrived is sent again.
+    [Theory]
+    [InlineData(MailFailure.Unavailable)]
+    [InlineData(MailFailure.Throttled)]
+    [InlineData(MailFailure.UnknownOutcome)]
+    public async Task AMailThatMayNotHaveArrivedIsSentAgain(MailFailure failure)
+    {
+        using var harness = new Harness();
+        harness.Transport.OnSubmit = _ =>
+            throw new MailSubmissionException(failure);
+        await Assert.ThrowsAsync<AlertDeliveryRetryException>(() =>
+            harness.Sink.DeliverAsync(Alert(1), default)
+        );
+    }
+
     private static Task<AlertDeliveryRetryException> Hold(
         Harness harness,
         SecurityAlert alert

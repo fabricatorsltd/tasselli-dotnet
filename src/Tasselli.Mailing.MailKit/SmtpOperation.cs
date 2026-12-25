@@ -59,6 +59,8 @@ internal static class SmtpOperation
         catch (Exception error)
             when (error
                     is IOException
+                        // MailKit throws it when SmtpClient.Timeout passes.
+                        or TimeoutException
                         or System.Net.Sockets.SocketException
                         or SmtpProtocolException
                         or global::MailKit.ServiceNotConnectedException
@@ -80,6 +82,11 @@ internal static class SmtpOperation
 
     private static MailFailureDiagnostics Diagnose(Exception error)
     {
+        // Over TLS the timeout arrives inside another exception.
+        if (error is TimeoutException or { InnerException: TimeoutException })
+        {
+            return new(MailTransportCause.Timeout);
+        }
         if (error is global::MailKit.Security.SslHandshakeException)
         {
             return new(MailTransportCause.Tls);
