@@ -1221,6 +1221,60 @@ await foreach (JsonElement line in lines)
 }
 ```
 
+## List the chains
+
+`AddTasselliAuditChainReader<TContext>()` registers `IAuditChainReader`, which
+lists the chains of a stream with their state, for a page of your operators. It
+reads every chain with a head or with an entry that waits for its seal, in the
+order of the chain id:
+
+```csharp
+builder.Services.AddTasselliAuditChainReader<AppDbContext>();
+
+// chains is the injected IAuditChainReader.
+var query = new AuditChainQuery(AuditStream.Records);
+AuditChainPage? page = await chains.ListAsync(query, cancellationToken);
+```
+
+| Value | Meaning |
+| --- | --- |
+| `SealedSequence` | The last sealed sequence; 0 before the first seal, null without a head: no sealer has taken the chain yet, or its head was lost |
+| `Waiting` | The entries that wait for their seal, the ones the sealer takes next |
+| `CheckpointSequence`, `CheckpointAt` | The last checkpoint and when it was signed; null without one |
+| `UncoveredSince` | When the first entry after that checkpoint was sealed; null when the checkpoint covers every seal |
+
+When `Waiting` is 0 and `UncoveredSince` is null, nothing waits in the queue of
+the chain and a checkpoint covers all that is sealed. A checkpoint comes after an
+hour or 10,000 entries by default, so an `UncoveredSince` of up to about an hour
+is normal. In a closed chain `Waiting` never goes down: no sealer takes it again.
+The list finds a chain by its head or its queue: one that lost its head and has
+nothing waiting is missing from it. The verification of that chain finds the loss.
+
+- **Show it to operators only.** The ids name the partitions of every tenant.
+  Tasselli maps no route for the list and checks no permission, and
+  `IAuditReadAccess` decides for one partition: put the page behind a permission
+  of your own. The list shows no content of an entry, and reading it is not
+  recorded.
+- **Pages.** `Limit` is 1 to 100, 50 by default, and `Cursor` is the `NextCursor`
+  of the page before. An invalid query, or a cursor of another stream or database,
+  throws `Audit.InvalidValue`.
+- **Streams and databases.** One call reads one stream. With a database per tenant
+  `DatabaseIndex` names the database of the `Records` chains; `Access` is in the
+  identity database and takes 0 only. The answer is null for an unknown database,
+  one without audit tables, and an `Access` stream that no registered source of
+  Tasselli holds.
+- **Cost.** A page reads the whole queue once, with the entry and the seal of each
+  row, as each pass of the sealer does. Ask once a minute, not on every request.
+- **Row-level security.** The list is read as the application. With a policy for
+  one tenant it is then short or empty, and no error says so. Pass a
+  `contextFactory` that connects as the role `audit_status` of the script under
+  "Row-level security". It serves the `Records` stream; the host does not start
+  when you pass it with a database per tenant.
+
+The list is no proof: it checks no hash and no signature. "Verify the chain" does.
+An entry with neither a seal nor a row in the queue is not in it;
+`tasselli.audit.orphan_entries` counts those.
+
 ## Export for inspection
 
 ```csharp
@@ -2525,8 +2579,9 @@ tenants:
 | Sealer | Every chain with pending entries | Must see every chain |
 | Retention | Every chain it retires | Must see every chain |
 | Maintenance | Orphans across every chain, and requeues them into `audit_pending` | Must see every chain, and insert into `audit_pending` |
+| Status | Reads the state of every chain, for `IAuditChainReader` | Must see every chain |
 
-Give each of the three a factory of its own, and set
+Give the sealer, retention and maintenance a factory each, and set
 `RequireSealerContextFactory`, so nothing falls back to the application
 principal. The sealer and maintenance factories go to `AddTasselliAuditSealer`;
 the retention factory goes to `AddTasselliSingleTenantDatabase` (with a database
@@ -2554,7 +2609,9 @@ factory. An `AuditTrailMaintenance<TContext>` registered before
 `AddTasselliAuditSealer` wins over both. Without `maintenanceContextFactory`
 the orphan count and the requeue run as the application principal, which then
 sees only the tenant of its transaction, or none: the count is too low and no
-error says so.
+error says so. The status factory goes to `AddTasselliAuditChainReader`. When you
+do not list the chains (see "List the chains"), leave out `audit_status`: its role
+and grants, and its name in the policies below.
 
 Write the policy on `ChainId`, as an exact match. A Records chain is `Records:`
 followed by the partition, so with the tenant setting `acme` the policy admits
@@ -2586,24 +2643,29 @@ How the partition scope meets a `WITH CHECK` policy:
   admits the tenants involved, or save once per tenant.
 
 The recommended choice is an open policy per role: `USING (true)` and
-`WITH CHECK (true)` limited with `TO` to the sealer, retention and maintenance
-roles. Each role then sees every audit row, its grants still decide what it may
-do with them, and the policies of your product tables do not change. The
+`WITH CHECK (true)` limited with `TO` to the sealer, retention, maintenance and
+status roles. Each role then sees every audit row, its grants still decide what
+it may do with them, and the policies of your product tables do not change. The
 alternative is `ALTER ROLE ... BYPASSRLS` for those roles. It is shorter, but a
 role attribute applies across the whole server: the role bypasses every policy
 of every table in every database, product tables included.
 
 PostgreSQL row-level security for the audit tables. Run it after the grants
-script; it adds a maintenance role, keeps `app.tenant` as the setting name and
-puts every audit table under `FORCE ROW LEVEL SECURITY`. Tasselli's PostgreSQL
-tests run it, then write, seal, scan for orphans, requeue and retire under
-these roles:
+script; it adds a maintenance and a status role, keeps `app.tenant` as the
+setting name and puts every audit table under `FORCE ROW LEVEL SECURITY`. Tasselli's PostgreSQL
+tests run it, then write, seal, scan for orphans, requeue, retire and list the
+chains under these roles:
 
 ```sql
 CREATE ROLE audit_maintenance LOGIN;
 GRANT USAGE ON SCHEMA audit TO audit_maintenance;
 GRANT SELECT ON audit.audit_entries, audit.audit_seals TO audit_maintenance;
 GRANT SELECT, INSERT ON audit.audit_pending TO audit_maintenance;
+
+CREATE ROLE audit_status LOGIN;
+GRANT USAGE ON SCHEMA audit TO audit_status;
+GRANT SELECT ON audit.audit_entries, audit.audit_pending, audit.audit_seals,
+    audit.audit_chain_heads, audit.audit_checkpoints TO audit_status;
 
 -- True for the chain of the transaction's tenant; false while none is set.
 CREATE FUNCTION audit.tenant_chain(chain text) RETURNS boolean
@@ -2644,17 +2706,39 @@ CREATE POLICY tenant_rows ON audit.audit_retirements FOR SELECT TO audit_app
 -- Every chain for the principals that work across tenants; their grants
 -- still limit what they may do.
 CREATE POLICY every_chain ON audit.audit_entries
-    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status
+    USING (true) WITH CHECK (true);
 CREATE POLICY every_chain ON audit.audit_pending
-    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status
+    USING (true) WITH CHECK (true);
 CREATE POLICY every_chain ON audit.audit_seals
-    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status
+    USING (true) WITH CHECK (true);
 CREATE POLICY every_chain ON audit.audit_chain_heads
-    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status
+    USING (true) WITH CHECK (true);
 CREATE POLICY every_chain ON audit.audit_checkpoints
-    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status
+    USING (true) WITH CHECK (true);
 CREATE POLICY every_chain ON audit.audit_retirements
     TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+```
+
+If you ran the script of 0.39.2 or earlier, do not run it again: the policies exist.
+Create the role `audit_status` with its grants, then add it to the policies. Without
+them the list is empty and no error says so:
+
+```sql
+ALTER POLICY every_chain ON audit.audit_entries
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status;
+ALTER POLICY every_chain ON audit.audit_pending
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status;
+ALTER POLICY every_chain ON audit.audit_seals
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status;
+ALTER POLICY every_chain ON audit.audit_chain_heads
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status;
+ALTER POLICY every_chain ON audit.audit_checkpoints
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status;
 ```
 
 The retention class variant. A company partition built with
@@ -2710,13 +2794,23 @@ policy with a `FILTER` predicate and a `BLOCK` predicate `AFTER INSERT` on
 `audit_entries` and `audit_pending`, and a `FILTER` predicate on the other
 audit tables. Each calls an inline table-valued function that compares
 `ChainId` with the tenant read from `SESSION_CONTEXT`, and admits the sealer,
-retention and maintenance roles inside the predicate itself, for example with
-`IS_MEMBER('audit_sealer') = 1`, because SQL Server has no per-role policy.
+retention, maintenance and status roles inside the predicate itself, for example
+with `IS_MEMBER('audit_sealer') = 1`, because SQL Server has no per-role policy.
 Set the tenant with `sp_set_session_context` at the start of each transaction,
 and never rely on a value that an earlier use of a pooled connection left
 behind. Keep `READ_COMMITTED_SNAPSHOT ON`: the predicate adds reads to every
 query, and without it the sealer waits for uncommitted product inserts as
-described above.
+described above. The status role:
+
+```sql
+CREATE ROLE audit_status;
+ALTER ROLE audit_status ADD MEMBER [status_user];
+GRANT SELECT ON OBJECT::audit.audit_entries TO audit_status;
+GRANT SELECT ON OBJECT::audit.audit_pending TO audit_status;
+GRANT SELECT ON OBJECT::audit.audit_seals TO audit_status;
+GRANT SELECT ON OBJECT::audit.audit_chain_heads TO audit_status;
+GRANT SELECT ON OBJECT::audit.audit_checkpoints TO audit_status;
+```
 
 ## Errors and metrics
 

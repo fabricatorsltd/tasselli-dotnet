@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Scoping;
+using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Tenancy.Rows;
 
@@ -168,6 +169,42 @@ public sealed class TenantRowsHostTests
                 entry.Payload.Contains("stolen", StringComparison.Ordinal)
             );
         });
+    }
+
+    // The audit tables belong to no tenant: the list needs none and reads the
+    // same inside one.
+    [Fact]
+    public async Task The_list_of_the_audit_chains_needs_no_tenant()
+    {
+        await using LedgerHost host = await LedgerHost.StartAsync();
+        AuditChainView[] inside = [];
+        foreach (string tenantId in new[] { RowsFixture.A, RowsFixture.B })
+        {
+            await host.InAsync(tenantId, async context =>
+            {
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync();
+                context.Add(new Order { Number = tenantId });
+                await context.SaveChangesAsync();
+                await transaction.CommitAsync();
+                inside = await ListAsync(host);
+            });
+        }
+
+        AuditChainView chain = Assert.Single(await ListAsync(host));
+
+        Assert.Equal(2, chain.Waiting);
+        Assert.Equal(chain, Assert.Single(inside));
+
+        static async Task<AuditChainView[]> ListAsync(LedgerHost host) =>
+            [
+                .. (
+                    await host.Chains.ListAsync(
+                        new AuditChainQuery(AuditStream.Records),
+                        CancellationToken.None
+                    )
+                )!.Items,
+            ];
     }
 
     // The audit trail reads the old values of a row that it did not see being
@@ -474,16 +511,20 @@ public sealed class TenantRowsHostTests
         private readonly DatabaseFile _file = new();
         private readonly IHost _host;
 
+        public IAuditChainReader Chains =>
+            _host.Services.GetRequiredService<IAuditChainReader>();
+
         private LedgerHost()
         {
             HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
                 new HostApplicationBuilderSettings()
             );
-            builder.Services.AddDbContext<LedgerDb>(options =>
+            builder.Services.AddDbContextFactory<LedgerDb>(options =>
                 options.UseSqlite(_file.Connection)
             );
             builder
                 .Services.AddTasselliAuditTrail<LedgerDb>()
+                .AddTasselliAuditChainReader<LedgerDb>()
                 .AddTasselliTenantRows<LedgerDb>();
             _host = builder.Build();
         }

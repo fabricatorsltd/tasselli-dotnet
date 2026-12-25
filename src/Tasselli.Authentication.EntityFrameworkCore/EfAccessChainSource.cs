@@ -19,7 +19,12 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 /// </summary>
 public sealed class EfAccessChainSource<TContext>(
     IDbContextFactory<TContext> factory
-) : IAuditChainSource, IAuditHashSource, IAuditPendingSource, IAccessChainProbe
+)
+    : IAuditChainSource,
+        IAuditHashSource,
+        IAuditPendingSource,
+        IAuditChainListSource,
+        IAccessChainProbe
     where TContext : DbContext
 {
     private const int PageSize = 500;
@@ -72,6 +77,91 @@ public sealed class EfAccessChainSource<TContext>(
                 group.Min(row => row.OccurredUtcTicks)
             ))
             .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    // One statement, so the parts of a row are of one moment. The union and
+    // the order run in the database, whose collation the cursor follows.
+    async Task<IReadOnlyList<AuditChainState>?> IAuditChainListSource.ListChainsAsync(
+        string? after,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IQueryable<AccessChainHeadRecord> heads =
+            context.Set<AccessChainHeadRecord>();
+        IQueryable<AccessCheckpointRecord> checkpoints =
+            context.Set<AccessCheckpointRecord>();
+        IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
+        IQueryable<AccessPendingRecord> pending = Pending(context);
+        if (after is not null)
+        {
+            heads = heads.Where(head => head.ChainId.CompareTo(after) > 0);
+            pending = pending.Where(row => row.ChainId.CompareTo(after) > 0);
+        }
+        return await heads
+            .Select(head => new
+            {
+                head.ChainId,
+                Sequence = (long?)head.Sequence,
+                Waiting = 0L,
+            })
+            .Concat(
+                pending
+                    .GroupBy(row => row.ChainId)
+                    .Select(group => new
+                    {
+                        ChainId = group.Key,
+                        Sequence = (long?)null,
+                        Waiting = group.LongCount(),
+                    })
+            )
+            .GroupBy(row => row.ChainId)
+            .Select(group => new
+            {
+                ChainId = group.Key,
+                Sequence = group.Max(row => row.Sequence),
+                Waiting = group.Max(row => row.Waiting),
+            })
+            .OrderBy(row => row.ChainId)
+            .Take(limit)
+            .Select(row => new AuditChainState(
+                row.ChainId,
+                row.Sequence,
+                row.Waiting,
+                checkpoints
+                    .Where(checkpoint => checkpoint.ChainId == row.ChainId)
+                    .Max(checkpoint => (long?)checkpoint.Sequence),
+                checkpoints
+                    .Where(checkpoint => checkpoint.ChainId == row.ChainId)
+                    .OrderByDescending(checkpoint => checkpoint.Sequence)
+                    .Select(checkpoint => (long?)checkpoint.CreatedUtcTicks)
+                    .FirstOrDefault(),
+                // Two seeks: with a default for the missing checkpoint in the
+                // comparison, SQL Server reads every seal of the chain.
+                checkpoints.Any(checkpoint => checkpoint.ChainId == row.ChainId)
+                    ? seals
+                        .Where(seal =>
+                            seal.ChainId == row.ChainId
+                            && seal.Sequence
+                                > checkpoints
+                                    .Where(checkpoint =>
+                                        checkpoint.ChainId == row.ChainId
+                                    )
+                                    .Max(checkpoint => checkpoint.Sequence)
+                        )
+                        .OrderBy(seal => seal.Sequence)
+                        .Select(seal => (long?)seal.SealedUtcTicks)
+                        .FirstOrDefault()
+                    : seals
+                        .Where(seal => seal.ChainId == row.ChainId)
+                        .OrderBy(seal => seal.Sequence)
+                        .Select(seal => (long?)seal.SealedUtcTicks)
+                        .FirstOrDefault()
+            ))
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(

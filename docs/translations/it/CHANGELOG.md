@@ -246,6 +246,14 @@
   loro richiesta, e `IWebhookTraceReader` trova le consegne di una richiesta dentro uno
   scope. Nessun ricevente vede l'id. Applica la migrazione prima del codice. Un host senza
   la chiamata non ha migrazioni, e non viene salvato nulla.
+- Aggiunto `AddTasselliAuditChainReader`, che elenca le chain di audit di uno stream
+  con il loro stato: l'ultima sequenza sigillata, le voci in attesa del sigillo,
+  l'ultimo checkpoint e da quando ci sono voci che nessun checkpoint copre (RFC
+  0026). Serve a una pagina per gli operatori dietro un tuo permesso: Tasselli non
+  mappa nessuna route. Con la row-level security dagli il nuovo ruolo `audit_status`
+  della guida; dove lo script della guida è già stato eseguito, la guida ha le
+  istruzioni che aggiungono il ruolo alle policy esistenti. Un host che non lo chiama
+  non vede cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 

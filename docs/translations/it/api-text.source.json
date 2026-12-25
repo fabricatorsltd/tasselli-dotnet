@@ -3921,5 +3921,18 @@
   "The type of the event, or of a test message or challenge.",
   "When the message was stored.",
   "The subscription of the delivery, or null.",
-  "The delivery, for GetDeliveryAsync, or null."
+  "The delivery, for GetDeliveryAsync, or null.",
+  "A page request over the audit chains of one stream in one database. Cursor is the NextCursor of the previous page of the same stream and database.",
+  "How far one chain is sealed and covered by a checkpoint, as stored; no hash and no signature is checked.",
+  "The stream and the partition, such as Records:default.",
+  "The last sealed sequence; 0 before the first seal, null without a head: no sealer has taken the chain yet, or its head was lost.",
+  "The entries that wait for their seal. In a closed chain this number never goes down.",
+  "The sequence of the last checkpoint; null without one.",
+  "When the last checkpoint was signed; null without one.",
+  "When the first entry after the last checkpoint was sealed; null when the checkpoint covers every seal.",
+  "Null when the database is unknown or holds no audit tables, or when no registered source lists the Access stream. Throws Audit.InvalidValue for an invalid query or a cursor of another stream or database.",
+  "The database that holds the Records chains: 0 with one database. The Access stream takes 0 only.",
+  "1 to 100 chains; 50 by default.",
+  "Lists the audit chains of a stream with their state, in the order of their ids: every chain with a head or an entry that waits for its seal. The ids name the partitions of every tenant and nothing here decides who may see them: show the list behind a permission for operators.",
+  "Registers IAuditChainReader, the list of the audit chains with their state. Records chains are read from the database of TContext, as the application principal unless contextFactory is given: under a row-level policy for one tenant it should connect as a principal that sees every chain, or the list is short and no error says so. With a database per tenant the registered ITenantDatabaseRouter opens the database of the query, and the host refuses to start with a contextFactory. Access chains come through the registered IAuditChainSource of that stream."
 ]

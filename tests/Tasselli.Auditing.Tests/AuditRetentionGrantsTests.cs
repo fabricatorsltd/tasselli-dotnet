@@ -106,6 +106,7 @@ public sealed class AuditRetentionGrantsTests
             "audit_sealer_" + suffix,
             "audit_retention_" + suffix,
             "audit_maintenance_" + suffix,
+            "audit_status_" + suffix,
         ];
         await using (
             GrantsContext context = new RoleFactory(owner).CreateDbContext()
@@ -129,7 +130,8 @@ public sealed class AuditRetentionGrantsTests
                     "audit_maintenance",
                     roles[3],
                     StringComparison.Ordinal
-                );
+                )
+                .Replace("audit_status", roles[4], StringComparison.Ordinal);
             await using (var connection = new NpgsqlConnection(owner))
             {
                 await connection.OpenAsync();
@@ -427,11 +429,14 @@ public sealed class AuditRetentionGrantsTests
         string[] roles
     )
     {
-        RoleFactory As(string role) =>
+        RoleFactory As(string role, string? tenant = null) =>
             new(
                 new NpgsqlConnectionStringBuilder(owner)
                 {
-                    Options = "-c role=" + role,
+                    Options =
+                        "-c role="
+                        + role
+                        + (tenant is null ? "" : " -c app.tenant=" + tenant),
                 }.ConnectionString
             );
         RoleFactory app = As(roles[0]);
@@ -734,6 +739,36 @@ public sealed class AuditRetentionGrantsTests
             )
         );
 
+        // The list of the chains: every one through the status role, those of
+        // the tenant of the connection as the application, none without one.
+        RoleFactory status = As(roles[4]);
+        string[] every =
+        [
+            .. await ChainsAsync(sealer, null, context =>
+                context.Set<AuditChainHeadRecord>().Select(row => row.ChainId)
+            ),
+        ];
+        Assert.Contains(other, every);
+        Assert.Equal(
+            every.Order(StringComparer.Ordinal),
+            await ListedAsync(app, status)
+        );
+        Assert.Equal(
+            ownChains.Order(StringComparer.Ordinal),
+            await ListedAsync(As(roles[0], t1), null)
+        );
+        Assert.Empty(await ListedAsync(app, null));
+        await Denied(status, context =>
+            context.Set<AuditPendingRecord>().ExecuteDeleteAsync()
+        );
+        await Denied(status, context =>
+            context
+                .Set<AuditChainHeadRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Sequence, 0L)
+                )
+        );
+
         // The maintenance role writes no seal and cannot change or delete
         // entries.
         await Denied(maintenance, context => Insert(
@@ -817,6 +852,27 @@ public sealed class AuditRetentionGrantsTests
             await context.Database.BeginTransactionAsync();
         await SetTenantAsync(context, tenant);
         return await query(context).ToListAsync();
+    }
+
+    private static async Task<IEnumerable<string>> ListedAsync(
+        RoleFactory application,
+        RoleFactory? contextFactory
+    )
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IDbContextFactory<GrantsContext>>(application);
+        services.AddTasselliAuditChainReader<GrantsContext>(
+            contextFactory is null ? null : _ => contextFactory
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        AuditChainPage page = (
+            await provider
+                .GetRequiredService<IAuditChainReader>()
+                .ListAsync(new AuditChainQuery(AuditStream.Records), default)
+        )!;
+        return page
+            .Items.Select(chain => chain.ChainId)
+            .Order(StringComparer.Ordinal);
     }
 
     // As the guide shows: transaction-local, because connections are pooled.

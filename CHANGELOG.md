@@ -228,6 +228,13 @@
   finds the deliveries of a request inside one scope. No receiver sees the id. Apply the
   migration before the code. A host without the call has no migration, and nothing is
   stored.
+- Add `AddTasselliAuditChainReader`, which lists the audit chains of a stream with
+  their state: the last sealed sequence, the entries that wait for their seal, the
+  last checkpoint and since when entries are not covered by one (RFC 0026). It is for
+  an operators' page behind a permission of your own: Tasselli maps no route. Under
+  row-level security give it the new role `audit_status` of the guide; where the
+  script of the guide already ran, the guide has the statements that add the role to
+  the existing policies. A host that does not call it sees no change.
 
 ## 0.39.2 (2026-12-24)
 

@@ -1302,6 +1302,62 @@ await foreach (JsonElement line in lines)
 }
 ```
 
+## Elencare le chain
+
+`AddTasselliAuditChainReader<TContext>()` registra `IAuditChainReader`, che elenca
+le chain di uno stream con il loro stato, per una pagina dei tuoi operatori. Legge
+ogni chain che ha una testa o una voce in attesa del sigillo, nell'ordine dell'id
+della chain:
+
+```csharp
+builder.Services.AddTasselliAuditChainReader<AppDbContext>();
+
+// chains is the injected IAuditChainReader.
+var query = new AuditChainQuery(AuditStream.Records);
+AuditChainPage? page = await chains.ListAsync(query, cancellationToken);
+```
+
+| Valore | Significato |
+| --- | --- |
+| `SealedSequence` | L'ultima sequenza sigillata; 0 prima del primo sigillo, null senza una testa: nessun sealer ha ancora preso la chain, o la testa è andata persa |
+| `Waiting` | Le voci in attesa del sigillo, quelle che il sealer prenderà |
+| `CheckpointSequence`, `CheckpointAt` | L'ultimo checkpoint e quando è stato firmato; null se non ce n'è uno |
+| `UncoveredSince` | Quando è stata sigillata la prima voce dopo quel checkpoint; null quando il checkpoint copre ogni sigillo |
+
+Quando `Waiting` è 0 e `UncoveredSince` è null, niente aspetta nella coda della
+chain e un checkpoint copre tutto ciò che è sigillato. Un checkpoint arriva dopo
+un'ora o 10.000 voci, come valore predefinito, quindi un `UncoveredSince` fino a
+circa un'ora è normale. In una chain chiusa `Waiting` non scende mai: nessun sealer
+la prende più. L'elenco trova una chain dalla sua testa o dalla sua coda: una che ha
+perso la testa e non ha niente in attesa non compare. La verifica di quella chain
+scopre la perdita.
+
+- **Mostralo solo agli operatori.** Gli id nominano le partizioni di ogni tenant.
+  Tasselli non mappa nessuna route per l'elenco e non controlla permessi, e
+  `IAuditReadAccess` decide per una sola partizione: metti la pagina dietro un tuo
+  permesso. L'elenco non mostra il contenuto delle voci, e la sua lettura non viene
+  registrata.
+- **Pagine.** `Limit` va da 1 a 100, 50 come valore predefinito, e `Cursor` è il
+  `NextCursor` della pagina precedente. Una query non valida, o un cursore di un
+  altro stream o database, lancia `Audit.InvalidValue`.
+- **Stream e database.** Una chiamata legge uno stream. Con un database per tenant
+  `DatabaseIndex` nomina il database delle chain `Records`; `Access` sta nel database
+  delle identità e accetta solo 0. La risposta è null per un database sconosciuto,
+  per uno senza tabelle di audit e per uno stream `Access` che nessuna sorgente
+  registrata di Tasselli contiene.
+- **Costo.** Una pagina legge una volta tutta la coda, con la voce e il sigillo di
+  ogni riga, come fa ogni passata del sealer. Chiedila una volta al minuto, non a
+  ogni richiesta.
+- **Row-level security.** L'elenco viene letto come applicazione. Con una policy per
+  un solo tenant è quindi corto o vuoto, e nessun errore lo segnala. Passa una
+  `contextFactory` che si connette con il ruolo `audit_status` dello script in
+  "Row-level security". Serve lo stream `Records`; l'host non parte se la passi con
+  un database per tenant.
+
+L'elenco non è una prova: non controlla nessun hash e nessuna firma. Lo fa
+"Verificare la chain". Una voce senza sigillo e senza riga nella coda non compare; le
+conta `tasselli.audit.orphan_entries`.
+
 ## Esportare per l'ispezione
 
 ```csharp
@@ -2680,8 +2736,9 @@ Gli altri principal lavorano su tutti i tenant:
 | Sealer | Ogni chain con voci pending | Deve vedere ogni chain |
 | Retention | Ogni chain che ritira | Deve vedere ogni chain |
 | Manutenzione | Gli orfani di ogni chain, che rimette in coda in `audit_pending` | Deve vedere ogni chain e inserire in `audit_pending` |
+| Stato | Legge lo stato di ogni chain, per `IAuditChainReader` | Deve vedere ogni chain |
 
-Dai a ciascuno dei tre una factory propria e imposta
+Dai al sealer, alla retention e alla manutenzione una factory ciascuno e imposta
 `RequireSealerContextFactory`, così niente ricade sul principal
 dell'applicazione. Le factory del sealer e della manutenzione vanno ad
 `AddTasselliAuditSealer`; quella della retention va ad
@@ -2711,7 +2768,9 @@ di `AddTasselliAuditSealer` prevale su entrambe. Senza
 `maintenanceContextFactory` il conteggio degli orfani e la rimessa in coda
 girano come principal dell'applicazione, che allora vede solo il tenant della
 sua transazione, o nessuno: il conteggio risulta troppo basso e nessun errore
-lo segnala.
+lo segnala. La factory dello stato va ad `AddTasselliAuditChainReader`. Se non
+elenchi le chain (vedi "Elencare le chain"), togli `audit_status`: il ruolo con i
+suoi grant, e il suo nome nelle policy qui sotto.
 
 Scrivi la policy su `ChainId`, come corrispondenza esatta. Una chain Records è
 `Records:` seguito dalla partizione, quindi con l'impostazione del tenant
@@ -2746,25 +2805,30 @@ Come lo scope di partizione incontra una policy `WITH CHECK`:
   volta per tenant.
 
 La scelta consigliata è una policy aperta per ruolo: `USING (true)` e
-`WITH CHECK (true)` limitate con `TO` ai ruoli del sealer, della retention e
-della manutenzione. Ogni ruolo vede così ogni riga di audit, i suoi grant
+`WITH CHECK (true)` limitate con `TO` ai ruoli del sealer, della retention, della
+manutenzione e dello stato. Ogni ruolo vede così ogni riga di audit, i suoi grant
 decidono ancora cosa può farne, e le policy delle tabelle del prodotto non
 cambiano. L'alternativa è `ALTER ROLE ... BYPASSRLS` per quei ruoli. È più
 breve, ma un attributo di ruolo vale per tutto il server: il ruolo scavalca ogni
 policy di ogni tabella in ogni database, comprese quelle del prodotto.
 
 Row-level security di PostgreSQL per le tabelle di audit. Eseguila dopo lo
-script dei permessi; aggiunge un ruolo di manutenzione, usa `app.tenant` come
-nome dell'impostazione e mette ogni tabella di audit sotto
+script dei permessi; aggiunge un ruolo di manutenzione e uno per lo stato, usa
+`app.tenant` come nome dell'impostazione e mette ogni tabella di audit sotto
 `FORCE ROW LEVEL SECURITY`. I test PostgreSQL di Tasselli la eseguono, poi
-scrivono, sigillano, cercano gli orfani, li rimettono in coda e ritirano con
-questi ruoli:
+scrivono, sigillano, cercano gli orfani, li rimettono in coda, ritirano ed
+elencano le chain con questi ruoli:
 
 ```sql
 CREATE ROLE audit_maintenance LOGIN;
 GRANT USAGE ON SCHEMA audit TO audit_maintenance;
 GRANT SELECT ON audit.audit_entries, audit.audit_seals TO audit_maintenance;
 GRANT SELECT, INSERT ON audit.audit_pending TO audit_maintenance;
+
+CREATE ROLE audit_status LOGIN;
+GRANT USAGE ON SCHEMA audit TO audit_status;
+GRANT SELECT ON audit.audit_entries, audit.audit_pending, audit.audit_seals,
+    audit.audit_chain_heads, audit.audit_checkpoints TO audit_status;
 
 -- True for the chain of the transaction's tenant; false while none is set.
 CREATE FUNCTION audit.tenant_chain(chain text) RETURNS boolean
@@ -2805,17 +2869,39 @@ CREATE POLICY tenant_rows ON audit.audit_retirements FOR SELECT TO audit_app
 -- Every chain for the principals that work across tenants; their grants
 -- still limit what they may do.
 CREATE POLICY every_chain ON audit.audit_entries
-    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status
+    USING (true) WITH CHECK (true);
 CREATE POLICY every_chain ON audit.audit_pending
-    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status
+    USING (true) WITH CHECK (true);
 CREATE POLICY every_chain ON audit.audit_seals
-    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status
+    USING (true) WITH CHECK (true);
 CREATE POLICY every_chain ON audit.audit_chain_heads
-    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status
+    USING (true) WITH CHECK (true);
 CREATE POLICY every_chain ON audit.audit_checkpoints
-    TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status
+    USING (true) WITH CHECK (true);
 CREATE POLICY every_chain ON audit.audit_retirements
     TO audit_sealer, audit_retention, audit_maintenance USING (true) WITH CHECK (true);
+```
+
+Se hai eseguito lo script della 0.39.2 o precedente, non eseguirlo di nuovo: le policy
+esistono già. Crea il ruolo `audit_status` con i suoi grant, poi aggiungilo alle policy.
+Senza, l'elenco è vuoto e nessun errore lo segnala:
+
+```sql
+ALTER POLICY every_chain ON audit.audit_entries
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status;
+ALTER POLICY every_chain ON audit.audit_pending
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status;
+ALTER POLICY every_chain ON audit.audit_seals
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status;
+ALTER POLICY every_chain ON audit.audit_chain_heads
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status;
+ALTER POLICY every_chain ON audit.audit_checkpoints
+    TO audit_sealer, audit_retention, audit_maintenance, audit_status;
 ```
 
 La variante per le classi di retention. Una partizione di azienda costruita con
@@ -2873,13 +2959,23 @@ con un predicato `FILTER` e un predicato `BLOCK` `AFTER INSERT` su
 `audit_entries` e `audit_pending`, e un predicato `FILTER` sulle altre tabelle
 di audit. Ognuno chiama una funzione inline con valori di tabella che confronta
 `ChainId` con il tenant letto da `SESSION_CONTEXT`, e ammette i ruoli del
-sealer, della retention e della manutenzione dentro il predicato stesso, per
-esempio con `IS_MEMBER('audit_sealer') = 1`, perché SQL Server non ha policy per
-ruolo. Imposta il tenant con `sp_set_session_context` all'inizio di ogni
+sealer, della retention, della manutenzione e dello stato dentro il predicato
+stesso, per esempio con `IS_MEMBER('audit_sealer') = 1`, perché SQL Server non ha
+policy per ruolo. Imposta il tenant con `sp_set_session_context` all'inizio di ogni
 transazione, e non fare mai affidamento su un valore lasciato da un uso
 precedente di una connessione in pool. Tieni `READ_COMMITTED_SNAPSHOT ON`: il
 predicato aggiunge letture a ogni query, e senza di esso il sealer aspetta gli
-inserimenti non confermati del prodotto come descritto sopra.
+inserimenti non confermati del prodotto come descritto sopra. Il ruolo dello stato:
+
+```sql
+CREATE ROLE audit_status;
+ALTER ROLE audit_status ADD MEMBER [status_user];
+GRANT SELECT ON OBJECT::audit.audit_entries TO audit_status;
+GRANT SELECT ON OBJECT::audit.audit_pending TO audit_status;
+GRANT SELECT ON OBJECT::audit.audit_seals TO audit_status;
+GRANT SELECT ON OBJECT::audit.audit_chain_heads TO audit_status;
+GRANT SELECT ON OBJECT::audit.audit_checkpoints TO audit_status;
+```
 
 ## Errori e metriche
 
