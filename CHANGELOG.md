@@ -201,6 +201,15 @@
   process without DNS can create subscriptions: the host name of a URL is resolved
   and checked only at every delivery, which refuses the same addresses as before. A
   wrong name is then accepted; turn `VerifyEndpoints` on with it.
+- Add `WebhookOptions.PerGroupInFlight`, opt-in (RFC 0026), a cap for the webhook
+  deliveries in flight of a group of scopes, such as the clients of one account, over
+  all nodes. Nodes that claim at the same moment can pass it for a short while, like
+  the other caps. A group also takes one turn among the others. `IWebhookScopeGroups`
+  puts a scope in its group. A host that uses them calls `ApplyTasselliWebhookGroups`,
+  which adds the table `webhook_scope_groups`, applies the migration, sets the groups
+  and then the option. With the documented row-level security, give both roles their
+  rights on the table; the dispatcher only reads it. A host that makes no call has no
+  migration and sends the same queries.
 
 ## 0.39.2 (2026-12-24)
 

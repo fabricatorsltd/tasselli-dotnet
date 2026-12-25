@@ -918,22 +918,37 @@ internal sealed partial class WebhookWorker(
             PausedUntil = subscription.PausedUntilUtcTicks ?? 0,
         };
 
-    // The scopes with a row that a claim can take now, by name from the one
-    // after the last scope read and around, so every scope gets its turn
-    // whatever the age of the others' rows. A scope or a subscription that is
-    // full takes no place of the choice. The full ones are two sets that the
-    // database reads once from the live leases, not a count for each due row.
-    private IQueryable<string> OpenScopes(DbContext context, long now)
-    {
-        string served = _served;
-        int perScope = Settings.PerScopeInFlight;
-        int perSubscription = Settings.PerSubscriptionInFlight;
-        IQueryable<WebhookDeliveryRecord> flying = context
+    // The rows in flight on every node, the ones whose check failed included.
+    private static IQueryable<WebhookDeliveryRecord> Flying(
+        DbContext context,
+        long now
+    ) =>
+        context
             .Set<WebhookDeliveryRecord>()
             .Where(row =>
                 row.State == WebhookDeliveryState.Leased
                 && row.LeaseExpiresUtcTicks > now
             );
+
+    // The scopes with a row that a claim can take now, by name from the one
+    // after the last scope read and around, so every scope gets its turn
+    // whatever the age of the others' rows.
+    private IQueryable<string> OpenScopes(DbContext context, long now)
+    {
+        string served = _served;
+        return ScopesWithRoom(context, now)
+            .OrderBy(scope => scope.CompareTo(served) > 0 ? 0 : 1)
+            .ThenBy(scope => scope);
+    }
+
+    // A scope or a subscription that is full takes no place of the choice. The
+    // full ones are two sets that the database reads once from the live
+    // leases, not a count for each due row.
+    private IQueryable<string> ScopesWithRoom(DbContext context, long now)
+    {
+        int perScope = Settings.PerScopeInFlight;
+        int perSubscription = Settings.PerSubscriptionInFlight;
+        IQueryable<WebhookDeliveryRecord> flying = Flying(context, now);
         IQueryable<string> fullScopes = flying
             .GroupBy(row => row.Scope)
             .Where(group => group.Count() >= perScope)
@@ -948,9 +963,7 @@ internal sealed partial class WebhookWorker(
                 && !fullSubscriptions.Contains(row.SubscriptionId)
             )
             .Select(row => row.Scope)
-            .Distinct()
-            .OrderBy(scope => scope.CompareTo(served) > 0 ? 0 : 1)
-            .ThenBy(scope => scope);
+            .Distinct();
     }
 
     // Reads the next scopes with room, then the rows of each: a scope is read
@@ -958,7 +971,8 @@ internal sealed partial class WebhookWorker(
     // within the in-flight caps. The rows are taken round robin across the
     // scopes read, those with the fewest deliveries in flight first, so a slot
     // that frees goes to a scope that waits rather than to the slow one that
-    // held it. At most take rows are chosen.
+    // held it. At most take rows are chosen. With PerGroupInFlight a group of
+    // scopes takes the place of one scope.
     private async Task<List<Guid>> ChooseAsync(
         DbContext context,
         long now,
@@ -966,13 +980,146 @@ internal sealed partial class WebhookWorker(
         CancellationToken cancellationToken
     )
     {
-        string[] names = await OpenScopes(context, now)
-            .Take(runtime.Store.BatchSize)
-            .ToArrayAsync(cancellationToken);
-        if (names.Length == 0)
+        Turn[] open = Settings.PerGroupInFlight is { } cap
+            ? await OpenTurns(context, now, cap)
+                .Take(runtime.Store.BatchSize)
+                .ToArrayAsync(cancellationToken)
+            :
+            [
+                .. (
+                    await OpenScopes(context, now)
+                        .Take(runtime.Store.BatchSize)
+                        .ToArrayAsync(cancellationToken)
+                ).Select(scope => new Turn { Scope = scope }),
+            ];
+        if (open.Length == 0)
         {
             return [];
         }
+        string[] names = [.. open.Select(turn => turn.Scope)];
+        Flight[] flying = Settings.PerGroupInFlight is null
+            ? await FlightsAsync(context, now, names, cancellationToken)
+            : await GroupFlightsAsync(context, now, names, cancellationToken);
+        // The first round takes one row from each scope, so once take scopes
+        // have rows the rest cannot be chosen and are not read. The next claim
+        // starts after the furthest scope read: one passed over before it has
+        // a delivery in flight, since those with none go first and in order.
+        (Turn Turn, int InFlight, int Index)[] ordered =
+        [
+            .. open.Select(
+                    (turn, index) =>
+                        (
+                            Turn: turn,
+                            InFlight: flying
+                                .Where(row => row.Turn == turn.Scope)
+                                .Sum(row => row.Count),
+                            Index: index
+                        )
+                )
+                .OrderBy(item => item.InFlight)
+                .ThenBy(item => item.Index),
+        ];
+        int furthest = 0;
+        var chosen = new List<Guid>();
+        var lines = new List<Line>();
+        foreach (
+            (Turn Turn, int InFlight, int Index)[] part in ordered.Chunk(take)
+        )
+        {
+            if (chosen.Count >= take)
+            {
+                break;
+            }
+            Line[] next = await OpenLinesAsync(
+                context,
+                now,
+                [.. part.Select(item => (item.Turn, item.InFlight))],
+                cancellationToken
+            );
+            for (int place = 0; place < part.Length; place++)
+            {
+                if (chosen.Count >= take)
+                {
+                    break;
+                }
+                furthest = Math.Max(furthest, part[place].Index);
+                if (await NextAsync(next[place]) is { } id)
+                {
+                    chosen.Add(id);
+                    lines.Add(next[place]);
+                }
+            }
+        }
+        _served = names[furthest];
+        while (chosen.Count < take && lines.Count > 0)
+        {
+            foreach (Line line in lines.ToArray())
+            {
+                if (chosen.Count >= take)
+                {
+                    break;
+                }
+                if (await NextAsync(line) is { } id)
+                {
+                    chosen.Add(id);
+                }
+                else
+                {
+                    lines.Remove(line);
+                }
+            }
+        }
+        return chosen;
+
+        // The next row of a turn: the first one of each of its scopes, which
+        // are read only when their turn comes, then the others around.
+        async Task<Guid?> NextAsync(Line line)
+        {
+            if (line.Room <= 0)
+            {
+                return null;
+            }
+            while (line.Unread.TryDequeue(out string? scope))
+            {
+                Queue<Guid> rows = await ReadScopeAsync(
+                    context,
+                    now,
+                    scope,
+                    line.Room,
+                    flying,
+                    cancellationToken
+                );
+                if (rows.TryDequeue(out Guid first))
+                {
+                    if (line.Group is { } group)
+                    {
+                        _groupServed[group] = scope;
+                    }
+                    line.Read.Enqueue(rows);
+                    line.Room--;
+                    return first;
+                }
+            }
+            while (line.Read.TryDequeue(out Queue<Guid>? rows))
+            {
+                if (rows.TryDequeue(out Guid id))
+                {
+                    line.Read.Enqueue(rows);
+                    line.Room--;
+                    return id;
+                }
+            }
+            return null;
+        }
+    }
+
+    private static async Task<Flight[]> FlightsAsync(
+        DbContext context,
+        long now,
+        string[] names,
+        CancellationToken cancellationToken
+    )
+    {
         var flying = await context
             .Set<WebhookDeliveryRecord>()
             .AsNoTracking()
@@ -989,127 +1136,101 @@ internal sealed partial class WebhookWorker(
                 Count = group.Count(),
             })
             .ToArrayAsync(cancellationToken);
-        // The first round takes one row from each scope, so once take scopes
-        // have rows the rest cannot be chosen and are not read. The next claim
-        // starts after the furthest scope read: one passed over before it has
-        // a delivery in flight, since those with none go first and in order.
-        (string Scope, int InFlight, int Index)[] ordered =
+        return
         [
-            .. names
-                .Select(
-                    (scope, index) =>
-                        (
-                            Scope: scope,
-                            InFlight: flying
-                                .Where(row => row.Scope == scope)
-                                .Sum(row => row.Count),
-                            Index: index
-                        )
-                )
-                .OrderBy(item => item.InFlight)
-                .ThenBy(item => item.Index),
+            .. flying.Select(row => new Flight(
+                row.Scope,
+                row.Scope,
+                row.SubscriptionId,
+                row.Count
+            )),
         ];
-        int furthest = 0;
-        var turns = new List<Queue<Guid>>();
-        foreach ((string Scope, int InFlight, int Index) item in ordered)
+    }
+
+    // The rows of one scope that fit in its caps, at most most of them.
+    private async Task<Queue<Guid>> ReadScopeAsync(
+        DbContext context,
+        long now,
+        string scope,
+        int most,
+        Flight[] flying,
+        CancellationToken cancellationToken
+    )
+    {
+        var picks = new Queue<Guid>();
+        int room = Math.Min(
+            most,
+            Settings.PerScopeInFlight
+                - flying.Where(row => row.Scope == scope).Sum(row => row.Count)
+        );
+        if (room <= 0)
         {
-            if (turns.Count >= take)
+            return picks;
+        }
+        Guid[] full =
+        [
+            .. flying
+                .Where(row =>
+                    row.Scope == scope
+                    && row.Count >= Settings.PerSubscriptionInFlight
+                )
+                .Select(row => row.SubscriptionId),
+        ];
+        var subscriptions = await ReadyRows(context, now)
+            .Where(row =>
+                row.Scope == scope && !full.Contains(row.SubscriptionId)
+            )
+            .GroupBy(row => row.SubscriptionId)
+            .Select(group => new
             {
-                break;
-            }
-            furthest = Math.Max(furthest, item.Index);
-            int room = Settings.PerScopeInFlight - item.InFlight;
-            var ids = new Queue<Guid>();
-            if (room > 0)
-            {
-                Guid[] full =
-                [
-                    .. flying
+                Subscription = group.Key,
+                Since = group.Min(row => row.Since),
+                PausedUntil = group.Max(row => row.PausedUntil),
+            })
+            .OrderBy(entry => entry.Since)
+            .Take(room)
+            .ToArrayAsync(cancellationToken);
+        foreach (var subscription in subscriptions)
+        {
+            int cap = Math.Min(
+                room - picks.Count,
+                Settings.PerSubscriptionInFlight
+                    - flying
                         .Where(row =>
-                            row.Scope == item.Scope
-                            && row.Count >= Settings.PerSubscriptionInFlight
+                            row.SubscriptionId == subscription.Subscription
                         )
-                        .Select(row => row.SubscriptionId),
-                ];
-                var subscriptions = await ReadyRows(context, now)
-                    .Where(row =>
-                        row.Scope == item.Scope
-                        && !full.Contains(row.SubscriptionId)
-                    )
-                    .GroupBy(row => row.SubscriptionId)
-                    .Select(group => new
-                    {
-                        Subscription = group.Key,
-                        Since = group.Min(row => row.Since),
-                        PausedUntil = group.Max(row => row.PausedUntil),
-                    })
-                    .OrderBy(entry => entry.Since)
-                    .Take(room)
-                    .ToArrayAsync(cancellationToken);
-                foreach (var subscription in subscriptions)
-                {
-                    int cap = Math.Min(
-                        room - ids.Count,
-                        Settings.PerSubscriptionInFlight
-                            - flying
-                                .Where(row =>
-                                    row.SubscriptionId
-                                    == subscription.Subscription
-                                )
-                                .Sum(row => row.Count)
-                    );
-                    if (cap <= 0)
-                    {
-                        continue;
-                    }
-                    // After a pause the rows it held go by the attempts they
-                    // had, fewest first, so one the endpoint always refuses
-                    // never keeps the others from their turn. The length of
-                    // the pause is the subscription's, so a first attempt does
-                    // not shorten it. A test goes first: a person waits.
-                    long paused = subscription.PausedUntil;
-                    Guid[] rows = await Claimable(context, now)
-                        .Where(row =>
-                            row.Scope == item.Scope
-                            && row.SubscriptionId == subscription.Subscription
-                        )
-                        .OrderByDescending(row => row.Ping)
-                        .ThenBy(row =>
-                            row.DueUtcTicks < paused ? paused : row.DueUtcTicks
-                        )
-                        .ThenBy(row => row.Attempts)
-                        .ThenBy(row => row.Id)
-                        .Take(cap)
-                        .Select(row => row.Id)
-                        .ToArrayAsync(cancellationToken);
-                    foreach (Guid id in rows)
-                    {
-                        ids.Enqueue(id);
-                    }
-                }
-            }
-            if (ids.Count > 0)
+                        .Sum(row => row.Count)
+            );
+            if (cap <= 0)
             {
-                turns.Add(ids);
+                continue;
+            }
+            // After a pause the rows it held go by the attempts they had,
+            // fewest first, so one the endpoint always refuses never keeps the
+            // others from their turn. The length of the pause is the
+            // subscription's, so a first attempt does not shorten it. A test
+            // goes first: a person waits.
+            long paused = subscription.PausedUntil;
+            Guid[] rows = await Claimable(context, now)
+                .Where(row =>
+                    row.Scope == scope
+                    && row.SubscriptionId == subscription.Subscription
+                )
+                .OrderByDescending(row => row.Ping)
+                .ThenBy(row =>
+                    row.DueUtcTicks < paused ? paused : row.DueUtcTicks
+                )
+                .ThenBy(row => row.Attempts)
+                .ThenBy(row => row.Id)
+                .Take(cap)
+                .Select(row => row.Id)
+                .ToArrayAsync(cancellationToken);
+            foreach (Guid id in rows)
+            {
+                picks.Enqueue(id);
             }
         }
-        _served = names[furthest];
-        var chosen = new List<Guid>();
-        while (chosen.Count < take && turns.Any(queue => queue.Count > 0))
-        {
-            foreach (Queue<Guid> queue in turns)
-            {
-                if (chosen.Count >= take)
-                {
-                    break;
-                }
-                if (queue.Count > 0)
-                {
-                    chosen.Add(queue.Dequeue());
-                }
-            }
-        }
-        return chosen;
+        return picks;
     }
 
     // Restarts the lease for the send and its marks and counts the attempt;
@@ -2069,6 +2190,37 @@ internal sealed partial class WebhookWorker(
         string Types,
         long CreatedUtcTicks
     );
+
+    // What takes one turn of a claim: a scope or, with PerGroupInFlight, a
+    // group, named by the first of its scopes.
+    internal sealed class Turn
+    {
+        public required string Scope { get; init; }
+        public bool Grouped { get; init; }
+    }
+
+    // The deliveries of a subscription in flight, and the turn they count for.
+    private sealed record Flight(
+        string Turn,
+        string Scope,
+        Guid SubscriptionId,
+        int Count
+    );
+
+    // A turn while a claim takes its rows: the scopes not read yet, the rows
+    // left of those read, and the rows it may still take. Group is the first
+    // scope of the group, or null.
+    private sealed class Line(
+        string? group,
+        IEnumerable<string> scopes,
+        int room
+    )
+    {
+        public string? Group { get; } = group;
+        public Queue<string> Unread { get; } = new(scopes);
+        public Queue<Queue<Guid>> Read { get; } = new();
+        public int Room { get; set; } = room;
+    }
 
     private sealed class Ready
     {

@@ -187,6 +187,57 @@ manutenzione.
   poco tempo possono essere in corso fino a tante volte i limiti quanti sono i
   nodi.
 
+### Limitare un gruppo di scope
+
+`PerScopeInFlight` limita uno scope. Quando un cliente ha molti scope, per esempio uno
+per ogni sua applicazione, quattro lenti possono occupare tutti gli 8 posti di un nodo.
+Metti gli scope di un cliente in un gruppo e limita il gruppo:
+
+```csharp
+// in OnModelCreating, next to ApplyTasselliWebhooks: one more table
+modelBuilder.ApplyTasselliWebhookGroups();
+
+// in the process that dispatches
+options.PerGroupInFlight = 5;
+
+// when you create a client, before anyone adds a subscription to its scope
+await groups.SetAsync(client.Scope, client.AccountId, ct); // IWebhookScopeGroups
+```
+
+- **Il limite** è almeno `PerScopeInFlight` e al massimo `Parallelism` - 1, quindi da
+  4 a 7 con i valori predefiniti, ed è spento per impostazione predefinita. Conta ogni
+  consegna in corso degli scope del gruppo su tutti i nodi, messaggi di prova e
+  challenge compresi. Un nodo non prende mai più del limite, ma nodi che prendono
+  nello stesso momento possono superarlo per poco tempo, come i limiti di uno scope e
+  di una sottoscrizione; la presa successiva conta ciò che hanno preso. I posti di un
+  nodo morto tornano liberi alla fine dei suoi lease. Un gruppo con scope in più
+  database ha il limite in ciascuno.
+- **Turni.** Un gruppo ha un turno tra gli altri, come uno scope senza gruppo, e i suoi
+  scope fanno a turno al suo interno. Un gruppo con trenta scope in attesa e posto per
+  una sola consegna li serve tutti, uno alla volta.
+- **Il gruppo** è un testo opaco da 1 a 200 caratteri, come l'id di un account. Usane
+  uno che non nomini una persona: la cancellazione del soggetto non legge questa
+  tabella. Lo confronta il database, quindi con una collation che ignora le maiuscole,
+  quella predefinita di SQL Server, `ACME` e `acme` sono un solo gruppo.
+- **Cambi.** Un'altra chiamata a `SetAsync` sposta lo scope, e `null` lo toglie: ciò che
+  è in corso conta per il nuovo gruppo dalla presa successiva, e una presa in corso
+  durante lo spostamento può contarlo per l'uno o per l'altro. Uno scope senza gruppo
+  mantiene gli altri limiti. Nessuna route e nessun campo di una richiesta imposta il
+  gruppo, quindi un tenant non può uscire dal proprio, e nessun membro lo rilegge.
+- **Dimensionalo per i gruppi lenti.** Due gruppi lenti con un limite di 4 riempiono
+  comunque 8 posti: tieni `Parallelism` sopra il limite moltiplicato per i gruppi lenti
+  da reggere. Una consegna il cui
+  [controllo è fallito](doc:outbound-webhooks#ask-the-host-before-every-attempt)
+  mantiene il suo posto, ora per tutto il gruppo, quindi metti il limite sopra
+  `PerScopeInFlight`.
+
+Per aggiungerlo a un host in esercizio: aggiungi la chiamata nel modello e la sua
+migrazione, rilascia, chiama `SetAsync` una volta per ogni scope da raggruppare e
+imposta l'opzione per ultima. Il limite vale quando ce l'ha ogni nodo che consegna. Con
+l'opzione impostata e la tabella non mappata, il passaggio di quel database fallisce e
+un errore nel log nomina la chiamata mancante: lì nulla viene inviato, disabilitato o
+eliminato finché non la aggiungi.
+
 ### Chiedere all'host prima di ogni tentativo
 
 La distribuzione decide chi riceve un messaggio, e un tentativo può partire fino
@@ -750,7 +801,7 @@ pubblicazione è rifiutata e annulla con sé la tua transazione. Nell'ordine:
 5. Pubblica un evento e controlla che arrivi, e che un elenco senza scope sia
    vuoto.
 
-Per tornare indietro, esegui `DISABLE ROW LEVEL SECURITY` sulle sei tabelle come
+Per tornare indietro, esegui `DISABLE ROW LEVEL SECURITY` su queste tabelle come
 loro proprietario, e ridai al vecchio login i diritti che hai revocato.
 
 Lo script presuppone lo schema di `ApplyTasselliWebhooks("webhooks")` e i nomi
@@ -870,9 +921,29 @@ CREATE POLICY every_scope ON webhooks.webhook_attempts
     TO webhook_dispatcher USING (true) WITH CHECK (true);
 ```
 
+Con [`ApplyTasselliWebhookGroups`](doc:outbound-webhooks#cap-a-group-of-scopes) c'è una
+tabella in più, che il dispatcher legge soltanto. Quando una policy nasconde le sue righe
+al dispatcher, ogni scope conta come uno senza gruppo: il limite è spento e nessun errore
+lo dice. Senza il diritto di leggere la tabella ogni presa del database fallisce, quindi
+lì nulla viene inviato, e il log ha il tipo dell'errore. Row-level security di PostgreSQL per i gruppi di
+scope dei webhook:
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON webhooks.webhook_scope_groups TO webhook_app;
+GRANT SELECT ON webhooks.webhook_scope_groups TO webhook_dispatcher;
+
+ALTER TABLE webhooks.webhook_scope_groups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_scope_groups FORCE ROW LEVEL SECURITY;
+CREATE POLICY scope_rows ON webhooks.webhook_scope_groups TO webhook_app
+    USING ("Scope" = webhooks.current_scope())
+    WITH CHECK ("Scope" = webhooks.current_scope());
+CREATE POLICY every_scope ON webhooks.webhook_scope_groups
+    FOR SELECT TO webhook_dispatcher USING (true);
+```
+
 Su cosa si basa ogni tabella:
 
-- Sottoscrizioni, segreti, messaggi, consegne e tentativi hanno `Scope`, e la
+- Sottoscrizioni, segreti, messaggi, consegne, tentativi e gruppi hanno `Scope`, e la
   policy lo confronta. L'applicazione non modifica mai un messaggio e non scrive
   mai un tentativo, quindi non ne ha il diritto.
 - `webhook_message_subjects` non ha uno scope. Le sue righe sono visibili tramite
@@ -1001,8 +1072,8 @@ route (o il tuo codice) chiedono prima a `IWebhookAccess`.
   orologi dei nodi con NTP, perché un messaggio pubblicato entro lo scarto dal
   cambio può cadere da entrambe le parti.
 - **Eliminare** rimuove la sottoscrizione con i suoi segreti, le consegne e i
-  tentativi. `PurgeScopeAsync(scope)` elimina ogni riga di uno scope: chiamala
-  dalla procedura di rimozione dei tenant del tuo host.
+  tentativi. `PurgeScopeAsync(scope)` elimina ogni riga di uno scope, compreso il suo
+  gruppo: chiamala dalla procedura di rimozione dei tenant del tuo host.
 
 ### Test, log, riconsegna e recupero
 
@@ -1249,14 +1320,16 @@ ricevuto un contesto di un altro database.
 
 **Audit.** Con `IAuditTrail` registrato, ogni modifica di gestione aggiunge una
 voce nella stessa transazione, con tipo di entità `tasselli.webhook-subscription`,
-chiave l'id della sottoscrizione (lo scope per un'eliminazione dello scope) e un
-codice motivo: `webhooks.subscription-created`, `-updated`, `webhooks.url-changed`,
+chiave l'id della sottoscrizione (lo scope per un'eliminazione dello scope e per un
+cambio del suo gruppo) e un codice motivo:
+`webhooks.subscription-created`, `-updated`, `webhooks.url-changed`,
 `webhooks.subscription-enabled`, `-disabled`, `-deleted`,
 `webhooks.secret-rotated`, `-imported`, `-expired`,
 `webhooks.secrets-resealed`, `webhooks.test-sent`, `webhooks.challenge-sent`,
 `webhooks.redelivered`, `webhooks.recovered`,
-`webhooks.recovered-across-url-change`, `webhooks.scope-purged`, e, con un
-attore di sistema, `webhooks.subscription-verified` e
+`webhooks.recovered-across-url-change`, `webhooks.scope-purged`,
+`webhooks.scope-group-changed` e, con un attore di sistema,
+`webhooks.subscription-verified` e
 `webhooks.subscription-auto-disabled` con il motivo
 (`failing`, `gone`, `host` o `rejected`). Le modifiche ai
 campi registrano l'origine dell'URL (schema, host, porta), mai il percorso né la
@@ -1380,13 +1453,14 @@ groups:
         for: 10m
 ```
 
-`due` conta anche le consegne che aspettano un posto libero sotto
-`PerScopeInFlight` e `PerSubscriptionInFlight`. Un tenant con molti eventi e un
-endpoint lento può quindi alzare l'età mentre gli altri sono serviti: guarda il log
-delle consegne prima di aggiungere nodi. Lo stesso fa un endpoint che risponde di
-nuovo dopo un lungo guasto: la sua pausa è azzerata, e ogni consegna del suo arretrato
-conta dalla propria scadenza finché non è inviata. Un `later` alto da solo significa
-che gli endpoint falliscono, non che il dispatcher è lento.
+`due` conta anche le consegne che aspettano un posto libero sotto `PerScopeInFlight` e
+`PerSubscriptionInFlight`, o sotto `PerGroupInFlight` quando è impostato. Un tenant
+con molti eventi e un endpoint lento può quindi alzare l'età mentre gli altri sono
+serviti: guarda il log delle consegne prima di aggiungere nodi. Lo stesso fa un
+endpoint che risponde di nuovo dopo un lungo guasto: la sua pausa è azzerata, e ogni
+consegna del suo arretrato conta dalla propria scadenza finché non è inviata. Un
+`later` alto da solo significa che gli endpoint falliscono, non che il dispatcher è
+lento.
 
 ## Operazioni e sicurezza
 

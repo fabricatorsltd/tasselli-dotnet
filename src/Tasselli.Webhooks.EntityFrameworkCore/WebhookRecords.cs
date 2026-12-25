@@ -33,6 +33,25 @@ public static class WebhookModelBuilderExtensions
             .ApplyConfiguration(new WebhookDeliveryConfiguration(schema))
             .ApplyConfiguration(new WebhookAttemptConfiguration(schema));
     }
+
+    /// <summary>
+    /// Maps webhook_scope_groups, the group of each scope, for
+    /// PerGroupInFlight and IWebhookScopeGroups. Only a host that uses them
+    /// calls it, next to ApplyTasselliWebhooks, and generates the migration.
+    /// </summary>
+    /// <param name="modelBuilder">The model builder of the context.</param>
+    /// <param name="schema">The schema, or null for the default one.</param>
+    /// <returns>The model builder.</returns>
+    public static ModelBuilder ApplyTasselliWebhookGroups(
+        this ModelBuilder modelBuilder,
+        string? schema = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        return modelBuilder.ApplyConfiguration(
+            new WebhookScopeGroupConfiguration(schema)
+        );
+    }
 }
 
 // The state of a message on its way to the subscriptions.
@@ -53,6 +72,7 @@ internal static class WebhookTableNames
     public const string Subjects = "webhook_message_subjects";
     public const string Deliveries = "webhook_deliveries";
     public const string Attempts = "webhook_attempts";
+    public const string ScopeGroups = "webhook_scope_groups";
 }
 
 internal sealed class WebhookSubscriptionRecord
@@ -176,12 +196,25 @@ internal sealed class WebhookAttemptRecord
     public override string ToString() => "[webhook attempt record]";
 }
 
+internal sealed class WebhookScopeGroupRecord
+{
+    public string Scope { get; set; } = "";
+    public string Group { get; set; } = "";
+
+    public override string ToString() => "[webhook scope group record]";
+
+    public static bool IsMapped(DbContext context) =>
+        context.Model.FindEntityType(typeof(WebhookScopeGroupRecord))
+            is not null;
+}
+
 // The sizes of the columns.
 internal static class WebhookColumns
 {
     public const int UrlLength = 2048;
     public const int TypesLength = 16_384;
     public const int ActorLength = 200;
+    public const int GroupLength = 200;
     public const int MessageIdLength = 40;
     public const int ProtectedSecretLength = 1024;
     public const int SealedExcerptLength = 1024;
@@ -356,6 +389,24 @@ internal sealed class WebhookAttemptConfiguration(string? schema = null)
         builder
             .Property(row => row.SealedExcerpt)
             .HasMaxLength(WebhookColumns.SealedExcerptLength);
+    }
+}
+
+internal sealed class WebhookScopeGroupConfiguration(string? schema = null)
+    : IEntityTypeConfiguration<WebhookScopeGroupRecord>
+{
+    public void Configure(EntityTypeBuilder<WebhookScopeGroupRecord> builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        WebhookColumns.Table(builder, schema, WebhookTableNames.ScopeGroups);
+        builder.HasKey(row => row.Scope);
+        builder.Property(row => row.Scope).HasMaxLength(200);
+        builder
+            .Property(row => row.Group)
+            .IsRequired()
+            .HasMaxLength(WebhookColumns.GroupLength);
+        // The scope too: a claim reads the first scope of a group.
+        builder.HasIndex(row => new { row.Group, row.Scope });
     }
 }
 

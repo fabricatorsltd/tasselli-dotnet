@@ -136,7 +136,9 @@ internal sealed class WebhookDispatcher : BackgroundService
     }
 
     // Checked once per index: a database whose context does not map the
-    // tables is logged once and checked again at the next pass.
+    // tables is logged once and checked again at the next pass. One that lacks
+    // only the table of a cap that is set fails its passes instead, since
+    // sending without the cap is not what the host asked for.
     private async Task<bool> MapsAsync(
         TenantDatabase database,
         CancellationToken cancellationToken
@@ -150,6 +152,7 @@ internal sealed class WebhookDispatcher : BackgroundService
             }
         }
         bool maps;
+        bool misses;
         await using (
             DbContext context = await _router.OpenAsync(
                 database,
@@ -161,9 +164,26 @@ internal sealed class WebhookDispatcher : BackgroundService
             maps =
                 context.Model.FindEntityType(typeof(WebhookMessageRecord))
                     is not null;
+            misses =
+                _runtime.Options.PerGroupInFlight is not null
+                && !WebhookScopeGroupRecord.IsMapped(context);
         }
         lock (_gate)
         {
+            if (maps && misses)
+            {
+                // The passes log only the type of what fails them.
+                if (_unmapped.Add(database.Index))
+                {
+                    _logger.LogError(
+                        "PerGroupInFlight is set but database {Index} does not map webhook_scope_groups: nothing is sent, disabled or deleted there until its context calls ApplyTasselliWebhookGroups.",
+                        database.Index
+                    );
+                }
+                throw new InvalidOperationException(
+                    "PerGroupInFlight needs webhook_scope_groups; call ApplyTasselliWebhookGroups in the context of every dispatched database."
+                );
+            }
             if (maps)
             {
                 _unmapped.Remove(database.Index);

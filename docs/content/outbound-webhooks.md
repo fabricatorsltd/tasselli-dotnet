@@ -182,6 +182,53 @@ maintenance.
   dispatcher nodes, up to the caps times the number of nodes can be in flight
   for a short while.
 
+### Cap a group of scopes
+
+`PerScopeInFlight` limits one scope. When one customer has many scopes, such as one
+for each of its clients, four slow ones can hold all 8 places of a node. Put the
+scopes of a customer in a group and cap the group:
+
+```csharp
+// in OnModelCreating, next to ApplyTasselliWebhooks: one more table
+modelBuilder.ApplyTasselliWebhookGroups();
+
+// in the process that dispatches
+options.PerGroupInFlight = 5;
+
+// when you create a client, before anyone adds a subscription to its scope
+await groups.SetAsync(client.Scope, client.AccountId, ct); // IWebhookScopeGroups
+```
+
+- **The cap** is at least `PerScopeInFlight` and at most `Parallelism` - 1, so 4 to 7
+  with the defaults, and is off by default. It counts every delivery in flight of the
+  scopes of the group on all nodes, test messages and challenges included. One node
+  never takes more than the cap, but nodes that claim at the same moment can pass it
+  for a short while, like the caps of a scope and of a subscription; the next claim
+  counts what they took. The places of a node that died are free again when its leases
+  end. A group with scopes in several databases has the cap in each of them.
+- **Turns.** A group takes one turn among the others, like a scope without a group,
+  and its scopes take turns inside it. A group with thirty waiting scopes and room
+  for one delivery serves each of them in turn.
+- **The group** is an opaque text of 1 to 200 characters, such as an account id. Use
+  one that names no person: the subject erasure does not read this table. The database
+  compares it, so with a case-insensitive collation, the default of SQL Server, `ACME`
+  and `acme` are one group.
+- **Changes.** Another call of `SetAsync` moves the scope, and `null` takes it out:
+  what is in flight counts for the new group from the next claim, and a claim that
+  runs during the move may count it for either. A scope without a group keeps the
+  other caps. No route and no request field sets the group, so a
+  tenant cannot leave its own, and no member reads it back.
+- **Size it for slow groups.** Two slow groups with a cap of 4 still fill 8 places:
+  keep `Parallelism` above the cap times the slow groups to withstand. A delivery whose
+  [check failed](doc:outbound-webhooks#ask-the-host-before-every-attempt) keeps its
+  place, now for the whole group, so set the cap above `PerScopeInFlight`.
+
+To add it to a running host: add the model call and its migration, deploy, call
+`SetAsync` once for each scope to group, and set the option last. The cap holds once
+every dispatching node has it. With the option set and the table not mapped, the pass
+of that database fails and an error in the log names the missing call: nothing is
+sent, disabled or deleted there until you add it.
+
 ### Ask the host before every attempt
 
 Fan-out decides who gets a message, and an attempt can run up to `MaximumAge`
@@ -721,7 +768,7 @@ rolls back your own transaction with it. In order:
 5. Publish an event and check that it arrives, and that a list without a scope is
    empty.
 
-To go back, run `DISABLE ROW LEVEL SECURITY` on the six tables as their owner, and
+To go back, run `DISABLE ROW LEVEL SECURITY` on these tables as their owner, and
 give the old login back the rights you revoked.
 
 The script assumes the schema of `ApplyTasselliWebhooks("webhooks")` and the
@@ -842,9 +889,29 @@ CREATE POLICY every_scope ON webhooks.webhook_attempts
     TO webhook_dispatcher USING (true) WITH CHECK (true);
 ```
 
+With [`ApplyTasselliWebhookGroups`](doc:outbound-webhooks#cap-a-group-of-scopes) there
+is one table more, which the dispatcher only reads. When a policy hides its rows from
+the dispatcher, every scope counts as one without a group: the cap is off and no error
+says so. Without the right to read the table every claim of the database fails, so
+nothing is sent there, and the log has the type of the error.
+PostgreSQL row-level security for the webhook scope groups:
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON webhooks.webhook_scope_groups TO webhook_app;
+GRANT SELECT ON webhooks.webhook_scope_groups TO webhook_dispatcher;
+
+ALTER TABLE webhooks.webhook_scope_groups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks.webhook_scope_groups FORCE ROW LEVEL SECURITY;
+CREATE POLICY scope_rows ON webhooks.webhook_scope_groups TO webhook_app
+    USING ("Scope" = webhooks.current_scope())
+    WITH CHECK ("Scope" = webhooks.current_scope());
+CREATE POLICY every_scope ON webhooks.webhook_scope_groups
+    FOR SELECT TO webhook_dispatcher USING (true);
+```
+
 What each table relies on:
 
-- Subscriptions, secrets, messages, deliveries and attempts carry `Scope`, and
+- Subscriptions, secrets, messages, deliveries, attempts and groups carry `Scope`, and
   the policy compares it. The application never changes a message and never
   writes an attempt, so it has no right to.
 - `webhook_message_subjects` has no scope. Its rows are visible through their
@@ -964,8 +1031,8 @@ routes (or your own code) ask `IWebhookAccess` first.
   keep the clocks of your nodes in sync with NTP, since a message published
   within the skew of the change can fall on either side of it.
 - **Delete** removes the subscription with its secrets, deliveries and
-  attempts. `PurgeScopeAsync(scope)` deletes every row of a scope: call it from
-  the host's tenant removal procedure.
+  attempts. `PurgeScopeAsync(scope)` deletes every row of a scope, its group
+  included: call it from the host's tenant removal procedure.
 
 ### Test, log, redelivery and recovery
 
@@ -1200,14 +1267,16 @@ context of another database.
 
 **Audit.** With `IAuditTrail` registered, each management change appends an
 entry in the same transaction, entity type `tasselli.webhook-subscription`, key
-the subscription id (the scope for a purge), and a reason code:
+the subscription id (the scope for a purge and a change of its group), and a
+reason code:
 `webhooks.subscription-created`, `-updated`, `webhooks.url-changed`,
 `webhooks.subscription-enabled`, `-disabled`, `-deleted`,
 `webhooks.secret-rotated`, `-imported`, `-expired`,
 `webhooks.secrets-resealed`, `webhooks.test-sent`, `webhooks.challenge-sent`,
 `webhooks.redelivered`, `webhooks.recovered`,
-`webhooks.recovered-across-url-change`, `webhooks.scope-purged`, and, with a
-system actor, `webhooks.subscription-verified` and
+`webhooks.recovered-across-url-change`, `webhooks.scope-purged`,
+`webhooks.scope-group-changed` and, with a system actor,
+`webhooks.subscription-verified` and
 `webhooks.subscription-auto-disabled` with the reason
 (`failing`, `gone`, `host` or `rejected`). Field changes record
 the URL origin (scheme, host, port), never the path or query, which can carry a
@@ -1329,12 +1398,12 @@ groups:
 ```
 
 `due` also counts the deliveries that wait for a free slot under `PerScopeInFlight`
-and `PerSubscriptionInFlight`. One tenant with many events and a slow endpoint can
-therefore raise the age while the others are served: look at the delivery log
-before you add nodes. An endpoint that answers again after a long failure does the
-same: its pause is cleared, and each delivery of its backlog counts from its own due
-time until it is sent. A high `later` alone means that endpoints fail, not that the
-dispatcher is slow.
+and `PerSubscriptionInFlight`, or under `PerGroupInFlight` when it is set. One tenant
+with many events and a slow endpoint can therefore raise the age while the others are
+served: look at the delivery log before you add nodes. An endpoint that answers again
+after a long failure does the same: its pause is cleared, and each delivery of its
+backlog counts from its own due time until it is sent. A high `later` alone means that
+endpoints fail, not that the dispatcher is slow.
 
 ## Operations and security
 

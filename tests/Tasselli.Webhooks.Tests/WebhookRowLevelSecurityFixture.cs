@@ -102,6 +102,9 @@ internal sealed class WebhookRowLevelSecurityFixture : IAsyncDisposable
     public static string TablesScript() =>
         Script("PostgreSQL row-level security for the webhook\ntables:");
 
+    public static string GroupsScript() =>
+        Script("PostgreSQL row-level security for the webhook scope groups:");
+
     public static string ReceiptsScript() =>
         Script("PostgreSQL row-level security for the webhook receipts:");
 
@@ -157,8 +160,8 @@ internal sealed class WebhookRowLevelSecurityFixture : IAsyncDisposable
     public static WebhookSubscriptionRequest Request(string scope) =>
         new(new Uri("http://hooks.example.com:8080/" + scope), [Type]);
 
-    // A subscription and one published message for each scope, each under its
-    // own scope, through the services of the application.
+    // A group, a subscription and one published message for each scope, each
+    // under its own scope, through the services of the application.
     public async Task<(Guid A, Guid B)> SeedAsync()
     {
         var ids = new List<Guid>();
@@ -171,6 +174,9 @@ internal sealed class WebhookRowLevelSecurityFixture : IAsyncDisposable
                 default
             );
             ids.Add(created.Id);
+            await Application
+                .GetRequiredService<IWebhookScopeGroups>()
+                .SetAsync(scope, "account", default);
             await Application
                 .GetRequiredService<IWebhookPublisher>()
                 .PublishAndSaveAsync(Event(scope, SubjectOf(scope)));
@@ -263,6 +269,7 @@ internal sealed class WebhookRowLevelSecurityFixture : IAsyncDisposable
                 string script in new[]
                 {
                     TablesScript(),
+                    GroupsScript(),
                     ReceiptsScript(),
                     // What the guide leaves to the host: the passwords and the
                     // rights on the product's own tables.
@@ -344,6 +351,7 @@ internal sealed class WebhookRowLevelSecurityFixture : IAsyncDisposable
             {
                 options.RequireHttps = false;
                 options.AllowedPorts = [];
+                options.PerGroupInFlight = 5;
             }
         );
         services.AddTasselliWebhookStore<RlsContext>(store);
@@ -375,6 +383,7 @@ internal sealed class WebhookRowLevelSecurityFixture : IAsyncDisposable
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.ApplyTasselliWebhooks("webhooks");
+            modelBuilder.ApplyTasselliWebhookGroups("webhooks");
             modelBuilder.ApplyTasselliWebhookReceipts("webhooks");
             modelBuilder.Entity<Invoice>().ToTable("invoices", "shop");
         }

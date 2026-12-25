@@ -66,6 +66,9 @@ public sealed class WebhookOptions
     /// <summary>Deliveries of one scope in flight; 1 to Parallelism - 1, default 4.</summary>
     public int PerScopeInFlight { get; set; } = 4;
 
+    /// <summary>Deliveries of one group of scopes in flight, over every node; PerScopeInFlight to Parallelism - 1; null, the default, sets no cap. Nodes that claim at the same moment can pass it for a short while. IWebhookScopeGroups puts a scope in its group, and every dispatched database maps ApplyTasselliWebhookGroups first: without the table its passes fail and nothing is sent there. Read by the process that dispatches.</summary>
+    public int? PerGroupInFlight { get; set; }
+
     /// <summary>Deliveries of one subscription in flight; 1 to PerScopeInFlight, default 2.</summary>
     public int PerSubscriptionInFlight { get; set; } = 2;
 
@@ -155,6 +158,13 @@ internal sealed class WebhookOptionsValidator(IHostEnvironment environment)
             options.PerScopeInFlight >= 1
                 && options.PerScopeInFlight < options.Parallelism,
             "PerScopeInFlight is 1 to Parallelism - 1.",
+            failures
+        );
+        Check(
+            options.PerGroupInFlight is not { } group
+                || group >= options.PerScopeInFlight
+                    && group < options.Parallelism,
+            "PerGroupInFlight is PerScopeInFlight to Parallelism - 1.",
             failures
         );
         Check(

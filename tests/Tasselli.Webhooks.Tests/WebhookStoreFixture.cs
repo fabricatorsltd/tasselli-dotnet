@@ -73,7 +73,8 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         IInterceptor[]? interceptors = null,
         bool retry = false,
         string[]? collapsing = null,
-        bool catalog = false
+        bool catalog = false,
+        bool groups = false
     )
     {
         var fixture = new WebhookStoreFixture(server);
@@ -82,7 +83,8 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
             fixture._openers[index] = fixture.Database(
                 index,
                 interceptors,
-                retry
+                retry,
+                groups
             );
             await using WebhookContext context = fixture._openers[index]();
             await context.Database.EnsureCreatedAsync();
@@ -409,7 +411,8 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
     private Func<WebhookContext> Database(
         short index,
         IInterceptor[]? interceptors,
-        bool retry
+        bool retry,
+        bool groups
     )
     {
         DbContextOptions<WebhookContext> options;
@@ -448,12 +451,14 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
                 .AddInterceptors(interceptors)
                 .Options;
         }
-        return () => new WebhookContext(options, index);
+        return groups
+            ? () => new GroupedContext(options, index)
+            : () => new WebhookContext(options, index);
     }
 
     // The context of the fixture; the host's own contexts get the hint
     // interceptor through the registered forwarder.
-    internal sealed class WebhookContext(
+    internal class WebhookContext(
         DbContextOptions<WebhookContext> options,
         short? index
     ) : DbContext(options)
@@ -470,6 +475,19 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
             modelBuilder.ApplyTasselliWebhooks();
             // For the databases of the tenants behind the catalog router.
             modelBuilder.ApplyTasselliTenantIdentity();
+        }
+    }
+
+    // The same tables and the one of the scope groups.
+    internal sealed class GroupedContext(
+        DbContextOptions<WebhookContext> options,
+        short? index
+    ) : WebhookContext(options, index)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.ApplyTasselliWebhookGroups();
         }
     }
 }

@@ -19,6 +19,13 @@ internal sealed partial class WebhookWorker
     public async Task MaintainAsync(CancellationToken cancellationToken)
     {
         ForgetGateWaits();
+        if (_groupServed.Count > 0)
+        {
+            await StepAsync(
+                () => ForgetGroupsAsync(cancellationToken),
+                cancellationToken
+            );
+        }
         await StepAsync(
             () => DisableAsync(cancellationToken),
             cancellationToken

@@ -806,6 +806,13 @@ internal sealed partial class EfWebhookSubscriptions(
                     .Set<WebhookSubscriptionRecord>()
                     .Where(row => row.Scope == scope)
                     .ExecuteDeleteAsync(cancellationToken);
+                if (WebhookScopeGroupRecord.IsMapped(context))
+                {
+                    await context
+                        .Set<WebhookScopeGroupRecord>()
+                        .Where(row => row.Scope == scope)
+                        .ExecuteDeleteAsync(cancellationToken);
+                }
                 await WebhookAudit.AppendAsync(
                     runtime.Ports,
                     context,

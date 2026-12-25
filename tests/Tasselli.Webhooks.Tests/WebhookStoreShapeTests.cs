@@ -56,8 +56,10 @@ public sealed class WebhookStoreShapeTests
     [InlineData("sqlserver")]
     public void AnExistingDatabaseNeedsOneNullableColumn(string provider)
     {
-        using var before = new PreviousContext(Options<PreviousContext>());
-        using var after = new CurrentContext(Options<CurrentContext>());
+        using var before = new PreviousContext(
+            Options<PreviousContext>(provider)
+        );
+        using var after = new CurrentContext(Options<CurrentContext>(provider));
 
         MigrationOperation operation = Assert.Single(
             after
@@ -81,19 +83,51 @@ public sealed class WebhookStoreShapeTests
         Assert.True(column.IsNullable);
         Assert.Null(column.DefaultValue);
         Assert.Null(column.DefaultValueSql);
+    }
 
-        DbContextOptions<T> Options<T>()
-            where T : DbContext
-        {
-            var builder = new DbContextOptionsBuilder<T>();
-            _ = provider switch
-            {
-                "sqlite" => builder.UseSqlite("Data Source=:memory:"),
-                "postgres" => builder.UseNpgsql("Host=postgres.invalid"),
-                _ => builder.UseSqlServer("Server=sqlserver.invalid"),
-            };
-            return builder.Options;
-        }
+    // The call of the groups adds its table and nothing else; a host without
+    // the call keeps the model above.
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    public void TheCallOfTheGroupsAddsOneTable(string provider)
+    {
+        using var before = new CurrentContext(
+            Options<CurrentContext>(provider)
+        );
+        using var after = new GroupsContext(Options<GroupsContext>(provider));
+
+        IReadOnlyList<MigrationOperation> operations = after
+            .GetService<IMigrationsModelDiffer>()
+            .GetDifferences(
+                before
+                    .GetService<IDesignTimeModel>()
+                    .Model.GetRelationalModel(),
+                after.GetService<IDesignTimeModel>().Model.GetRelationalModel()
+            );
+
+        Assert.Equal(2, operations.Count);
+        CreateTableOperation table = Assert.IsType<CreateTableOperation>(
+            operations[0]
+        );
+        Assert.Equal("webhook_scope_groups", table.Name);
+        Assert.Equal(
+            [("Scope", 200, false), ("Group", 200, false)],
+            table.Columns.Select(column =>
+                (column.Name, column.MaxLength ?? 0, column.IsNullable)
+            )
+        );
+        Assert.Equal(["Scope"], table.PrimaryKey!.Columns);
+        Assert.Empty(table.CheckConstraints);
+        Assert.Empty(table.ForeignKeys);
+        CreateIndexOperation index = Assert.IsType<CreateIndexOperation>(
+            operations[1]
+        );
+        Assert.Equal("webhook_scope_groups", index.Table);
+        Assert.Equal(["Group", "Scope"], index.Columns);
+        Assert.False(index.IsUnique);
+        Assert.Null(index.Filter);
     }
 
     [Fact]
@@ -198,6 +232,26 @@ public sealed class WebhookStoreShapeTests
                 TimeSpan.FromSeconds(asked),
                 () => jitter
             );
+    }
+
+    internal static DbContextOptions<T> Options<T>(string provider)
+        where T : DbContext
+    {
+        var builder = new DbContextOptionsBuilder<T>();
+        _ = provider switch
+        {
+            "sqlite" => builder.UseSqlite("Data Source=:memory:"),
+            "postgres" => builder.UseNpgsql("Host=postgres.invalid"),
+            _ => builder.UseSqlServer("Server=sqlserver.invalid"),
+        };
+        return builder.Options;
+    }
+
+    private sealed class GroupsContext(DbContextOptions<GroupsContext> options)
+        : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.ApplyTasselliWebhooks().ApplyTasselliWebhookGroups();
     }
 
     private sealed class CurrentContext(

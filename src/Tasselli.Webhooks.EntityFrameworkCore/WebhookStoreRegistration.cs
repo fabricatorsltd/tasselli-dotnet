@@ -71,6 +71,7 @@ public static class WebhookStoreRegistration
             IWebhookSecretResealer,
             EfWebhookSubscriptions
         >();
+        services.TryAddSingleton<IWebhookScopeGroups, EfWebhookSubscriptions>();
         services.TryAddSingleton<WebhookDispatcher>();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IHostedService, WebhookDispatcher>(

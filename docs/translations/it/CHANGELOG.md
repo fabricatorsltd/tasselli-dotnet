@@ -218,6 +218,15 @@
   nome dell'host di un URL viene risolto e controllato solo a ogni consegna, che
   rifiuta gli stessi indirizzi di prima. Un nome sbagliato viene allora accettato:
   accendi insieme `VerifyEndpoints`.
+- Aggiunto `WebhookOptions.PerGroupInFlight`, opt-in (RFC 0026), un limite alle consegne
+  di webhook in corso di un gruppo di scope, come le applicazioni di un account, su tutti
+  i nodi. Nodi che prendono nello stesso momento possono superarlo per poco tempo, come
+  gli altri limiti. Un gruppo ha anche un solo turno tra gli altri. `IWebhookScopeGroups`
+  mette uno scope nel suo gruppo. Un host che li usa chiama `ApplyTasselliWebhookGroups`,
+  che aggiunge la tabella `webhook_scope_groups`, applica la migrazione, imposta i gruppi
+  e poi l'opzione. Con la row-level security documentata, dai a entrambi i ruoli i loro
+  diritti sulla tabella; il dispatcher la legge soltanto. Un host che non fa la chiamata
+  non ha migrazioni e invia le stesse query.
 
 ## 0.39.2 (2026-12-24)
 

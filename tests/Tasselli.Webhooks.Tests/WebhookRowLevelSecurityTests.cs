@@ -38,6 +38,9 @@ public sealed class WebhookRowLevelSecurityTests
         Table<WebhookSubscriptionRecord>("webhook_subscriptions", row =>
             row.Scope
         ),
+        Table<WebhookScopeGroupRecord>("webhook_scope_groups", row =>
+            row.Scope
+        ),
     ];
 
     // Needs no server: a table added to the mapping must join the guide.
@@ -48,7 +51,11 @@ public sealed class WebhookRowLevelSecurityTests
             new DbContextOptionsBuilder<RlsContext>().UseNpgsql().Options
         );
         string script =
-            Fixture.TablesScript() + "\n" + Fixture.ReceiptsScript();
+            Fixture.TablesScript()
+            + "\n"
+            + Fixture.GroupsScript()
+            + "\n"
+            + Fixture.ReceiptsScript();
         string[] tables =
         [
             .. context
@@ -56,7 +63,7 @@ public sealed class WebhookRowLevelSecurityTests
                 .Where(type => type.GetSchema() == "webhooks")
                 .Select(type => type.GetTableName()!),
         ];
-        Assert.Equal(7, tables.Length);
+        Assert.Equal(8, tables.Length);
         foreach (string table in tables)
         {
             foreach (string clause in new[] { "ENABLE", "FORCE" })
@@ -219,6 +226,10 @@ public sealed class WebhookRowLevelSecurityTests
                     "webhook_deliveries",
                     """UPDATE webhooks.webhook_deliveries SET "LastStatus" = 1"""
                 ),
+                (
+                    "webhook_scope_groups",
+                    """UPDATE webhooks.webhook_scope_groups SET "Group" = 'forged'"""
+                ),
             }
         )
         {
@@ -243,6 +254,10 @@ public sealed class WebhookRowLevelSecurityTests
                 ),
                 (
                     """UPDATE webhooks.webhook_deliveries SET "Scope" = 'tenant-b'""",
+                    PolicyRefusal
+                ),
+                (
+                    """UPDATE webhooks.webhook_scope_groups SET "Scope" = 'tenant-b'""",
                     PolicyRefusal
                 ),
                 (
@@ -652,6 +667,7 @@ public sealed class WebhookRowLevelSecurityTests
             int expected = table.Name
                 is "webhook_subscriptions"
                     or "webhook_secrets"
+                    or "webhook_scope_groups"
                 ? 1
                 : 0;
             foreach (string scope in new[] { A, B })
@@ -683,6 +699,17 @@ public sealed class WebhookRowLevelSecurityTests
                 await using RlsContext context = fixture.OpenDelivery();
                 await context.Database.ExecuteSqlRawAsync(
                     """UPDATE webhooks.webhook_secrets SET "Protected" = 'x'"""
+                );
+            }
+        );
+        await RefusedAsync(
+            "The update of a group by the dispatcher",
+            GrantRefusal,
+            async () =>
+            {
+                await using RlsContext context = fixture.OpenDelivery();
+                await context.Database.ExecuteSqlRawAsync(
+                    """UPDATE webhooks.webhook_scope_groups SET "Group" = 'x'"""
                 );
             }
         );
@@ -941,6 +968,10 @@ public sealed class WebhookRowLevelSecurityTests
                     Scope = scope,
                     Protected = "forged",
                 },
+                PolicyRefusal
+            ),
+            (
+                new WebhookScopeGroupRecord { Scope = scope, Group = "forged" },
                 PolicyRefusal
             ),
             (

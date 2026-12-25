@@ -272,7 +272,7 @@ public sealed class WebhookFairnessTests
 
     // Subscriptions and deliveries saved together: the claim reads neither the
     // messages nor the secrets.
-    private sealed class Seed
+    internal sealed class Seed
     {
         private readonly List<object> _rows = [];
 
@@ -297,7 +297,8 @@ public sealed class WebhookFairnessTests
             Guid subscription,
             int count,
             long due,
-            long? lease = null
+            long? lease = null,
+            bool ping = false
         )
         {
             for (int index = 0; index < count; index++)
@@ -317,6 +318,7 @@ public sealed class WebhookFairnessTests
                         CreatedUtcTicks = due,
                         DueUtcTicks = due,
                         AgeFromUtcTicks = due,
+                        Ping = ping,
                     }
                 );
             }

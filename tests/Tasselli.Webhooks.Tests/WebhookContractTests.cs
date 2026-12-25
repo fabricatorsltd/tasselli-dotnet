@@ -158,6 +158,21 @@ public sealed class WebhookContractTests
         );
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(3, false)]
+    [InlineData(4, true)]
+    [InlineData(7, true)]
+    [InlineData(8, false)]
+    public void TheCapOfAGroupIsAtLeastTheOneOfAScopeAndUnderParallelism(
+        int? cap,
+        bool valid
+    ) =>
+        Assert.Equal(
+            valid,
+            Validate(new WebhookOptions { PerGroupInFlight = cap }).Succeeded
+        );
+
     [Fact]
     public void RangesAreChecked()
     {

@@ -403,6 +403,28 @@ public interface IWebhookVerification
     );
 }
 
+/// <summary>
+/// Puts scopes in groups that share the cap PerGroupInFlight, such as the
+/// clients of one account. It is for the host's own code, not for a tenant: it
+/// does no authorization and has no route.
+/// </summary>
+public interface IWebhookScopeGroups
+{
+    /// <summary>
+    /// Puts the scope in a group, or moves it there; null takes it out. What
+    /// is in flight counts for the new group from the next claim. The group is
+    /// an opaque text of 1 to 200 characters that names no person, since the
+    /// subject erasure does not read it, and is compared as the database
+    /// compares it. Needs ApplyTasselliWebhookGroups in the database of the
+    /// scope.
+    /// </summary>
+    Task SetAsync(
+        string scope,
+        string? group,
+        CancellationToken cancellationToken
+    );
+}
+
 /// <summary>What a reseal of a scope's signing secrets did; counts only.</summary>
 /// <param name="Resealed">Secrets now sealed by the current protector.</param>
 /// <param name="Unreadable">Secrets the protector could not open, left as they were.</param>
