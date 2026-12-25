@@ -1,10 +1,10 @@
 # RFC 0029: Seven small Kit additions
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/59
-- Tracking issue: None
+- Tracking issue: [#64](https://github.com/fabricatorsltd/tasselli-dotnet/issues/64)
 - Supersedes: None
 - Superseded by: None
 
@@ -375,6 +375,8 @@ A visitor without a session learns nothing new, and Tasselli writes no new audit
   whole application. Item 5 narrows it to paths.
 
 ## Unresolved questions
+
+Accepted on 2026-12-25 with the recommendation of each question below.
 
 1. **Keep item 5, or only document it?** Recommended: keep the small option. It closes the
    gap for all forms at once, and costs a few lines.
