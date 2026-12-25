@@ -842,6 +842,10 @@ Nel database degli account:
 Con l'audit trail registrato, `account_provisioning` vi legge e aggiunge anche voci
 dell'audit.
 
+Un processo che non crea mai una chiave, perché chiama
+[`DisableAutomaticKeyGeneration()`](doc:secret-protection#who-may-write-to-the-database),
+ha solo bisogno di leggere il key ring: dagli un ruolo suo, senza quell'`INSERT`.
+
 In ogni database di tenant:
 
 | Ruolo | `tenancy_identity` | Le tue tabelle | Tabelle dell'audit | `__EFMigrationsHistory` |

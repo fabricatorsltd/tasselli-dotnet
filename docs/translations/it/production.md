@@ -173,6 +173,10 @@ riesce a leggere il limite.
   impostato su un singolo database o ruolo. Vede i
   [database di tenant](doc:production#tenant-databases) solo quando li aggiungi.
 
+Dai a ogni processo un ruolo del database con i soli diritti che gli servono:
+[chi può scrivere nel database](doc:secret-protection#who-may-write-to-the-database)
+dice perché, e quale diritto tenere separato.
+
 ### Database di tenant
 
 Un host con [un database per tenant](doc:tenant-databases#a-database-per-tenant)

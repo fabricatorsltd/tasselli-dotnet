@@ -163,6 +163,10 @@ stops the host: the check logs another warning if it cannot read the limit.
   set on one database or role. It sees
   [tenant databases](doc:production#tenant-databases) only when you add them.
 
+Give each process a database role with only the rights it needs:
+[who may write to the database](doc:secret-protection#who-may-write-to-the-database)
+says why, and which right to keep apart.
+
 ### Tenant databases
 
 A host with [a database per tenant](doc:tenant-databases#a-database-per-tenant)

@@ -810,6 +810,10 @@ In the account database:
 With the audit trail registered, `account_provisioning` also reads and adds audit
 entries there.
 
+A process that never creates a key, because it calls
+[`DisableAutomaticKeyGeneration()`](doc:secret-protection#who-may-write-to-the-database),
+needs only to read the key ring: give it a role of its own without that `INSERT`.
+
 In each tenant database:
 
 | Role | `tenancy_identity` | Your tables | Audit tables | `__EFMigrationsHistory` |

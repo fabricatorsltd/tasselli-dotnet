@@ -53,11 +53,27 @@ Only Development may opt into `AllowUnencryptedKeysInDevelopment`; the default
 remains false there too. Production, Staging and unknown environments cannot use
 that opt-in to bypass certificate requirements. Removing key encryption after
 registration also fails validation. Certificate protection prevents a database
-read from exposing the raw master keys; the key-ring store still needs restricted
-write access. It is not protection against arbitrary database modification.
+read from exposing the raw master keys.
 
 These defaults follow the [working Microsoft EF repository](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/implementation/key-storage-providers?view=aspnetcore-10.0#entity-framework-core)
 and its [certificate/key-retention configuration](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview?view=aspnetcore-10.0).
+
+### Who may write to the database
+
+Sealed values protect against a person who reads a copy of the database. They
+do not protect against a person who can write to it: Tasselli trusts everyone
+who holds that right. The audit trail is the exception, within the limits that
+[its guide](doc:audit-trail#verify-the-chain) states.
+
+The rights on the database are therefore part of the security of the host:
+
+- Give each process a database role of its own, with only the rights it needs.
+  [The tenant databases guide](doc:tenant-databases#logins-and-connections)
+  lists them role by role.
+- Give the right to add rows to the `DataProtectionKeys` table only to the
+  processes that create keys. The others only read it: call
+  `DisableAutomaticKeyGeneration()` on their `IDataProtectionBuilder`, so they
+  never try to create one.
 
 ## Protect records with explicit scope
 
