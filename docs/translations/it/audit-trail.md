@@ -1302,6 +1302,143 @@ await foreach (JsonElement line in lines)
 }
 ```
 
+## Verificare una chain lunga in background
+
+`POST /audit/{stream}/verify` legge tutto l'intervallo prima di rispondere. Se la tua
+chain più grande viene verificata entro i limiti di tempo davanti al tuo host, continua a
+usarla: un milione di voci richiede circa 20 secondi. Oltre, avvia la verifica con una
+richiesta che risponde subito `202 Accepted` e leggi il report più tardi (RFC 0032). Si
+attiva su richiesta, e un host che non chiama nulla di tutto questo non ha tabelle, route
+o worker in più.
+
+In un host che verifica già, aggiungi tre chiamate:
+
+```csharp
+modelBuilder.ApplyTasselliAuditVerifications("audit");   // then generate your migration
+builder.Services.AddTasselliAuditVerifications<IdentityDbContext>();
+app.MapTasselliAuditVerifications(options =>
+{
+    options.VerifyPermission = "audit.verify";
+    options.RequireStepUp = routes => routes.RequireTasselliAssurance(
+        AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5));
+});
+```
+
+Il context è quello che registra le ispezioni di audit, e gli serve un
+`IDbContextFactory`. L'host non parte senza il mapping della tabella,
+`AddTasselliAuditExport` e un `IAuditInspectionRecorder`.
+
+La pagina avvia una verifica, con lo stesso body facoltativo della route sincrona:
+
+```http
+POST /audit/records/verifications?partition=default
+
+HTTP/1.1 202 Accepted
+Location: /audit/records/verifications/0b0e7c52-5d0c-4a55-8a35-2f6f7f0f3c1d?partition=default
+Retry-After: 5
+
+{ "id": "0b0e7c52-5d0c-4a55-8a35-2f6f7f0f3c1d", "state": "waiting", "createdAt": "2026-12-25T10:00:00+00:00" }
+```
+
+Richiede quell'indirizzo dopo `Retry-After` finché `state` è `done`, e lì trova il
+`report` per 24 ore. `done` vuol dire che il controllo è finito, non che la chain è
+valida. Tieni l'id nell'indirizzo della pagina: non esiste un elenco, quindi a chi torna
+serve per ritrovare il report. L'id è nel body perché un BFF può rimuovere un `Location`
+che porta al backend.
+
+### Le route
+
+Tutte accettano `?partition=`, richiedono `VerifyPermission` e rispondono con
+`Cache-Control: no-store`.
+
+| Route | Step-up | Risposta |
+| --- | --- | --- |
+| `POST {prefix}/{stream}/verifications` | Sì | 202 con lo stato |
+| `GET {prefix}/{stream}/verifications/{id}` | No | 200 con lo stato, e il report quando è `done` |
+| `DELETE {prefix}/{stream}/verifications/{id}` | No | 204. La riga sparisce, finita o no |
+
+Solo chi ha avviato una verifica la legge o la elimina: la persona nominata dall'evento
+di audit, con lo stesso account impersonato se c'è. Un avvio senza una persona nota è
+403. Un id sconosciuto, scaduto, o di un'altra persona o chain è 404. Gli stati sono
+`waiting`, `running`, `done` e `failed`. Una verifica fallita è un 200 con un `error`,
+`Audit.VerificationTimedOut` o `Audit.VerificationFailed`, e non dice nulla sulla chain.
+
+L'avvio rifiuta ciò che rifiuta la route sincrona, come uno stream sconosciuto o più di
+256 checkpoint fidati. Un body oltre 256 KB è 413. Il parametro `database` delle chain
+legacy qui non è supportato e risponde 400.
+
+**Una verifica per persona alla volta.** Finché è in attesa o in corso, la stessa chain e
+lo stesso body restituiscono la stessa, con 202. Un'altra è 429
+`Audit.VerificationBusy` con `Retry-After`, e `value` ha `id`, `stream` e `partition` di
+quella attiva, così chi l'ha persa può ancora leggerla o eliminarla. Non c'è un limite per l'intero host. Un avvio elimina
+anche le righe scadute della persona e tutte quelle finite tranne le dieci più recenti.
+
+### Il worker
+
+Ogni processo esegue una verifica alla volta, la più vecchia per prima.
+
+| Opzione | Predefinito | Limiti |
+| --- | --- | --- |
+| `Execute`: questo processo fa il lavoro | `true` | |
+| `MaximumDuration` di un tentativo | 1 ora | da 1 minuto a 12 ore |
+| `Retention`, dall'avvio, di nuovo mentre un tentativo è in corso, e dalla fine | 24 ore | da `MaximumDuration` a 7 giorni |
+
+| Caso | Cosa succede |
+| --- | --- |
+| Due nodi | Vince una sola presa in carico. La lease dura 2 minuti e viene rinnovata ogni 30 secondi |
+| Un tentativo lancia un'eccezione | Dopo un minuto un nuovo tentativo riparte da capo. Dopo 3 tentativi: `failed` |
+| Un nodo muore | Finita la sua lease, un nuovo tentativo riparte da capo |
+| Un tentativo raggiunge `MaximumDuration` | `failed` subito |
+| Un riavvio normale | Il worker restituisce la riga, e il tentativo non conta |
+| Nessun processo ha `Execute` | La riga resta `waiting` fino alla scadenza. Un processo con `Execute` spento lo scrive nel log all'avvio |
+| `DELETE` mentre è in corso | Al rinnovo successivo il worker non trova la riga e si ferma |
+| Un tenant sospeso | Le sue richieste sono rifiutate. Il lavoro continua, perché legge soltanto |
+
+Il worker apre la chain attraverso `IAuditChainSources`, quindi raggiunge ogni database, e
+gli servono le chiavi di `AddTasselliAuditExport`. Non ha il tenant di una richiesta,
+quindi con le [policy di riga](doc:audit-trail#row-level-security) il suo login deve vedere ogni chain:
+un login che vede un solo tenant trova vuote le altre chain, e il loro report dice
+`Unauthenticated`. Se il processo web non ha un login del genere, imposta lì
+`Execute = false` ed esegui il worker in un altro processo.
+
+Con [login separati per il database](doc:audit-trail#grant-database-permissions), il processo web e quello
+del worker hanno entrambi bisogno di questo permesso, che gli script di quella sezione non
+contengono. L'avvio dell'host controlla il modello, non i diritti:
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON audit.audit_verifications TO audit_app;
+```
+
+### Cosa significa il report
+
+- Senza `toSequence` vengono controllate anche le voci sigillate durante la lettura, e le
+  più recenti possono risultare `Unauthenticated` fino al checkpoint successivo. Per un
+  intervallo fisso, invia la sequenza di un checkpoint; [l'elenco delle
+  chain](doc:audit-trail#list-the-chains) mostra l'ultimo.
+- Se durante la lettura sono state ritirate voci della chain, non c'è ancora un report e
+  inizia il tentativo successivo. Solo un report conservato conta nella metrica delle
+  verifiche fallite.
+- Il report salvato ha i primi 1.000 problemi e `issueCounts`, il numero di ogni tipo,
+  quindi nessuno resta nascosto. Le sue chiavi sono i nomi dei tipi, per esempio
+  `{ "CheckpointSignatureInvalid": 1001 }`, mentre `issues[].kind` è il loro numero, a meno
+  che le tue opzioni JSON scrivano le enum come testo.
+  `AuditVerificationOptions.MaximumIssues` fa lo stesso per una verifica dal tuo codice.
+
+Un `Audit.Verified` viene scritto dopo la lettura e prima di salvare il report, come sulla
+route sincrona, ma senza dati del client. Se non si riesce a scriverlo, il tentativo
+fallisce e non c'è report. Un crash tra le due scritture, o una lease o una riga persa in
+quel momento, può lasciare un evento in più. Avvio, lettura e `DELETE` non scrivono nulla.
+
+La tabella `audit_verifications` contiene le chiavi della persona e dell'account
+impersonato, l'id della chain, che può nominare un tenant, e un report con sequenze e id
+delle voci ma nessun valore di una voce. I checkpoint fidati sono salvati senza le loro
+ricevute esterne, e l'input viene cancellato alla fine. Le righe scadute non vengono
+servite, e il worker le elimina. La [cancellazione
+dell'interessato](doc:subject-erasure) elimina le righe in cui l'interessato, o una delle
+actor key della richiesta, è la persona o l'account impersonato. Chi può scrivere nella
+tabella può cambiare un report, che quindi non è una prova: per una prova, [verifica
+un'esportazione](doc:audit-trail#verify-an-export).
+
 ## Elencare le chain
 
 `AddTasselliAuditChainReader<TContext>()` registra `IAuditChainReader`, che elenca
@@ -2576,6 +2713,7 @@ naming convention. Le colonne mantengono i nomi delle proprietà EF.
 | Applicazione | `audit_entries`, `audit_pending`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action`, `authentication_audit_access`, `authentication_audit_access_sources`, `authentication_access_context`, `access_pending` | `INSERT`, `SELECT` |
 | Applicazione | `audit_seals`, `audit_chain_heads`, `audit_checkpoints`, `access_seals`, `access_chain_heads`, `access_checkpoints` | `SELECT` |
 | Applicazione | `authentication_access_context`, `authentication_audit_access_sources` | anche `DELETE`, per pulizia e cancellazione |
+| Applicazione, con le [verifiche in background](doc:audit-trail#the-worker) | `audit_verifications` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
 | Sealer | `audit_entries`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_audit_action`, `authentication_audit_access` | `SELECT` |
 | Sealer | `audit_pending`, `access_pending` | `SELECT`, `DELETE` |
 | Sealer | `audit_seals`, `access_seals`, `audit_checkpoints`, `access_checkpoints` | `INSERT`, `SELECT` |

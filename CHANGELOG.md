@@ -269,6 +269,14 @@
   address lacked the path base, so it was not the one that the guide says to register.
   If you registered the address without the path base to make such a sign-in work, add
   the right one at the provider before you update.
+- Add the verification of a long audit chain in the background (RFC 0032):
+  `AddTasselliAuditVerifications<TContext>` and `MapTasselliAuditVerifications` give
+  `POST /audit/{stream}/verifications`, which answers `202 Accepted`, and the routes that
+  read and delete it. A worker does the check and the person who started it reads the
+  report for 24 hours, with the first 1,000 issues and `issueCounts`.
+  `AuditVerificationOptions.MaximumIssues` gives the same cut to a verification from your
+  code. Upgrade notes: a host that adopts it calls `ApplyTasselliAuditVerifications` and
+  generates a migration; a host that does not sees no change.
 
 ## 0.39.2 (2026-12-24)
 

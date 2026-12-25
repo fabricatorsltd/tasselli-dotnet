@@ -291,6 +291,15 @@
   mancava il path base, quindi non era quello che la guida dice di registrare. Se hai
   registrato l'indirizzo senza path base per far funzionare un accesso di questo tipo,
   aggiungi quello giusto presso il provider prima di aggiornare.
+- Aggiunta la verifica in background di una chain di audit lunga (RFC 0032):
+  `AddTasselliAuditVerifications<TContext>` e `MapTasselliAuditVerifications` danno
+  `POST /audit/{stream}/verifications`, che risponde `202 Accepted`, e le route per
+  leggerla ed eliminarla. Un worker fa il controllo e chi l'ha avviato legge il report per
+  24 ore, con i primi 1.000 problemi e `issueCounts`.
+  `AuditVerificationOptions.MaximumIssues` applica lo stesso taglio a una verifica dal tuo
+  codice. Note di aggiornamento: un host che la adotta chiama
+  `ApplyTasselliAuditVerifications` e genera una migrazione; un host che non la adotta non
+  vede cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 
