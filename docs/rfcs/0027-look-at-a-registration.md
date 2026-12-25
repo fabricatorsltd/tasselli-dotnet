@@ -1,10 +1,10 @@
 # RFC 0027: Look at a registration before the sign-up
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/58
-- Tracking issue: None
+- Tracking issue: [#62](https://github.com/fabricatorsltd/tasselli-dotnet/issues/62)
 - Supersedes: None
 - Superseded by: None
 
@@ -293,6 +293,8 @@ works with one instance only.
   The rules run inside Keycloak. Here they stay in the application.
 
 ## Unresolved questions
+
+Accepted on 2026-12-25 with the recommendation below.
 
 1. **Should the preview have the subject?** Recommended: yes. Without it a look could
    never make a link, but the check would miss two refusals that the confirm then gives:
