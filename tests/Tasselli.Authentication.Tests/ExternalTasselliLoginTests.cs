@@ -158,6 +158,36 @@ public sealed class ExternalTasselliLoginTests
         Assert.Single(hook.Logins);
     }
 
+    // The real completion, links, intents and audit of a host that also signs
+    // in: a test of the connection leaves nothing in any of them.
+    [Theory]
+    [MemberData(nameof(Providers))]
+    public async Task AConnectionTestLeavesNoSessionLinkIntentOrAuditEntry(
+        string provider
+    )
+    {
+        var hook = new EmailLinkLoginTests.RecordingHook();
+        await using Harness h = await Harness.StartAsync(hook);
+        h.Link("tenant-a", provider, h.Subject(provider), h.Host.F.Subject);
+        ConnectionTestBrowser admin = h.ConnectionTest;
+        admin.Key = new("tenant-a", provider);
+        admin.Configure(value => value with { Enabled = false });
+        int audited = await h.AuditCountAsync();
+
+        ExternalLoginTest test = await admin.RunAsync();
+
+        Assert.Null(test.Failure);
+        Assert.Equal(
+            ConnectionTestBrowser.ResultCookie,
+            Assert.Single(admin.Cookies).Key
+        );
+        Assert.Empty(h.Links.Resolved);
+        Assert.Empty(h.Links.Created);
+        Assert.Empty(hook.Logins);
+        Assert.Equal(0, await h.PendingIntentsAsync(all: true));
+        Assert.Equal(audited, await h.AuditCountAsync());
+    }
+
     [Fact]
     public async Task ABlockedAccountAnswers403AtTheFinish()
     {
@@ -684,6 +714,7 @@ public sealed class ExternalTasselliLoginTests
         public LoginHost Host { get; private set; } = null!;
         public ExternalRuntimeFixture Runtime { get; private set; } = null!;
         public KeyedLinks Links { get; } = new();
+        public ConnectionTestBrowser ConnectionTest { get; } = new();
 
         // The runtime intents in their own database, as a product context
         // that maps ExternalLoginIntentConfiguration.
@@ -821,6 +852,13 @@ public sealed class ExternalTasselliLoginTests
                 .IsActiveAsync(account, CancellationToken.None);
         }
 
+        public async Task<int> AuditCountAsync()
+        {
+            await using PasswordContext context =
+                Host.F.Factory.CreateDbContext();
+            return await context.Set<AuthenticationAuditRecord>().CountAsync();
+        }
+
         public async Task<int> PendingIntentsAsync(bool all = false)
         {
             await using LoginIntentStoreTests.IntentContext context =
@@ -911,6 +949,7 @@ public sealed class ExternalTasselliLoginTests
                     app.MapTasselliSessions();
                     app.MapTasselliIdentity();
                     app.MapTasselliLogin();
+                    ConnectionTest.Map(fixture, app);
                     // The product's begin route.
                     app.MapPost(
                         "/tasselli/external/{tenant}/{provider}",

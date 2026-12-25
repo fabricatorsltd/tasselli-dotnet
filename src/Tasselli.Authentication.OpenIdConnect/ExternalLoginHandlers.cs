@@ -20,7 +20,8 @@ public sealed partial class ExternalLoginBridge
         HttpContext http,
         ExternalProviderDefinition definition,
         ExternalProviderDriver driver,
-        ExternalProviderBinding binding
+        ExternalProviderBinding binding,
+        ExternalLoginTestRun? test = null
     )
     {
         IAuthenticationHandler handler;
@@ -36,12 +37,13 @@ public sealed partial class ExternalLoginBridge
                 ExternalProviderDefinition _,
                 ExternalProviderDriver _,
                 ExternalProviderBinding? current
-            ) = await ResolveAsync(http, binding.Key);
+            ) = await ResolveAsync(http, binding.Key, test);
             if (current != binding)
             {
                 throw ExternalLoginRules.Rejected();
             }
 
+            test?.Step = ExternalLoginTestFailure.Credentials;
             string secret = await _secrets.GetAsync(
                 binding,
                 http.RequestAborted
@@ -51,12 +53,25 @@ public sealed partial class ExternalLoginBridge
                 throw ExternalLoginRules.Rejected();
             }
 
+            test?.Step = ExternalLoginTestFailure.Exchange;
             return secret;
         }
         if (driver.Protocol == ExternalLoginProtocol.OpenIdConnect)
         {
             ConfigurationManager<OpenIdConnectConfiguration> configuration =
-                _host.Configuration(definition, driver, _transport, binding);
+                test is null
+                    ? _host.Configuration(
+                        definition,
+                        driver,
+                        _transport,
+                        binding
+                    )
+                    : ExternalLoginHost.Discovery(
+                        definition,
+                        driver,
+                        _transport,
+                        test
+                    );
             var options = new OpenIdConnectOptions
             {
                 ClientId = definition.ClientId,
@@ -148,12 +163,44 @@ public sealed partial class ExternalLoginBridge
                         && context.ProtocolMessage.Iss is null
                     )
                     {
+                        test?.Step = ExternalLoginTestFailure.Issuer;
                         throw ExternalLoginRules.Rejected();
                     }
 
                     context.TokenEndpointRequest!.ClientSecret =
                         await SecretAsync();
                     context.TokenEndpointRequest.RedirectUri = callback;
+                },
+                OnTokenResponseReceived = context =>
+                {
+                    if (test is null)
+                    {
+                        return Task.CompletedTask;
+                    }
+
+                    // The handler reads an error sent with status 200 as a
+                    // response without an ID token.
+                    if (context.TokenEndpointResponse.Error is { Length: > 0 })
+                    {
+                        InvalidOperationException error =
+                            ExternalLoginRules.Rejected();
+                        error.Data["error"] = context
+                            .TokenEndpointResponse
+                            .Error;
+                        throw error;
+                    }
+
+                    if (
+                        string.IsNullOrEmpty(
+                            context.TokenEndpointResponse.AccessToken
+                        )
+                    )
+                    {
+                        throw ExternalLoginRules.Rejected();
+                    }
+
+                    test.Step = ExternalLoginTestFailure.IdToken;
+                    return Task.CompletedTask;
                 },
                 OnTokenValidated = context =>
                 {
@@ -162,6 +209,7 @@ public sealed partial class ExternalLoginBridge
                         definition.ValidAlgorithms,
                         definition.ClientId
                     );
+                    test?.Step = ExternalLoginTestFailure.Profile;
                     ExternalLoginIdentity identity = ReadIdentity(
                         context.Principal
                             ?? throw ExternalLoginRules.Rejected(),
@@ -176,6 +224,15 @@ public sealed partial class ExternalLoginBridge
                         throw ExternalLoginRules.Rejected();
                     }
 
+                    if (test is not null)
+                    {
+                        test.Identity = identity;
+                        test.Methods = ReadMethods(context.Principal);
+                        // The handler checks the nonce after this event.
+                        test.Step = ExternalLoginTestFailure.IdToken;
+                        return Task.CompletedTask;
+                    }
+
                     context.HttpContext.Items[IdentityKey] = identity;
                     ProviderTokenCapture.FromOpenIdConnect(
                         context,
@@ -186,15 +243,25 @@ public sealed partial class ExternalLoginBridge
                     return Task.CompletedTask;
                 },
                 OnTicketReceived = context =>
-                    CompleteAsync(context, definition, driver, binding),
+                    test is null
+                        ? CompleteAsync(context, definition, driver, binding)
+                        : CompleteTestAsync(context, test, binding),
                 OnRemoteFailure = context =>
                 {
                     ProviderTokenItem.Drop(context.HttpContext);
                     context.HandleResponse();
-                    return OidcLoginBridge.FailAsync(
-                        context.HttpContext,
-                        OidcLoginBridge.IsReauthentication(context.Properties)
-                    );
+                    return test is null
+                        ? OidcLoginBridge.FailAsync(
+                            context.HttpContext,
+                            OidcLoginBridge.IsReauthentication(
+                                context.Properties
+                            )
+                        )
+                        : FailTestAsync(
+                            context.HttpContext,
+                            test,
+                            context.Failure
+                        );
                 },
             };
             new OpenIdConnectPostConfigureOptions(protection).PostConfigure(
@@ -249,6 +316,7 @@ public sealed partial class ExternalLoginBridge
                         throw ExternalLoginRules.Rejected();
                     }
 
+                    test?.Step = ExternalLoginTestFailure.Profile;
                     IExternalOAuthIdentityReader reader =
                         http.RequestServices.GetRequiredKeyedService<IExternalOAuthIdentityReader>(
                             driver.Id
@@ -265,6 +333,12 @@ public sealed partial class ExternalLoginBridge
                         http.RequestAborted
                     );
                     ValidateIdentity(identity, definition, driver);
+                    if (test is not null)
+                    {
+                        test.Identity = identity;
+                        return;
+                    }
+
                     http.Items[IdentityKey] = identity;
                     ProviderTokenCapture.FromOAuth(
                         context,
@@ -274,12 +348,20 @@ public sealed partial class ExternalLoginBridge
                     );
                 },
                 OnTicketReceived = context =>
-                    CompleteAsync(context, definition, driver, binding),
+                    test is null
+                        ? CompleteAsync(context, definition, driver, binding)
+                        : CompleteTestAsync(context, test, binding),
                 OnRemoteFailure = context =>
                 {
                     ProviderTokenItem.Drop(context.HttpContext);
                     context.HandleResponse();
-                    return OidcLoginBridge.FailAsync(context.HttpContext);
+                    return test is null
+                        ? OidcLoginBridge.FailAsync(context.HttpContext)
+                        : FailTestAsync(
+                            context.HttpContext,
+                            test,
+                            context.Failure
+                        );
                 },
             };
             new OAuthPostConfigureOptions<OAuthOptions, ExternalOAuthHandler>(

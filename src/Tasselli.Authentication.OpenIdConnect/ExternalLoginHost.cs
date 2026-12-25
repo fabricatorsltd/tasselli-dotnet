@@ -18,6 +18,7 @@ internal sealed class ExternalLoginHost : IDisposable
         ExternalProviderDriver
     > Drivers { get; }
     internal PropertiesDataFormat State { get; }
+    internal PropertiesDataFormat TestResult { get; }
     internal string CallbackPath => "/auth/external/callback";
 
     internal ExternalLoginHost(
@@ -31,6 +32,9 @@ internal sealed class ExternalLoginHost : IDisposable
         State = new PropertiesDataFormat(
             // Frozen pre-rename value: stored and in-flight data use it.
             protection.CreateProtector("Foundation.ExternalLogin.State", "v1")
+        );
+        TestResult = new PropertiesDataFormat(
+            protection.CreateProtector("Tasselli.ExternalLogin.Test", "v1")
         );
     }
 
@@ -49,15 +53,25 @@ internal sealed class ExternalLoginHost : IDisposable
             entry.Size = 1;
             entry.SlidingExpiration = TimeSpan.FromMinutes(5);
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15);
-            return new ConfigurationManager<OpenIdConnectConfiguration>(
-                definition.MetadataAddress!.AbsoluteUri,
-                new ExternalConfigurationRetriever(definition, driver),
-                new ExternalDocumentRetriever(
-                    transport,
-                    driver,
-                    definition.MetadataAddress
-                )
-            );
+            return Discovery(definition, driver, transport);
         })!;
     }
+
+    // A connection test reads through one of its own, so it neither uses nor
+    // refreshes the shared copy.
+    internal static ConfigurationManager<OpenIdConnectConfiguration> Discovery(
+        ExternalProviderDefinition definition,
+        ExternalProviderDriver driver,
+        ExternalProviderTransport transport,
+        ExternalLoginTestRun? test = null
+    ) =>
+        new(
+            definition.MetadataAddress!.AbsoluteUri,
+            new ExternalConfigurationRetriever(definition, driver, test),
+            new ExternalDocumentRetriever(
+                transport,
+                driver,
+                definition.MetadataAddress
+            )
+        );
 }

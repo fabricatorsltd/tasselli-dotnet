@@ -239,24 +239,46 @@ internal sealed class ExternalDocumentRetriever(
 
 internal sealed class ExternalConfigurationRetriever(
     ExternalProviderDefinition definition,
-    ExternalProviderDriver driver
+    ExternalProviderDriver driver,
+    ExternalLoginTestRun? test = null
 ) : IConfigurationRetriever<OpenIdConnectConfiguration>
 {
+    private ExternalLoginTestRun? _test = test;
+
     public async Task<OpenIdConnectConfiguration> GetConfigurationAsync(
         string address,
         IDocumentRetriever retriever,
         CancellationToken cancel
     )
     {
+        // Only the first read is a step of the test: a signature that does not
+        // match makes the manager read again behind the request.
+        ExternalLoginTestRun? run = Interlocked.Exchange(ref _test, null);
+        run?.Step = ExternalLoginTestFailure.Discovery;
         OpenIdConnectConfiguration configuration =
             await OpenIdConnectConfigurationRetriever.GetAsync(
                 address,
                 retriever,
                 cancel
             );
+        if (configuration.Issuer != definition.Issuer.OriginalString)
+        {
+            // Without an issuer the address leads to some other document.
+            if (!string.IsNullOrEmpty(configuration.Issuer))
+            {
+                run?.Step = ExternalLoginTestFailure.Issuer;
+            }
+            throw ExternalLoginRules.Rejected();
+        }
+
+        // A sign-in notices this later, at the ID token.
+        if (run is not null && configuration.SigningKeys.Count == 0)
+        {
+            throw ExternalLoginRules.Rejected();
+        }
+
         if (
-            configuration.Issuer != definition.Issuer.OriginalString
-            || !ExternalLoginRules.Allowed(
+            !ExternalLoginRules.Allowed(
                 new Uri(configuration.AuthorizationEndpoint),
                 driver.AuthorizationOrigins
             )
@@ -269,6 +291,7 @@ internal sealed class ExternalConfigurationRetriever(
             throw ExternalLoginRules.Rejected();
         }
 
+        run?.Step = ExternalLoginTestFailure.Other;
         return configuration;
     }
 }

@@ -32,7 +32,11 @@ public sealed record ExternalProviderDefinition(
 
 public interface IExternalProviderSource
 {
-    /// <summary>Resolve current enabled configuration for an already admitted server-owned scope.</summary>
+    /// <summary>
+    /// Resolve the current configuration for an already admitted server-owned scope. It may be
+    /// a disabled definition: sign-in refuses it, a connection test and a token revocation
+    /// accept it.
+    /// </summary>
     Task<ExternalProviderDefinition?> GetAsync(
         ExternalProviderKey key,
         CancellationToken cancellationToken

@@ -29,6 +29,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
     private readonly RSA _signing = RSA.Create(2048);
     private readonly RSA _wrongSigning = RSA.Create(2048);
     private readonly ConcurrentDictionary<string, IssuerCode> _codes = new();
+    private readonly ConcurrentQueue<string> _providerRequests = new();
     private readonly CookieContainer _cookies = new();
     private readonly HttpClientHandler _tls;
     private HttpClient? _browser;
@@ -81,6 +82,19 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
 
     /// <summary>The metadata says that every authorization response names its issuer.</summary>
     public bool DiscoveryResponseIssuer { get; set; }
+
+    /// <summary>The metadata says that the provider takes only pushed authorization requests.</summary>
+    public bool DiscoveryRequiresPushedAuthorization { get; set; }
+
+    /// <summary>Answers a request in place of the provider; receives its path, null leaves it to the provider.</summary>
+    public Func<string, IResult?>? Answer { get; set; }
+
+    /// <summary>The path of the provider at which a request of the product times out, without waiting for it.</summary>
+    public string? TimesOutAt { get; set; }
+
+    /// <summary>The path of every request the provider got, in order.</summary>
+    public IReadOnlyCollection<string> ProviderRequests =>
+        [.. _providerRequests];
     public IReadOnlyCollection<string> Logs => LogProvider.Messages;
 
     private RuntimeProviderSource SourceStore { get; } = new();
@@ -132,6 +146,19 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             )
         );
         _issuer = issuerBuilder.Build();
+        _issuer.Use(
+            async (http, next) =>
+            {
+                string path = http.Request.Path.ToString();
+                _providerRequests.Enqueue(path);
+                if (Answer?.Invoke(path) is { } answer)
+                {
+                    await answer.ExecuteAsync(http);
+                    return;
+                }
+                await next(http);
+            }
+        );
         _issuer.MapGet("/.well-known/openid-configuration", () => new
             {
                 issuer = DiscoveryIssuerMismatch
@@ -149,6 +176,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
                 subject_types_supported = PublicSubjects,
                 id_token_signing_alg_values_supported = RsaAlgorithms,
                 authorization_response_iss_parameter_supported = DiscoveryResponseIssuer,
+                require_pushed_authorization_requests = DiscoveryRequiresPushedAuthorization,
             });
         _issuer.MapGet("/keys", () =>
             new
@@ -496,7 +524,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             oidcDriver,
             oauthDriver
         );
-        productBuilder.Services.AddKeyedSingleton<IExternalOAuthIdentityReader>(
+        productBuilder.Services.TryAddKeyedSingleton<IExternalOAuthIdentityReader>(
             "oauth",
             new JsonOAuthIdentityReader(
                 verifiedEmailProperty: "verified",
@@ -506,17 +534,20 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         productBuilder.Services.AddSingleton(
             provider => new ExternalProviderTransport(
                 provider.GetRequiredService<ExternalLoginHost>(),
-                _ => new HttpClientHandler
+                _ => new RuntimeTimeoutHandler(() => TimesOutAt)
                 {
-                    AllowAutoRedirect = false,
-                    ServerCertificateCustomValidationCallback = (
-                        _,
-                        certificate,
-                        _,
-                        _
-                    ) =>
-                        certificate?.Thumbprint
-                        == OidcTestCertificate.Shared.Thumbprint,
+                    InnerHandler = new HttpClientHandler
+                    {
+                        AllowAutoRedirect = false,
+                        ServerCertificateCustomValidationCallback = (
+                            _,
+                            certificate,
+                            _,
+                            _
+                        ) =>
+                            certificate?.Thumbprint
+                            == OidcTestCertificate.Shared.Thumbprint,
+                    },
                 }
             )
         );
@@ -868,6 +899,19 @@ internal sealed class RuntimeProviderSource : IExternalProviderSource
                 && value.ClientNamespace == binding.ClientNamespace;
         }
     }
+}
+
+/// <summary>Fails a request at one path as HttpClient does when its timeout is over.</summary>
+internal sealed class RuntimeTimeoutHandler(Func<string?> path)
+    : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken
+    ) =>
+        request.RequestUri!.AbsolutePath == path()
+            ? throw new TaskCanceledException(null, new TimeoutException())
+            : base.SendAsync(request, cancellationToken);
 }
 
 internal sealed class RuntimeSecretSource : IExternalProviderSecretSource

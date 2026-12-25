@@ -99,6 +99,14 @@
   says why: `ErrorType` of its result, or `Reason` of `TenantProvisioningException`.
   With the audit trail registered, each change of a tenant adds an entry in the same
   transaction. A host that does not call it sees no change.
+- Add a connection test for the sign-in providers of `AddTasselliExternalProviders`. An
+  administrator makes a real sign-in at the provider, also while it is disabled, and
+  sees the name, the email and the sign-in methods it sent, or the reason it failed.
+  The test opens no session, links no account and keeps no token.
+  `ExternalLoginBridge.BeginTestAsync` starts it, and `ReadTest` reads the result in
+  the same browser for five minutes. `IExternalProviderSource` has to return disabled
+  definitions for it, which sign-in keeps refusing. A host that does not call the two
+  methods sees no change (RFC 0024).
 - Fix the outcome of a mail when the SMTP server does not answer within
   `SmtpOptions.TimeoutMilliseconds`. Without TLS, or before its handshake, such a
   timeout was not recognized: by default the outbox left the mail `UnknownOutcome`

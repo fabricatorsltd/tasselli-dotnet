@@ -52,18 +52,7 @@ public sealed partial class ExternalLoginBridge
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(context);
-        Uri origin = RequireOrigin(http);
-        if (
-            !HttpMethods.IsPost(http.Request.Method)
-            || !http.Request.HasJsonContentType()
-            || http.Request.Headers.Origin.Count != 1
-            || http.Request.Headers.Origin.ToString()
-                != origin.GetLeftPart(UriPartial.Authority)
-        )
-        {
-            throw ExternalLoginRules.Rejected();
-        }
-
+        Uri origin = RequireBegin(http);
         ValidateContext(context);
         await OidcImpersonation.RefuseLinkAsync(http, context);
         (
@@ -128,6 +117,7 @@ public sealed partial class ExternalLoginBridge
     {
         Secure(http);
         bool reauthentication = false;
+        ExternalLoginTestRun? test = null;
         try
         {
             RequireOrigin(http);
@@ -246,19 +236,32 @@ public sealed partial class ExternalLoginBridge
             ExternalProviderBinding expected =
                 JsonSerializer.Deserialize<ExternalProviderBinding>(encoded)
                 ?? throw ExternalLoginRules.Rejected();
+            test = OpenTest(http, properties, expected);
             (
                 ExternalProviderDefinition definition,
                 ExternalProviderDriver driver,
                 ExternalProviderBinding binding
-            ) = await ResolveAsync(http, expected.Key);
+            ) = await ResolveAsync(http, expected.Key, test);
+            if (binding != expected)
+            {
+                throw ExternalLoginRules.Rejected();
+            }
+
+            test?.Step = ExternalLoginTestFailure.Other;
             if (
-                binding != expected
-                || definition.UseFormPost
-                    != HttpMethods.IsPost(http.Request.Method)
-                || issuer is not null
-                    && !ExternalLoginRules.Issued(issuer, definition, driver)
+                definition.UseFormPost
+                != HttpMethods.IsPost(http.Request.Method)
             )
             {
+                throw ExternalLoginRules.Rejected();
+            }
+
+            if (
+                issuer is not null
+                && !ExternalLoginRules.Issued(issuer, definition, driver)
+            )
+            {
+                test?.Step = ExternalLoginTestFailure.Issuer;
                 throw ExternalLoginRules.Rejected();
             }
 
@@ -266,7 +269,8 @@ public sealed partial class ExternalLoginBridge
                 http,
                 definition,
                 driver,
-                binding
+                binding,
+                test
             );
             if (
                 handler is not IAuthenticationRequestHandler remote
@@ -277,11 +281,18 @@ public sealed partial class ExternalLoginBridge
             }
         }
         catch (Exception error)
-            when (error is not OperationCanceledException
-                && !http.Response.HasStarted
+            when ((
+                    error is not OperationCanceledException
+                    || test is not null
+                        && !http.RequestAborted.IsCancellationRequested
+                ) && !http.Response.HasStarted
             )
         {
-            await OidcLoginBridge.FailAsync(http, reauthentication);
+            await (
+                test is null
+                    ? OidcLoginBridge.FailAsync(http, reauthentication)
+                    : FailTestAsync(http, test, null)
+            );
         }
     }
 
@@ -289,15 +300,37 @@ public sealed partial class ExternalLoginBridge
         ExternalProviderDefinition,
         ExternalProviderDriver,
         ExternalProviderBinding
-    )> ResolveAsync(HttpContext http, ExternalProviderKey key)
+    )> ResolveAsync(
+        HttpContext http,
+        ExternalProviderKey key,
+        ExternalLoginTestRun? test = null
+    )
     {
         ExternalLoginRules.ValidateKey(key);
-        ExternalProviderDefinition definition = await _source.GetAsync(
+        test?.Step = ExternalLoginTestFailure.Other;
+        ExternalProviderDefinition? found = await _source.GetAsync(
             key,
             http.RequestAborted
-        ) ?? throw ExternalLoginRules.Rejected();
+        );
+        test?.Step = ExternalLoginTestFailure.Configuration;
+        return Admit(found, key, allowDisabled: test is not null);
+    }
+
+    // Only a connection test may allow a disabled definition: it goes on with an
+    // enabled copy, whose binding is the one after enabling.
+    private (
+        ExternalProviderDefinition,
+        ExternalProviderDriver,
+        ExternalProviderBinding
+    ) Admit(
+        ExternalProviderDefinition? definition,
+        ExternalProviderKey key,
+        bool allowDisabled
+    )
+    {
         if (
-            definition.Key != key
+            definition is null
+            || definition.Key != key
             || !_host.Drivers.TryGetValue(
                 definition.DriverId,
                 out ExternalProviderDriver? driver
@@ -310,6 +343,10 @@ public sealed partial class ExternalLoginBridge
         if (definition.Scopes.IsDefault)
         {
             definition = definition with { Scopes = driver.DefaultScopes };
+        }
+        if (allowDisabled)
+        {
+            definition = definition with { Enabled = true };
         }
         ExternalLoginRules.Validate(definition, driver);
         return (
@@ -431,6 +468,23 @@ public sealed partial class ExternalLoginBridge
 
     private Uri RequireOrigin(HttpContext http) =>
         _host.Public.ResolvePublicOrigin(http);
+
+    private Uri RequireBegin(HttpContext http)
+    {
+        Uri origin = RequireOrigin(http);
+        if (
+            !HttpMethods.IsPost(http.Request.Method)
+            || !http.Request.HasJsonContentType()
+            || http.Request.Headers.Origin.Count != 1
+            || http.Request.Headers.Origin.ToString()
+                != origin.GetLeftPart(UriPartial.Authority)
+        )
+        {
+            throw ExternalLoginRules.Rejected();
+        }
+
+        return origin;
+    }
 
     private static void ValidateContext(OidcLoginContext context)
     {

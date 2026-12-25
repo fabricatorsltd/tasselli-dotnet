@@ -107,6 +107,15 @@
   `TenantProvisioningException`. Con l'audit trail registrato, ogni modifica di un
   tenant aggiunge una voce nella stessa transazione. Un host che non lo chiama non
   vede cambiamenti.
+- Aggiunge una prova di connessione per i provider di accesso di
+  `AddTasselliExternalProviders`. Un amministratore fa un vero accesso presso il
+  provider, anche mentre è disabilitato, e vede il nome, l'email e i metodi di accesso
+  che ha inviato, oppure il motivo per cui è fallito. La prova non apre nessuna
+  sessione, non collega nessun account e non conserva nessun token.
+  `ExternalLoginBridge.BeginTestAsync` la avvia, e `ReadTest` legge il risultato nello
+  stesso browser per cinque minuti. Per questo `IExternalProviderSource` deve restituire
+  anche le definizioni disabilitate, che l'accesso continua a rifiutare. Un host che non
+  chiama i due metodi non vede nessun cambiamento (RFC 0024).
 - Corretto l'esito di una mail quando il server SMTP non risponde entro
   `SmtpOptions.TimeoutMilliseconds`. Senza TLS, o prima del suo handshake, un timeout
   del genere non era riconosciuto: di default l'outbox lasciava la mail in

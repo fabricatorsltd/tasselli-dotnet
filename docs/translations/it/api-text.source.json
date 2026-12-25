@@ -1382,7 +1382,6 @@
   "Reset link lifetime, 5 minutes to 24 hours.",
   "Resolution of a subject a sign-in learned without a login name: a discoverable passkey, an email link whose intent store keeps no login, or the account of a password reset link at completion, which a Blocked answer refuses. The default answers Active; override it with ResolveLoginAsync to report the same blocked accounts (a resolver that overrides only one of the two fails when Tasselli first resolves it). The answer must name the subject asked about. Null leaves the sign-in to the session principal source.",
   "Resolve a credential for this exact tenant/client/revision; never use cross-revision fallback.",
-  "Resolve current enabled configuration for an already admitted server-owned scope.",
   "Resolve current ownership/grants from trusted product context; deny absent access.",
   "Resolve the HTTP status code for error.",
   "Resolved IANA zone id (e.g. Europe/Rome).",
@@ -3883,5 +3882,12 @@
   "A task that ends with the work.",
   "Adds one health check that connects to every database of the registered ITenantDatabaseRouter with the Application role, four at a time. An unreachable account database gives failureStatus, Unhealthy by default; any other unreachable database gives Degraded, so one tenant does not take the instance out of rotation. A database that has not answered after four fifths of the timeout counts as unreachable. The data names the unreachable indexes. A database is not started when less than a quarter of that time is left, and counts as not checked; the next run begins with it. accountOnly connects to the account database alone, for a host with many databases. With AddTasselliTenantDatabases the list is the last one read from the catalog, and the result is also Degraded while the catalog cannot be read and failureStatus once the list is older than MaximumStaleness; the data then names each index with unreachable, timeout, identity, schema or credential. The tag is \"ready\" and the timeout 5 seconds unless you pass others.",
   "An operation of ITenantProvisioning without a result was refused or stopped. The message names the reason and never a tenant, a connection or the message of a provider, and there is no inner exception.",
-  "The same words as ErrorType of TenantProvisioningResult, and three that only an exception has: NotReady, the creation of the tenant has not ended; NotSuspended, an active tenant is not retired; ResealIncomplete, some connections were not protected again."
+  "The same words as ErrorType of TenantProvisioningResult, and three that only an exception has: NotReady, the creation of the tenant has not ended; NotSuspended, an active tenant is not retired; ResealIncomplete, some connections were not protected again.",
+  "Starts a test sign-in. Sets cookies and writes no response body; the caller admits the administrator first and sends the browser to AuthorizationUrl.",
+  "The last test in this browser, when this owner made it for this provider at most five minutes ago; null otherwise.",
+  "Exactly one of the two is set.",
+  "The error code of the provider, such as invalid_client; null when it sent none.",
+  "False also when the provider does not say.",
+  "The signed amr claim, text of the provider for display only: never a proof of a second factor here.",
+  "Resolve the current configuration for an already admitted server-owned scope. It may be a disabled definition: sign-in refuses it, a connection test and a token revocation accept it."
 ]
