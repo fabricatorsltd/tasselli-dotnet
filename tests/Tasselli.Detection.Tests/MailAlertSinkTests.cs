@@ -371,6 +371,110 @@ public sealed class MailAlertSinkTests
         );
     }
 
+    // A mail that may have arrived waits longer before each copy.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopiesOfAnAlertThatMayHaveArrivedAreSpaced(bool drill)
+    {
+        using var harness = new Harness();
+        SecurityAlert alert = Alert(1) with { Drill = drill };
+        harness.Transport.OnSubmit = _ =>
+            throw new MailSubmissionException(MailFailure.UnknownOutcome);
+        foreach (int minutes in new[] { 1, 2, 4, 8, 16, 32, 60, 60 })
+        {
+            var wait = TimeSpan.FromMinutes(minutes);
+            Assert.Equal(wait, (await Hold(harness, alert)).RetryAfter);
+            harness.Clock.Advance(wait);
+        }
+        harness.Transport.OnSubmit = null;
+        await harness.Sink.DeliverAsync(alert, default);
+
+        // Another alert, and the same one after a success, start again.
+        harness.Clock.Advance(TimeSpan.FromHours(1));
+        harness.Transport.OnSubmit = _ =>
+            throw new MailSubmissionException(MailFailure.UnknownOutcome);
+        Assert.Equal(
+            TimeSpan.FromMinutes(1),
+            (await Hold(harness, alert)).RetryAfter
+        );
+        Assert.Equal(
+            TimeSpan.FromMinutes(1),
+            (await Hold(harness, Alert(2))).RetryAfter
+        );
+    }
+
+    [Fact]
+    public async Task CopiesOfADigestThatMayHaveArrivedAreSpaced()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+        harness.Clock.Advance(TimeSpan.FromHours(1));
+        harness.Transport.OnSubmit = mail =>
+            mail.Subject.Contains("digest", StringComparison.Ordinal)
+                ? throw new MailSubmissionException(MailFailure.UnknownOutcome)
+                : Task.CompletedTask;
+        foreach (int minutes in new[] { 5, 10, 20, 40, 60, 60 })
+        {
+            await Assert.ThrowsAsync<AlertDeliveryRetryException>(() =>
+                harness.Sink.FlushDigestAsync(default)
+            );
+            Assert.Equal(
+                TimeSpan.FromMinutes(minutes) + TimeSpan.FromSeconds(1),
+                harness.Clock.Dues.Last()
+            );
+            harness.Clock.Advance(TimeSpan.FromMinutes(minutes));
+        }
+
+        // Another alert does not send the digest before its time.
+        harness.Clock.Advance(-TimeSpan.FromSeconds(1));
+        int sent = harness.Transport.Sent.Count;
+        await harness.Sink.DeliverAsync(Critical(3), default);
+        Assert.Equal(sent + 1, harness.Transport.Sent.Count);
+
+        // After a success the next digest starts again from 5 minutes.
+        harness.Clock.Advance(TimeSpan.FromHours(1));
+        harness.Transport.OnSubmit = null;
+        await harness.Sink.DeliverAsync(Alert(4), default);
+        Assert.Equal(sent + 3, harness.Transport.Sent.Count);
+        await Hold(harness, Alert(5));
+        harness.Transport.OnSubmit = _ =>
+            throw new MailSubmissionException(MailFailure.UnknownOutcome);
+        await Assert.ThrowsAsync<AlertDeliveryRetryException>(() =>
+            harness.Sink.FlushDigestAsync(default)
+        );
+        Assert.Equal(
+            TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1),
+            harness.Clock.Dues.Last()
+        );
+    }
+
+    // A flush that waited for one whose digest may have arrived sends nothing.
+    [Fact]
+    public async Task AFlushBehindADigestThatMayHaveArrivedSendsNoCopy()
+    {
+        using var harness = new Harness();
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+        var fail = new TaskCompletionSource();
+        harness.Transport.OnSubmit = _ => fail.Task;
+        Task first = harness.Sink.FlushDigestAsync(default);
+        Task second = harness.Sink.FlushDigestAsync(default);
+        fail.SetException(
+            new MailSubmissionException(MailFailure.UnknownOutcome)
+        );
+
+        await Assert.ThrowsAsync<AlertDeliveryRetryException>(() => first);
+        await second;
+
+        Assert.Equal(2, harness.Transport.Sent.Count);
+        Assert.Equal(
+            TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1),
+            harness.Clock.Dues.Last()
+        );
+    }
+
     private static Task<AlertDeliveryRetryException> Hold(
         Harness harness,
         SecurityAlert alert

@@ -136,6 +136,11 @@
   after the insert, such as the tenant of `IsTenantOwned`, could be inserted but not
   updated. It can now: a read-only column keeps its value, and an incoming row with
   another value there is refused, with nothing written.
+- The mail sink of the detection waits longer before each copy of an alert or a digest
+  whose outcome is unknown: the wait doubles up to one hour, from one minute for an
+  alert and from 5 minutes for a digest. Before, a server that always answered too late
+  could get more than a hundred copies of one alert in a day, and a digest every 5
+  minutes.
 
 ## 0.39.2 (2026-12-24)
 

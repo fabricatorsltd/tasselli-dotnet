@@ -280,10 +280,13 @@ The hourly counts live in memory on each node, so a node sends up to twice
 alerts carry a `[DRILL]` subject prefix and are not counted.
 
 A mail whose outcome is unknown, for example because the server took it and
-answered too late, is sent again: an alert arrives at least once, and here many
-times. A single alert is sent again at each retry until `MaxDeliveryAge`; a digest
-at least every 5 minutes, until a send succeeds or the node restarts. With a slow
-SMTP server, raise `SmtpOptions.TimeoutMilliseconds`, 10 seconds by default; the
+answered too late, is sent again: an alert arrives at least once, and here several
+times. The wait before the next copy doubles up to one hour, from one minute for a
+single alert and from 5 minutes for a digest. Each node counts on its own, and from
+the beginning after a restart. A single alert is given up when its next copy would come
+after `MaxDeliveryAge`, so up to one hour before it. A digest is sent again until a send
+succeeds or the node restarts, and the alerts held meanwhile wait for its next copy. With
+a slow SMTP server, raise `SmtpOptions.TimeoutMilliseconds`, 10 seconds by default; the
 dispatcher stops a sink after 60 seconds.
 
 ### Routing

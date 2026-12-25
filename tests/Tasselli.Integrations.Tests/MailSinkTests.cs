@@ -482,7 +482,13 @@ public sealed class MailSinkTests
                 await Assert.ThrowsAsync<AlertDeliveryRetryException>(() =>
                     harness.Sink.DeliverAsync(Alert(), default)
                 );
-            Assert.Equal(TimeSpan.FromSeconds(42), error.RetryAfter);
+            // A mail that may have arrived waits a minute at least.
+            Assert.Equal(
+                failure == MailFailure.UnknownOutcome
+                    ? TimeSpan.FromMinutes(1)
+                    : TimeSpan.FromSeconds(42),
+                error.RetryAfter
+            );
             Assert.Equal(451, error.StatusCode);
         }
         else

@@ -291,11 +291,14 @@ contati.
 
 Un'email dall'esito sconosciuto, per esempio perché il server l'ha accettata ma ha
 risposto troppo tardi, parte di nuovo: un avviso arriva almeno una volta, e in
-questo caso molte. Un avviso singolo parte di nuovo a ogni tentativo fino a
-`MaxDeliveryAge`; un digest almeno ogni 5 minuti, finché un invio riesce o il nodo
-si riavvia. Con un server SMTP lento, aumenta `SmtpOptions.TimeoutMilliseconds`, 10
-secondi per impostazione predefinita; il dispatcher interrompe un sink dopo 60
-secondi.
+questo caso più volte. L'attesa prima della copia successiva raddoppia fino a un'ora,
+da un minuto per un avviso singolo e da 5 minuti per un digest. Ogni nodo conta per
+conto proprio, e da capo dopo un riavvio. Un avviso singolo viene abbandonato quando la
+copia successiva arriverebbe dopo `MaxDeliveryAge`, quindi fino a un'ora prima. Un
+digest parte di nuovo finché un invio riesce o il nodo si riavvia, e gli avvisi
+trattenuti nel frattempo aspettano la sua copia successiva. Con un server SMTP lento,
+aumenta `SmtpOptions.TimeoutMilliseconds`, 10 secondi per impostazione predefinita; il
+dispatcher interrompe un sink dopo 60 secondi.
 
 ### Instradamento
 

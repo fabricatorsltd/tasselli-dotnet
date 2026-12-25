@@ -148,6 +148,11 @@
   di `IsTenantOwned`, si poteva inserire ma non aggiornare. Ora si può: una colonna di
   sola lettura mantiene il suo valore, e una riga in arrivo che ne porta un altro è
   rifiutata, senza scrivere nulla.
+- Il sink email del rilevamento aspetta di più prima di ogni copia di un avviso o di un
+  digest dall'esito sconosciuto: l'attesa raddoppia fino a un'ora, da un minuto per un
+  avviso e da 5 minuti per un digest. Prima, un server che rispondeva sempre troppo tardi
+  poteva ricevere più di cento copie dello stesso avviso in un giorno, e un digest ogni 5
+  minuti.
 
 ## 0.39.2 (2026-12-24)
 

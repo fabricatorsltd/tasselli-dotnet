@@ -101,6 +101,8 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
     private const int MaxDigestEntries = 100;
     private const int MaxHeld = 10_000;
     private static readonly TimeSpan DigestRetry = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan UnknownRetry = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan MaxUnknownRetry = TimeSpan.FromHours(1);
     private static readonly TimeSpan DigestTimeout = TimeSpan.FromSeconds(60);
 
     private readonly MailSinkSettings _settings;
@@ -113,7 +115,13 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
     private readonly Dictionary<string, long> _digested = new(
         StringComparer.Ordinal
     );
+
+    // Mails that may have arrived, by delivery key, with the hour of the last.
+    private readonly Dictionary<string, (int Count, long Window)> _unknown =
+        new(StringComparer.Ordinal);
     private long _window = long.MinValue;
+    private int _digestUnknown;
+    private DateTimeOffset _digestDue;
     private long _heldSince;
     private int _sent;
     private int _sentCritical;
@@ -194,8 +202,18 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
                     _armed = false;
                     return;
                 }
+                // A digest that ended while this one waited for the lock may
+                // have arrived.
+                TimeSpan left = _digestDue - _time.GetUtcNow();
+                if (left > TimeSpan.Zero)
+                {
+                    _armed = false;
+                    Arm(left);
+                    return;
+                }
                 items = [.. _held];
             }
+            TimeSpan? spaced = null;
             try
             {
                 using var timeout =
@@ -203,19 +221,34 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
                         cancellationToken
                     );
                 timeout.CancelAfter(DigestTimeout);
-                await SendDigestAsync(items, timeout.Token);
+                await SendDigestAsync(
+                    items,
+                    () =>
+                    {
+                        TimeSpan next = Spaced(DigestRetry, ++_digestUnknown);
+                        spaced = next;
+                        return next;
+                    },
+                    timeout.Token
+                );
             }
             catch
             {
                 lock (_gate)
                 {
                     _armed = false;
-                    Arm(DigestRetry);
+                    if (spaced is { } next)
+                    {
+                        _digestDue = _time.GetUtcNow() + next;
+                    }
+                    Arm(spaced ?? DigestRetry);
                 }
                 throw;
             }
+            _digestUnknown = 0;
             lock (_gate)
             {
+                _digestDue = default;
                 long window = Window(_time.GetUtcNow());
                 foreach (Held item in items)
                 {
@@ -236,6 +269,34 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
         finally
         {
             _digestLock.Release();
+        }
+    }
+
+    // The wait before the next copy of a mail that may have arrived: it
+    // doubles, so a server that answers too late does not fill the mailbox.
+    private static TimeSpan Spaced(TimeSpan first, int copies)
+    {
+        TimeSpan wait = first * Math.Pow(2, Math.Min(copies, 10) - 1);
+        return wait < MaxUnknownRetry ? wait : MaxUnknownRetry;
+    }
+
+    private TimeSpan SpacedAlert(string key)
+    {
+        lock (_gate)
+        {
+            long window = Window(_time.GetUtcNow());
+            foreach (
+                string stale in _unknown
+                    .Where(entry => entry.Value.Window < window - 2)
+                    .Select(entry => entry.Key)
+                    .ToList()
+            )
+            {
+                _unknown.Remove(stale);
+            }
+            int count = _unknown.GetValueOrDefault(key).Count + 1;
+            _unknown[key] = (count, window);
+            return Spaced(UnknownRetry, count);
         }
     }
 
@@ -343,11 +404,14 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
     // A failure is left to the timer; it must not fail the alert at hand.
     private async Task FlushEndedHourAsync(CancellationToken cancellationToken)
     {
-        long current = Window(_time.GetUtcNow());
+        DateTimeOffset now = _time.GetUtcNow();
         bool ended;
         lock (_gate)
         {
-            ended = _held.Count > 0 && _heldSince < current;
+            ended =
+                _held.Count > 0
+                && _heldSince < Window(now)
+                && now >= _digestDue;
         }
         if (!ended)
         {
@@ -408,7 +472,7 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
         }
     }
 
-    private Task SendAlertAsync(
+    private async Task SendAlertAsync(
         SecurityAlert alert,
         CancellationToken cancellationToken
     )
@@ -434,15 +498,22 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
             _settings.Culture,
             values
         );
-        return SubmitAsync(
+        string key = Key(alert);
+        await SubmitAsync(
             alert.Drill ? "[DRILL] " + subject : subject,
             body,
+            () => SpacedAlert(key),
             cancellationToken
         );
+        lock (_gate)
+        {
+            _unknown.Remove(key);
+        }
     }
 
     private Task SendDigestAsync(
         Held[] items,
+        Func<TimeSpan> unknown,
         CancellationToken cancellationToken
     )
     {
@@ -486,12 +557,13 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
                         : "",
             }
         );
-        return SubmitAsync(subject, body, cancellationToken);
+        return SubmitAsync(subject, body, unknown, cancellationToken);
     }
 
     private async Task SubmitAsync(
         string subject,
         string body,
+        Func<TimeSpan> unknown,
         CancellationToken cancellationToken
     )
     {
@@ -519,10 +591,13 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
                         or MailFailure.UnknownOutcome
             )
         {
-            throw new AlertDeliveryRetryException(
-                error.RetryAfter,
-                error.StatusCode
-            );
+            TimeSpan? wait = error.RetryAfter;
+            if (error.Failure == MailFailure.UnknownOutcome)
+            {
+                TimeSpan spaced = unknown();
+                wait = wait > spaced ? wait : spaced;
+            }
+            throw new AlertDeliveryRetryException(wait, error.StatusCode);
         }
     }
 
