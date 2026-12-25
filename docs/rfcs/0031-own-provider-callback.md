@@ -1,10 +1,10 @@
 # RFC 0031: An own return address for each sign-in provider
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/60
-- Tracking issue: None
+- Tracking issue: [#65](https://github.com/fabricatorsltd/tasselli-dotnet/issues/65)
 - Supersedes: None
 - Superseded by: None
 
@@ -400,6 +400,8 @@ the care with which each definition was checked.
   of Tasselli do.
 
 ## Unresolved questions
+
+Accepted on 2026-12-25 with the recommendation below.
 
 1. **Should `UseOwnCallback` ever be true by default?** Recommended: no, also after 1.0.
    Tasselli cannot tell a new definition from an old one that never had the value. Every
