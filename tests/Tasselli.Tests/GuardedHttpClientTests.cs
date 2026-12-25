@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -247,8 +248,7 @@ public sealed class GuardedHttpClientTests
             options => options.MaxConnectionsPerServer = 257,
             options => options.DeniedNetworks = default,
             options => options.DeniedNetworks = [default],
-            options =>
-                options.DeniedNetworks = [IPNetwork.Parse("0.0.0.0/0")],
+            options => options.DeniedNetworks = [IPNetwork.Parse("0.0.0.0/0")],
             options =>
                 options.DeniedNetworks = [
                     IPNetwork.Parse("::ffff:203.0.112.0/120"),
@@ -1438,6 +1438,9 @@ public sealed class GuardedHttpClientTests
 
         public int Connections => Volatile.Read(ref _connections);
 
+        // The request line and the headers of each request.
+        public ConcurrentQueue<string> Heads { get; } = new();
+
         public bool KeepAlive { get; init; }
 
         public LocalServer(Func<int, string> respond)
@@ -1521,6 +1524,7 @@ public sealed class GuardedHttpClientTests
                     }
                     pending += Encoding.ASCII.GetString(buffer, 0, read);
                 }
+                Heads.Enqueue(pending[..end]);
                 pending = pending[(end + 4)..];
                 await stream.WriteAsync(
                     Encoding.ASCII.GetBytes(respond(Port)),

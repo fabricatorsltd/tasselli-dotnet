@@ -141,8 +141,6 @@ public sealed class GuardedHttpOptions
     /// <summary>The most connections to one server, 1 to 256; 4 by default.</summary>
     public int MaxConnectionsPerServer { get; set; } = 4;
 
-    // True sends no trace context or baggage headers on the requests; the
-    // webhook sender sets it, since a tenant endpoint is not part of the
-    // host's trace.
-    internal bool SuppressActivityHeaders { get; set; }
+    /// <summary>True adds no trace context and no baggage header to the requests, for a receiver that is not part of the host's trace; false by default. A header the code sets on a request is still sent. With true .NET records no client span either, while the HTTP metrics stay: start an activity around the call for a span.</summary>
+    public bool SuppressActivityHeaders { get; set; }
 }

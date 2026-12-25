@@ -194,6 +194,9 @@
   The answer of the verify route has it too, always 0. The text output of the tool
   changes: it names revealed values only when there is at least one, no longer for
   every export made with `IncludeProtectedValues`.
+- Add `GuardedHttpOptions.SuppressActivityHeaders`, opt-in (RFC 0026), with which the
+  guarded client sends no trace context and no baggage. .NET records no client span
+  for these requests either; the HTTP metrics stay.
 
 ## 0.39.2 (2026-12-24)
 

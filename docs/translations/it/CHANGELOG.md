@@ -210,6 +210,9 @@
   0030). Lo riporta anche la risposta della route di verifica, sempre a 0. L'output
   testuale dello strumento cambia: nomina i valori rivelati solo quando ce n'è almeno
   uno, non più per ogni esportazione fatta con `IncludeProtectedValues`.
+- Aggiunto `GuardedHttpOptions.SuppressActivityHeaders`, opt-in (RFC 0026), con cui il
+  client protetto non invia né il contesto di trace né il baggage. .NET non registra
+  nemmeno lo span client di queste richieste; le metriche HTTP restano.
 
 ## 0.39.2 (2026-12-24)
 

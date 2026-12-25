@@ -102,6 +102,7 @@ refused, even where a browser accepts it.
 | `PooledConnectionLifetime` | 2 minutes | Zero to 1 hour |
 | `PooledConnectionIdleTimeout` | 30 seconds | Zero to 1 hour |
 | `MaxConnectionsPerServer` | 4 | 1 to 256 |
+| `SuppressActivityHeaders` | `false` | `true` sends no [trace headers](doc:guarded-http#send-no-trace-headers) |
 
 `Create` copies and checks the options and throws `ArgumentException` for a
 value out of range. Changing the options object afterwards does not change the
@@ -240,6 +241,23 @@ A certificate that fails the check throws an `HttpRequestException` with an
 
 The option belongs to this client only. Outbound webhooks and the OpenID
 Connect client do not take it.
+
+## Send no trace headers
+
+By default .NET adds the trace context of the current activity, such as
+`traceparent`, and its baggage to every request. A third party can then link your
+requests to each other and read the baggage. `SuppressActivityHeaders` leaves these
+headers out:
+
+```csharp
+using HttpClient probe = GuardedHttpClientFactory.Create(
+    new GuardedHttpOptions { SuppressActivityHeaders = true });
+```
+
+A header that your code sets on a request is still sent. .NET makes the client span
+in the same step as the headers, so with the option there is no client span either;
+the HTTP metrics stay. Start an activity around the call when you want a span.
+[Outbound webhooks](doc:outbound-webhooks) are always sent this way.
 
 ## Test your code against a local receiver
 

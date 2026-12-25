@@ -1322,15 +1322,12 @@ dispatcher is slow.
   the URL check reads them on each call: a list that `DenyAddress` reads and
   that changes behind it applies to both, but replacing `DenyAddress` or
   `DeniedNetworks` on the options object changes only the URL check.
-- HttpClient telemetry records each delivery with the tenant's host: spans and
-  `System.Net.Http` metrics tag `server.address` and `server.port`, the
-  exception event of a failed delivery quotes host and port, and
-  `System.Net.NameResolution` tags the name it looked up. Set
-  `ObservabilityOptions.RedactOutboundHttpDestinations` to remove them (see
+- A delivery sends no trace headers, so .NET records
+  [no client span](doc:guarded-http#send-no-trace-headers) for it. The metrics
+  still name the tenant's host: those of `System.Net.Http` tag `server.address`
+  and `server.port`, and `System.Net.NameResolution` tags the name it looked up.
+  Set `ObservabilityOptions.RedactOutboundHttpDestinations` to remove them (see
   [outbound destinations](doc:observability#keep-outbound-destinations-out-of-telemetry)).
-  `AddTasselliObservability` always removes `url.full`, the subscription URL
-  with its path, which can carry a tenant's token; a telemetry pipeline of
-  your own must remove it itself.
 - Set `HostOptions.ShutdownTimeout` to at least `WebhookOptions.Timeout` plus 30
   seconds, so a delivery that started can finish and mark itself.
 - `AllowPrivateNetwork` makes 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12,

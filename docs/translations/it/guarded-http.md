@@ -105,6 +105,7 @@ viene rifiutato, anche dove un browser lo accetta.
 | `PooledConnectionLifetime` | 2 minuti | Da zero a 1 ora |
 | `PooledConnectionIdleTimeout` | 30 secondi | Da zero a 1 ora |
 | `MaxConnectionsPerServer` | 4 | Da 1 a 256 |
+| `SuppressActivityHeaders` | `false` | `true` non invia [header di trace](doc:guarded-http#send-no-trace-headers) |
 
 `Create` copia e controlla le opzioni e lancia `ArgumentException` per un valore
 fuori intervallo. Cambiare l'oggetto delle opzioni in seguito non cambia il
@@ -250,6 +251,23 @@ dentro un `AuthenticationException`, come per ogni `HttpClient`, e non un
 
 L'opzione vale solo per questo client. I webhook in uscita e il client OpenID
 Connect non la accettano.
+
+## Non inviare header di trace
+
+Di norma .NET aggiunge a ogni richiesta il contesto di trace dell'attività corrente,
+come `traceparent`, e il suo baggage. Un terzo può così collegare tra loro le tue
+richieste e leggere il baggage. `SuppressActivityHeaders` esclude questi header:
+
+```csharp
+using HttpClient probe = GuardedHttpClientFactory.Create(
+    new GuardedHttpOptions { SuppressActivityHeaders = true });
+```
+
+Un header che il tuo codice imposta su una richiesta viene comunque inviato. .NET
+crea lo span client nello stesso passaggio degli header, quindi con l'opzione manca
+anche lo span client; le metriche HTTP restano. Avvia un'attività intorno alla
+chiamata quando vuoi uno span. I [webhook in uscita](doc:outbound-webhooks) partono
+sempre così.
 
 ## Testare il tuo codice con un ricevente locale
 

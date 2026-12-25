@@ -1375,15 +1375,13 @@ che gli endpoint falliscono, non che il dispatcher è lento.
   elenco che `DenyAddress` legge e che cambia dietro di lei vale per entrambi,
   ma sostituire `DenyAddress` o `DeniedNetworks` sull'oggetto delle opzioni
   cambia solo il controllo dell'URL.
-- La telemetria di HttpClient registra ogni consegna con l'host del tenant: gli
-  span e le metriche di `System.Net.Http` etichettano `server.address` e
-  `server.port`, l'evento di eccezione di una consegna fallita cita host e
-  porta, e `System.Net.NameResolution` etichetta il nome che ha risolto.
-  Imposta `ObservabilityOptions.RedactOutboundHttpDestinations` per toglierli
-  (vedi [destinazioni in uscita](doc:observability#keep-outbound-destinations-out-of-telemetry)).
-  `AddTasselliObservability` toglie sempre `url.full`, l'URL della
-  sottoscrizione con il suo percorso, che può contenere un token del tenant;
-  una pipeline di telemetria tua deve toglierlo da sé.
+- Una consegna non invia header di trace, quindi .NET non registra per lei
+  [nessuno span client](doc:guarded-http#send-no-trace-headers). Le metriche
+  nominano comunque l'host del tenant: quelle di `System.Net.Http` etichettano
+  `server.address` e `server.port`, e `System.Net.NameResolution` etichetta il
+  nome che ha risolto. Imposta
+  `ObservabilityOptions.RedactOutboundHttpDestinations` per toglierli (vedi
+  [destinazioni in uscita](doc:observability#keep-outbound-destinations-out-of-telemetry)).
 - Imposta `HostOptions.ShutdownTimeout` ad almeno `WebhookOptions.Timeout` più 30
   secondi, così una consegna già partita può finire e segnarsi.
 - `AllowPrivateNetwork` rende raggiungibili 10.0.0.0/8, 100.64.0.0/10,
