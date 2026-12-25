@@ -147,8 +147,9 @@ ASP.NET Core contiene il percorso grezzo della richiesta.
 
 Il lavoro in coda viene eseguito più tardi, in una traccia propria o senza traccia. Dove
 lo chiedi, la sua riga conserva il trace id della richiesta, così l'id vi porta: vedi la
-[posta](doc:background-work#find-the-mail-of-a-request) e le
-[notifiche](doc:notifications#find-the-notifications-of-a-request).
+[posta](doc:background-work#find-the-mail-of-a-request), le
+[notifiche](doc:notifications#find-the-notifications-of-a-request) e i
+[webhook](doc:outbound-webhooks#find-the-webhooks-of-a-request).
 
 ## Fidarsi del contesto di traccia in ingresso
 

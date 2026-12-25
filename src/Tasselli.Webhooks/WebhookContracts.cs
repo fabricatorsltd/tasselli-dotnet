@@ -425,6 +425,45 @@ public interface IWebhookScopeGroups
     );
 }
 
+/// <summary>
+/// Finds the webhooks that a request published, by its trace id. It is for
+/// the host's own code, such as a support page, not for a tenant: it does no
+/// authorization and has no route.
+/// </summary>
+public interface IWebhookTraceReader
+{
+    /// <summary>
+    /// The deliveries of the messages of the scope with this trace id, newest
+    /// message first, at most 100. A message without a delivery gives one item
+    /// with null ids: it is not fanned out yet, or no subscription wants it.
+    /// Webhooks.NotFound for an unknown scope; an InvalidOperationException
+    /// without ApplyTasselliWebhookTraceId in the database of the scope.
+    /// </summary>
+    /// <param name="scope">The scope to search in.</param>
+    /// <param name="traceId">The trace id of a request, as in X-Tasselli-TraceId.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The matches; empty when nothing has this id.</returns>
+    Task<IReadOnlyList<WebhookTraceMatch>> FindAsync(
+        string scope,
+        string traceId,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>A webhook message of a request, with one of its deliveries.</summary>
+/// <param name="MessageId">The id of the message, the webhook-id of its deliveries.</param>
+/// <param name="Type">The type of the event, or of a test message or challenge.</param>
+/// <param name="PublishedAt">When the message was stored.</param>
+/// <param name="SubscriptionId">The subscription of the delivery, or null.</param>
+/// <param name="DeliveryId">The delivery, for GetDeliveryAsync, or null.</param>
+public sealed record WebhookTraceMatch(
+    string MessageId,
+    string Type,
+    DateTimeOffset PublishedAt,
+    Guid? SubscriptionId,
+    Guid? DeliveryId
+);
+
 /// <summary>What a reseal of a scope's signing secrets did; counts only.</summary>
 /// <param name="Resealed">Secrets now sealed by the current protector.</param>
 /// <param name="Unreadable">Secrets the protector could not open, left as they were.</param>

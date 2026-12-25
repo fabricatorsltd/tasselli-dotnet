@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Webhooks.EntityFrameworkCore;
 
@@ -52,6 +53,24 @@ public static class WebhookModelBuilderExtensions
             new WebhookScopeGroupConfiguration(schema)
         );
     }
+
+    /// <summary>
+    /// Adds the nullable column TraceId and its index to webhook_messages:
+    /// every publication, test message and challenge then stores the W3C trace
+    /// id of its request, for IWebhookTraceReader. Call it after
+    /// ApplyTasselliWebhooks, and generate the migration. It throws when the
+    /// messages are not mapped yet or already have such a column.
+    /// </summary>
+    /// <param name="modelBuilder">The model builder of the context.</param>
+    /// <returns>The model builder.</returns>
+    public static ModelBuilder ApplyTasselliWebhookTraceId(
+        this ModelBuilder modelBuilder
+    ) =>
+        QueuedTraceId.Map<WebhookMessageRecord>(
+            modelBuilder,
+            nameof(ApplyTasselliWebhookTraceId),
+            nameof(ApplyTasselliWebhooks)
+        );
 }
 
 // The state of a message on its way to the subscriptions.
@@ -144,6 +163,17 @@ internal sealed class WebhookMessageRecord
     public Guid? LeaseToken { get; set; }
     public long? LeaseExpiresUtcTicks { get; set; }
     public byte[] Sealed { get; set; } = [];
+
+    // Adds the message with the trace id of its request, when the host maps
+    // the column.
+    public static void Add(DbContext context, WebhookMessageRecord record)
+    {
+        context.Set<WebhookMessageRecord>().Add(record);
+        if (QueuedTraceId.IsMapped<WebhookMessageRecord>(context))
+        {
+            QueuedTraceId.Set(context, record, QueuedTraceId.Current());
+        }
+    }
 
     public override string ToString() => "[webhook message record]";
 }

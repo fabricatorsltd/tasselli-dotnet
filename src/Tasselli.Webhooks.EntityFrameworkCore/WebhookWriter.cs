@@ -377,20 +377,19 @@ internal sealed class EfWebhookWriter(
             prepared.Payload.Span,
             WebhookProtection.MaximumPayload(settings)
         );
-        context
-            .Set<WebhookMessageRecord>()
-            .Add(
-                new()
-                {
-                    Id = id,
-                    Scope = webhookEvent.Scope,
-                    Type = webhookEvent.Type,
-                    SourceKey = webhookEvent.SourceKey,
-                    CreatedUtcTicks = clock.GetUtcNow().UtcTicks,
-                    State = WebhookMessageState.Pending,
-                    Sealed = sealedPayload,
-                }
-            );
+        WebhookMessageRecord.Add(
+            context,
+            new()
+            {
+                Id = id,
+                Scope = webhookEvent.Scope,
+                Type = webhookEvent.Type,
+                SourceKey = webhookEvent.SourceKey,
+                CreatedUtcTicks = clock.GetUtcNow().UtcTicks,
+                State = WebhookMessageState.Pending,
+                Sealed = sealedPayload,
+            }
+        );
         foreach (
             string subject in webhookEvent.SubjectKeys.Distinct(
                 StringComparer.Ordinal

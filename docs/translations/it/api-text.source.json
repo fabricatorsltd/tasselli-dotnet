@@ -3908,5 +3908,18 @@
   "The trace id of a request, as in X-Tasselli-TraceId. Without ApplyTasselliMailTraceId in the context the query throws an InvalidOperationException.",
   "Optional additions to the mail tables.",
   "Adds the nullable column TraceId and its index to mail_outbox: every enqueue then stores the W3C trace id of its request, for MailOutboxFilter.TraceId and MailOutboxEntry.TraceId. Call it after MailOutboxConfiguration is applied, and generate the migration. It throws when the outbox is not mapped yet or already has such a column.",
-  "Adds the nullable column TraceId and its index to notifications: every publication then stores the W3C trace id of its request, and a mail made from the notification takes it when ApplyTasselliMailTraceId maps the outbox. Read it with EF.Property. Call it after ApplyTasselliNotifications, and generate the migration. It throws when the notifications are not mapped yet or already have such a column."
+  "Adds the nullable column TraceId and its index to notifications: every publication then stores the W3C trace id of its request, and a mail made from the notification takes it when ApplyTasselliMailTraceId maps the outbox. Read it with EF.Property. Call it after ApplyTasselliNotifications, and generate the migration. It throws when the notifications are not mapped yet or already have such a column.",
+  "Adds the nullable column TraceId and its index to webhook_messages: every publication, test message and challenge then stores the W3C trace id of its request, for IWebhookTraceReader. Call it after ApplyTasselliWebhooks, and generate the migration. It throws when the messages are not mapped yet or already have such a column.",
+  "Finds the webhooks that a request published, by its trace id. It is for the host's own code, such as a support page, not for a tenant: it does no authorization and has no route.",
+  "The deliveries of the messages of the scope with this trace id, newest message first, at most 100. A message without a delivery gives one item with null ids: it is not fanned out yet, or no subscription wants it. Webhooks.NotFound for an unknown scope; an InvalidOperationException without ApplyTasselliWebhookTraceId in the database of the scope.",
+  "The scope to search in.",
+  "The trace id of a request, as in X-Tasselli-TraceId.",
+  "Cancels the read.",
+  "The matches; empty when nothing has this id.",
+  "A webhook message of a request, with one of its deliveries.",
+  "The id of the message, the webhook-id of its deliveries.",
+  "The type of the event, or of a test message or challenge.",
+  "When the message was stored.",
+  "The subscription of the delivery, or null.",
+  "The delivery, for GetDeliveryAsync, or null."
 ]

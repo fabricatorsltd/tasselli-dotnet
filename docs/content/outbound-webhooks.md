@@ -1075,6 +1075,45 @@ last URL change, so a stolen manager session that changes the URL cannot pull
 the history to a new endpoint without passing whatever you put on the routes of
 the `Changes` group (see [the routes](doc:outbound-webhooks#routes)).
 
+### Find the webhooks of a request
+
+A delivery runs later, outside the trace of the request that published the event. One
+more model call keeps the trace id of the request on each message:
+
+```csharp
+modelBuilder.ApplyTasselliWebhooks("webhooks");
+modelBuilder.ApplyTasselliWebhookTraceId();
+```
+
+Generate the migration: it adds the nullable column `TraceId` (32 characters) and its
+index to `webhook_messages`, and needs no further grant. Apply it before you deploy the
+code with the call, in every database that holds webhooks, and build the index online on
+a large table. The `X-Tasselli-TraceId` that a user quotes then leads to the deliveries:
+
+```csharp
+IReadOnlyList<WebhookTraceMatch> found =
+    await traces.FindAsync(scope, traceId, ct); // IWebhookTraceReader
+```
+
+- **The answer** has one item for each delivery, newest message first, at most 100. Take
+  its `DeliveryId` to `GetDeliveryAsync`. A message without a delivery gives one item
+  with null ids: it is not fanned out yet, or no subscription wants it.
+- **One scope.** The search stays inside the scope you name, like all the management, so
+  you need to know the tenant. It is for your own code, such as a support page: it does
+  no authorization and has no route.
+- **What is stored** is the W3C trace id of the activity that is current when you
+  publish, send a test message or send a challenge, as for
+  [queued mail](doc:background-work#find-the-mail-of-a-request). It is a search key,
+  never a permission: a caller may be able to choose it. Retries, redeliveries and a
+  repeated source key keep the id of the first publication.
+- **The receiver never sees it.** No header and no payload carries it. It goes with the
+  message, at the end of `Retention` or when the subject erasure deletes the message. A
+  message that does not name the person keeps it until `Retention` ends.
+
+Without the call nothing is stored, and `FindAsync` throws an
+`InvalidOperationException` that names it. Messages from before the call have no id, and
+nothing is filled in later. The call throws when a `TraceId` column is already there.
+
 ### Retire a protector key
 
 The signing secrets are sealed by the host's `ISecretProtector`. To stop

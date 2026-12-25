@@ -130,8 +130,9 @@ for OTLP because the ASP.NET Core hosting scope contains the raw request path.
 
 Queued work runs later, in a trace of its own or in none. Where you ask for it, its row
 keeps the trace id of the request, so the id leads to it: see
-[mail](doc:background-work#find-the-mail-of-a-request) and
-[notifications](doc:notifications#find-the-notifications-of-a-request).
+[mail](doc:background-work#find-the-mail-of-a-request),
+[notifications](doc:notifications#find-the-notifications-of-a-request) and
+[webhooks](doc:outbound-webhooks#find-the-webhooks-of-a-request).
 
 ## Trust incoming trace context
 

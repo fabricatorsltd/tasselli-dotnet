@@ -240,6 +240,12 @@
   digest non ne ha. La cancellazione azzera l'id sulle notifiche che conserva. Applica la
   migrazione prima del codice. Un host senza la chiamata non ha migrazioni, e non viene
   salvato nulla.
+- Aggiunta `ApplyTasselliWebhookTraceId`, opt-in (RFC 0026), una chiamata sul modello che
+  aggiunge a `webhook_messages` la colonna nullable `TraceId` e il suo indice. Un
+  messaggio, un messaggio di prova e una challenge conservano allora il trace id W3C della
+  loro richiesta, e `IWebhookTraceReader` trova le consegne di una richiesta dentro uno
+  scope. Nessun ricevente vede l'id. Applica la migrazione prima del codice. Un host senza
+  la chiamata non ha migrazioni, e non viene salvato nulla.
 
 ## 0.39.2 (2026-12-24)
 

@@ -222,6 +222,12 @@
   same id when the outbox has its column. The mail of a digest has none. The erasure
   clears the id on the notifications that it keeps. Apply the migration before the code.
   A host without the call has no migration, and nothing is stored.
+- Add `ApplyTasselliWebhookTraceId`, opt-in (RFC 0026), a model call that adds the
+  nullable column `TraceId` and its index to `webhook_messages`. A message, a test message
+  and a challenge then keep the W3C trace id of their request, and `IWebhookTraceReader`
+  finds the deliveries of a request inside one scope. No receiver sees the id. Apply the
+  migration before the code. A host without the call has no migration, and nothing is
+  stored.
 
 ## 0.39.2 (2026-12-24)
 

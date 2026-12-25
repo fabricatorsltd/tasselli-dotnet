@@ -512,34 +512,31 @@ internal sealed partial class EfWebhookSubscriptions
                     writer.WriteEndObject();
                     writer.WriteEndObject();
                 }
-                context
-                    .Set<WebhookMessageRecord>()
-                    .Add(
-                        new()
-                        {
-                            Id = messageId,
-                            Scope = scope,
-                            Type = type,
-                            SourceKey =
-                                WebhookKeys.ReservedSourcePrefix
-                                + (challenge ? "challenge:" : "ping:")
-                                + Guid.NewGuid().ToString("N"),
-                            CreatedUtcTicks = now,
-                            State = WebhookMessageState.FannedOut,
-                            Sealed = runtime.Payloads.Protect(
-                                WebhookProtection.Message(
-                                    runtime.Options.ProtectionAuthority,
-                                    database.Index,
-                                    messageId,
-                                    scope
-                                ),
-                                buffer.WrittenSpan,
-                                WebhookProtection.MaximumPayload(
-                                    runtime.Options
-                                )
+                WebhookMessageRecord.Add(
+                    context,
+                    new()
+                    {
+                        Id = messageId,
+                        Scope = scope,
+                        Type = type,
+                        SourceKey =
+                            WebhookKeys.ReservedSourcePrefix
+                            + (challenge ? "challenge:" : "ping:")
+                            + Guid.NewGuid().ToString("N"),
+                        CreatedUtcTicks = now,
+                        State = WebhookMessageState.FannedOut,
+                        Sealed = runtime.Payloads.Protect(
+                            WebhookProtection.Message(
+                                runtime.Options.ProtectionAuthority,
+                                database.Index,
+                                messageId,
+                                scope
                             ),
-                        }
-                    );
+                            buffer.WrittenSpan,
+                            WebhookProtection.MaximumPayload(runtime.Options)
+                        ),
+                    }
+                );
                 var deliveryId = Guid.NewGuid();
                 context
                     .Set<WebhookDeliveryRecord>()

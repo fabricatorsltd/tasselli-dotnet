@@ -74,7 +74,9 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         bool retry = false,
         string[]? collapsing = null,
         bool catalog = false,
-        bool groups = false
+        bool groups = false,
+        Func<DbContextOptions<WebhookContext>, short, WebhookContext>? context =
+            null
     )
     {
         var fixture = new WebhookStoreFixture(server);
@@ -84,10 +86,11 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
                 index,
                 interceptors,
                 retry,
-                groups
+                groups,
+                context
             );
-            await using WebhookContext context = fixture._openers[index]();
-            await context.Database.EnsureCreatedAsync();
+            await using WebhookContext opened = fixture._openers[index]();
+            await opened.Database.EnsureCreatedAsync();
         }
         fixture.Receiver = new WebhookTestReceiver(null);
         fixture.Network = new WebhookTestNetwork(fixture.Receiver);
@@ -412,7 +415,8 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
         short index,
         IInterceptor[]? interceptors,
         bool retry,
-        bool groups
+        bool groups,
+        Func<DbContextOptions<WebhookContext>, short, WebhookContext>? context
     )
     {
         DbContextOptions<WebhookContext> options;
@@ -451,8 +455,8 @@ internal sealed class WebhookStoreFixture : IAsyncDisposable
                 .AddInterceptors(interceptors)
                 .Options;
         }
-        return groups
-            ? () => new GroupedContext(options, index)
+        return groups ? () => new GroupedContext(options, index)
+            : context is not null ? () => context(options, index)
             : () => new WebhookContext(options, index);
     }
 

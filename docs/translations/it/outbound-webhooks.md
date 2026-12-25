@@ -1119,6 +1119,50 @@ che cambia l'URL non può portare lo storico a un nuovo endpoint senza passare
 da ciò che metti sulle route del gruppo `Changes` (vedi [le
 route](doc:outbound-webhooks#routes)).
 
+### Trovare i webhook di una richiesta
+
+Una consegna avviene più tardi, fuori dalla traccia della richiesta che ha pubblicato
+l'evento. Un'altra chiamata sul modello conserva su ogni messaggio il trace id della
+richiesta:
+
+```csharp
+modelBuilder.ApplyTasselliWebhooks("webhooks");
+modelBuilder.ApplyTasselliWebhookTraceId();
+```
+
+Genera la migrazione: aggiunge a `webhook_messages` la colonna nullable `TraceId` (32
+caratteri) e il suo indice, e non richiede altri grant. Applicala prima di distribuire il
+codice con la chiamata, in ogni database che contiene webhook, e su una tabella grande
+costruisci l'indice online. L'`X-Tasselli-TraceId` citato da un utente porta allora alle
+consegne:
+
+```csharp
+IReadOnlyList<WebhookTraceMatch> found =
+    await traces.FindAsync(scope, traceId, ct); // IWebhookTraceReader
+```
+
+- **La risposta** ha un elemento per ogni consegna, dal messaggio più recente, al massimo
+  100. Passa il suo `DeliveryId` a `GetDeliveryAsync`. Un messaggio senza consegne dà un
+  elemento con gli id null: non è ancora stato distribuito, oppure nessuna sottoscrizione
+  lo vuole.
+- **Un solo scope.** La ricerca resta dentro lo scope che indichi, come tutta la gestione,
+  quindi devi conoscere il tenant. È per il tuo codice, per esempio una pagina di
+  assistenza: non autorizza e non ha nessuna route.
+- **Ciò che viene salvato** è il trace id W3C dell'activity corrente quando pubblichi,
+  invii un messaggio di prova o invii una challenge, come per la
+  [posta in coda](doc:background-work#find-the-mail-of-a-request). È una chiave di
+  ricerca, mai un permesso: un chiamante può riuscire a sceglierlo. I nuovi tentativi, le
+  riconsegne e una chiave sorgente ripetuta conservano l'id della prima pubblicazione.
+- **Il ricevente non lo vede mai.** Nessuna intestazione e nessun payload lo contiene.
+  Sparisce con il messaggio, alla fine di `Retention` o quando la cancellazione
+  dell'interessato elimina il messaggio. Un messaggio che non nomina la persona lo
+  conserva fino alla fine di `Retention`.
+
+Senza la chiamata non viene salvato nulla, e `FindAsync` genera una
+`InvalidOperationException` che la nomina. I messaggi precedenti alla chiamata non hanno
+un id, e nulla viene riempito dopo. La chiamata genera un errore quando esiste già una
+colonna `TraceId`.
+
 ### Ritirare una chiave del protettore
 
 I segreti di firma sono sigillati dall'`ISecretProtector` dell'host. Per non
