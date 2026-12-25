@@ -287,6 +287,95 @@ provider quando una disattivazione deve chiudere anche quelle. Un
 `OidcExternalIdentity.ExternalAccount`, come fa lo store EF; uno store che lo
 perde salta il controllo.
 
+## Provare un provider prima di abilitarlo
+
+Un amministratore che inserisce issuer, client id e segreto può provarli prima che
+qualcuno acceda con quei dati, anche mentre la definizione è disabilitata. La prova è un
+vero accesso presso il provider. Termina su una pagina della tua applicazione con il
+nome, l'email e i metodi di accesso che il provider ha inviato, oppure con il passo che è
+fallito. Non apre nessuna sessione, non collega nessun account e non conserva nessun
+token.
+
+```csharp
+app.MapPost("/settings/sign-in/{provider}/test", async (
+    HttpContext http, string provider, ExternalLoginBridge bridge) =>
+{
+    Admin admin = await AdmitAdminAsync(http, provider); // ammissione del prodotto
+    ExternalLoginTestStart start = await bridge.BeginTestAsync(http, new(
+        admin.ProviderKey,
+        Owner: admin.SessionId,
+        ReturnPath: $"/settings/sign-in/{admin.ProviderKey.ProviderId}/result"));
+    return start.Failed is null
+        ? Results.Ok(new { start.AuthorizationUrl })
+        : Results.UnprocessableEntity(TestView.Of(start.Failed));
+});
+
+app.MapGet("/settings/sign-in/{provider}/test", async (
+    HttpContext http, string provider, ExternalLoginBridge bridge) =>
+{
+    Admin admin = await AdmitAdminAsync(http, provider);
+    ExternalLoginTest? test = bridge.ReadTest(http, admin.ProviderKey, admin.SessionId);
+    return test is null ? Results.NotFound() : Results.Ok(TestView.Of(test));
+});
+```
+
+La pagina invia JSON con `fetch` e apre `authorizationUrl`. Il provider rimanda il
+browser alla stessa callback di un accesso, il bridge lo reindirizza a `ReturnPath` e
+quella pagina legge la seconda route. `TestView` è un tipo tuo, con i tuoi testi.
+
+- **Chi può provare** lo decidi tu. Ammetti chi può modificare il provider, e dai alle
+  due route i limiti delle altre route di impostazioni: ogni prova invia qualche
+  richiesta al provider.
+- **`Owner`** è un valore stabile per la persona e la sua sessione, da 1 a 128 caratteri.
+  Solo lo stesso owner nello stesso browser legge il risultato, per cinque minuti. Una
+  nuova prova lo sostituisce.
+- **`IExternalProviderSource` restituisce anche le definizioni disabilitate.** L'accesso
+  continua a rifiutarle. Se la tua sorgente le nasconde, la loro prova termina con
+  `Configuration`.
+- **Il segreto** viene letto per la revisione esatta, come in un accesso, quindi salvalo
+  anche per una definizione disabilitata.
+- **`Revision`** dice che cosa è stato provato. Confrontala con quella corrente, così un
+  risultato buono non compare dopo che qualcuno ha modificato la definizione.
+
+`Failure` è null quando l'accesso è riuscito. Altrimenti indica il passo:
+
+| `Failure` | Significato | Che cosa può dire la pagina |
+| --- | --- | --- |
+| `Configuration` | Nessuna definizione, una che il suo driver rifiuta, o una cambiata durante la prova | "Controlla le impostazioni, salvale e riprova." |
+| `Discovery` | Il documento di discovery o le chiavi di firma non si leggono, oppure indicano un indirizzo che il driver non consente | "Non riusciamo a leggere le impostazioni del provider. Controlla l'indirizzo." |
+| `Issuer` | Il provider indica un issuer diverso da quello della definizione | "Il provider indica un issuer diverso da quello inserito." |
+| `Refused` | Il provider ha rimandato il browser con un errore, per esempio `access_denied` | "L'accesso è stato annullato, oppure la directory non consente questa applicazione." |
+| `Credentials` | Manca il segreto per questa revisione, il tuo archivio non è riuscito a leggerlo, oppure il provider ha risposto `invalid_client` | "Il provider non accetta il client id o il segreto. Il segreto può essere sbagliato o scaduto." |
+| `Exchange` | L'endpoint dei token ha dato un altro errore, o nessuna risposta utilizzabile | "Il provider non ha completato l'accesso. Guarda il suo log." |
+| `IdToken` | L'ID token manca o non è valido | "La risposta del provider non è valida per questa applicazione." |
+| `Profile` | I claim o il profilo non formano un'identità valida | "Il provider non ha inviato un profilo utilizzabile. Controlla che cosa può leggere l'applicazione." |
+| `Other` | Qualsiasi altra cosa | "La prova non è terminata. Riprova." |
+
+`ProviderError` è il codice di errore inviato dal provider, come `invalid_client`, oppure
+null. Il nome, l'email, i metodi e il codice sono testo che arriva da fuori: fai l'escape
+sulla pagina.
+
+**Alcuni errori non tornano mai indietro.** Quando il client id o l'indirizzo di callback
+è sbagliato, il provider mostra una propria pagina di errore e non rimanda il browser.
+Accanto al pulsante mostra l'indirizzo di callback da registrare, e spiega che un errore
+sulla pagina del provider di solito riguarda uno di questi due valori.
+
+`Methods` è ciò che il provider ha firmato in `amr`, e un elenco vuoto è un risultato
+normale. Microsoft Entra invia il claim quando l'amministratore [lo aggiunge alla
+registrazione dell'app](https://learn.microsoft.com/entra/identity-platform/optional-claims-reference),
+e un provider OAuth non lo invia mai. L'elenco serve solo da mostrare: Tasselli non lo
+conta come secondo fattore. `DisplayName` è null quando la definizione non chiede il nome,
+perché gli scope predefiniti sono `openid email`.
+
+Per provare un nuovo segreto mentre le persone accedono con quello vecchio, restituisci la
+bozza con una chiave propria, come `entra-draft`, e `Enabled` false. Dopo una prova
+riuscita copia i valori nella definizione in uso e dalle una nuova `Revision`. Una prova
+non collega nessun account, quindi niente resta legato alla chiave della bozza.
+
+Per il provider la prova è un accesso come gli altri. Compare nel suo log, un consenso dato
+durante la prova resta, e i token restano validi fino alla scadenza. Il Kit SvelteKit non
+può ancora eseguire una prova attraverso il suo BFF.
+
 ## Revocare i token del provider con un adapter con chiave
 
 Un driver può conservare i token emessi dal suo provider e

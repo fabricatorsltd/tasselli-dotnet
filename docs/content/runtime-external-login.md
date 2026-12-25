@@ -308,6 +308,93 @@ when a disable must end them too. A product `ILoginContinuationStore` must
 round-trip `OidcExternalIdentity.ExternalAccount` in full, as the EF store does;
 a store that drops it skips the recheck.
 
+## Test a provider before you enable it
+
+An administrator who enters an issuer, a client id and a secret can try them before
+anyone signs in with them, also while the definition is disabled. The test is a real
+sign-in at the provider. It ends on a page of your application with the name, the
+email and the sign-in methods that the provider sent, or with the step that failed. It
+opens no session, links no account and keeps no token.
+
+```csharp
+app.MapPost("/settings/sign-in/{provider}/test", async (
+    HttpContext http, string provider, ExternalLoginBridge bridge) =>
+{
+    Admin admin = await AdmitAdminAsync(http, provider); // product admission
+    ExternalLoginTestStart start = await bridge.BeginTestAsync(http, new(
+        admin.ProviderKey,
+        Owner: admin.SessionId,
+        ReturnPath: $"/settings/sign-in/{admin.ProviderKey.ProviderId}/result"));
+    return start.Failed is null
+        ? Results.Ok(new { start.AuthorizationUrl })
+        : Results.UnprocessableEntity(TestView.Of(start.Failed));
+});
+
+app.MapGet("/settings/sign-in/{provider}/test", async (
+    HttpContext http, string provider, ExternalLoginBridge bridge) =>
+{
+    Admin admin = await AdmitAdminAsync(http, provider);
+    ExternalLoginTest? test = bridge.ReadTest(http, admin.ProviderKey, admin.SessionId);
+    return test is null ? Results.NotFound() : Results.Ok(TestView.Of(test));
+});
+```
+
+The page posts JSON with `fetch` and opens `authorizationUrl`. The provider sends the
+browser to the same callback as for a sign-in, the bridge redirects it to `ReturnPath`,
+and that page reads the second route. `TestView` is a type of your own, with your texts.
+
+- **Who may test** is your decision. Admit the people who may change the provider, and
+  give both routes the limits of your other settings routes: each test sends a few
+  requests to the provider.
+- **`Owner`** is a stable value for the person and their session, 1 to 128 characters.
+  Only the same owner in the same browser reads the result, for five minutes. A new test
+  replaces it.
+- **`IExternalProviderSource` returns disabled definitions too.** Sign-in keeps refusing
+  them. If your source hides them, their test ends with `Configuration`.
+- **The secret** is read for the exact revision, as in a sign-in, so store it for a
+  disabled definition as well.
+- **`Revision`** says what was tested. Compare it with the current one, so that a good
+  result does not show after somebody edited the definition.
+
+`Failure` is null when the sign-in worked. Otherwise it names the step:
+
+| `Failure` | Meaning | What the page can say |
+| --- | --- | --- |
+| `Configuration` | No definition, one that its driver refuses, or one that changed during the test | "Check the settings, save them and test again." |
+| `Discovery` | The discovery document or the signing keys cannot be read, or name an address that the driver does not allow | "We cannot read the settings of the provider. Check the address." |
+| `Issuer` | The provider names another issuer than the definition | "The provider names another issuer than the one you entered." |
+| `Refused` | The provider sent the browser back with an error, for example `access_denied` | "The sign-in was cancelled, or the directory does not allow this application." |
+| `Credentials` | There is no secret for this revision, your store could not read it, or the provider answered `invalid_client` | "The provider does not accept the client id or the secret. The secret may be wrong or expired." |
+| `Exchange` | The token endpoint gave another error, or no usable answer | "The provider did not complete the sign-in. Look at its log." |
+| `IdToken` | The ID token is missing or not valid | "The answer of the provider is not valid for this application." |
+| `Profile` | The claims or the profile do not form a valid identity | "The provider sent no usable profile. Check what the application may read there." |
+| `Other` | Anything else | "The test did not finish. Try again." |
+
+`ProviderError` is the error code that the provider sent, such as `invalid_client`, or
+null. The name, the email, the methods and the code are text from outside: escape them on
+the page.
+
+**Some mistakes never come back.** When the client id or the callback address is wrong,
+the provider shows an error page of its own and does not send the browser back. Next to
+the button, show the callback address to register, and say that an error on the page of
+the provider usually means one of these two values.
+
+`Methods` is what the provider signed in `amr`, and an empty list is a normal result.
+Microsoft Entra sends the claim when the administrator [adds it to the app
+registration](https://learn.microsoft.com/entra/identity-platform/optional-claims-reference),
+and an OAuth provider never does. The list is for display: Tasselli does not count it as
+a second factor. `DisplayName` is null when the definition does not ask for the name,
+because the default scopes are `openid email`.
+
+To try a new secret while people sign in with the old one, return the draft under a key
+of its own, such as `entra-draft`, with `Enabled` false. After a good test, copy the
+values to the definition in use and give it a new `Revision`. A test links no account,
+so nothing is tied to the key of the draft.
+
+For the provider the test is a sign-in like any other. It appears in the log there, a
+consent given during it remains, and the tokens stay valid until they expire. The
+SvelteKit Kit cannot run a test through its BFF yet.
+
 ## Revoke provider tokens with a keyed adapter
 
 A driver can keep the tokens its provider issues and revoke
