@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -181,6 +182,13 @@ public static class OidcBffRegistration
                 string scheme = http.Request.Scheme;
                 HostString host = http.Request.Host;
                 PathString pathBase = http.Request.PathBase;
+                // The handlers build redirect_uri from the path base that the
+                // authentication middleware saw. A WebApplication that does not
+                // place it runs it first, before this one sets the public base.
+                IAuthenticationFeature? authentication =
+                    http.Features.Get<IAuthenticationFeature>();
+                PathString original = authentication?.OriginalPathBase
+                    ?? default;
                 try
                 {
                     http.Request.Scheme = Uri.UriSchemeHttps;
@@ -188,6 +196,7 @@ public static class OidcBffRegistration
                     http.Request.PathBase = new PathString(
                         options.PublicPathBase
                     );
+                    authentication?.OriginalPathBase = http.Request.PathBase;
                     await next(http);
                 }
                 finally
@@ -195,6 +204,7 @@ public static class OidcBffRegistration
                     http.Request.Scheme = scheme;
                     http.Request.Host = host;
                     http.Request.PathBase = pathBase;
+                    authentication?.OriginalPathBase = original;
                 }
             }
         );

@@ -264,6 +264,11 @@
   fingerprint. For every host that calls `UseTasselliExternalLoginCallbacks`, a request to
   `/auth/external/return/` and 64 lowercase hexadecimal characters now gets the refusal of
   the callback, where the host answered it before, normally with 404 (RFC 0031).
+- Fix the `redirect_uri` of an OAuth 2 provider behind `UseTasselliOidcBff` with a
+  `PublicPathBase`, in a host that does not call `UseAuthentication` after it. The
+  address lacked the path base, so it was not the one that the guide says to register.
+  If you registered the address without the path base to make such a sign-in work, add
+  the right one at the provider before you update.
 
 ## 0.39.2 (2026-12-24)
 

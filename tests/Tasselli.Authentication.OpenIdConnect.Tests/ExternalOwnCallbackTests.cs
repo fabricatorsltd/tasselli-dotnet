@@ -111,6 +111,50 @@ public sealed class ExternalOwnCallbackTests
         Assert.Equal(0, fixture.PendingIntents);
     }
 
+    // Without UseAuthentication, WebApplication runs it first, when the path
+    // base of the BFF is not set yet.
+    [Theory]
+    [InlineData("query", true)]
+    [InlineData("form", true)]
+    [InlineData("oauth", true)]
+    [InlineData("oauth", false)]
+    public async Task TheAddressKeepsThePathBaseWhenTheHostPlacesNoAuthentication(
+        string flow,
+        bool usesOwn
+    )
+    {
+        await using ExternalRuntimeFixture fixture = await StartAsync(
+            flow,
+            pipeline: app =>
+                app.UseTasselliOidcBff(new(First, "/api"), (_, _) =>
+                    ValueTask.FromResult(true)
+                ),
+            publicPathBase: "/api"
+        );
+        ExternalProviderDefinition definition = Own(fixture, flow, usesOwn);
+        string path = usesOwn
+            ? ExternalLoginBridge.CallbackPathFor(definition.Key)
+            : Shared;
+
+        ExternalStart start = await BeginAsync(
+            fixture,
+            OidcLoginPurpose.Login,
+            definition
+        );
+        Assert.Equal(
+            "https://login.example.test/api" + path,
+            RedirectUri(start.Url)
+        );
+        using HttpResponseMessage response = await AnswerAsync(
+            fixture,
+            start,
+            path
+        );
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Single(fixture.Completion.Logins);
+    }
+
     [Theory]
     [InlineData("query")]
     [InlineData("form")]

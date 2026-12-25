@@ -286,6 +286,11 @@
   `UseTasselliExternalLoginCallbacks`, una richiesta a `/auth/external/return/` seguito da
   64 caratteri esadecimali minuscoli ora riceve il rifiuto della callback, mentre prima
   rispondeva l'host, di solito con 404 (RFC 0031).
+- Corretto il `redirect_uri` di un provider OAuth 2 dietro `UseTasselliOidcBff` con un
+  `PublicPathBase`, in un host che non chiama `UseAuthentication` dopo. All'indirizzo
+  mancava il path base, quindi non era quello che la guida dice di registrare. Se hai
+  registrato l'indirizzo senza path base per far funzionare un accesso di questo tipo,
+  aggiungi quello giusto presso il provider prima di aggiornare.
 
 ## 0.39.2 (2026-12-24)
 
