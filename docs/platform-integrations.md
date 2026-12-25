@@ -215,6 +215,21 @@ application entry point and await its result. This is explicit validation, not a
 automatically installed mediator pipeline. Domain constraints and transactional
 invariants must still be enforced at their owning boundary.
 
+To let a form show each error under its field, name the fields:
+
+```csharp
+services.AddTasselliValidation(
+    options => options.NameFields = true, typeof(MyValidator).Assembly);
+```
+
+Each failure of a property is then a `FieldValidationError`, and its entry in
+`error.errors` gains `field`: the property path in camel case, such as
+`lines[0].postalCode`. A rule about the whole request has no field. The option is off by
+default and applies to the whole application, also to validators of an assembly that
+another call registered. Name each assembly in one call only: a second one adds its
+validators again, and each failure then appears twice. The `description` is the text of the validator and can repeat what the person
+typed: a page should have its own text for each code.
+
 `AddTasselliHandlers(decorators, typeof(MyHandler).Assembly)` registers every
 concrete `ICommandHandler<>`, `ICommandHandler<,>` and `IQueryHandler<,>` of the
 selected assemblies, public or internal, as scoped services. The opt-in

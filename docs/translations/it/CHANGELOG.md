@@ -270,6 +270,9 @@
   aggiornamento: aggiorna ogni nodo prima che un client invii `reasonCode`, perché uno
   precedente lo ignora e risponde, o rivela, la pagina senza il filtro. Un tuo
   `IAuditEntryReader` deve applicarlo da sé.
+- `AddTasselliValidation` accetta opzioni. Con `NameFields = true` l'errore di un
+  validatore porta il campo a cui appartiene, come `lines[0].postalCode`, così un modulo può
+  mostrarlo al posto giusto. Senza, la risposta resta com'è (RFC 0029).
 
 ## 0.39.2 (2026-12-24)
 

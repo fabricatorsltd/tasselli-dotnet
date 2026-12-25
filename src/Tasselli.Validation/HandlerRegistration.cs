@@ -15,7 +15,7 @@ public enum HandlerDecorators
     /// Runs <see cref="RequestValidation{T}"/> before the handler. A failure
     /// short-circuits with a <c>ValidationError</c> whose entries are
     /// <c>ErrorType.Validation</c>. Validators come from
-    /// <see cref="ValidationRegistration.AddTasselliValidation"/>.
+    /// <see cref="ValidationRegistration.AddTasselliValidation(IServiceCollection, Assembly[])"/>.
     /// </summary>
     Validation = 1,
 

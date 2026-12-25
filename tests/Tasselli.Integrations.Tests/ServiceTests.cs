@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using FluentValidation;
 using Microsoft.Extensions.Caching.Memory;
@@ -7,6 +8,7 @@ using Tasselli.Application.Mailing;
 using Tasselli.Application.Scheduling;
 using Tasselli.Application.Services;
 using Tasselli.Caching.FusionCache;
+using Tasselli.Kernel.Common;
 using Tasselli.Mailing.MailKit;
 using Tasselli.Observability;
 using Tasselli.Scheduling.Cronos;
@@ -326,6 +328,78 @@ public sealed class ServiceTests
         Assert.True((await validation.ValidateAsync(new(""))).IsFailure);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AValidatorNamesItsFieldsOnlyWithTheOption(bool named)
+    {
+        var services = new ServiceCollection();
+        Assembly assembly = typeof(PayloadValidator).Assembly;
+        if (named)
+        {
+            services.AddTasselliValidation(
+                options => options.NameFields = true,
+                assembly
+            );
+            // A later call without options keeps them.
+            services.AddTasselliValidation(
+                typeof(RequestValidation<>).Assembly
+            );
+        }
+        else
+        {
+            services.AddTasselliValidation(assembly);
+        }
+        using ServiceProvider provider = services.BuildServiceProvider();
+        using IServiceScope scope = provider.CreateScope();
+        Result result = await scope
+            .ServiceProvider.GetRequiredService<RequestValidation<Parcel>>()
+            .ValidateAsync(new([new(""), new("00100")]));
+        Error[] errors = Assert.IsType<ValidationError>(result.Error).Errors;
+        Assert.Equal(
+            [
+                (named ? "lines[0].postalCode" : null, "NotEmptyValidator"),
+                (null, "Parcel.Refused"),
+            ],
+            errors.Select(error =>
+                ((error as FieldValidationError)?.Field, error.Code)
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData("Name", "name")]
+    [InlineData("VATNumber", "vatNumber")]
+    [InlineData("ID", "id")]
+    [InlineData("IDs[12].URL", "iDs[12].url")]
+    [InlineData("Rows[Key.One].Value", "rows[Key.One].value")]
+    [InlineData("Grid[0][1]", "grid[0][1]")]
+    public async Task AFieldIsWrittenAsJsonWritesTheProperty(
+        string property,
+        string field
+    )
+    {
+        var validator = new InlineValidator<Payload>();
+        validator
+            .RuleFor(x => x.Name)
+            .NotEmpty()
+            .OverridePropertyName(property);
+        Result result = await new RequestValidation<Payload>(
+            [validator],
+            new RequestValidationOptions { NameFields = true }
+        ).ValidateAsync(new(""));
+        Assert.Equal(
+            field,
+            Assert
+                .IsType<FieldValidationError>(
+                    Assert.Single(
+                        Assert.IsType<ValidationError>(result.Error).Errors
+                    )
+                )
+                .Field
+        );
+    }
+
     [Fact]
     public async Task RequestMeasurementsAreIsolatedAcrossParallelAsyncFlows()
     {
@@ -361,6 +435,20 @@ public sealed class ServiceTests
     }
 
     public sealed record Payload(string Name);
+
+    public sealed record ParcelLine(string PostalCode);
+
+    public sealed record Parcel(ParcelLine[] Lines);
+
+    public sealed class ParcelValidator : AbstractValidator<Parcel>
+    {
+        public ParcelValidator()
+        {
+            RuleForEach(x => x.Lines)
+                .ChildRules(line => line.RuleFor(x => x.PostalCode).NotEmpty());
+            RuleFor(x => x).Must(_ => false).WithErrorCode("Parcel.Refused");
+        }
+    }
 
     public sealed class PayloadValidator : AbstractValidator<Payload>
     {

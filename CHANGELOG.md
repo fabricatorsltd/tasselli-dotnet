@@ -249,6 +249,9 @@
   does not call it needs no migration. Upgrade notes: update every node before a
   client sends `reasonCode`, since an older one ignores it and answers, or reveals,
   the page without the filter. An `IAuditEntryReader` of your own has to apply it.
+- `AddTasselliValidation` takes options. With `NameFields = true` the failure of a
+  validator carries the field it belongs to, such as `lines[0].postalCode`, so a form can
+  show it in the right place. Without it the answer stays as it is (RFC 0029).
 
 ## 0.39.2 (2026-12-24)
 
