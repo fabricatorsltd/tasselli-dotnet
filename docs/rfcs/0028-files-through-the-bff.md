@@ -429,3 +429,57 @@ Accepted on 2026-12-25 with the recommendation of each question below.
 
 - Signed addresses for an object storage.
 - Ranges for a public file with a validator.
+
+## Implementation notes
+
+Where the code differs from the text above, or answers a question that it left open:
+
+**Downloads**
+
+- **A HEAD request** does not wait for the time limit. `createHandle` ends the call to the
+  backend and answers the headers alone. Without it, Node reads the whole file and drops it.
+- **A download asks for `Accept-Encoding: identity`.** `fetch` on Node takes a compressed
+  body that an intermediary cut in an orderly way for a whole one.
+- **A length that does not match** the declared one fails the download, as a break does.
+- **The length on Workers** survives only when the stream declares it (`expectedLength`),
+  which the Kit does. A browser that leaves cancels the stream on both runtimes.
+- **Refused as well:** `download` with `confirmable`, whose answer is read as JSON, and a
+  205, which cannot have a body. `fileResponse` without a file is 503
+  `Bff.InvalidConfiguration`, unless the status is 204.
+- **When the context cannot be stored** after the headers, the file is cancelled.
+
+**Uploads**
+
+- **Memory in workerd, measured:** 10 MiB takes 22 MiB in the isolate and 32 with the copy
+  of a send, the same when sent twice. Two such files, each sent twice, take 41 and 61. So
+  the ceiling and the budget stay. This was a local run, which does not enforce the 128 MB.
+- **A file in tiny chunks did cost more**, about 60 MiB for 1 MiB in chunks of one byte. On
+  Workers the Kit now lets the runtime fill each block of 64 KiB, and the cost is gone. So
+  "30 seconds without a byte" means there 30 seconds without a full block.
+- **An early refusal** is an answer on Node. A browser shows it on a slow line only after it
+  has sent everything, and it is often lost when a proxy closes the connection. Local
+  workerd closes the connection: Chromium showed the code, WebKit not always, Firefox a
+  network error.
+- **The wait for the lock** ends after 110 seconds, 10 before the reservation.
+- **An action without a backend call in time** loses the file, and the call that wants it is
+  503. The action itself is not cut off, because it may still have work to do.
+- **A call never shortens** the time that an earlier or parallel call gave.
+- **A body that differs from its declared length** is 400 `Bff.BodyIncomplete`, and `upload`
+  is refused with `bodyless` too.
+- **`forwardUpload` does not require a key** on an `idempotent` route: a third party cannot
+  be told to send one. A malformed one is refused.
+- **The comparison does not see a tenant** that the product keeps in its own part of the
+  context. The guide says how the action checks it.
+
+**Step-up**
+
+- **A held proof is spent on a window also while one is open**, as for a JSON write. The open
+  one can be too weak for the route, or end during the read. When the host limits the
+  exchange or opens no window, the upload goes on with the open one.
+- **A new window that has already ended**, because the clocks differ, is 503
+  `Bff.InvalidConfiguration` before the read.
+- **`stepUpWrite` with a file** wants an open window and never spends a proof. A file with
+  `fresh`, `accountChange` or `action` is a `TypeError`: all three send a proof with the
+  write.
+
+Not verified: a deployed Worker, whose edge may change `Accept-Encoding` or the length.

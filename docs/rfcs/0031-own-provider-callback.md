@@ -413,3 +413,20 @@ Accepted on 2026-12-25 with the recommendation below.
 - An option that also refuses every answer without `iss`.
 - A start option that refuses definitions without an own address, for hosts that have moved
   all of them.
+
+## Implementation notes
+
+Where the code goes beyond the text above:
+
+- **`crossOriginWrites`** of `createHandle` ([RFC 0029](0029-small-kit-additions.md)) took
+  exact paths only. One origin serves many tenants, each with an address of its own, so a
+  site could not list them and would refuse their `form_post`. The option now also takes an
+  entry that ends with `/auth/external/return/[address]`, with the base path in front. It
+  lets through that prefix with 64 lowercase hexadecimal characters, and nothing else.
+- **The Kit checks the whole path**, not only its last segment. A route mounted elsewhere
+  forwards nothing.
+- **A new origin still needs a release of the site** when its provider answers by
+  `form_post`: SvelteKit's `csrf.trustedOrigins` has to name it.
+- **The path base of an OAuth 2 address.** Behind `UseTasselliOidcBff` with a
+  `PublicPathBase`, a host that does not call `UseAuthentication` sent a `redirect_uri`
+  without the path base, on the shared address too. It is corrected together with this RFC.

@@ -387,3 +387,18 @@ Accepted on 2026-12-25 with the recommendation of each question below.
 
 - Linking a provider to an account through its native SDK, for a signed-in person.
 - `onBusyChange` on the other components, if a page needs it.
+
+## Implementation notes
+
+Where the code differs from the text above:
+
+- **Native sign-in.** The begin answers once: a repeat of the same request id is 409
+  `Bff.OneTimeResponseAlreadyDelivered`, so no receipt keeps the nonce. After a native
+  completion the state has no `oidc` outcome. `CompleteNativeAsync` throws when it refuses,
+  so the host's route has to catch it and answer 4xx; the guide shows it.
+- **`crossOriginWrites`** takes one entry that is not an exact path: the route of the own
+  return addresses, see
+  [RFC 0031](0031-own-provider-callback.md#implementation-notes).
+- **Validation fields.** The limit of 20 counts the entries that fit; one that names no
+  field takes no place. Two operations of the table on one backend route must agree on
+  `errorFields`, or the table throws.
