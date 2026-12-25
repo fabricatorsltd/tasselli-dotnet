@@ -405,12 +405,26 @@ public sealed class TenantDatabaseIdentityTests
             "b"
         );
         IHost host = await fixture.StartAsync();
+        // The check hangs until this test ends it.
+        host
+            .Services.GetRequiredService<TenantDatabases<TenantDb>>()
+            .CheckLimit = TimeSpan.FromHours(1);
         string connection = fixture.Connections["a"];
         var hold = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
+        var hangs = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         fixture.Tenants.Before = (opened, _) =>
-            opened == connection ? hold.Task : Task.CompletedTask;
+        {
+            if (opened != connection)
+            {
+                return Task.CompletedTask;
+            }
+            hangs.TrySetResult();
+            return hold.Task;
+        };
         using var impatient = new CancellationTokenSource();
 
         Task first = host.Scope()
@@ -428,17 +442,18 @@ public sealed class TenantDatabaseIdentityTests
                         )
                 ),
         ];
+        await hangs.Task.WaitAsync(Guard);
         // The database that hangs does not hold the other tenant.
         Assert.Equal("b", await host.OwnerInAsync("b").WaitAsync(Guard));
         await impatient.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             first.WaitAsync(Guard)
         );
-        int opened = fixture.Tenants.Opened;
         hold.SetResult();
         await Task.WhenAll(others).WaitAsync(Guard);
 
-        Assert.Equal(opened, fixture.Tenants.Opened);
+        // One check of a, then the check of b and the read of its owner.
+        Assert.Equal(3, fixture.Tenants.Opened);
     }
 
     [Fact]
@@ -470,10 +485,15 @@ public sealed class TenantDatabaseIdentityTests
         // It goes on after the cancellation of its token.
         fixture.Tenants.Before = (_, _) => hold.Task;
 
-        await TimesOutAsync();
-        Assert.Equal(1, fixture.Tenants.Opened);
-        // Its memory ended, but the first query still runs.
-        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        // On a busy machine a check can end before its query starts.
+        using var limit = new CancellationTokenSource(Guard);
+        while (fixture.Tenants.Opened == 0)
+        {
+            await TimesOutAsync();
+            fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+            await Task.Delay(10, limit.Token);
+        }
+        // The memory of the failure ended, but the first query still runs.
         await TimesOutAsync();
         Assert.Equal(1, fixture.Tenants.Opened);
 
@@ -489,7 +509,7 @@ public sealed class TenantDatabaseIdentityTests
             catch (TenantUnavailableException)
             {
                 fixture.Clock.Advance(TimeSpan.FromMinutes(1));
-                await Task.Delay(10);
+                await Task.Delay(10, limit.Token);
                 entry = (await catalog.FindAsync("a", CancellationToken.None))!;
             }
         }

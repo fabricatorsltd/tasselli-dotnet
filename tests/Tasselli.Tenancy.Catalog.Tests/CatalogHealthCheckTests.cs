@@ -147,6 +147,10 @@ public sealed class CatalogHealthCheckTests
         await using CatalogFixture fixture = await CatalogFixture.CreateAsync();
         short hanging = await fixture.AddAsync("hanging");
         IHost host = await fixture.StartAsync();
+        // Only the limit of the run can end it.
+        host
+            .Services.GetRequiredService<TenantDatabases<TenantDb>>()
+            .CheckLimit = TimeSpan.FromHours(1);
         var clock = new StepClock();
         fixture.Tenants.Before = (_, cancellationToken) =>
         {

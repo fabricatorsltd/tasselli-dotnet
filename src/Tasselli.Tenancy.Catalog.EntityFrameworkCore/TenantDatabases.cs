@@ -51,7 +51,7 @@ internal sealed partial class TenantDatabases<TTenant>
     private readonly TenantCommandInterceptor _commands;
 
     /// <summary>How long one check may take, the opening of the connection included.</summary>
-    internal TimeSpan CheckLimit { get; init; } = TimeSpan.FromSeconds(10);
+    internal TimeSpan CheckLimit { get; set; } = TimeSpan.FromSeconds(10);
 
     public TenantDatabases(
         TenantCatalog catalog,

@@ -674,20 +674,32 @@ public sealed class TenantProvisioningTests
     {
         await using ProvisioningFixture fixture =
             await ProvisioningFixture.CreateAsync();
-        ProvisioningProcess process = fixture.Process(
-            times: new(
-                TimeSpan.FromSeconds(1.5),
-                TimeSpan.FromMilliseconds(50),
-                TimeSpan.FromSeconds(1)
-            )
-        );
+        TenantLeaseTimes times = TenantLeaseTimes.Default with
+        {
+            Renewal = TimeSpan.FromMilliseconds(50),
+        };
+        ProvisioningProcess process = fixture.Process(times: times);
         CancellationToken seen = default;
         process.Databases.Before = async (call, _, token) =>
         {
             if (call == "migrate")
             {
                 seen = token;
-                process.Gate.Die();
+                // The last renewal that succeeds leaves the run little time.
+                process.Gate.Writing = _ =>
+                {
+                    fixture.Catalog.Clock.Advance(
+                        times.Length
+                            - times.Margin
+                            - TimeSpan.FromMilliseconds(200)
+                    );
+                    process.Gate.Writing = _ =>
+                    {
+                        process.Gate.Die();
+                        return Task.CompletedTask;
+                    };
+                    return Task.CompletedTask;
+                };
                 await Task.Delay(Timeout.Infinite, token);
             }
         };

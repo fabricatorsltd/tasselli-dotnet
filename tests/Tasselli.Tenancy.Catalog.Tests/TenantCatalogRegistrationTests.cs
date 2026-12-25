@@ -345,7 +345,12 @@ public sealed class TenantCatalogRegistrationTests
             host.OwnerInAsync("a")
         );
 
-        // A catalog that hangs does not hold the shutdown.
+        // A catalog that hangs does not hold the shutdown: neither its own limit
+        // nor the one of the host ends the wait before the guard.
+        host.Catalog().ReadLimit = TimeSpan.FromHours(1);
+        host
+            .Services.GetRequiredService<IOptions<HostOptions>>()
+            .Value.ShutdownTimeout = TimeSpan.FromHours(1);
         var reading = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
@@ -356,7 +361,7 @@ public sealed class TenantCatalogRegistrationTests
             return hold.Task;
         };
         await reading.Task.WaitAsync(limit.Token);
-        await host.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await host.StopAsync().WaitAsync(limit.Token);
         hold.SetResult();
     }
 
