@@ -174,6 +174,17 @@
   `SendChallengeAsync`.
 - Corretto un avviso il cui conteggio è arrivato a 2.147.483.647: il conteggio si
   ferma lì e i segnali successivi vengono scritti.
+- Aggiunto `ConnectedSmtpOptions.AllowAddress`, opt-in (RFC 0030), con cui l'host dice
+  quali indirizzi può avere il server di una casella collegata, per le mail e per le
+  verifiche della connessione. Lo imposta `AddTasselliConnectedSmtp(configure)`, che
+  prende il posto della chiamata senza argomenti. Un server rifiutato fallisce con
+  `InvalidConfiguration` prima di qualsiasi connessione. Con la regola non si scarica
+  nulla per controllare un certificato: la revoca non viene controllata, nemmeno con
+  `Strict`, e un server che non invia i suoi certificati intermedi viene rifiutato,
+  tranne che con `InsecureAcceptAny`: controlla prima le connessioni che hai già.
+  `ConnectedSmtpTransport` accetta un nuovo parametro facoltativo nel costruttore, che
+  rompe la compatibilità binaria: ricompila il codice che lo costruisce. Un host che
+  non imposta la regola non vede cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 

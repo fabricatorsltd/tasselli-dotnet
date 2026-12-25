@@ -3889,5 +3889,8 @@
   "The error code of the provider, such as invalid_client; null when it sent none.",
   "False also when the provider does not say.",
   "The signed amr claim, text of the provider for display only: never a proof of a second factor here.",
-  "Resolve the current configuration for an already admitted server-owned scope. It may be a disabled definition: sign-in refuses it, a connection test and a token revocation accept it."
+  "Resolve the current configuration for an already admitted server-owned scope. It may be a disabled definition: sign-in refuses it, a connection test and a token revocation accept it.",
+  "Trusted host configuration of connected SMTP.",
+  "Whether a connection may go to this address; null allows every address. It is asked for every address of the server, an IPv4-mapped one as IPv4, before a mail and before a connection check. False or an exception for one of them refuses the server with InvalidConfiguration and opens no connection. With it set, nothing is downloaded to check the server's certificate: revocation is not checked, and the server must send its intermediate certificates. Keep the function quick and free of I/O.",
+  "Registers connected SMTP with the options of the host, such as the addresses it may connect to; use instead of the overload without options."
 ]

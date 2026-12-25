@@ -94,6 +94,9 @@ public sealed class SmtpMailTransport(
     private readonly MailAttachmentPolicy _policy = attachmentPolicy
         ?? MailAttachmentPolicy.Default;
 
+    // Only connected mail sets it; without it MailKit connects by name.
+    internal SmtpAddressRule? AddressRule { get; init; }
+
     public async Task<MailSubmission> SubmitAsync(
         OutgoingMail message,
         CancellationToken cancellationToken = default
@@ -221,20 +224,7 @@ public sealed class SmtpMailTransport(
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    private static SmtpOptions RequireOptions(IOptions<SmtpOptions> options)
-    {
-        ArgumentNullException.ThrowIfNull(options);
-        SmtpOptions snapshot = options.Value.Snapshot();
-        return snapshot.IsValid()
-            ? snapshot
-            : throw new OptionsValidationException(
-                nameof(SmtpOptions),
-                typeof(SmtpOptions),
-                ["Invalid SMTP configuration."]
-            );
-    }
-
-    private SmtpClient CreateClient(
+    internal SmtpClient CreateClient(
         MailSizeLimit? limit = null,
         Action? submitting = null
     )
@@ -245,6 +235,7 @@ public sealed class SmtpMailTransport(
             CheckCertificateRevocation =
                 _options.CertificateValidation
                 == SmtpCertificateValidation.Strict,
+            ChecksOffline = AddressRule is not null,
         };
         if (
             _options.CertificateValidation
@@ -261,7 +252,7 @@ public sealed class SmtpMailTransport(
         return client;
     }
 
-    private async Task ConnectAsync(
+    internal async Task ConnectAsync(
         SmtpClient client,
         string? oauthUsername,
         string? accessToken,
@@ -281,12 +272,25 @@ public sealed class SmtpMailTransport(
             SmtpSecurity.Tls => SecureSocketOptions.SslOnConnect,
             _ => SecureSocketOptions.None,
         };
-        await client.ConnectAsync(
-            _options.Host,
-            _options.Port,
-            security,
-            cancellationToken
-        );
+        if (AddressRule is null)
+        {
+            await client.ConnectAsync(
+                _options.Host,
+                _options.Port,
+                security,
+                cancellationToken
+            );
+        }
+        else
+        {
+            await AddressRule.ConnectAsync(
+                client,
+                _options.Host,
+                _options.Port,
+                security,
+                cancellationToken
+            );
+        }
         if (accessToken is not null)
         {
             await client.AuthenticateAsync(
@@ -302,6 +306,19 @@ public sealed class SmtpMailTransport(
                 cancellationToken
             );
         }
+    }
+
+    private static SmtpOptions RequireOptions(IOptions<SmtpOptions> options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        SmtpOptions snapshot = options.Value.Snapshot();
+        return snapshot.IsValid()
+            ? snapshot
+            : throw new OptionsValidationException(
+                nameof(SmtpOptions),
+                typeof(SmtpOptions),
+                ["Invalid SMTP configuration."]
+            );
     }
 }
 

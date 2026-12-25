@@ -40,6 +40,12 @@ argomento. L'impostazione vale per un solo client SMTP e lascia intatti TLS
 a livello di processo, altri profili di posta, Graph e OIDC. I valori enum
 sconosciuti causano un errore di configurazione.
 
+Quando è impostata la
+[regola degli indirizzi](doc:connected-mail#smtp-servers-that-customers-name)
+della posta connessa, per controllare un certificato non si scarica nulla.
+`Strict` allora non controlla la revoca, come `SkipRevocationCheck`, ed entrambe
+rifiutano un server che non invia i propri certificati intermedi.
+
 I test TLS reali in loopback coprono STARTTLS e TLS implicito con un
 certificato scaduto, autofirmato e con host errato. La modalità rigorosa e
 quella che salta solo la revoca rifiutano la connessione prima
@@ -788,27 +794,60 @@ correttamente scope e trasporti.
 
 ### Server SMTP indicati dai clienti
 
-Quando un cliente scrive il server di una casella collegata, il tuo host apre una
-connessione verso un indirizzo che non ha scelto. Tasselli si connette alle
-impostazioni che riceve, quindi è la tua `ISmtpConnectionSettingsSource` a decidere
-quali server sono ammessi:
+Quando un cliente scrive il server di una casella collegata, il tuo host apre
+una connessione verso un indirizzo che non ha scelto. Indica quali indirizzi
+sono ammessi quando registri la posta SMTP connessa:
+
+```csharp
+services.AddTasselliConnectedSmtp(options =>
+    options.AllowAddress = GuardedHttpClientFactory.IsPublicAddress);
+```
+
+Questa chiamata prende il posto di `AddTasselliConnectedSmtp()`: non tenerle
+entrambe. `IsPublicAddress`, in `Tasselli.Kernel.Net`, è la
+[regola degli indirizzi del client protetto](doc:guarded-http#address-rule). Se
+alcuni clienti usano un server interno, indicalo come eccezione:
+
+```csharp
+IPAddress[] relays = [IPAddress.Parse("10.20.0.25")];
+services.AddTasselliConnectedSmtp(options =>
+    options.AllowAddress = address =>
+        GuardedHttpClientFactory.IsPublicAddress(address)
+        || relays.Contains(address));
+```
+
+La regola vale per ogni messaggio e per ogni controllo della connessione,
+qualunque sia la `SmtpSecurity` della connessione:
+
+- **Che cosa le viene chiesto.** Tasselli risolve il server una volta sola e
+  chiede alla regola di ogni indirizzo del nome, oppure dell'indirizzo stesso se
+  il cliente ne ha scritto uno. Un indirizzo IPv6 mappato su IPv4 è letto come
+  IPv4.
+- **Quando rifiuta.** Un solo indirizzo non ammesso fa rifiutare il server, e lo
+  stesso vale per un'eccezione. L'errore è `InvalidConfiguration` e non si apre
+  nessuna connessione. Un nome che non si risolve e un server che non risponde
+  restano `Unavailable`.
+- **Dove va la connessione.** A un indirizzo ammesso dalla regola, senza una
+  seconda risoluzione. TLS controlla sempre il certificato rispetto al nome.
+- **Quanto dura.** La risoluzione, la regola e la connessione stanno insieme in
+  un solo `SmtpOptions.TimeoutMilliseconds`. Tieni la regola veloce e senza I/O.
+- **Che cosa costa.** Per controllare il certificato del server non si scarica
+  nulla. La revoca non si controlla, nemmeno con `Strict`. Il server deve
+  inviare i propri certificati intermedi: uno che non li invia è rifiutato con
+  `Unavailable` e la causa `Tls`, anche dove un altro client lo accetta. Solo
+  `InsecureAcceptAny` lo accetta ancora. Controlla le connessioni che hai già quando accendi la regola.
+
+Senza `AllowAddress` ogni indirizzo è ammesso. Un host che costruisce da sé
+`ConnectedSmtpTransport` non ha la regola finché non passa le opzioni al
+costruttore.
+
+La tua `ISmtpConnectionSettingsSource` decide il resto della connessione:
 
 ```csharp
 public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection, CancellationToken ct)
 {
     CustomerSmtp saved = await store.ReadAsync(connection, ct);
-    IPAddress[] addresses;
-    try
-    {
-        addresses = await Dns.GetHostAddressesAsync(saved.Host, ct);
-    }
-    catch (SocketException)
-    {
-        throw new MailSubmissionException(MailFailure.Unavailable);
-    }
-    if (saved.Port is not (465 or 587)
-        || addresses.Length == 0
-        || !addresses.All(GuardedHttpClientFactory.IsPublicAddress))
+    if (saved.Port is not (465 or 587))
     {
         throw new MailSubmissionException(MailFailure.InvalidConfiguration);
     }
@@ -823,22 +862,21 @@ public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection
 }
 ```
 
-- **Controlla a ogni risoluzione, non solo al salvataggio.** L'indirizzo dietro un
-  nome cambia. Rifiuta le impostazioni se anche un solo indirizzo del nome non è
-  pubblico; `GuardedHttpClientFactory.IsPublicAddress` risponde per un indirizzo.
-- **Limita anche la rete.** Il nome viene risolto di nuovo quando si apre la
-  connessione, quindi il controllo da solo non decide dove va. Lascia che i nodi che
-  inviano la posta collegata aprano connessioni solo verso indirizzi pubblici, con un
-  firewall o una policy di rete, e indica come eccezione ogni server interno che serve.
-- **Scegli tu le porte e la sicurezza.** Non prendere dalle impostazioni del cliente
-  `UnencryptedTrustedRelay`, `UnencryptedLoopback` o una policy dei certificati
-  allentata.
-- **Mostra al cliente una sola risposta.** Di' che il server non si può usare, e tieni
-  `Failure`, `Diagnostics` e `StatusCode` per i tuoi log. Limita quante volte un cliente
-  può controllare una connessione.
+- **Lascia l'indirizzo alla regola.** Il nome viene risolto di nuovo quando si
+  apre la connessione, quindi un controllo dell'indirizzo fatto qui non decide
+  dove va.
+- **Limita anche la rete.** Lascia che i nodi che inviano la posta collegata
+  aprano connessioni solo verso indirizzi pubblici, con un firewall o una policy
+  di rete, e indica come eccezione ogni server interno che serve.
+- **Scegli tu le porte e la sicurezza.** Non prendere dalle impostazioni del
+  cliente `UnencryptedTrustedRelay`, `UnencryptedLoopback` o una policy dei
+  certificati allentata.
+- **Mostra al cliente una sola risposta.** Di' che il server non si può usare, e
+  tieni `Failure`, `Diagnostics` e `StatusCode` per i tuoi log. Limita quante
+  volte un cliente può controllare una connessione.
 
-Questo riguarda le caselle collegate. Il server di `AddTasselliMail` viene dalla tua
-configurazione e può essere un relay interno.
+Questo riguarda le caselle collegate. Il server di `AddTasselliMail` viene dalla
+tua configurazione e può essere un relay interno: la regola non lo riguarda.
 
 ### Indice del database
 

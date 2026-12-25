@@ -1,6 +1,8 @@
+using System.Net.Security;
 using MailKit.Net.Smtp;
 using MimeKit;
 using Tasselli.Application.Mailing;
+using Tasselli.Kernel.Net;
 
 namespace Tasselli.Mailing.MailKit;
 
@@ -11,6 +13,27 @@ internal sealed class SizeCheckedSmtpClient(
 {
     public static global::MailKit.ITransferProgress Progress { get; } =
         new CountProgress();
+
+    // Checks the server's certificate without a download and without its
+    // revocation, for every SmtpCertificateValidation.
+    public bool ChecksOffline { get; init; }
+
+    protected override SslClientAuthenticationOptions GetSslClientAuthenticationOptions(
+        string host,
+        RemoteCertificateValidationCallback remoteCertificateValidationCallback
+    )
+    {
+        SslClientAuthenticationOptions options =
+            base.GetSslClientAuthenticationOptions(
+                host,
+                remoteCertificateValidationCallback
+            );
+        if (ChecksOffline)
+        {
+            options.CertificateChainPolicy = GuardedConnector.ChainPolicy();
+        }
+        return options;
+    }
 
     protected override async Task<long> GetSizeAsync(
         FormatOptions options,

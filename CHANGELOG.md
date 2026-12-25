@@ -161,6 +161,16 @@
   with `SendTestAsync` or `SendChallengeAsync`.
 - Fix an alert whose count reached 2,147,483,647: the count stays there and later
   signals are written.
+- Add `ConnectedSmtpOptions.AllowAddress`, opt-in (RFC 0030), with which the host says
+  which addresses the server of a connected mailbox may have, for mails and connection
+  checks. `AddTasselliConnectedSmtp(configure)` sets it and takes the place of the
+  call without arguments. A refused server fails with `InvalidConfiguration` before
+  any connection. With the rule nothing is downloaded to check a certificate:
+  revocation is not checked, even with `Strict`, and a server that leaves out its
+  intermediate certificates is refused, except with `InsecureAcceptAny`: check the
+  connections you already have first. `ConnectedSmtpTransport` takes a new optional
+  constructor parameter, which breaks binary compatibility: recompile code that
+  constructs it. A host that sets no rule sees no change.
 
 ## 0.39.2 (2026-12-24)
 

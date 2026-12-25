@@ -36,6 +36,11 @@ it; it is not an argument supplied by an email sender or an untrusted API caller
 The setting belongs to one SMTP client and does not change process-global TLS,
 other mail profiles, Graph or OIDC. Unknown enum values fail configuration.
 
+With the [address rule](doc:connected-mail#smtp-servers-that-customers-name) of
+connected mail set, nothing is downloaded to check a certificate. `Strict` then
+does not check revocation, as `SkipRevocationCheck`, and both refuse a server
+that does not send its intermediate certificates.
+
 Real loopback TLS acceptance tests cover STARTTLS and implicit TLS with an expired,
 wrong-host, self-signed certificate: strict/revocation-only reject before SMTP
 authentication; explicit insecure mode submits mail; a later strict connection
@@ -711,26 +716,60 @@ a scope, including in background workers, and dispose scopes/transports correctl
 
 ### SMTP servers that customers name
 
-When a customer types the server of a connected mailbox, your host opens a connection
-to an address it did not choose. Tasselli connects to the settings it receives, so your
-`ISmtpConnectionSettingsSource` decides which servers are allowed:
+When a customer types the server of a connected mailbox, your host opens a
+connection to an address it did not choose. Say which addresses are allowed when
+you register connected SMTP:
+
+```csharp
+services.AddTasselliConnectedSmtp(options =>
+    options.AllowAddress = GuardedHttpClientFactory.IsPublicAddress);
+```
+
+This call takes the place of `AddTasselliConnectedSmtp()`; do not keep both.
+`IsPublicAddress`, in `Tasselli.Kernel.Net`, is the
+[address rule of the guarded client](doc:guarded-http#address-rule). When some
+customers use an internal server, name it as an exception:
+
+```csharp
+IPAddress[] relays = [IPAddress.Parse("10.20.0.25")];
+services.AddTasselliConnectedSmtp(options =>
+    options.AllowAddress = address =>
+        GuardedHttpClientFactory.IsPublicAddress(address)
+        || relays.Contains(address));
+```
+
+The rule holds for every mail and every connection check, whatever
+`SmtpSecurity` the connection has:
+
+- **What it is asked.** Tasselli resolves the server once and asks the rule for
+  every address of the name, or for the address itself when the customer typed
+  one. An IPv4-mapped IPv6 address is asked as IPv4.
+- **When it refuses.** One address that is not allowed refuses the server, and
+  so does an exception. The failure is `InvalidConfiguration`, and no connection
+  is opened. A name that does not resolve and a server that does not answer stay
+  `Unavailable`.
+- **Where the connection goes.** To an address the rule allowed, without a
+  second resolution. TLS still checks the certificate against the name.
+- **How long it takes.** The resolution, the rule and the connection share one
+  `SmtpOptions.TimeoutMilliseconds`. Keep the rule quick and free of I/O.
+- **What it costs.** Nothing is downloaded to check the server's certificate.
+  Revocation is not checked, even with `Strict`. The server must send its
+  intermediate certificates: one that leaves them out is refused with
+  `Unavailable` and the cause `Tls`, even where another client accepts it. Only
+  `InsecureAcceptAny` still accepts it. Check
+  the connections you already have when you turn the rule on.
+
+Without `AllowAddress` every address is allowed. A host that constructs
+`ConnectedSmtpTransport` itself has no rule until it passes the options to the
+constructor.
+
+Your `ISmtpConnectionSettingsSource` decides the rest of the connection:
 
 ```csharp
 public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection, CancellationToken ct)
 {
     CustomerSmtp saved = await store.ReadAsync(connection, ct);
-    IPAddress[] addresses;
-    try
-    {
-        addresses = await Dns.GetHostAddressesAsync(saved.Host, ct);
-    }
-    catch (SocketException)
-    {
-        throw new MailSubmissionException(MailFailure.Unavailable);
-    }
-    if (saved.Port is not (465 or 587)
-        || addresses.Length == 0
-        || !addresses.All(GuardedHttpClientFactory.IsPublicAddress))
+    if (saved.Port is not (465 or 587))
     {
         throw new MailSubmissionException(MailFailure.InvalidConfiguration);
     }
@@ -745,21 +784,22 @@ public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection
 }
 ```
 
-- **Check on every resolve, not only on save.** The address behind a name changes.
-  Refuse the settings unless every address of the name is public;
-  `GuardedHttpClientFactory.IsPublicAddress` answers for one address.
-- **Limit the network as well.** The name is resolved again when the connection opens,
-  so the check alone does not decide where it goes. Let the nodes that send connected
-  mail open connections to public addresses only, with a firewall or a network policy,
-  and name each internal server they need as an exception.
-- **Choose the ports and the security yourself.** Do not take `UnencryptedTrustedRelay`,
-  `UnencryptedLoopback` or a relaxed certificate policy from the customer's settings.
-- **Show the customer one answer.** Say that the server could not be used, and keep
-  `Failure`, `Diagnostics` and `StatusCode` for your own logs. Limit how often a
-  customer can check a connection.
+- **Leave the address to the rule.** The name is resolved again when the
+  connection opens, so a check of the address here does not decide where it
+  goes.
+- **Limit the network as well.** Let the nodes that send connected mail open
+  connections to public addresses only, with a firewall or a network policy, and
+  name each internal server they need as an exception.
+- **Choose the ports and the security yourself.** Do not take
+  `UnencryptedTrustedRelay`, `UnencryptedLoopback` or a relaxed certificate
+  policy from the customer's settings.
+- **Show the customer one answer.** Say that the server could not be used, and
+  keep `Failure`, `Diagnostics` and `StatusCode` for your own logs. Limit how
+  often a customer can check a connection.
 
-This concerns connected mailboxes. The server of `AddTasselliMail` comes from your
-own configuration and can be an internal relay.
+This concerns connected mailboxes. The server of `AddTasselliMail` comes from
+your own configuration and can be an internal relay: the rule does not apply to
+it.
 
 ### Database index
 

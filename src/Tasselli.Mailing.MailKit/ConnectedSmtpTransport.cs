@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MimeKit;
@@ -22,13 +23,36 @@ public interface ISmtpConnectionSettingsSource
     );
 }
 
+/// <summary>Trusted host configuration of connected SMTP.</summary>
+public sealed class ConnectedSmtpOptions
+{
+    /// <summary>
+    /// Whether a connection may go to this address; null allows every address.
+    /// It is asked for every address of the server, an IPv4-mapped one as IPv4,
+    /// before a mail and before a connection check. False or an exception for
+    /// one of them refuses the server with InvalidConfiguration and opens no
+    /// connection. With it set, nothing is downloaded to check the server's
+    /// certificate: revocation is not checked, and the server must send its
+    /// intermediate certificates. Keep the function quick and free of I/O.
+    /// </summary>
+    public Func<IPAddress, bool>? AllowAddress { get; set; }
+
+    // Under AllowAddress only. A test gives its own answers.
+    internal Func<
+        string,
+        CancellationToken,
+        Task<IPAddress[]>
+    > Resolve { get; set; } = Dns.GetHostAddressesAsync;
+}
+
 public sealed class ConnectedSmtpTransport(
     ISmtpConnectionSettingsSource settings,
     IMailConnectionAuthority authority,
     TimeProvider clock,
     IMailAccessTokenSource? tokens = null,
     MailAttachmentPolicy? attachmentPolicy = null,
-    IMailAttachmentSource? attachmentSource = null
+    IMailAttachmentSource? attachmentSource = null,
+    IOptions<ConnectedSmtpOptions>? options = null
 ) : IMailConnectionTransport, IMailConnectionVerifier
 {
     private readonly SmtpConnectionAccess _access = new(
@@ -36,6 +60,9 @@ public sealed class ConnectedSmtpTransport(
         authority,
         clock,
         tokens
+    );
+    private readonly SmtpAddressRule? _rule = SmtpAddressRule.From(
+        options?.Value
     );
 
     public MailProvider Provider => MailProvider.Smtp;
@@ -72,10 +99,7 @@ public sealed class ConnectedSmtpTransport(
                 MailCapability.VerifyConnection,
                 cancellationToken
             );
-            var transport = new SmtpMailTransport(
-                Options.Create(profile.Options),
-                clock
-            );
+            SmtpMailTransport transport = Transport(profile);
             return await SmtpOperation.RunAsync(
                 async _ =>
                 {
@@ -137,11 +161,7 @@ public sealed class ConnectedSmtpTransport(
             attachments.Mail,
             policy
         );
-        var transport = new SmtpMailTransport(
-            Options.Create(profile.Options),
-            clock,
-            attachmentPolicy
-        );
+        SmtpMailTransport transport = Transport(profile);
         return await SmtpOperation.RunAsync(
             submitting =>
                 transport.SubmitMimeAsync(
@@ -155,6 +175,13 @@ public sealed class ConnectedSmtpTransport(
             cancellationToken
         );
     }
+
+    // The one place that builds it, so a mail and a check keep the same rule.
+    private SmtpMailTransport Transport(ResolvedSmtpConnection profile) =>
+        new(Options.Create(profile.Options), clock, attachmentPolicy)
+        {
+            AddressRule = _rule,
+        };
 }
 
 public static class ConnectedSmtpRegistration
@@ -173,5 +200,17 @@ public static class ConnectedSmtpRegistration
             ConnectedSmtpTransport
         >();
         return services;
+    }
+
+    /// <summary>Registers connected SMTP with the options of the host, such as the addresses it may connect to; use instead of the overload without options.</summary>
+    public static IServiceCollection AddTasselliConnectedSmtp(
+        this IServiceCollection services,
+        Action<ConnectedSmtpOptions> configure
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        services.AddOptions<ConnectedSmtpOptions>().Configure(configure);
+        return services.AddTasselliConnectedSmtp();
     }
 }

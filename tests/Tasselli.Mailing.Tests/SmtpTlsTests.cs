@@ -204,16 +204,23 @@ public sealed class SmtpTlsTests
 
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
         public bool Encrypted { get; private set; }
+
+        // The name the client asked for in the handshake.
+        public string? TargetHostName { get; private set; }
         public TaskCompletionSource<string> Body { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<string> Authentication { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // Silent before the handshake with false, after it with true.
-        public TlsFixture(SmtpSecurity security, bool? silentAfter = null)
+        public TlsFixture(
+            SmtpSecurity security,
+            bool? silentAfter = null,
+            SslStreamCertificateContext? certificate = null
+        )
         {
             _listener.Start();
-            _completion = ServeAsync(security, silentAfter);
+            _completion = ServeAsync(security, silentAfter, certificate);
         }
 
         public async ValueTask DisposeAsync()
@@ -234,7 +241,11 @@ public sealed class SmtpTlsTests
             }
         }
 
-        private async Task ServeAsync(SmtpSecurity security, bool? silentAfter)
+        private async Task ServeAsync(
+            SmtpSecurity security,
+            bool? silentAfter,
+            SslStreamCertificateContext? certificate
+        )
         {
             CancellationToken token = _stop.Token;
             using TcpClient connection = await _listener.AcceptTcpClientAsync(
@@ -295,12 +306,14 @@ public sealed class SmtpTlsTests
                     new SslServerAuthenticationOptions
                     {
                         ServerCertificate = _certificate,
+                        ServerCertificateContext = certificate,
                         CertificateRevocationCheckMode =
                             X509RevocationMode.NoCheck,
                     },
                     token
                 );
                 Encrypted = tls.IsEncrypted;
+                TargetHostName = tls.TargetHostName;
                 if (silentAfter == true)
                 {
                     await Task.Delay(Timeout.Infinite, token);
