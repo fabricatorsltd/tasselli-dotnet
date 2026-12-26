@@ -144,9 +144,6 @@ internal static class MailboxGrantSeal
         }
     }
 
-    private static string Database(short? index) =>
-        index?.ToString(CultureInfo.InvariantCulture) ?? "none";
-
     // Data Protection reports every failure as cryptographic, with the cause
     // inside. A key ring without keys is an InvalidOperationException.
     internal static bool CannotRead(Exception error)
@@ -170,6 +167,9 @@ internal static class MailboxGrantSeal
         }
         return true;
     }
+
+    private static string Database(short? index) =>
+        index?.ToString(CultureInfo.InvariantCulture) ?? "none";
 
     private sealed record Payload(
         int Version,
