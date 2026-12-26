@@ -1,0 +1,48 @@
+using Tasselli.Application.Security.Erasure;
+using Tasselli.Application.Security.StrongAuthentication;
+
+namespace Tasselli.Application.Recovery;
+
+/// <summary>
+/// Reads what the product wrote outside the database, which a restore does not
+/// take back. The recovery repeats every event it returns, so protect the log
+/// like the records of the erasures.
+/// </summary>
+public interface IRecoveryHistory
+{
+    /// <summary>The events since an instant, in any order; a repeated one does no harm. Returns also the erasures that were asked for before it and finished after it. Throws when the log does not reach back that far.</summary>
+    IAsyncEnumerable<RecoveryEvent> ReadAsync(
+        DateTimeOffset since,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>Something that happened after the restore point and that the restored database does not know. ToString is redacted.</summary>
+public abstract record RecoveryEvent
+{
+    /// <summary>Redacted.</summary>
+    public sealed override string ToString() => "[recovery event]";
+}
+
+/// <summary>A person was erased.</summary>
+/// <param name="Request">The original request, with its ErasureId.</param>
+public sealed record SubjectErased(SubjectErasureRequest Request)
+    : RecoveryEvent;
+
+/// <summary>The password or some factors of a person were replaced, so the old ones must not work again.</summary>
+/// <param name="Subject">The person.</param>
+/// <param name="Password">Whether the password was replaced.</param>
+/// <param name="Factors">The factors that were replaced; None when only the password was.</param>
+public sealed record SubjectToSecure(
+    AuthenticationSubject Subject,
+    bool Password,
+    FactorResetScope Factors
+) : RecoveryEvent;
+
+/// <summary>An API key was revoked.</summary>
+/// <param name="KeyId">The id of the key, never the key.</param>
+public sealed record ApiKeyRevoked(string KeyId) : RecoveryEvent;
+
+/// <summary>A webhook subscription was deleted, disabled or moved to another URL.</summary>
+/// <param name="SubscriptionId">The id of the subscription.</param>
+public sealed record WebhookWithdrawn(Guid SubscriptionId) : RecoveryEvent;
