@@ -154,9 +154,9 @@ public enum MailboxRestart
 /// <summary>
 /// One entry of the list, without its bodies. HasAttachments is a hint; the
 /// content has the real list. Unreadable marks a message the server could not
-/// describe: only its key is set. InternetMessageId has no angle brackets, is
-/// written by the sender and is not an identity. A subject is cut at 998
-/// characters.
+/// describe: only its key is set, and ReceivedAt when it is known.
+/// InternetMessageId has no angle brackets, is written by the sender and is
+/// not an identity. A subject is cut at 998 characters.
 /// </summary>
 public sealed record MailboxMessage(
     MailboxItemKey Key,

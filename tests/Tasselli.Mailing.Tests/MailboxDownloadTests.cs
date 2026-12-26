@@ -61,22 +61,77 @@ public sealed class MailboxDownloadTests
     [Fact]
     public async Task ASlowServerEndsTheDownloadToo()
     {
-        await using var slow = new SlowStream(TimeSpan.FromMilliseconds(5));
-        // The deadline of the call is over long before the download is.
+        var clock = new StepClock();
+        // A byte every 20 seconds. The deadline of the call is over with the
+        // second one, long before the download is.
+        await using var slow = new SteadyStream(
+            clock,
+            TimeSpan.FromSeconds(20)
+        );
         await using MailboxDownload file = await OpenAsync(
-            slow,
-            MailboxTimeouts.Default with
-            {
-                Call = TimeSpan.FromMilliseconds(200),
-                Download = TimeSpan.FromMilliseconds(600),
-            }
+            () => new(slow),
+            MailboxDownload.MaximumBytes,
+            MailboxTimeouts.Default,
+            clock
         );
-        long started = TimeProvider.System.GetTimestamp();
         await TimesOutAsync(file);
-        Assert.True(
-            TimeProvider.System.GetElapsedTime(started)
-                > TimeSpan.FromMilliseconds(400)
+        Assert.Equal(30, slow.Reads);
+    }
+
+    [Fact]
+    public async Task ADownloadNobodyReadsOrDisposesEndsWithItsTime()
+    {
+        var clock = new StepClock();
+        await using var connection = new Connection();
+        await using MailboxDownload file = await OpenAsync(
+            () => new(new MemoryStream([1]), connection),
+            1,
+            MailboxTimeouts.Default,
+            clock
         );
+        clock.Advance(TimeSpan.FromSeconds(599));
+        Assert.Equal(0, connection.Closed);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, connection.Closed);
+        await TimesOutAsync(file);
+        await file.DisposeAsync();
+        Assert.Equal(1, connection.Closed);
+    }
+
+    [Fact]
+    public async Task ADownloadIsNotClosedUnderARunningRead()
+    {
+        var clock = new StepClock();
+        await using var connection = new Connection();
+        await using var slow = new ActiveStream { Deaf = true };
+        await using MailboxDownload file = await OpenAsync(
+            () => new(slow, connection),
+            MailboxDownload.MaximumBytes,
+            MailboxTimeouts.Default,
+            clock
+        );
+        Task<int> read = file.Content.ReadAsync(new byte[1]).AsTask();
+        clock.Advance(MailboxTimeouts.Default.Download);
+        Assert.Equal(0, connection.Closed);
+        slow.Answer.SetResult(1);
+        Assert.Equal(1, await read);
+        Assert.Equal(1, connection.Closed);
+        await TimesOutAsync(file);
+    }
+
+    [Fact]
+    public async Task ADisposedDownloadLeavesNoTimer()
+    {
+        var clock = new StepClock();
+        MailboxDownload file = await OpenAsync(
+            () => new(new MemoryStream([1])),
+            1,
+            MailboxTimeouts.Default,
+            clock
+        );
+        Assert.Equal(1, clock.Timers);
+        await file.DisposeAsync();
+        Assert.Equal(0, clock.Timers);
     }
 
     [Fact]
@@ -242,10 +297,33 @@ public sealed class MailboxDownloadTests
         public Action? Received { get; set; }
         public TaskCompletionSource<int> Answer { get; set; } = new();
 
+        /// <summary>Ignores that a read was cancelled.</summary>
+        public bool Deaf { get; init; }
+
         public override async ValueTask<int> ReadAsync(
             Memory<byte> buffer,
             CancellationToken cancellationToken = default
-        ) => await Answer.Task.WaitAsync(cancellationToken);
+        ) =>
+            await Answer.Task.WaitAsync(
+                Deaf ? CancellationToken.None : cancellationToken
+            );
+    }
+
+    // One byte a read, each after the same time, without an end.
+    private sealed class SteadyStream(StepClock clock, TimeSpan pause)
+        : MemoryStream
+    {
+        public int Reads { get; private set; }
+
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            clock.Advance(pause);
+            Reads++;
+            return ValueTask.FromResult(1);
+        }
     }
 
     // One byte after each pause, without an end, or an error.

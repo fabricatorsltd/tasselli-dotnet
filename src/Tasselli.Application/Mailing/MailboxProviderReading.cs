@@ -10,7 +10,9 @@ namespace Tasselli.Application.Mailing;
 /// never changes the mailbox, and throws MailboxReadException or
 /// MailSubmissionException without a text of the server, also from the stream
 /// of a download. The token of a call ends with its deadline; for a download
-/// it covers the opening only.
+/// it covers the opening only. A read of its stream has to return some bytes
+/// within 30 seconds, also when the reader loads large blocks: the caller ends
+/// the download otherwise.
 /// </summary>
 public interface IMailboxProviderReader
 {

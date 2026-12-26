@@ -7,6 +7,21 @@ internal sealed class StepClock : TimeProvider
     private readonly Lock _gate = new();
     private readonly List<Step> _steps = [];
     private TimeSpan _now;
+    private int _restarts;
+
+    public int Timers
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _steps.Count;
+            }
+        }
+    }
+
+    // How often a timer was given a new time.
+    public int Restarts => Volatile.Read(ref _restarts);
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
@@ -65,6 +80,7 @@ internal sealed class StepClock : TimeProvider
             bool waiting = _steps.Remove(step);
             step.At = At(dueTime);
             _steps.Add(step);
+            _restarts++;
             return waiting;
         }
     }

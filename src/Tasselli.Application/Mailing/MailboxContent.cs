@@ -103,7 +103,8 @@ public sealed record MailboxReplyHeaders(
 }
 
 /// <summary>
-/// An open download. It holds a connection to the server until it is disposed.
+/// An open download. It holds a connection to the server until it is disposed,
+/// for 10 minutes at most.
 /// </summary>
 public sealed class MailboxDownload(
     Stream content,

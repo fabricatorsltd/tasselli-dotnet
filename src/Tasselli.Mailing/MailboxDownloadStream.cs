@@ -5,7 +5,8 @@ namespace Tasselli.Mailing;
 /// <summary>
 /// The content of a download with its limits: the bytes counted as they
 /// arrive, the time without a byte and the time in all. After a failure every
-/// read fails the same way. Disposing it disposes the download.
+/// read fails the same way. Disposing it disposes the download, and so does
+/// the end of its time.
 /// </summary>
 internal sealed class MailboxDownloadStream(
     MailboxDownload download,
@@ -16,6 +17,11 @@ internal sealed class MailboxDownloadStream(
 ) : Stream
 {
     private readonly long _opened = clock.GetTimestamp();
+    private readonly MailboxDownloadEnd _end = new(
+        download,
+        timeouts.Download,
+        clock
+    );
     private long _remaining = maximumBytes;
     private MailboxReadException? _failure;
     private int _disposed;
@@ -95,7 +101,7 @@ internal sealed class MailboxDownloadStream(
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
-            await download.DisposeAsync();
+            await _end.CloseAsync();
         }
         await base.DisposeAsync();
     }
@@ -104,7 +110,7 @@ internal sealed class MailboxDownloadStream(
     {
         if (disposing && Interlocked.Exchange(ref _disposed, 1) == 0)
         {
-            download.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            _end.CloseAsync().GetAwaiter().GetResult();
         }
         base.Dispose(disposing);
     }
@@ -127,6 +133,7 @@ internal sealed class MailboxDownloadStream(
         // One read can wait for many bytes on a slow line, which is not a
         // server without a byte. The time in all stays as it is.
         var activity = download.Content as IMailboxDownloadActivity;
+        _end.BeginRead();
         activity?.Received = () => timer.CancelAfter(Wait());
         try
         {
@@ -140,6 +147,7 @@ internal sealed class MailboxDownloadStream(
         finally
         {
             activity?.Received = null;
+            _end.EndRead();
         }
     }
 
@@ -165,6 +173,79 @@ internal sealed class MailboxDownloadStream(
             Diagnostics = failure.Diagnostics,
             ProviderErrorCode = failure.ProviderErrorCode,
         };
+}
+
+/// <summary>
+/// Closes a download once: when its owner does, or when its time is over,
+/// because a forgotten one would keep its connection for ever. A read that is
+/// running then ends first.
+/// </summary>
+internal sealed class MailboxDownloadEnd
+{
+    private readonly Lock _gate = new();
+    private readonly Lazy<Task> _closed;
+    private readonly ITimer _timer;
+    private bool _over;
+    private bool _reading;
+
+    public MailboxDownloadEnd(
+        MailboxDownload download,
+        TimeSpan time,
+        TimeProvider clock
+    )
+    {
+        _closed = new(() => download.DisposeAsync().AsTask());
+        _timer = clock.CreateTimer(
+            static end => ((MailboxDownloadEnd)end!).Expire(),
+            this,
+            time,
+            Timeout.InfiniteTimeSpan
+        );
+    }
+
+    public void BeginRead()
+    {
+        lock (_gate)
+        {
+            if (_over)
+            {
+                throw new TimeoutException();
+            }
+            _reading = true;
+        }
+    }
+
+    public void EndRead()
+    {
+        lock (_gate)
+        {
+            _reading = false;
+            if (!_over)
+            {
+                return;
+            }
+        }
+        _ = _closed.Value;
+    }
+
+    public async Task CloseAsync()
+    {
+        await _timer.DisposeAsync();
+        await _closed.Value;
+    }
+
+    private void Expire()
+    {
+        lock (_gate)
+        {
+            _over = true;
+            if (_reading)
+            {
+                return;
+            }
+        }
+        _ = _closed.Value;
+    }
 }
 
 /// <summary>The content of a download that says when bytes arrive inside one read.</summary>
