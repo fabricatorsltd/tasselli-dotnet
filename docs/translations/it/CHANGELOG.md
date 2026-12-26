@@ -348,8 +348,8 @@
   predefinito riceve un avviso del compilatore.
 - La posta in coda può aspettare una persona (RFC 0022): quando una fonte dei token
   imposta `MailSubmissionException.Hold`, il classificatore predefinito riprova la
-  mail ogni 15 minuti senza consumare tentativi, e solo il primo di questi viene
-  registrato nel log. Un classificatore dell'host fa lo stesso con
+  mail ogni 15 minuti, oppure ogni `MaxRetryAfter` se è più breve, senza consumare
+  tentativi, e solo il primo di questi viene registrato nel log. Un classificatore dell'host fa lo stesso con
   `MailFailureVerdict.SpendsAttempt = false`. Una fonte dei token può consentire o
   rifiutare la posta grande di Graph per ogni connessione con
   `AllowsLargeMessagesAsync`; senza risposta decide `GraphMailOptions.LargeMessages`,

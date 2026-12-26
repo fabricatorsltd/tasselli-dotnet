@@ -544,7 +544,9 @@ un'esecuzione ripresa e una dei passi mancanti lo dicono sempre.
 | `audit` | `written` |
 
 `unknown` conta gli eventi su qualcosa che il database non ha, perché è stato
-creato dopo il punto di ripristino. Non è un errore.
+creato dopo il punto di ripristino. Non è un errore. In un'esecuzione ripresa
+`mailbox-grants` conta lì anche ciò che quella interrotta aveva già chiuso, ed
+`ended` ha solo ciò che ha chiuso questa.
 
 I conteggi che dicono cosa uscirà ancora, o cosa devi decidere:
 

@@ -34,6 +34,9 @@ Alla tua applicazione servono anche:
   esempio l'[identità di Tasselli](doc:strong-authentication);
 - un `ISecretProtector` con chiavi condivise da tutti i nodi web e da tutti i
   worker (vedi [proteggere i segreti](doc:secret-protection));
+- con più nodi web, un solo key ring di ASP.NET Core Data Protection per tutti,
+  anche quando il tuo `ISecretProtector` non lo usa: protegge lo state e il cookie
+  della conclusione;
 - la [outbox della posta](doc:background-work#persist-before-delivery), se la
   posta in coda deve aspettare una persona;
 - il runtime ASP.NET Core in ogni processo che invia, worker compresi, perché il
@@ -200,17 +203,21 @@ public sealed class MailboxAuthority(IDbContextFactory<AppDb> databases) : IMail
             connection.Id, connection.DatabaseIndex, capability, ct);
         if (current?.Revision != connection.Revision)
         {
-            throw new UnauthorizedAccessException();
+            throw new MailSubmissionException(MailFailure.Unavailable);
         }
     }
 }
 ```
 
-Qui contano due regole:
+Qui contano tre regole:
 
 - **Continua a restituire una casella il cui consenso è terminato.** Altrimenti
   l'invio fallisce come `Unavailable` prima che venga interrogata la fonte dei
   token, e la posta non viene trattenuta.
+- **Rifiuta con `MailSubmissionException`, come sopra.** La outbox legge ogni altra
+  eccezione, anche una del tuo database, come un esito sconosciuto: una mail mai
+  partita non viene più ritentata. Questo controllo viene eseguito anche a metà di
+  una mail grande.
 - **Non dipendere da una persona con accesso effettuato.** La interrogano anche i
   worker e il passaggio in background che rinnova i consensi inutilizzati.
 
@@ -448,8 +455,9 @@ rinnova un consenso non rinnovato da 30 giorni (`RenewIdleAfter`).
 Quando il provider dice che un consenso è terminato, **la posta in coda
 aspetta**:
 
-- la outbox la ritenta ogni 15 minuti, senza consumare tentativi e senza chiamare
-  il provider;
+- la outbox la ritenta ogni 15 minuti, oppure ogni
+  `MailOutboxOptions.MaxRetryAfter` se è più breve, senza consumare tentativi e
+  senza chiamare il provider;
 - per tre giorni, contati **dalla fine del consenso** e non da quando la mail è
   stata accodata. Lo cambia `MailboxTokenOptions.HoldQueuedMail`, fino a 30
   giorni; zero lo disattiva;
@@ -459,6 +467,10 @@ aspetta**:
 L'attesa richiede la outbox e un'authority che continui a restituire la casella.
 Un invio diretto riceve una `MailSubmissionException` con `Hold` impostato, e il
 [tuo classificatore](doc:background-work#classify-failures) deve rispettarlo.
+
+I file allegati per riferimento vengono riletti a ognuno di questi tentativi, circa
+288 volte in tre giorni. Tienili disponibili per tutta l'attesa, altrimenti la mail
+fallisce con `AttachmentMissing`.
 
 La posta **non** viene trattenuta se il tuo client secret è sbagliato o scaduto.
 Fallisce dopo i suoi tentativi, circa 15 minuti con i default, mentre le caselle
@@ -486,10 +498,14 @@ public sealed class MailboxNotices : IMailboxGrantObserver
 }
 ```
 
+Un observer che lancia un'eccezione annulla la fine. La mail consuma allora i suoi
+tentativi e fallisce, senza essere trattenuta, finché la fine non si può salvare.
+
 Gli altri esiti riportano una revoca dopo uno scollegamento o una cancellazione:
-`Revoked`, `RevocationUnsupported`, sempre per Microsoft, e
-`RevocationAbandoned`. Per mostrare lo stato in una pagina, leggi `EndedAt` del consenso da
-`IMailboxGrantStore`.
+`Revoked`, `RevocationAbandoned` e, per Microsoft, `RevocationUnsupported`. Non ne
+ricevi nessuno quando un altro consenso attivo nello stesso database ha lo stesso
+account: allora non viene revocato nulla, anche presso Microsoft. Per mostrare lo
+stato in una pagina, leggi `EndedAt` del consenso da `IMailboxGrantStore`.
 
 **Può ricollegarsi solo lo stesso account.** Finché una casella ha un consenso,
 terminato o no, un altro account riceve `other-account`. Per cambiare account,
@@ -534,11 +550,16 @@ del flusso. In una route che ha autorizzato il tenant:
 
 - passa l'indice del router come `DatabaseIndex` della richiesta e a
   `FindAsync`. Con qualsiasi router, anche `AddTasselliSingleTenantDatabase`,
-  l'indice è `0`, mai null;
+  l'indice non è mai null; con quest'ultimo è `0`;
 - nel completamento, apri il database di `consent.DatabaseIndex` e ricontrolla
   l'appartenenza. `SaveAsync` rifiuta il context di un altro database;
 - nell'authority, cerca solo nel database indicato (vedi
   [indice del database](doc:connected-mail#database-index)).
+
+**Decidi se usare un router prima che qualcuno si colleghi.** L'indice fa parte del
+sigillo. Se un host senza router ne aggiunge uno in seguito, anche
+`AddTasselliSingleTenantDatabase`, l'indice passa da null a un numero: nessun
+consenso salvato si legge più e nessuno può collegare una casella.
 
 Il passaggio in background e la cancellazione visitano tutti i database del
 router. Una revoca Google confronta solo i consensi di un database, quindi chiude
@@ -603,11 +624,22 @@ propria, sigillata allo stesso modo, e Tasselli non la sostituisce mai. Togliere
 quella riga non serve, perché Tasselli rifiuta di creare una chiave nuova finché
 restano consensi.
 
-**Prima cerca il key ring.** Prosegui solo quando nessun consenso si legge: nel
-report del recupero, `unreadable` di `mailbox-grants` è allora la somma dei suoi
-conteggi `kept` ed `ended`. Altrimenti butteresti via consensi che funzionano ancora.
-Con tutti i processi fermi e dopo un recupero riuscito, svuota le due tabelle, nello
-schema che hai dato loro:
+**Prima cerca il key ring.** Nel report del recupero, confronta `unreadable` di
+`mailbox-grants` con la somma dei suoi conteggi `kept` ed `ended`:
+
+- **Sono uguali:** nessun consenso si legge, e svuotare le tabelle non fa perdere
+  nulla.
+- **È minore, e `mailbox-grants.keys` non ha righe `readable`:** è persa solo la
+  chiave propria, come quando al ring manca la chiave più recente. I consensi che si
+  leggono continuano a inviare, ma nessuno può collegare una casella. Svuotare le
+  tabelle è l'unico modo per tornare a collegarle, e costa i consensi che funzionano
+  ancora. Prima avvia gli host e verifica che collegare una casella nuova risponda
+  davvero `failed`.
+- **È minore, e `mailbox-grants.keys` ha righe `readable`:** non svuotare le tabelle.
+  Le persone il cui consenso non si legge scollegano e ricollegano la casella.
+
+Per svuotarle, con tutti i processi fermi e dopo un recupero riuscito, usa lo schema
+che hai dato loro:
 
 ```sql
 DELETE FROM mailbox_revocations;
@@ -628,8 +660,12 @@ toglierli.
   consensi dati dalla persona, anche per una casella condivisa (vedi
   [cancellazione di un interessato](doc:subject-erasure)). Riporta `Partial` con
   `RerunAfter` finché i token non sono spariti: ripeti la cancellazione. La riga
-  terminata resta, quindi la posta in coda di quella casella aspetta e poi la può
-  collegare qualsiasi account. Il tuo observer non riceve `Ended`, ma solo l'esito
+  terminata resta, quindi la posta in coda di quella casella aspetta, fino ai tre
+  giorni visti sopra, e poi la può collegare qualsiasi account. **Aumenta la revisione
+  della casella quando cancelli la persona**, o disabilitala se la sua posta non deve
+  aspettare: un nodo che ha un access token in memoria continua a inviare con quello
+  per circa un'ora al massimo.
+  Il tuo observer non riceve `Ended`, ma solo l'esito
   della revoca.
 - **Metriche** sul [meter della posta](doc:background-work#mail-meter).
 - **Uno store tuo.** Implementa `IMailboxGrantStore` al posto di

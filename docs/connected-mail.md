@@ -697,7 +697,10 @@ The host must supply `IMailConnectionAuthority`. ResolveAsync binds the caller a
 capability to current connection data. EnsureCurrentAsync must revalidate **all**
 snapshot fields, revision, enabled state and current caller grants immediately before
 network submission. Checking an ID without validating a forged mailbox/sender/grant
-snapshot does not satisfy this contract. Neither client input nor the DTO is proof.
+snapshot does not satisfy this contract. Refuse with a `MailSubmissionException`, such as
+`new MailSubmissionException(MailFailure.Unavailable)`: during a send the outbox reads any
+other exception, also one of the host's database, as an unknown outcome and by default does
+not try the mail again. Neither client input nor the DTO is proof.
 No allow-all authority or credential implementation is shipped.
 
 Connection protocol, service/user ownership and delegated/application authorization

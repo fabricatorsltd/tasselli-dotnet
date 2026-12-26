@@ -537,7 +537,9 @@ steps always say it.
 | `audit` | `written` |
 
 `unknown` counts events about something the database does not have, because it
-was created after the restore point. That is not a failure.
+was created after the restore point. That is not a failure. In a resumed run
+`mailbox-grants` also counts there what the interrupted run had already ended, and
+`ended` has only what this one ended.
 
 The counts that say what will still go out, or what you have to decide:
 

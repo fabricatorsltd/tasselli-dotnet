@@ -468,8 +468,8 @@ registered, which fails at once.
 A `MailSubmissionException` with `Hold` set, other than `UnknownOutcome`, means
 that the mail waits for a person, as for a
 [consent that ended](doc:connecting-mailboxes#when-a-consent-ends). The default
-classifier tries it again every 15 minutes without spending an attempt, and only
-the first of these tries is logged. A classifier of your own does the same with
+classifier tries it again every 15 minutes, or every `MaxRetryAfter` when that is
+shorter, without spending an attempt, and only the first of these tries is logged. A classifier of your own does the same with
 `MailFailureVerdict.SpendsAttempt = false`; one that ignores `Hold` treats the
 failure as any other.
 

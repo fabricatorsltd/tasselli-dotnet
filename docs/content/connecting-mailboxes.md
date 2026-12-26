@@ -33,6 +33,9 @@ Your application also needs:
   [Tasselli identity](doc:strong-authentication);
 - an `ISecretProtector` whose keys every web node and every worker shares (see
   [protect secrets](doc:secret-protection));
+- with several web nodes, one ASP.NET Core Data Protection key ring for all of
+  them, also when your `ISecretProtector` does not use it: the state and the
+  cookie of the finish are protected with it;
 - the [mail outbox](doc:background-work#persist-before-delivery), if queued mail
   has to wait for a person;
 - the ASP.NET Core runtime in every process that sends, workers included, because
@@ -197,16 +200,19 @@ public sealed class MailboxAuthority(IDbContextFactory<AppDb> databases) : IMail
             connection.Id, connection.DatabaseIndex, capability, ct);
         if (current?.Revision != connection.Revision)
         {
-            throw new UnauthorizedAccessException();
+            throw new MailSubmissionException(MailFailure.Unavailable);
         }
     }
 }
 ```
 
-Two rules matter here:
+Three rules matter here:
 
 - **Keep returning a mailbox whose consent ended.** Otherwise the send fails as
   `Unavailable` before the token source is asked, and the mail is not held.
+- **Refuse with `MailSubmissionException`, as above.** The outbox reads any other
+  exception, also one of your database, as an unknown outcome: a mail that never
+  left is then not tried again. This check also runs in the middle of a large mail.
 - **Do not depend on a signed-in person.** Workers ask too, and so does the
   background pass that renews unused consents.
 
@@ -433,8 +439,9 @@ not renewed for 30 days (`RenewIdleAfter`).
 
 When the provider says a consent ended, **queued mail waits**:
 
-- the outbox tries it again every 15 minutes, without spending an attempt and
-  without calling the provider;
+- the outbox tries it again every 15 minutes, or every
+  `MailOutboxOptions.MaxRetryAfter` when that is shorter, without spending an
+  attempt and without calling the provider;
 - for three days, counted **from the end of the consent**, not from when the mail
   was queued. `MailboxTokenOptions.HoldQueuedMail` changes this, up to 30 days;
   zero turns it off;
@@ -444,6 +451,10 @@ When the provider says a consent ended, **queued mail waits**:
 The wait needs the outbox and an authority that still returns the mailbox. A
 direct send gets a `MailSubmissionException` with `Hold` set, and
 [your own classifier](doc:background-work#classify-failures) has to honor it.
+
+Files attached by reference are read again at each of these tries, about 288 times
+in three days. Keep them available for the whole wait, or the mail fails with
+`AttachmentMissing`.
 
 Mail is **not** held when your client secret is wrong or has expired. It fails
 after its attempts, about 15 minutes with the defaults, while the mailboxes stay
@@ -470,10 +481,14 @@ public sealed class MailboxNotices : IMailboxGrantObserver
 }
 ```
 
+An observer that throws undoes the end. The mail then spends its attempts and
+fails, and is not held, until the end can be stored.
+
 The other outcomes report a revocation after a disconnect or an erasure:
-`Revoked`, `RevocationUnsupported`, always for Microsoft, and
-`RevocationAbandoned`. To show
-the state on a page, read `EndedAt` of the grant from `IMailboxGrantStore`.
+`Revoked`, `RevocationAbandoned` and, for Microsoft, `RevocationUnsupported`. You
+get none when another live consent in the same database has the same account: then
+nothing is revoked, at Microsoft too. To show the state on a page, read `EndedAt`
+of the grant from `IMailboxGrantStore`.
 
 **Only the same account can reconnect.** While a mailbox has a consent, ended or
 not, another account gets `other-account`. To change account, disconnect first.
@@ -516,12 +531,17 @@ The callback names no tenant, so the database travels in the encrypted state of
 the flow. In a route that has authorized the tenant:
 
 - pass the router's index as `DatabaseIndex` of the request and to `FindAsync`.
-  With any router, also `AddTasselliSingleTenantDatabase`, the index is `0`,
-  never null;
+  With any router, also `AddTasselliSingleTenantDatabase`, the index is never
+  null; with that one it is `0`;
 - in the completion, open the database of `consent.DatabaseIndex` and check the
   membership again. `SaveAsync` refuses the context of another database;
 - in the authority, look in the named database only (see
   [database index](doc:connected-mail#database-index)).
+
+**Decide on a router before anyone connects.** The index is part of the seal. When
+a host without a router adds one later, also `AddTasselliSingleTenantDatabase`, the
+index goes from null to a number: no stored consent can be read any more, and
+nobody can connect.
 
 The background pass and the erasure visit every database of the router. A Google
 revocation compares only consents of one database, so it also ends the access of
@@ -582,11 +602,20 @@ connect a mailbox, new ones included: `mailbox_grants` also holds a key of its o
 sealed in the same way, and Tasselli never replaces it. Removing that row alone does
 not help, because Tasselli refuses to make a new key while consents are left.
 
-**Look for the key ring first.** Go on only when no consent can be read: in the
-report of the recovery, `unreadable` of `mailbox-grants` is then the sum of its
-`kept` and `ended` counts. Otherwise you would throw away consents that still work.
-With every process stopped and after the recovery has succeeded, empty both tables,
-in the schema you gave them:
+**Look for the key ring first.** In the report of the recovery, compare
+`unreadable` of `mailbox-grants` with the sum of its `kept` and `ended` counts:
+
+- **They are equal:** no consent can be read, and emptying the tables loses nothing.
+- **It is lower, and `mailbox-grants.keys` has no `readable` row:** only the key of
+  its own is lost, as when the ring lacks its newest key. The consents that can be
+  read go on sending, but nobody can connect a mailbox. Emptying the tables is the
+  only way to connect again, and costs the consents that still work. First start the
+  hosts and see that connecting a new mailbox really answers `failed`.
+- **It is lower, and `mailbox-grants.keys` has `readable` rows:** do not empty the
+  tables. The people whose consent cannot be read disconnect and connect again.
+
+To empty them, with every process stopped and after the recovery has succeeded,
+use the schema you gave them:
 
 ```sql
 DELETE FROM mailbox_revocations;
@@ -605,8 +634,11 @@ where only the person or an administrator can remove them.
   person gave, also for a shared mailbox (see
   [subject erasure](doc:subject-erasure)). It reports `Partial` with `RerunAfter`
   until the tokens are gone: run the erasure again. The ended row stays, so
-  queued mail of that mailbox waits and any account may connect it next. Your
-  observer gets no `Ended` for it, only the outcome of the revocation.
+  queued mail of that mailbox waits, up to the three days above, and any account may
+  connect it next. **Raise the revision of the mailbox when you erase the person**, or
+  disable it if its mail must not wait: a node that has an access token in memory
+  goes on sending with it for up to about an hour. Your observer gets no `Ended`
+  for it, only the outcome of the revocation.
 - **Metrics** are on the [mail meter](doc:background-work#mail-meter).
 - **Your own store.** Implement `IMailboxGrantStore` instead of
   `AddTasselliMailboxGrants`, and renew and revoke with `MailboxGrants`. The

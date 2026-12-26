@@ -761,7 +761,11 @@ EnsureCurrentAsync deve riconvalidare **tutti** i campi dell'istantanea,
 revisione, stato di abilitazione e autorizzazioni correnti del chiamante
 immediatamente prima dell'invio in rete. Il contratto richiede di
 convalidare anche casella, mittente e autorizzazioni, che potrebbero
-appartenere a un'istantanea contraffatta. L'input del client e il DTO
+appartenere a un'istantanea contraffatta. Rifiuta con una
+`MailSubmissionException`, per esempio
+`new MailSubmissionException(MailFailure.Unavailable)`: durante un invio la
+outbox legge ogni altra eccezione, anche una del database dell'host, come un
+esito sconosciuto e per impostazione predefinita non ritenta la mail. L'input del client e il DTO
 non costituiscono prove. Il pacchetto non fornisce un'autorità permissiva
 o un'implementazione delle credenziali.
 

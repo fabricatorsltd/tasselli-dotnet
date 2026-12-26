@@ -321,9 +321,9 @@
   gets a compiler warning.
 - Queued mail can wait for a person (RFC 0022): when a token source sets
   `MailSubmissionException.Hold`, the default classifier tries the mail again every 15
-  minutes without spending an attempt, and only the first of these tries is logged. A
-  classifier of the host can do the same with `MailFailureVerdict.SpendsAttempt =
-  false`. A token source can allow or refuse large Graph mail for each connection with
+  minutes, or every `MaxRetryAfter` when that is shorter, without spending an attempt,
+  and only the first of these tries is logged. A classifier of the host can do the
+  same with `MailFailureVerdict.SpendsAttempt = false`. A token source can allow or refuse large Graph mail for each connection with
   `AllowsLargeMessagesAsync`; without an answer `GraphMailOptions.LargeMessages`
   decides, as before. With `LargeMessages` on, a file just under 3 MiB, which always
   failed, is now uploaded; if Graph refuses it, the draft is removed and the mail

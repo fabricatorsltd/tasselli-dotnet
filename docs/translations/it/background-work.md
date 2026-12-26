@@ -501,8 +501,8 @@ registrata alcuna `IMailAttachmentSource`, nel qual caso fallisce subito.
 Una `MailSubmissionException` con `Hold` impostato, diversa da `UnknownOutcome`,
 significa che la mail aspetta una persona, come per un
 [consenso terminato](doc:connecting-mailboxes#when-a-consent-ends). Il
-classificatore predefinito la riprova ogni 15 minuti senza consumare tentativi, e
-solo il primo di questi viene registrato nel log. Un tuo classificatore fa lo
+classificatore predefinito la riprova ogni 15 minuti, oppure ogni `MaxRetryAfter`
+se è più breve, senza consumare tentativi, e solo il primo di questi viene registrato nel log. Un tuo classificatore fa lo
 stesso con `MailFailureVerdict.SpendsAttempt = false`; uno che ignora `Hold`
 tratta l'errore come ogni altro.
 
