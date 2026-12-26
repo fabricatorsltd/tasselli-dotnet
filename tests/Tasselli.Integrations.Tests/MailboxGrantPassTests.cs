@@ -237,6 +237,114 @@ public sealed class MailboxGrantPassTests
     }
 
     [Fact]
+    public async Task ARenewalThatFailsIsLeftAloneForLongerEachTime()
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        await node.ConnectAsync(f.Consent("a", "account-a"));
+        f.Renewal.Failure = _ => new MailSubmissionException(
+            MailFailure.InvalidConfiguration
+        );
+        f.Clock.Advance(TimeSpan.FromDays(30));
+        await node.PassAsync();
+        int tries = 1;
+        foreach (int hours in new[] { 1, 2, 4, 8, 16, 24, 24 })
+        {
+            f.Clock.Advance(TimeSpan.FromHours(hours) - TimeSpan.FromTicks(1));
+            await node.PassAsync();
+            Assert.Equal(tries, f.Renewal.Grants.Count);
+            f.Clock.Advance(TimeSpan.FromTicks(1));
+            await node.PassAsync();
+            Assert.Equal(++tries, f.Renewal.Grants.Count);
+        }
+        Assert.Contains(
+            nameof(MailFailure.InvalidConfiguration),
+            Assert.Single(f.Log.Warnings),
+            StringComparison.Ordinal
+        );
+
+        // Neither another consent nor a revocation waits with it.
+        await node.ConnectAsync(f.Consent("b", "account-b"));
+        await node.DisconnectAsync("b");
+        await node.ConnectAsync(f.Consent("c", "account-c"));
+        await f.EditAsync<MailboxGrantRecord>(
+            row => row.RenewedUtcTicks = 0,
+            row => row.ConnectionId == "c"
+        );
+        f.Clock.Advance(Due);
+        await node.PassAsync();
+        Assert.Single(f.Revocation.Calls);
+        Assert.Equal("c", f.Renewal.Grants.Last().ConnectionId);
+        Assert.Equal(++tries, f.Renewal.Grants.Count);
+
+        // A new consent starts from the beginning.
+        await node.ConnectAsync(f.Consent("a", "account-a"));
+        f.Clock.Advance(TimeSpan.FromDays(30));
+        f.Renewal.Grants.Clear();
+        f.Log.Warnings.Clear();
+        await node.PassAsync();
+        f.Clock.Advance(TimeSpan.FromHours(1));
+        await node.PassAsync();
+        Assert.Equal(
+            2,
+            f.Renewal.Grants.Count(grant => grant.ConnectionId == "a")
+        );
+        Assert.Single(f.Log.Warnings);
+    }
+
+    [Fact]
+    public async Task ARenewalThatCannotBeStoredIsLeftAloneToo()
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        await node.ConnectAsync(f.Consent("a", "account-a"));
+        f.Clock.Advance(TimeSpan.FromDays(30));
+        // The played renewal answers and stores nothing.
+        await node.PassAsync();
+        await node.PassAsync();
+        Assert.Single(f.Renewal.Grants);
+        Assert.Empty(f.Log.Warnings);
+
+        // The first failure is still told, also after it.
+        f.Renewal.Failure = _ => new InvalidCastException();
+        f.Clock.Advance(TimeSpan.FromHours(1));
+        await node.PassAsync();
+        await node.PassAsync();
+        Assert.Equal(2, f.Renewal.Grants.Count);
+        Assert.Single(f.Log.Warnings);
+    }
+
+    [Fact]
+    public async Task ManySlowRenewalsLeaveTheRestToTheNextPass()
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        for (int index = 0; index < 5; index++)
+        {
+            await node.ConnectAsync(f.Consent("box-" + index));
+        }
+        f.Renewal.Failure = _ =>
+        {
+            f.Clock.Advance(TimeSpan.FromMinutes(2));
+            return new MailSubmissionException(MailFailure.Unavailable);
+        };
+        f.Clock.Advance(TimeSpan.FromDays(30));
+        await node.PassAsync();
+        Assert.Equal(3, f.Renewal.Grants.Count);
+        await node.PassAsync();
+        Assert.Equal(
+            5,
+            f.Renewal.Grants.Select(grant => grant.ConnectionId)
+                .Distinct()
+                .Count()
+        );
+        Assert.Equal(5, f.Renewal.Grants.Count);
+    }
+
+    [Fact]
     public async Task TheWorkerRunsAPassWhenTheHostStarts()
     {
         await using MailboxGrantFixture f =
@@ -696,8 +804,17 @@ public sealed class MailboxGrantPassTests
         await Assert.Single(await node.Worker.Passes.StartDueAsync(default));
         Assert.Equal((short)2, Assert.Single(f.Renewal.Grants).DatabaseIndex);
         f.Clock.Advance(TimeSpan.FromTicks(1));
+        Task[] others = [.. await node.Worker.Passes.StartDueAsync(default)];
+        Assert.Equal(3, others.Length);
+        await Task.WhenAll(others);
+        // The played renewal stores nothing, so each is left alone for an hour.
+        Assert.Single(f.Renewal.Grants);
+        f.Clock.Advance(TimeSpan.FromHours(1) - MailboxGrantWorker.Interval);
         await Task.WhenAll(await node.Worker.Passes.StartDueAsync(default));
-        Assert.Equal(3, f.Renewal.Grants.Count);
+        Assert.Equal(
+            [(short)1, (short)2, (short)3],
+            f.Renewal.Grants.Select(grant => grant.DatabaseIndex!.Value).Order()
+        );
         Assert.Equal(3, f.Revocation.Calls.Count);
     }
 

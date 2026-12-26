@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.Erasure;
@@ -75,6 +76,9 @@ internal sealed class MailboxGrantFixture
     public PlayedAuthority Authority { get; } = new();
     public PlayedObserver Observer { get; } = new();
     public PlayedProtector Protector { get; } = new();
+
+    // The warnings of every node.
+    public PlayedLog Log { get; } = new();
 
     // Without databases of tenants there is no router and every index is null.
     public MailboxGrantFixture(
@@ -158,7 +162,7 @@ internal sealed class MailboxGrantFixture
     )
     {
         var services = new ServiceCollection();
-        services.AddLogging();
+        services.AddLogging(logging => logging.AddProvider(Log));
         services.AddSingleton(clock ?? Clock);
         services.AddSingleton<ISecretProtector>(Protector);
         services.AddSingleton<IMailboxGrantObserver>(Observer);
@@ -470,7 +474,11 @@ internal sealed class PlayedRenewal : IMailboxGrantRenewal
         return Failure?.Invoke(grant) is { } error
             ? Task.FromException<MailboxRenewal>(error)
             : Task.FromResult(
-                new MailboxRenewal("access", DateTimeOffset.MaxValue)
+                new MailboxRenewal(
+                    MailTokenAudience.Gmail,
+                    "access",
+                    DateTimeOffset.MaxValue
+                )
             );
     }
 }
@@ -558,4 +566,32 @@ internal sealed class PlayedProtector : ISecretProtector
         OnRead?.Invoke();
         return _inner.Unprotect(scope, ciphertext);
     }
+}
+
+internal sealed class PlayedLog : ILoggerProvider, ILogger
+{
+    public ConcurrentQueue<string> Warnings { get; } = [];
+
+    public ILogger CreateLogger(string categoryName) => this;
+
+    public IDisposable? BeginScope<TState>(TState state)
+        where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+
+    public void Log<TState>(
+        LogLevel logLevel,
+        EventId eventId,
+        TState state,
+        Exception? exception,
+        Func<TState, Exception?, string> formatter
+    )
+    {
+        if (IsEnabled(logLevel))
+        {
+            Warnings.Enqueue(formatter(state, exception));
+        }
+    }
+
+    public void Dispose() { }
 }

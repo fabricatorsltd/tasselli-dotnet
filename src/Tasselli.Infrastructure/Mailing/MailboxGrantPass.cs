@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -57,6 +58,12 @@ internal sealed class MailboxGrantPass(
     private static readonly TimeSpan FirstBackoff = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan MaximumBackoff = TimeSpan.FromHours(6);
     private static readonly TimeSpan MaximumRetryAfter = TimeSpan.FromDays(1);
+    private static readonly TimeSpan FirstRest = TimeSpan.FromHours(1);
+    private static readonly TimeSpan MaximumRest = TimeSpan.FromDays(1);
+
+    // The unused consents that this node tried to renew, by database and
+    // key. Another node, or this one after a start, tries them once more.
+    private readonly ConcurrentDictionary<(short?, string), Rest> _resting = [];
 
     public async Task RunAsync(
         MailboxGrantDatabase database,
@@ -584,8 +591,9 @@ internal sealed class MailboxGrantPass(
                 && value.ClaimedUntilUtcTicks == row.ClaimedUntilUtcTicks
             );
 
-    // A consent nobody uses would end at the provider after some months. Each
-    // is tried once in a pass, whatever happened to the others.
+    // A consent nobody uses would end at the provider after some months. One
+    // whose renewal fails, or is not stored, is left alone for an hour, then
+    // longer up to a day, and does not stop the others.
     private async Task RenewIdleAsync(
         MailboxGrantDatabase database,
         IServiceProvider services,
@@ -600,12 +608,14 @@ internal sealed class MailboxGrantPass(
             services.GetRequiredService<IMailConnectionAuthority>();
         IMailboxGrantRenewal renewal =
             services.GetRequiredService<IMailboxGrantRenewal>();
-        long before = Now() - idle.Ticks;
+        long started = Now();
+        long before = started - idle.Ticks;
+        HashSet<string> unused = [];
         string after = "";
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string[] page;
+            Unused[] page;
             await using (
                 DbContext context = await database.Open(cancellationToken)
             )
@@ -613,45 +623,105 @@ internal sealed class MailboxGrantPass(
                 page = await Idle(context, before)
                     .Where(row => row.KeyHash.CompareTo(after) > 0)
                     .OrderBy(row => row.KeyHash)
-                    .Select(row => row.KeyHash)
+                    .Select(row => new Unused(row.KeyHash, row.Version))
                     .Take(Page)
                     .ToArrayAsync(cancellationToken);
             }
-            foreach (string key in page)
+            foreach (Unused grant in page)
             {
+                unused.Add(grant.Key);
+                if (
+                    _resting.TryGetValue(
+                        (database.Index, grant.Key),
+                        out Rest rest
+                    )
+                    && rest.Version == grant.Version
+                    && rest.Until > Now()
+                )
+                {
+                    continue;
+                }
+                // A provider that is slow for many of them does not hold the
+                // revocations back: the next pass goes on with the rest.
+                if (Now() - started >= MailboxGrantWorker.Interval.Ticks)
+                {
+                    return;
+                }
                 try
                 {
-                    await RenewAsync(
-                        database,
-                        authority,
-                        renewal,
-                        key,
-                        before,
-                        cancellationToken
-                    );
+                    if (
+                        await RenewAsync(
+                            database,
+                            authority,
+                            renewal,
+                            grant.Key,
+                            before,
+                            cancellationToken
+                        )
+                    )
+                    {
+                        // Still unused at the next pass when the renewal could
+                        // not be stored.
+                        LeaveAlone(database.Index, grant, null);
+                    }
                 }
                 catch (Exception error)
                     when (error is not OperationCanceledException
                         || !cancellationToken.IsCancellationRequested
                     )
                 {
-                    logger.LogWarning(
-                        "The renewal of an unused mailbox consent failed with {Failure}.",
-                        error is MailSubmissionException known
-                            ? known.Failure.ToString()
-                            : error.GetType().Name
-                    );
+                    LeaveAlone(database.Index, grant, error);
                 }
             }
             if (page.Length < Page)
             {
-                return;
+                break;
             }
-            after = page[^1];
+            after = page[^1].Key;
+        }
+        // Those used, ended or disconnected since.
+        foreach ((short? Index, string Key) known in _resting.Keys)
+        {
+            if (known.Index == database.Index && !unused.Contains(known.Key))
+            {
+                _resting.TryRemove(known, out _);
+            }
         }
     }
 
-    private static async Task RenewAsync(
+    // Only the first failure of a consent is logged.
+    private void LeaveAlone(short? index, Unused grant, Exception? error)
+    {
+        bool again =
+            _resting.TryGetValue((index, grant.Key), out Rest last)
+            && last.Version == grant.Version;
+        int tries = again ? last.Tries + 1 : 1;
+        bool warned = again && last.Warned;
+        var delay = TimeSpan.FromTicks(
+            Math.Min(
+                FirstRest.Ticks << Math.Min(tries - 1, 5),
+                MaximumRest.Ticks
+            )
+        );
+        _resting[(index, grant.Key)] = new(
+            grant.Version,
+            tries,
+            warned || error is not null,
+            Now() + delay.Ticks
+        );
+        if (error is not null && !warned)
+        {
+            logger.LogWarning(
+                "The renewal of an unused mailbox consent failed with {Failure}; it is tried again in an hour, then less often, without another warning.",
+                error is MailSubmissionException known
+                    ? known.Failure.ToString()
+                    : error.GetType().Name
+            );
+        }
+    }
+
+    // False when there was nothing to renew.
+    private static async Task<bool> RenewAsync(
         MailboxGrantDatabase database,
         IMailConnectionAuthority authority,
         IMailboxGrantRenewal renewal,
@@ -673,21 +743,23 @@ internal sealed class MailboxGrantPass(
                 );
         }
         if (
-            row is not null
-            && await authority.ResolveAsync(
+            row is null
+            || await authority.ResolveAsync(
                 row.ConnectionId,
                 database.Index,
                 MailCapability.Send,
                 cancellationToken
             )
-                is not null
+                is null
         )
         {
-            await renewal.RenewAsync(
-                EfMailboxGrantStore.Read(row, database.Index),
-                cancellationToken
-            );
+            return false;
         }
+        await renewal.RenewAsync(
+            EfMailboxGrantStore.Read(row, database.Index),
+            cancellationToken
+        );
+        return true;
     }
 
     private static IQueryable<MailboxGrantRecord> Idle(
@@ -743,4 +815,13 @@ internal sealed class MailboxGrantPass(
     private long Now() => clock.GetUtcNow().UtcTicks;
 
     private readonly record struct Due(Guid Id, long Version);
+
+    private readonly record struct Unused(string Key, long Version);
+
+    private readonly record struct Rest(
+        long Version,
+        int Tries,
+        bool Warned,
+        long Until
+    );
 }
