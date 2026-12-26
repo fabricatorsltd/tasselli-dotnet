@@ -412,15 +412,18 @@ public interface IMailFailureClassifier
 /// The default classifier. Database, timeout and I/O errors while preparing
 /// or rendering are retried, as is a missing template; other render errors,
 /// a regular expression that ran out of time included, fail. A transport
-/// UnknownOutcome stays unknown, Rejected and MessageTooLarge fail, and every
-/// other transport failure is retried. An attachment that is not allowed, does
-/// not match its digest or is too large fails; one the source cannot return
-/// yet is retried, a missing one only on the first attempt. Any other error
-/// during submission, a cancellation included, is unknown.
+/// UnknownOutcome stays unknown, a failure with Hold is tried again every 15
+/// minutes without spending an attempt, Rejected and MessageTooLarge fail, and
+/// every other transport failure is retried. An attachment that is not allowed,
+/// does not match its digest or is too large fails; one the source cannot
+/// return yet is retried, a missing one only on the first attempt. Any other
+/// error during submission, a cancellation included, is unknown.
 /// </summary>
 public sealed class DefaultMailFailureClassifier(MailOutboxOptions options)
     : IMailFailureClassifier
 {
+    private static readonly TimeSpan HoldInterval = TimeSpan.FromMinutes(15);
+
     public MailFailureVerdict Classify(MailFailureContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -434,6 +437,14 @@ public sealed class DefaultMailFailureClassifier(MailOutboxOptions options)
                     "UnknownOutcome",
                     submission.RetryAfter
                 ),
+                _ when submission.Hold => new(
+                    MailRetryDecision.Retry,
+                    "Held",
+                    HoldInterval
+                )
+                {
+                    SpendsAttempt = false,
+                },
                 MailFailure.Rejected or MailFailure.MessageTooLarge => new(
                     MailRetryDecision.Fail,
                     submission.Failure.ToString()

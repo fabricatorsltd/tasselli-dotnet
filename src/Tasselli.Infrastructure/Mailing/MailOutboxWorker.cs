@@ -44,6 +44,9 @@ internal sealed class MailOutboxWorker(
         5
     );
 
+    // Marks the last error of an item that waits without spending attempts.
+    private const string AttemptKept = "; attempt=kept";
+
     // Reads of the due rows of one share, to find senders behind the backlogs
     // of others.
     private const int MaximumReads = 10;
@@ -378,6 +381,9 @@ internal sealed class MailOutboxWorker(
     private static bool KnownNotSent(Exception error) =>
         error is MailSubmissionException submission
         && submission.Failure != MailFailure.UnknownOutcome;
+
+    private static bool Waits(string? lastError) =>
+        lastError?.Contains(AttemptKept, StringComparison.Ordinal) == true;
 
     private static string Describe(string reason, Exception? error)
     {
@@ -1168,7 +1174,8 @@ internal sealed class MailOutboxWorker(
     ) =>
         ReleaseAsync(row, Math.Max(until, Now() + settings.PollInterval.Ticks));
 
-    // Returns an unattempted claim to Pending without spending an attempt.
+    // Returns an unattempted claim to Pending without spending an attempt. An
+    // item that waits keeps its last error, so its next try is not logged again.
     private Task ReleaseAsync(MailOutboxRecord row, long due) =>
         MarkAsync(
             row,
@@ -1177,6 +1184,7 @@ internal sealed class MailOutboxWorker(
             {
                 Due = due,
                 ReleaseAttempt = true,
+                Error = Waits(row.LastError) ? row.LastError : null,
             }
         );
 
@@ -1217,12 +1225,33 @@ internal sealed class MailOutboxWorker(
             checkedVerdict.Reason.Length > 128
                 ? checkedVerdict.Reason[..128]
                 : checkedVerdict.Reason;
+        bool waits =
+            checkedVerdict is
+            { Decision: MailRetryDecision.Retry, SpendsAttempt: false };
+        if (waits)
+        {
+            reason += AttemptKept;
+        }
+        string text = Describe(reason, error);
+        // Only the first try of a wait is logged.
+        bool repeated = waits && text == row.LastError;
         MailRetryDecision decision =
             checkedVerdict.Decision == MailRetryDecision.Unknown && !started
                 ? MailRetryDecision.Retry
                 : checkedVerdict.Decision;
         Outcome outcome = decision switch
         {
+            // Before the limit: the claim has already counted this attempt.
+            MailRetryDecision.Retry when waits => new Outcome(
+                MailOutboxState.Pending,
+                reason
+            )
+            {
+                Due = Now() + Wait(checkedVerdict.RetryAfter, settings),
+                ReleaseAttempt = true,
+                LogStatus = MailDeliveryStatus.Failed,
+                Logged = started && !repeated,
+            },
             MailRetryDecision.Retry when row.Attempts < settings.MaxAttempts =>
                 new Outcome(MailOutboxState.Pending, reason)
                 {
@@ -1249,7 +1278,7 @@ internal sealed class MailOutboxWorker(
         {
             Failure = failure?.Failure ?? outcome.Failure,
             StatusCode = failure?.StatusCode,
-            Error = Describe(reason, error),
+            Error = text,
         };
         await MarkAsync(
             row,
@@ -1267,6 +1296,10 @@ internal sealed class MailOutboxWorker(
                     : null,
             }
         );
+        if (repeated)
+        {
+            return;
+        }
         logger.LogWarning(
             "Mail outbox item {ItemId} in database {DatabaseIndex} attempt {Attempt} ended {State} with {Failure} {StatusCode}.",
             row.Id,
@@ -1381,6 +1414,16 @@ internal sealed class MailOutboxWorker(
                 Observer = ObserverCall.Failed,
                 Error = reason,
             };
+
+    // The delay the classifier asked for, however many attempts are spent.
+    private static long Wait(TimeSpan? retryAfter, MailOutboxOptions settings)
+    {
+        TimeSpan delay =
+            retryAfter is { } after && after > TimeSpan.Zero
+                ? after
+                : settings.BackOffBase;
+        return Math.Min(delay.Ticks, settings.MaxRetryAfter.Ticks);
+    }
 
     private static long Backoff(
         int attempts,
