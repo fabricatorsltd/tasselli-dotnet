@@ -67,11 +67,14 @@ with the same `ErasureId`.
 
 `AddTasselliMailboxGrants<TContext>`
 ([mailboxes connected by consent](doc:connecting-mailboxes)) registers
-`tasselli.mailbox-grants`, at the `Product` stage, with the stores
+`tasselli.mailbox-grants`, at the `Notifications` stage, with the stores
 `mailbox_grants` and `mailbox_revocations`. It ends every consent the subject
-gave, also for a mailbox that others use, and revokes at the provider. At Google
-the revocation waits, so the run reports `Partial` with `RerunAfter`: run again
-with the same `ErasureId`.
+gave, also for a mailbox that others use, and revokes at the provider. The stage
+runs again after the identity stage, so it also ends a consent that was saved
+during the run. At Google the revocation waits, so the run reports `Partial` with
+`RerunAfter`: run again with the same `ErasureId`. `StopProductsAfterFailure` never
+holds this participant back, but if it reports `Failed`, your `Product`
+participants do not run; `Partial` does not stop them.
 
 A stage you do not register is not run and not reported. Register a stage for
 every Tasselli package that stores data in your host.

@@ -45,7 +45,8 @@ Alla tua applicazione servono anche:
 ## Registrazione presso Microsoft
 
 In Microsoft Entra ID registra un'applicazione solo per le caselle. L'avvio
-fallisce se ha il client id di un provider con cui le persone fanno l'accesso.
+fallisce se ha il client id di un provider con cui le persone fanno l'accesso,
+compresi quelli delle sue app native.
 
 1. Scegli chi può usarla. Per qualsiasi organizzazione, scegli gli account in
    qualsiasi directory organizzativa e passa `organizations` al provider. Solo
@@ -284,6 +285,12 @@ prima della prima scrittura della transazione: finché non è passato il primo
 passaggio in background, gli serve una seconda connessione, che aspetta la tua
 transazione di scrittura e poi fallisce.
 
+`SaveAsync` lancia `InvalidOperationException` quando la casella ha un consenso di
+un altro account che non è stato scollegato, per esempio quando due persone
+concludono nello stesso momento. **Rifiuta qui una persona in corso di
+cancellazione:** un consenso salvato dopo l'ultimo passaggio della cancellazione
+resta finché la cancellazione non viene ripetuta.
+
 `consent.Address` è un'etichetta, non la prova di chi sia la persona. Lo scrive
 l'amministratore di un'altra directory Microsoft. Non usarlo per trovare un
 account, ammettere qualcuno in un'azienda o confermare un dominio.
@@ -507,6 +514,13 @@ ricevi nessuno quando un altro consenso attivo nello stesso database ha lo stess
 account: allora non viene revocato nulla, anche presso Microsoft. Per mostrare lo
 stato in una pagina, leggi `EndedAt` del consenso da `IMailboxGrantStore`.
 
+`RevocationAbandoned` significa che il token non è stato revocato: tutti i tentativi
+presso il provider sono falliti, oppure il token non si potrà mai leggere, perché la
+sua chiave è persa. Di' alla persona di togliere l'accesso presso il provider. Per
+uno scollegamento il cui token non si legge arriva durante `DisconnectAsync`, con il
+tuo context, prima che tu salvi. Se lì l'observer lancia un'eccezione, il consenso
+resta.
+
 **Può ricollegarsi solo lo stesso account.** Finché una casella ha un consenso,
 terminato o no, un altro account riceve `other-account`. Per cambiare account,
 scollega prima.
@@ -527,6 +541,10 @@ Un rinnovo del token che capita nel mezzo fa fallire il salvataggio con
 `DbUpdateConcurrencyException`: ripeti tutta l'operazione. Se tieni una
 [history per il recupero](doc:connecting-mailboxes#after-a-restore), scrivi prima
 l'evento.
+
+Uno storage delle chiavi che non risponde, o un key ring senza chiavi, non fa mai
+perdere un consenso: `DisconnectAsync` lancia un'eccezione, una cancellazione resta
+`Partial` e una revoca aspetta. Riprova quando le chiavi sono tornate.
 
 - **Non viene trattenuto nulla.** La posta in coda della casella finisce in
   `Failed`, a meno che tu la annulli prima.
@@ -655,7 +673,10 @@ toglierli.
 
 - **Passaggio in background.** `AddTasselliMailboxGrants` lo esegue su ogni nodo,
   all'avvio e ogni cinque minuti: revoche dovute, consensi inutilizzati, righe
-  concluse.
+  concluse. Revoche e rinnovi si fermano ciascuno dopo cinque minuti, e il
+  passaggio successivo prosegue. Un consenso inutilizzato che non si riesce a
+  rinnovare, o la cui casella non viene restituita dalla tua authority, viene
+  ritentato dopo un'ora, poi più di rado, fino a una volta al giorno.
 - **Cancellazione.** Il partecipante `tasselli.mailbox-grants` chiude tutti i
   consensi dati dalla persona, anche per una casella condivisa (vedi
   [cancellazione di un interessato](doc:subject-erasure)). Riporta `Partial` con

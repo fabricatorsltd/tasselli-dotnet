@@ -560,7 +560,10 @@ restore it. An outage of the key store fails the step too. `mailbox-grants.keys`
 counts every row as unreadable when the key that the store of the mailboxes keeps
 in its own table cannot be read. If the keys are lost,
 pass `acceptUnreadableKeys=true`. The ring still needs a usable key, because
-passwords and factors are written.
+passwords and factors are written. Without the option, a key ring without keys also
+stops `mailbox-grants` before it writes. With it, the consents named by your history
+that cannot be read end without a revocation: remove their access at the provider
+by hand.
 
 **The passwords.** A dry run does not call your password participants, so it
 cannot tell that one will refuse. After `removed` and `without password`, an

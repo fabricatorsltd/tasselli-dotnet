@@ -67,11 +67,14 @@ riesegui con lo stesso `ErasureId`.
 
 `AddTasselliMailboxGrants<TContext>`
 ([caselle collegate con il consenso](doc:connecting-mailboxes)) registra
-`tasselli.mailbox-grants`, alla fase `Product`, con gli store `mailbox_grants` e
-`mailbox_revocations`. Chiude ogni consenso dato dal soggetto, anche per una
-casella usata da altri, e revoca presso il provider. Presso Google la revoca
-aspetta, quindi l'esecuzione riporta `Partial` con `RerunAfter`: riesegui con lo
-stesso `ErasureId`.
+`tasselli.mailbox-grants`, alla fase `Notifications`, con gli store
+`mailbox_grants` e `mailbox_revocations`. Chiude ogni consenso dato dal soggetto,
+anche per una casella usata da altri, e revoca presso il provider. La fase viene
+eseguita di nuovo dopo quella di identità, quindi chiude anche un consenso salvato
+durante l'esecuzione. Presso Google la revoca aspetta, quindi l'esecuzione riporta
+`Partial` con `RerunAfter`: riesegui con lo stesso `ErasureId`.
+`StopProductsAfterFailure` non blocca mai questo partecipante, ma se riporta
+`Failed` i tuoi partecipanti `Product` non vengono eseguiti; `Partial` non li ferma.
 
 Una fase che non registri non viene eseguita né riportata. Registra una fase
 per ogni pacchetto Tasselli che conserva dati nel tuo host.

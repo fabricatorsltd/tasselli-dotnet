@@ -44,7 +44,8 @@ Your application also needs:
 ## Register at Microsoft
 
 Register an application in Microsoft Entra ID for mailboxes only. Start fails
-when it has the client id of a provider that people sign in with.
+when it has the client id of a provider that people sign in with, those of its
+native apps included.
 
 1. Choose who may use it. For any organization, choose accounts in any
    organizational directory and pass `organizations` to the provider. For your
@@ -277,6 +278,11 @@ same transaction. On SQLite, call `SaveAsync` before the first write of your
 transaction: until the first background pass has run, it needs a second
 connection, which waits for your write transaction and then fails.
 
+`SaveAsync` throws `InvalidOperationException` when the mailbox has a consent of
+another account that was not disconnected, for example when two people finish at
+the same time. **Refuse here a person who is being erased:** a consent saved after
+the last pass of the erasure stays until the erasure runs again.
+
 `consent.Address` is a label, not proof of who the person is. The administrator of
 another Microsoft directory writes it. Do not use it to find an account, to admit
 someone to a company or to confirm a domain.
@@ -490,6 +496,12 @@ get none when another live consent in the same database has the same account: th
 nothing is revoked, at Microsoft too. To show the state on a page, read `EndedAt`
 of the grant from `IMailboxGrantStore`.
 
+`RevocationAbandoned` means that the token was not revoked: every try at the
+provider failed, or the token can never be read, because its key is lost.
+Tell the person to remove the access at the provider. For a disconnect whose token
+cannot be read it arrives during `DisconnectAsync`, with your own context, before
+you save. If the observer throws there, the consent stays.
+
 **Only the same account can reconnect.** While a mailbox has a consent, ended or
 not, another account gets `other-account`. To change account, disconnect first.
 
@@ -509,6 +521,10 @@ A token renewal that lands in between fails the save with
 `DbUpdateConcurrencyException`: run the whole operation again. If you keep a
 [recovery history](doc:connecting-mailboxes#after-a-restore), write the event
 first.
+
+A key store that does not answer, or a key ring without keys, never costs a
+consent: `DisconnectAsync` throws, an erasure stays `Partial` and a revocation
+waits. Try again when the keys are back.
 
 - **Nothing is held.** Queued mail of the mailbox ends as `Failed`, unless you
   cancel it first.
@@ -630,6 +646,9 @@ where only the person or an administrator can remove them.
 
 - **Background pass.** `AddTasselliMailboxGrants` runs it on each node, at start
   and every five minutes: due revocations, unused consents, finished rows.
+  Revocations and renewals each stop after five minutes, and the next pass goes
+  on. An unused consent that cannot be renewed, or whose mailbox your authority
+  does not return, is tried again after an hour, then less often, up to once a day.
 - **Erasure.** The participant `tasselli.mailbox-grants` ends every consent the
   person gave, also for a shared mailbox (see
   [subject erasure](doc:subject-erasure)). It reports `Partial` with `RerunAfter`

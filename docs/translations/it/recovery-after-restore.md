@@ -568,7 +568,9 @@ fa fallire il passo. `mailbox-grants.keys` conta come illeggibili tutte le righe
 quando non si legge la chiave che lo store delle caselle tiene nella propria
 tabella. Se le chiavi sono perse, passa `acceptUnreadableKeys=true`.
 Al ring serve comunque una chiave utilizzabile, perché password e fattori vengono
-scritti.
+scritti. Senza l'opzione, un key ring senza chiavi ferma anche `mailbox-grants` prima
+che scriva. Con l'opzione, i consensi indicati dalla tua history che non si leggono
+terminano senza una revoca: togli a mano il loro accesso presso il provider.
 
 **Le password.** Una prova a vuoto non chiama i tuoi partecipanti della password,
 quindi non può dire che uno rifiuterà. Dopo `removed` e `without password`, un

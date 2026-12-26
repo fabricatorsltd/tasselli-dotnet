@@ -874,6 +874,15 @@ Where the code goes beyond the text above, or differs from it:
   On SQLite the first `SaveAsync` therefore comes before the first write of the host.
 - **A stored consent that cannot be read** answers `failed` until the mailbox is
   disconnected, because nobody can say whose it was.
+- **A token counts as unreadable** only when its key is lost or the value is damaged. It then
+  ends without a revocation, with a warning and the `abandoned` count. A key store that does
+  not answer, or a key ring without keys, is an outage: the disconnect throws and nothing is
+  deleted. In a recovery, `AcceptUnreadableKeys` makes the second case count as lost keys.
+- **`SaveAsync`** throws `InvalidOperationException` when the mailbox has a consent of another
+  account that was not disconnected: two flows for one mailbox can both start without one.
+- **A mailbox client id** cannot be that of a native client of a sign-in provider either.
+- **The erasure participant** is at the `Notifications` stage, which runs again after the
+  identity stage, so it also ends a consent saved during the run.
 - **The finish** has one minute after its row is consumed. Without a signed-in person, or from
   another site, it leaves the cookie, so the page can renew the session and post again.
 - **`try-again`** is how a store refuses a completion: it throws the public
@@ -887,8 +896,11 @@ Where the code goes beyond the text above, or differs from it:
 - **A cached access token** outlives an erasure, or an end seen by another node, for up to about
   an hour. The host raises the revision of the mailbox.
 - **The observer** hears nothing when a revocation is skipped because another live consent in
-  the database has the same account. This holds for Microsoft too.
-- **Unused consents.** A renewal that fails rests for an hour, doubling up to a day, on each
-  node. The renewals of one pass stop after 5 minutes.
+  the database has the same account. This holds for Microsoft too. It gets
+  `RevocationAbandoned` also for a token that can never be read. On a disconnect that comes
+  with the context of the host, before the host saves. A recovery does not call it.
+- **Unused consents.** One that cannot be renewed, or whose mailbox the authority does not
+  return, rests for an hour, doubling up to a day, on each node. The revocations and the
+  renewals of one pass each stop after 5 minutes.
 - **A resumed recovery** counts in `ended` only what that run ended. What the interrupted one
   had ended appears as `unknown`.
