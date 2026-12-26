@@ -62,6 +62,20 @@ public static class MailOutboxTenantRegistration
         services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
         services.TryAddMailOutboxProtector();
         services.AddSingleton(new MailDispatcherKind(true));
+        services.AddMailRecoveryWorker(
+            "AddTasselliTenantMailOutboxDispatcher",
+            provider =>
+                token =>
+                {
+                    ITenantDatabaseRouter router =
+                        provider.GetRequiredService<ITenantDatabaseRouter>();
+                    return router.OpenAsync(
+                        router.AccountDatabase,
+                        TenantDatabaseAccess.Application,
+                        token
+                    );
+                }
+        );
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
                 IHostedService,

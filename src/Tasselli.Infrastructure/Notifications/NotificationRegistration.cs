@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Localization;
 using Tasselli.Application.Notifications;
+using Tasselli.Application.Recovery;
 using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Tenancy;
 
@@ -68,6 +69,23 @@ public static class NotificationRegistration
                 IHostedService,
                 NotificationStartCheck
             >()
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Scoped<IRecoveryStep, NotificationRecovery>(
+                provider => new NotificationRecovery(
+                    async token =>
+                    {
+                        ITenantDatabaseRouter router =
+                            provider.GetRequiredService<ITenantDatabaseRouter>();
+                        return await router.OpenAsync(
+                            router.AccountDatabase,
+                            TenantDatabaseAccess.Application,
+                            token
+                        );
+                    },
+                    provider.GetRequiredService<TimeProvider>()
+                )
+            )
         );
         return services;
     }

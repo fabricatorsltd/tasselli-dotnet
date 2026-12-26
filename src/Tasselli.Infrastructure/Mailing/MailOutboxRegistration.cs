@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
+using Tasselli.Application.Recovery;
 using Tasselli.Application.Security.Secrets;
 
 namespace Tasselli.Infrastructure.Mailing;
@@ -77,6 +78,7 @@ public static class MailOutboxRegistration
             IMailOutboxRenderer,
             TemplateMailOutboxRenderer
         >();
+        services.TryAddMailRecovery<TContext>();
         return services;
     }
 
@@ -129,6 +131,10 @@ public static class MailOutboxRegistration
             .ValidateOnStart();
         services.TryAddMailOutboxProtector();
         services.AddSingleton(new MailDispatcherKind(false));
+        services.AddMailRecoveryWorker(
+            "AddTasselliMailOutboxDispatcher",
+            Open<TContext>
+        );
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
                 IHostedService,
@@ -142,6 +148,30 @@ public static class MailOutboxRegistration
         return services;
     }
 
+    // Tells the recovery where a dispatcher takes its mail from: its context
+    // does not have to be the one of AddTasselliMailOutbox, whose step holds it.
+    internal static void AddMailRecoveryWorker(
+        this IServiceCollection services,
+        string name,
+        Func<
+            IServiceProvider,
+            Func<CancellationToken, ValueTask<DbContext>>
+        > open
+    ) =>
+        services.AddSingleton(
+            new RecoveryWorker(
+                name,
+                MailRecovery.StepName,
+                async (provider, token) =>
+                {
+                    await using DbContext context = await open(provider)(token);
+                    return context
+                        .Model.FindEntityType(typeof(MailOutboxRecord))
+                        ?.GetSchemaQualifiedTableName();
+                }
+            )
+        );
+
     // Without a protector of its own, the outbox uses the registered one.
     internal static void TryAddMailOutboxProtector(
         this IServiceCollection services
@@ -150,6 +180,52 @@ public static class MailOutboxRegistration
             IBinarySecretProtector,
             RegisteredProtector
         >(ProtectorKey);
+
+    private static void TryAddMailRecovery<TContext>(
+        this IServiceCollection services
+    )
+        where TContext : DbContext
+    {
+        services.TryAddEnumerable(
+            ServiceDescriptor.Scoped<IRecoveryStep, MailKeysRecovery>(
+                provider =>
+                {
+                    Func<CancellationToken, ValueTask<DbContext>> open =
+                        Open<TContext>(provider);
+                    return new MailKeysRecovery(open, () =>
+                        new MailOutboxStore(
+                            open,
+                            provider.GetRequiredService<IMailOutboxWriter>(),
+                            provider.GetRequiredService<
+                                IOptions<MailOutboxOptions>
+                            >(),
+                            provider.GetRequiredKeyedService<IBinarySecretProtector>(
+                                ProtectorKey
+                            ),
+                            provider.GetRequiredService<TimeProvider>()
+                        )
+                    );
+                }
+            )
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Scoped<IRecoveryStep, MailRecovery>(
+                provider => new MailRecovery(
+                    Open<TContext>(provider),
+                    provider.GetRequiredService<TimeProvider>()
+                )
+            )
+        );
+    }
+
+    private static Func<CancellationToken, ValueTask<DbContext>> Open<TContext>(
+        IServiceProvider provider
+    )
+        where TContext : DbContext =>
+        async token =>
+            await provider
+                .GetRequiredService<IDbContextFactory<TContext>>()
+                .CreateDbContextAsync(token);
 
     private sealed class RegisteredProtector(IBinarySecretProtector protector)
         : IBinarySecretProtector

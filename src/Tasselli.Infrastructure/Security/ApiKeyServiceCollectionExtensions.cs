@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Recovery;
 using Tasselli.Application.Security;
 using Tasselli.Infrastructure.Security.Persistence;
 using Tasselli.Kernel.Security;
@@ -48,6 +49,17 @@ public static class ApiKeyServiceCollectionExtensions
         services.TryAddSingleton<IApiKeyManager, ApiKeyManager>();
         services.TryAddSingleton<ApiKeyMaintenance>();
         services.AddHostedService<ApiKeyHostedService>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Scoped<IRecoveryStep, ApiKeyRecovery>(
+                provider => new ApiKeyRecovery(
+                    async token =>
+                        await provider
+                            .GetRequiredService<IDbContextFactory<TContext>>()
+                            .CreateDbContextAsync(token),
+                    provider.GetRequiredService<TimeProvider>()
+                )
+            )
+        );
 
         return services;
     }

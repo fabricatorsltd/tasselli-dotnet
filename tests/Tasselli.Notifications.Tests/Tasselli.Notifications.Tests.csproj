@@ -28,6 +28,7 @@
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>
     <Compile Include="../Tasselli.Testing/CatalogTenants.cs" Link="Shared/CatalogTenants.cs" />
+    <Compile Include="../Tasselli.Testing/FakeRecoveryContext.cs" Link="Shared/FakeRecoveryContext.cs" />
     <Compile Include="../Tasselli.Testing/FakeTenantRouter.cs" Link="Shared/FakeTenantRouter.cs" />
     <Compile Include="../Tasselli.Testing/LoadFactAttribute.cs" Link="Shared/LoadFactAttribute.cs" />
     <Compile Include="../Tasselli.Testing/FlowSpans.cs" Link="Shared/FlowSpans.cs" />
