@@ -864,3 +864,31 @@ checks by hand in the test plan are done during the implementation and before th
 
 - Shared mailboxes of Microsoft 365 through `Mail.Send.Shared`.
 - A certificate in place of the client secret for Microsoft.
+
+## Implementation notes
+
+Where the code goes beyond the text above, or differs from it:
+
+- **The key of the account hashes** is a row of `mailbox_grants`, sealed like a consent. It
+  is made on a connection of its own and never replaced, and without it nobody can connect.
+  On SQLite the first `SaveAsync` therefore comes before the first write of the host.
+- **A stored consent that cannot be read** answers `failed` until the mailbox is
+  disconnected, because nobody can say whose it was.
+- **The finish** has one minute after its row is consumed. Without a signed-in person, or from
+  another site, it leaves the cookie, so the page can renew the session and post again.
+- **`try-again`** is how a store refuses a completion: it throws the public
+  `MailboxConsentConflictException`.
+- **A completion** deletes only the revocation rows that were never called. One already called
+  is finished without its token and kept, so that an older flow still finds it.
+- **Which answer ends a consent.** The four codes of the failure table do so only in a 4xx
+  other than 408 and 429, so an outage that repeats one of them ends nothing.
+- **The wait of queued mail** is 15 minutes or `MailOutboxOptions.MaxRetryAfter`, the shorter.
+  `attempt=kept` in `LastError` marks it.
+- **A cached access token** outlives an erasure, or an end seen by another node, for up to about
+  an hour. The host raises the revision of the mailbox.
+- **The observer** hears nothing when a revocation is skipped because another live consent in
+  the database has the same account. This holds for Microsoft too.
+- **Unused consents.** A renewal that fails rests for an hour, doubling up to a day, on each
+  node. The renewals of one pass stop after 5 minutes.
+- **A resumed recovery** counts in `ended` only what that run ended. What the interrupted one
+  had ended appears as `unknown`.
