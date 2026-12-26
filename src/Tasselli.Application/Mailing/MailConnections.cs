@@ -31,6 +31,12 @@ public enum MailCapability
     Send = 1,
     Read = 2,
     VerifyConnection = 4,
+
+    /// <summary>
+    /// Shows the names of every folder. Give it to the screen that configures
+    /// the connection, not to the job that reads messages.
+    /// </summary>
+    ListFolders = 8,
 }
 
 /// <summary>A server-resolved snapshot, not proof supplied by an API caller.</summary>
@@ -53,6 +59,16 @@ public sealed record MailConnection(
     /// without tenant databases. A tenant authority must set it.
     /// </summary>
     public short? DatabaseIndex { get; init; }
+
+    /// <summary>
+    /// The folders MailCapability.Read may read, by exact id; the folders
+    /// inside them are not included. Empty or unset means none, EveryFolder
+    /// all. An authority that compares snapshots must compare its ids too.
+    /// </summary>
+    public ImmutableArray<string> ReadableFolders { get; init; } = [];
+
+    /// <summary>The entry of ReadableFolders that allows every folder. It equals no folder id, since those have no control characters.</summary>
+    public const string EveryFolder = "\u0001every-folder";
 
     public override string ToString() => "[mail connection]";
 }

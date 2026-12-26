@@ -366,8 +366,8 @@ public sealed class GraphMailTests
             new MailboxReadCursor(
                 "fixture",
                 null,
-                1,
                 MailProvider.Imap,
+                "mailbox@example.test",
                 "folder",
                 "secret-cursor"
             ).ToString()

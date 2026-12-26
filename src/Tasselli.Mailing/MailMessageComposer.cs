@@ -156,6 +156,7 @@ public static class MailMessageComposer
                     MailCapability.Send
                     | MailCapability.Read
                     | MailCapability.VerifyConnection
+                    | MailCapability.ListFolders
                 )
             ) != 0
             || connection.Revision < 0
