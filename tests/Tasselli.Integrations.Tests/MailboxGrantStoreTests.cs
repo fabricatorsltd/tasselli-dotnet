@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.OpenIdConnect;
-using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Infrastructure.Mailing;
 
 namespace Tasselli.Integrations.Tests;
