@@ -275,6 +275,13 @@ public sealed partial class OidcLoginBridge(
         }
     }
 
+    internal static void SecureResponse(HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        http.Response.Headers.Pragma = "no-cache";
+        http.Response.Headers["Referrer-Policy"] = "no-referrer";
+    }
+
     private OidcExternalIdentity ReadIdentity(
         ClaimsPrincipal principal,
         string issuer,
@@ -405,13 +412,6 @@ public sealed partial class OidcLoginBridge(
             Expires = expires,
             IsEssential = true,
         };
-
-    private static void SecureResponse(HttpContext http)
-    {
-        http.Response.Headers.CacheControl = "no-store";
-        http.Response.Headers.Pragma = "no-cache";
-        http.Response.Headers["Referrer-Policy"] = "no-referrer";
-    }
 
     private static bool Text(string? value, int maximum) =>
         !string.IsNullOrWhiteSpace(value)

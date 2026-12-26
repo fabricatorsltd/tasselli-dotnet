@@ -96,16 +96,7 @@ public static class OidcRegistration
         return authentication;
     }
 
-    private static IEnumerable<OidcProvider> RecentSessions(
-        OidcProvider[] providers
-    ) =>
-        providers.Where(provider =>
-            provider.SupportsReauthentication
-            && provider.ReauthenticationFreshness
-                == OidcReauthenticationFreshness.RecentSession
-        );
-
-    private static void Configure(
+    internal static void Configure(
         OpenIdConnectOptions options,
         OidcProvider provider
     )
@@ -297,6 +288,15 @@ public static class OidcRegistration
             },
         };
     }
+
+    private static IEnumerable<OidcProvider> RecentSessions(
+        OidcProvider[] providers
+    ) =>
+        providers.Where(provider =>
+            provider.SupportsReauthentication
+            && provider.ReauthenticationFreshness
+                == OidcReauthenticationFreshness.RecentSession
+        );
 
     private static OidcLoginBridge Bridge(IServiceProvider services) =>
         services.GetRequiredService<OidcLoginBridge>();
