@@ -300,6 +300,21 @@
   codice. Note di aggiornamento: un host che la adotta chiama
   `ApplyTasselliAuditVerifications` e genera una migrazione; un host che non la adotta non
   vede cambiamenti.
+- Sostituiti i contratti per la lettura di una casella (RFC 0020). `IMailboxReader`
+  ora apre anche un messaggio, i suoi allegati e la sua forma originale, e
+  `AddTasselliMailboxReader` lo registra sopra i servizi `IMailboxProviderReader`
+  dell'host. La lettura richiede la cartella nel nuovo
+  `MailConnection.ReadableFolders`, vuoto come valore predefinito, e l'elenco delle
+  cartelle richiede il nuovo `MailCapability.ListFolders`.
+  `AddTasselliImapMailboxReader` aggiunge il reader per i server IMAP: con TLS o con
+  STARTTLS obbligatorio, solo verso indirizzi pubblici se l'host non dice altro, senza
+  alcuna modifica alla casella e con limiti su tutto ciò che il server invia. La guida
+  "Leggere una casella collegata" mostra un job di importazione. Non c'è ancora un
+  reader per Graph. Note di aggiornamento: riguarda solo un host che ha scritto un
+  proprio reader. `IncomingMail` non c'è più, `MailboxReadRequest`,
+  `MailboxReadCursor`, `MailboxReadPage`, `MailboxItemKey` e `IMailboxReader` hanno
+  una nuova forma, e un cursore salvato non è più valido. Un host che invia soltanto
+  non vede cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 

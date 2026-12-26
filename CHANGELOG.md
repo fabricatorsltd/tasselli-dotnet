@@ -277,6 +277,19 @@
   `AuditVerificationOptions.MaximumIssues` gives the same cut to a verification from your
   code. Upgrade notes: a host that adopts it calls `ApplyTasselliAuditVerifications` and
   generates a migration; a host that does not sees no change.
+- Replace the contracts for reading a mailbox (RFC 0020). `IMailboxReader` now also
+  opens one message, its attachments and its original form, and
+  `AddTasselliMailboxReader` registers it over the `IMailboxProviderReader` services
+  of the host. Reading needs the folder in the new `MailConnection.ReadableFolders`,
+  which is empty by default, and listing folders needs the new
+  `MailCapability.ListFolders`. `AddTasselliImapMailboxReader` adds the reader for
+  IMAP servers: over TLS or a mandatory STARTTLS, to public addresses only unless the
+  host says otherwise, without any change to the mailbox and with limits on everything
+  the server sends. The guide "Read a connected mailbox" shows an import job. There is
+  no reader for Graph yet. Upgrade notes: only a host that wrote its own reader is
+  affected. `IncomingMail` is gone, `MailboxReadRequest`, `MailboxReadCursor`,
+  `MailboxReadPage`, `MailboxItemKey` and `IMailboxReader` have new shapes, and a
+  saved cursor is not valid any more. A host that only sends sees no change.
 
 ## 0.39.2 (2026-12-24)
 

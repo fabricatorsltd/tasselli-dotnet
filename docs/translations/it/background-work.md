@@ -959,6 +959,10 @@ un mittente, un indirizzo, un riferimento o un nome di file.
 | `tasselli.mail.attachments.bytes` | histogram, `By` | nessuno | Dimensione di ogni allegato risolto per riferimento |
 | `tasselli.mail.graph.large_messages` | counter | `outcome` | Posta grande su Graph per `Sent`, `AlreadySent` o `Failed` |
 | `tasselli.mail.graph.drafts_deleted` | counter | nessuno | Bozze Graph di tentativi precedenti o falliti che sono state eliminate |
+| `tasselli.mail.mailbox.calls` | counter | `provider` | Chiamate di lettura delle caselle per una connessione nota |
+| `tasselli.mail.mailbox.messages` | counter | `provider` | Messaggi elencati nelle pagine lette |
+| `tasselli.mail.mailbox.bytes` | counter, `By` | `provider` | Byte letti da allegati e messaggi originali |
+| `tasselli.mail.mailbox.failures` | counter | `provider`, `failure` | Chiamate di lettura e download falliti, per nome di `MailFailure` |
 
 `AddTasselliObservability` lo sottoscrive; un host con una propria
 configurazione OpenTelemetry aggiunge `AddMeter("Tasselli.Mailing")`. Un

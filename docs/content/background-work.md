@@ -903,6 +903,10 @@ an address, a reference or a file name.
 | `tasselli.mail.attachments.bytes` | histogram, `By` | none | Size of each attachment resolved by reference |
 | `tasselli.mail.graph.large_messages` | counter | `outcome` | Graph large mail by `Sent`, `AlreadySent` or `Failed` |
 | `tasselli.mail.graph.drafts_deleted` | counter | none | Graph drafts of earlier or failed attempts that were deleted |
+| `tasselli.mail.mailbox.calls` | counter | `provider` | Mailbox reading calls for a known connection |
+| `tasselli.mail.mailbox.messages` | counter | `provider` | Messages listed in the pages read |
+| `tasselli.mail.mailbox.bytes` | counter, `By` | `provider` | Bytes read from attachments and original messages |
+| `tasselli.mail.mailbox.failures` | counter | `provider`, `failure` | Reading calls and downloads that failed, by `MailFailure` name |
 
 `AddTasselliObservability` subscribes it; a host with its own OpenTelemetry setup
 adds `AddMeter("Tasselli.Mailing")`. A rising

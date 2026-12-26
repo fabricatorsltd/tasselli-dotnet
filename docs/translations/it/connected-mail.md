@@ -53,15 +53,15 @@ dell'autenticazione SMTP. La modalità non sicura esplicita invia il
 messaggio. Una successiva connessione rigorosa continua a rifiutare il
 certificato. Un server SMTP privo di STARTTLS non può attivare il downgrade.
 
-Funzionalità disponibile. Questa pagina descrive l'invio e i
-contratti per la futura lettura. La sincronizzazione della posta in arrivo,
-gli allegati in arrivo, i webhook, l'interfaccia di consenso OAuth e la persistenza
-delle credenziali del prodotto richiedono implementazioni separate.
+Funzionalità disponibile. Questa pagina descrive l'invio e riassume la lettura;
+[leggere una casella collegata](doc:reading-mailboxes) è la guida per la posta in
+arrivo e i suoi allegati. Il job di importazione, i webhook, l'interfaccia di consenso
+OAuth e la persistenza delle credenziali del prodotto spettano alla tua applicazione.
 
 ## Pacchetti e compatibilità
 
 - `Tasselli.Application` definisce porte indipendenti dal provider per
-  connessioni, fonti dei token, invio e lettori futuri. Le firme dei
+  connessioni, fonti dei token, invio e lettura delle caselle. Le firme dei
   costruttori e della decostruzione di OutgoingMail/MailSubmission restano
   valide. I campi facoltativi Cc/Bcc/ReplyTo, InReplyTo e References usano
   proprietà init. OutgoingMail.ToString oscura i dati sensibili.
@@ -1280,32 +1280,41 @@ salvo che l'host abiliti il nuovo invio e registra ogni tentativo; consulta
 gestiscono ancora audit, riconciliazione e comunicazione degli esiti ambigui.
 La sola registrazione dei servizi non esegue chiamate di rete.
 
-## Contratti di lettura disponibili
+## Leggere una casella
 
-Sono disponibili `IMailboxReader`, i DTO di cartelle e messaggi, le
-chiavi degli elementi del provider e i record di paginazione e cursore.
-Non è fornito un lettore predefinito, un poller in background, un archivio
-dei messaggi, l'avanzamento dei cursori, il download di allegati o
-l'iscrizione a webhook. I futuri lettori devono verificare
-l'autorizzazione Read e l'ambito delle cartelle, limitare dimensione delle
-pagine e byte, evitare modifiche implicite allo stato di lettura,
-spostamento o eliminazione e convalidare le origini dei link di
-continuazione prima di usare le credenziali. Salva in modo persistente
-dati importati e ricevute prima di far avanzare NextPage o Checkpoint.
+`IMailboxReader` elenca i nuovi messaggi di una cartella a partire da una posizione
+salvata, apre un messaggio e ne trasmette gli allegati o la forma originale. Non
+modifica mai la casella. `AddTasselliImapMailboxReader<TSettings>()` registra il reader
+per i server IMAP. Tasselli non ha ancora un reader per Graph, né un job in background o
+un archivio dei messaggi: per un altro provider un host registra il proprio
+`IMailboxProviderReader` e chiama `AddTasselliMailboxReader`. Un secondo reader per lo
+stesso provider fa fallire l'avvio. Definito nella RFC 0020.
+Per configurare il reader e importare i messaggi, segui
+[leggere una casella collegata](doc:reading-mailboxes).
 
-L'ID di una connessione è univoco solo nel suo database, quindi
-`ListFoldersAsync`, `MailboxReadRequest` e `MailboxReadCursor` contengono
-l'[indice del database](doc:connected-mail#database-index), null su un host senza
-database per tenant. Un reader deve rifiutare un cursore di un'altra connessione
-o di un altro database.
-
-Le chiavi Graph devono richiedere ID immutabili. Le chiavi IMAP
-richiedono UIDVALIDITY in Epoch e UID in ProviderItemId, nell'ambito
-della casella e della cartella. InternetMessageId ha valore descrittivo
-e non costituisce una prova per la deduplicazione. Corpi, HTML e
-allegati rimangono dati non attendibili. ToString oscura l'output dei
-cursori e dei messaggi in ingresso. Il prodotto deve comunque proteggere
-l'archiviazione e l'accesso ai DTO.
+- **Che cosa si può leggere.** La lettura richiede `MailCapability.Read` e gli id esatti
+  delle cartelle in `MailConnection.ReadableFolders`. Senza, non si può leggere nulla;
+  `MailConnection.EveryFolder` le ammette tutte. `ListFoldersAsync` mostra il nome di
+  ogni cartella e richiede `MailCapability.ListFolders`: assegnala alla schermata che
+  configura la connessione, non al job di importazione. Un `IMailConnectionAuthority`
+  che confronta gli snapshot deve confrontare anche `ReadableFolders`.
+- **Database.** Ogni chiamata indica
+  l'[indice del database](doc:connected-mail#database-index) della connessione, null su
+  un host senza database per tenant. Un cursore di un'altra connessione, di un altro
+  database, di un'altra casella o cartella fallisce con `InvalidConfiguration`.
+- **Importazione.** Salva i messaggi e `Next` in un'unica transazione, e solo se il
+  cursore salvato è ancora quello letto. Conserva `MailboxItemKey.Identity` con un
+  indice univoco accanto alla connessione, perché una pagina successiva può ripetere un
+  messaggio. Non usare mai `InternetMessageId` a questo scopo: lo scrive il mittente. Una
+  pagina con `Restart` non ha `Next` e non deve sostituire il cursore salvato.
+- **Contenuto non attendibile.** Nomi, tipi, HTML e file arrivano dal mittente. Sanitizza
+  l'HTML prima di mostrarlo, salva i file con nomi tuoi ed esegui una scansione. Non
+  rispondere in automatico a un messaggio se `IsAutomatic` non è false.
+- **Limiti.** Una pagina ha da 1 a 200 messaggi, un corpo 1.000.000 di caratteri e un
+  messaggio 200 allegati elencati. Un download richiede un `maximumBytes` di al massimo
+  150 MB e va eliminato con dispose. Gli errori sono `MailboxReadException`, senza parole
+  del messaggio o del server. Il [meter della posta](doc:background-work#mail-meter)
+  conta chiamate, messaggi, byte ed errori per provider.
 
 ## Perimetro delle verifiche
 

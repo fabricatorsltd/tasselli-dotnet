@@ -635,6 +635,22 @@
       ]
     },
     {
+      "id": "reading-mailboxes",
+      "title": "Read a connected mailbox",
+      "summary": "Read the folders of an IMAP mailbox without changing them and import its messages into your database, with restarts, failures and limits.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/reading-mailboxes.md",
+      "keywords": [
+        "IMAP",
+        "incoming mail",
+        "mailbox",
+        "import",
+        "attachments"
+      ]
+    },
+    {
       "id": "transactional-mail",
       "title": "Send transactional mail from Microsoft 365 or Google Workspace",
       "summary": "Fix relay authentication failures, prepare SPF, DKIM and DMARC, and configure the app-only Graph or Gmail API sender.",
@@ -1162,6 +1178,13 @@
       "id": "cache-quickstart",
       "title": "Small independent cache consumer",
       "source": "build/Tasselli.Build/Fixtures/CacheQuickstart.cs.txt",
+      "language": "csharp",
+      "verification": "verify-runner"
+    },
+    {
+      "id": "mailbox-import",
+      "title": "Mailbox import job on EF Core",
+      "source": "tests/Tasselli.Mailing.Tests/MailboxImportSample.cs",
       "language": "csharp",
       "verification": "verify-runner"
     }

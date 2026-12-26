@@ -46,14 +46,15 @@ wrong-host, self-signed certificate: strict/revocation-only reject before SMTP
 authentication; explicit insecure mode submits mail; a later strict connection
 still rejects it. An SMTP server without STARTTLS cannot trigger a downgrade.
 
-Status: supplied. This page covers sending and future
-reading contracts; it does not implement incoming synchronization,
-incoming attachments, webhooks, OAuth consent UI or product credential persistence.
+Status: supplied. This page covers sending and gives an overview of reading;
+[read a connected mailbox](doc:reading-mailboxes) is the guide for incoming mail and
+its attachments. The import job, webhooks, OAuth consent UI and product credential
+persistence belong to your application.
 
 ## Packages and compatibility
 
 - `Tasselli.Application` owns provider-free connection, token-source, submission
-  and future reader ports. Existing OutgoingMail/MailSubmission constructors and
+  and mailbox reading ports. Existing OutgoingMail/MailSubmission constructors and
   deconstruction shapes remain unchanged. Optional Cc/Bcc/ReplyTo, InReplyTo and
   References use init properties. OutgoingMail.ToString is redacted.
 - `Tasselli.Mailing` supplies dispatch and common bounded MIME composition,
@@ -1169,24 +1170,41 @@ see [the outbox](doc:background-work#persist-before-delivery). Products still ow
 audit, reconciliation and disclosure of ambiguous outcomes. No network call is
 performed merely by service registration.
 
-## Reader contracts only
+## Read a mailbox
 
-`IMailboxReader`, folder/message DTOs, provider item keys and page/cursor records are
-provided without a default reader implementation. There is no background poller,
-message store, cursor advancement, attachment downloader or webhook subscription.
-Future readers must authorize Read/folder scope, bound page size and bytes, avoid
-implicit read/move/delete mutations and validate continuation origins before using
-credentials. Persist imported data/receipts before advancing NextPage or Checkpoint.
+`IMailboxReader` lists the new messages of a folder from a saved position, opens one
+message and streams its attachments or its original form. It never changes the mailbox.
+`AddTasselliImapMailboxReader<TSettings>()` registers the reader for IMAP servers.
+Tasselli has no reader for Graph yet, no background job and no message store: for another
+provider a host registers its own `IMailboxProviderReader` and calls
+`AddTasselliMailboxReader`. A second reader for one provider fails at start. Defined in
+RFC 0020.
+To set up the reader and import messages, follow
+[read a connected mailbox](doc:reading-mailboxes).
 
-A connection ID is unique only within its database, so `ListFoldersAsync`,
-`MailboxReadRequest` and `MailboxReadCursor` carry the
-[database index](doc:connected-mail#database-index), null on a host without tenant databases.
-A reader must refuse a cursor of another connection or database.
-
-Graph keys must request immutable IDs; IMAP keys need UIDVALIDITY in Epoch plus UID
-in ProviderItemId, with mailbox/folder scoping. InternetMessageId is descriptive,
-not a deduplication authority. Bodies/HTML/attachments remain untrusted. Cursor and
-incoming-message ToString output is redacted; products still protect storage/DTO access.
+- **What may be read.** Reading needs `MailCapability.Read` and the exact folder ids in
+  `MailConnection.ReadableFolders`. Without them nothing can be read;
+  `MailConnection.EveryFolder` allows all of them. `ListFoldersAsync` shows every folder
+  name and needs `MailCapability.ListFolders`: give it to the screen that configures the
+  connection, not to the import job. An `IMailConnectionAuthority` that compares
+  snapshots has to compare `ReadableFolders` as well.
+- **Database.** Every call names the
+  [database index](doc:connected-mail#database-index) of the connection, null on a host
+  without tenant databases. A cursor of another connection, database, mailbox or folder
+  fails with `InvalidConfiguration`.
+- **Import.** Save the messages and `Next` in one transaction, and only if the saved
+  cursor is still the one that was read. Store `MailboxItemKey.Identity` with a unique
+  index next to the connection, since a later page can repeat a message. Never use
+  `InternetMessageId` for this: the sender writes it. A page with `Restart` has no
+  `Next` and must not replace the saved cursor.
+- **Untrusted content.** Names, types, HTML and files come from the sender. Sanitize
+  HTML before you show it, store files under names of your own and scan them. Do not
+  answer a message by yourself unless `IsAutomatic` is false.
+- **Limits.** A page has 1 to 200 messages, a body 1,000,000 characters and a message 200
+  listed attachments. A download needs a `maximumBytes` of at most 150 MB and must be
+  disposed. Failures are `MailboxReadException`, without words of the message or the
+  server. The [mail meter](doc:background-work#mail-meter) counts calls, messages, bytes
+  and failures by provider.
 
 ## Verification boundaries
 

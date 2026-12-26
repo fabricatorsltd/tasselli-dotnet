@@ -11,6 +11,7 @@ your customer directory, tenant membership, database migrations or frontend.
 - Package access: [configure NuGet and run a cache consumer](doc:getting-started).
 - Identity: [choose browser, native or machine authentication](doc:authentication-paths).
 - Outgoing email: [configure SMTP, Microsoft 365 or Google Workspace](doc:mail-setup).
+- Incoming email: [read a connected mailbox](doc:reading-mailboxes) over IMAP.
 - Security reviewer: [record where sign-ins come from](doc:access-context).
 - Compliance reviewer: [keep a tamper-evident audit trail](doc:audit-trail).
 - Security operator: [detect an intrusion with decoys and alerts](doc:intrusion-detection), then [prove it with a drill](doc:security-drill).

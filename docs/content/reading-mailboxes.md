@@ -1,0 +1,289 @@
+# Read a connected mailbox
+
+`IMailboxReader` reads the folders of a mailbox your customer connected, so your
+application can import replies and incoming documents. Your application keeps
+the messages: Tasselli brings no table, no job and no screen.
+
+## What it does and does not
+
+- It lists the new messages of one folder from a saved position, opens one
+  message and streams its attachments or its original form.
+- It never marks a message as read, moves it or deletes it. The folder is opened
+  read-only, and a server that does not confirm that is refused. Deletions and
+  moves in the mailbox are not reported.
+- There is a reader for IMAP, in `Tasselli.Mailing.MailKit`. There is no reader
+  for Microsoft Graph yet.
+
+## Set it up
+
+### Register the reader
+
+```csharp
+services.AddTasselliImapMailboxReader<ImportImapSettings>();
+```
+
+`ImportImapSettings` is your `IImapConnectionSettingsSource`; the
+[sample below](doc:reading-mailboxes#import-messages) has one. You also register
+your `IMailConnectionAuthority`, the same
+[authority](doc:connected-mail#product-authority-and-credentials) that sending
+uses. A host that registers no reader sees no change.
+
+A connection has one provider. A mailbox that sends through SMTP needs a second
+connection of `MailProvider.Imap` to be read, and your application links the two.
+
+### Choose the folders
+
+```csharp
+new MailConnection(
+    id, revision, MailProvider.Imap, MailboxOwnership.Service,
+    MailAuthentication.Password, mailboxId, MailCapability.Read, [])
+{
+    ReadableFolders = [folderId],
+};
+```
+
+`mailboxId` is your own stable name for the mailbox. It is part of every cursor
+and identity, so never change how you write it.
+
+- `ReadableFolders` is empty by default, and then nothing can be read. Ids are
+  compared exactly, and a folder does not include the ones inside it.
+- Store only ids that `ListFoldersAsync` returned. Nothing checks what you put
+  there. `MailConnection.EveryFolder` allows every folder, and you have to write
+  it yourself.
+- `ListFoldersAsync` shows the name of every folder and needs
+  `MailCapability.ListFolders`. Give it to the screen where someone configures
+  the connection, not to the import job. Reading needs `MailCapability.Read`.
+- An authority that compares snapshots has to compare `ReadableFolders` too.
+- On a host with tenant databases, every call names the
+  [database index](doc:connected-mail#database-index) of the connection.
+
+### Encryption, port and sign-in
+
+| `ImapSecurity` | Default port | Behaviour |
+| --- | --- | --- |
+| `Tls` (default) | 993 | TLS from the first byte |
+| `StartTls` | 143 | `STARTTLS` is mandatory; a server without it is refused before the password is sent |
+| `UnencryptedLoopback` | 993 | No encryption, for tests; needs `AllowUnencryptedLoopback` and a loopback address |
+
+- A connection may use port 993 or 143. Add others to
+  `ImapMailboxReaderOptions.AdditionalPorts`.
+- The certificate must be valid for the host name. The server has to send its
+  intermediate certificates, because none is downloaded. Revocation is not
+  checked.
+- With `MailAuthentication.Password`, set `UserName` and `Password`. With
+  `DelegatedOAuth` or `ApplicationOAuth`, set `OAuthUserName` alone and register
+  an `IMailAccessTokenSource`, which is asked for a token of
+  `MailTokenAudience.Imap`. `Anonymous` is refused.
+- One sign-in mechanism is tried once, so one call never sends a refused password twice.
+
+### Addresses the reader may connect to
+
+Your customer types the host name, so only public addresses are allowed. A name
+that resolves to a private, loopback or link-local address is refused. To reach a
+server on your own network, replace the rule when you register:
+
+```csharp
+services.AddTasselliImapMailboxReader<ImportImapSettings>(options =>
+    options.AllowAddress = address =>
+        address.Equals(IPAddress.Parse("10.0.0.25")));
+```
+
+The function replaces the public address rule. It does not add to it.
+
+## Import messages
+
+This job imports one folder with EF Core. It is compiled and tested in this
+repository, on SQLite with a scripted provider reader. Generate the migration for
+its two tables with your own provider. Keep both tables in the database that
+holds the connection: a connection id is unique only there.
+
+{{example:mailbox-import}}
+
+Run it in a service scope, because the settings source is scoped. Create one
+`ImportedFolder` for each folder to import, with the `ReceivedSince` your user
+chose. `RunAsync` returns the wait before the next run, or null for your usual
+schedule. The sample reads the password from configuration; keep the passwords
+of your customers [protected](doc:secret-protection).
+
+### Why it is written this way
+
+- **One transaction.** `SaveChangesAsync` stores the messages of a page and the
+  cursor together. If the process stops before it, the next run reads the same
+  page again.
+- **Repeats.** A later page can repeat a message. `MailboxItemKey.Identity` with
+  the unique index keeps one row. Never use `InternetMessageId` for this: the
+  sender writes it, and could copy a known one to have a message ignored.
+- **Empty pages.** A page can be empty and still have `HasMore`. Save `Next`
+  anyway and ask again.
+- **Rounds.** A round ends with a page whose `HasMore` is false.
+  `ReceivedSince` belongs to the first round and goes with a call without a
+  cursor only; with a cursor it is refused.
+- **One run at a time.** Do not let your scheduler start a run of a folder while
+  another one is running. The `Version` token and the unique index make a
+  mistake harmless: the second run fails to save and stores nothing of its page.
+  A `DbUpdateException` that keeps coming back is not such a race.
+- **Small pages.** A page is saved whole, and each new message is one more
+  sign-in. With ten, a failure repeats little work and memory stays small.
+- **The whole cursor and key.** The cursor is checked against the connection,
+  database, mailbox and folder of the request. The key opens the message later;
+  `Identity` is a hash and cannot.
+
+### Start again after a Restart
+
+A page with `Restart` read nothing and has no `Next`.
+
+| `Restart` | Meaning | What the job does |
+| --- | --- | --- |
+| `FolderReplaced` | The server numbered the folder again; every identity is new | Reads from one day before the start of the last completed round, or from the first bound |
+| `AccountChanged` | Host, port or user name changed | Stops until a person chooses `ReceivedSince` again and clears `Stopped` |
+| `CursorExpired` | The server forgot the position; identities stay | Reads everything again. The IMAP reader never returns it |
+
+After `FolderReplaced`, messages you already have come back with new identities.
+A message with an old date that was moved into the folder since that round
+started is not found; only a read without a bound finds it. To recognise the
+copies, compare `InternetMessageId`, the time received and a hash of
+`OpenOriginalAsync` together, never the first alone.
+
+Moving from port 143 to 993, or renaming the host, is `AccountChanged` too. The
+same messages then come back with new identities.
+
+### Come back to Unreadable and Incomplete
+
+Both are results, not errors, and the job stores such a message like any other.
+
+- `Incomplete`: a part could not be read, did not come in time or was too large.
+  The content can be empty. The job reads it again up to three times, then
+  leaves it. Show it as incomplete, or set `AttemptsLeft` again to retry.
+- `Unreadable`: the server could not describe the message in the list. Only its
+  key is set, and the time received when the server gave it. Reading the content
+  again never fills in subject or sender, because `MailboxContent` does not hold
+  them. To recover them, take `OpenOriginalAsync` and parse it with a MIME
+  library.
+
+`GetContentAsync` returns null for a message that was deleted, or that is now in
+a folder the connection may not read. The job skips it.
+
+### Failures
+
+A `MailboxReadException` leaves the saved cursor valid. The job waits and tries
+again after `Unavailable` and `Throttled`, for `RetryAfter` when there is one.
+The IMAP server names no wait, so the job picks five minutes. Every other failure
+needs a person: the job stores it in `Failure` and does nothing until you clear
+it. Repeating a refused password can lock the account. Clear `Failure` also when
+someone saves the connection, since a change during a run can end as a failure.
+
+## Read content and attachments
+
+Everything comes from the sender or the server, so treat it as untrusted.
+`From` proves nothing about who wrote the message.
+
+- **HTML.** Never render it as it is. Sanitize it, show it in a frame without
+  scripts and load no remote images, which tell the sender that the message was
+  opened.
+- **Names and types.** A name has no path, control or direction characters, and
+  can be null. Store the file under a name of your own, scan it, and never decide
+  from its name or type that it is safe. Names in old Windows code pages can come
+  out wrong.
+- **Sizes** are what the server states. For base64 they are estimates, for
+  quoted-printable they are null.
+- **Replies.** Answer by yourself only when `Headers.IsAutomatic` is false, and
+  limit the answers to one address.
+
+```csharp
+await using MailboxDownload? file = await reader.OpenAttachmentAsync(
+    connectionId, databaseIndex, key, attachment.Id,
+    maximumBytes: 25_000_000, cancellationToken);
+if (file is not null)
+{
+    await file.Content.CopyToAsync(destination, cancellationToken);
+}
+```
+
+`key` and `attachment` come from the stored `Key` and `Content` of a message.
+`OpenOriginalAsync` gives the bytes the server stores, which you need for signed
+mail. Tasselli verifies no signature.
+
+**Always dispose a download.** It holds one of the two connections that a node
+opens for a mailbox connection. With two left open, the next call waits and fails
+as `Unavailable`. A forgotten download ends by itself only after 10 minutes.
+
+## Limits
+
+| What | Limit |
+| --- | --- |
+| Messages asked for in a page | 1 to 200, 50 by default |
+| Cursor state | 64 KB |
+| Text body, HTML body | 1,000,000 characters each, then `Truncated` |
+| Listed attachments | 200, then `AttachmentsTruncated` |
+| Attachment name | 255 characters |
+| Subject and other single header lines | 998 characters |
+| Address | 320 characters; a longer one is empty |
+| Folder, item and attachment id | 2,048 characters |
+| `References` and `InReplyTo` ids | The last 100 of each |
+| Headers of a message | 256 KB, then `Incomplete` |
+| Nested parts of a message | 30 levels and 1,000 parts, then `Incomplete` |
+| `maximumBytes` of a download | 1 to 150,000,000 |
+| One call | 30 seconds; the IMAP reader stops at 27, and after 22 only starts new work when it has nothing to return yet |
+| Resolving the name and connecting | 10 seconds |
+| Download | 30 seconds without a byte, 10 minutes in all; then its connection is closed |
+| Connections for one connection id and database | 2 on each node |
+
+## What the server can do to you
+
+A server, or someone who controls it, can:
+
+- send any content, name, size and time, or none;
+- hide messages, or give the same one again;
+- be slow until a call reaches its time limit;
+- number a folder again at any time, so that you import it once more.
+
+A server restored from a backup has to change its `UIDVALIDITY`. Otherwise new
+messages that reuse a number the reader has already passed are not read.
+
+A text body is read in pieces of 256 KB. When the server gives less than about
+10 KB a second, the first piece of a long text does not arrive in time: the
+call fails with cause `Timeout`, and the job stays on that page until the server
+is faster.
+
+It cannot make the reader change the mailbox, read a folder the connection does
+not allow, or load answers without a limit. The reader connects only to an
+address your rule allows. The server does see the password or token you send it.
+
+Each call opens its own connection and signs in: one for each page and one for
+each new message. A server that limits sign-ins can refuse some of them. That arrives
+as `AuthenticationRequired`, like a wrong password, so the job stops until you
+clear `Failure`. A server that throttles by refusing commands shows up as
+`Unavailable`.
+
+## What operators see
+
+The meter `Tasselli.Mailing` has four counters for reading:
+`tasselli.mail.mailbox.calls`, `messages`, `bytes` and `failures`, tagged by
+provider and, for failures, by `MailFailure`. See the
+[mail meter](doc:background-work#mail-meter). No tag names a mailbox or a folder,
+and `MailboxReadException` carries no words of the message or the server.
+
+MailKit has its own activity source, `MailKit.Net.ImapClient`, whose spans carry
+the host and port of the server. `AddTasselliObservability` does not subscribe
+it. If you subscribe it, or every source, those names reach your tracing backend.
+
+## When something goes wrong
+
+`Diagnostics.Cause` on the exception narrows the search.
+
+| Symptom | Cause | What to do |
+| --- | --- | --- |
+| `AccessDenied` | The folder is not in `ReadableFolders`, the capability is missing, or your authority refused | Check the connection and the authority |
+| `InvalidConfiguration`, cause `Configuration` | Settings are incomplete, the port or address is not allowed, the server has no `STARTTLS`, or the folder does not exist | Check the settings and the folder id |
+| `InvalidConfiguration`, no cause | The saved cursor or key belongs to another connection, database, mailbox, folder or account, or your authority answered from another database | Check what changed; clear the cursor to read again |
+| `AuthenticationRequired` | The server refused the sign-in, for a limit on sign-ins too, or there is no valid OAuth token | Look for a sign-in limit, then ask for the password or consent again |
+| `Unavailable`, cause `Tls` | The certificate is not valid for the name, or the chain is incomplete | Fix the certificate on the server |
+| `Unavailable`, cause `Timeout` | A slow server, or two downloads still open | Retry; dispose your downloads |
+| `Unavailable`, cause `Socket` or `Io` | Network failure | Retry |
+| `Unavailable`, cause `Protocol` | The server broke the protocol or a limit, or refused a command | Retry later; if it persists, check the server |
+| `Unavailable`, no cause | The authority knows no such connection, or no reader is registered for its provider | Check the id and the registration |
+| `MessageTooLarge` | A download passed `maximumBytes` | Raise it, up to the limit, or leave the file |
+| `ArgumentException` | A page size out of range, or `ReceivedSince` together with a cursor | Fix the call |
+
+Related: [connected mail](doc:connected-mail#read-a-mailbox) and
+[background work](doc:background-work).

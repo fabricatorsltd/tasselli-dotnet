@@ -47,6 +47,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Trasporto in tempo reale | `Tasselli.Realtime.SignalR` | [Riferimento](doc:api.tasselli.realtime.signalr) |
 | Calcolo delle occorrenze cron | `Tasselli.Scheduling.Cronos` | [Attività in background](doc:background-work) |
 | Instradamento tramite connessione e invio SMTP o Graph | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Posta in uscita](doc:mail-setup) |
+| Lettura di caselle IMAP | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit` | [Leggere una casella collegata](doc:reading-mailboxes) |
 | Invio di sistema tramite API Gmail | `Tasselli.Mailing.Google` | [Posta transazionale](doc:transactional-mail) |
 | Template revisionati con dati JSON | `Tasselli.Templating.Scriban` | [Composizione delle email](doc:connected-mail) |
 | Validatori e decoratori per gli handler | `Tasselli.Validation` | [Sviluppo](doc:authoring) |
@@ -100,8 +101,8 @@ degli utenti, il collegamento degli account, la conservazione e il rinnovo dei
 token OAuth della posta, l'orchestrazione dell'outbox e i permessi effettivi dei
 tenant.
 
-I contratti di lettura della posta in arrivo via Graph o IMAP richiedono un motore
-di polling o webhook separato. Il calcolo delle occorrenze cron richiede una
+Il reader delle caselle non comprende un job di polling, un webhook né un
+archivio dei messaggi. Il calcolo delle occorrenze cron richiede una
 pianificazione durevole separata. L'applicazione deve applicare i controlli
 sulle azioni distruttive anche quando usa i DTO generici di conferma. Aggiungere
 un pacchetto lascia queste responsabilità all'integrazione.

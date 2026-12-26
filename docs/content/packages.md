@@ -46,6 +46,7 @@ only in the integration layer that actually needs it.
 | Realtime transport | `Tasselli.Realtime.SignalR` | [Reference](doc:api.tasselli.realtime.signalr) |
 | Cron calculation | `Tasselli.Scheduling.Cronos` | [Background work](doc:background-work) |
 | Connection dispatch and SMTP/Graph sending | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Outgoing mail](doc:mail-setup) |
+| Reading IMAP mailboxes | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit` | [Read a connected mailbox](doc:reading-mailboxes) |
 | Gmail API system sending | `Tasselli.Mailing.Google` | [Transactional mail](doc:transactional-mail) |
 | Reviewed JSON-data templates | `Tasselli.Templating.Scriban` | [Mail composition](doc:connected-mail) |
 | Validators and handler decorators | `Tasselli.Validation` | [Authoring](doc:authoring) |
@@ -95,7 +96,7 @@ licenses, tenant provisioning or business recurrence. User registration, linking
 mail OAuth storage/refresh, outbox orchestration and effective tenant permissions
 remain product integrations behind explicit ports.
 
-Incoming Graph/IMAP reader contracts do not include a polling/webhook engine.
+The mailbox reader does not include a polling job, a webhook or a message store.
 Cron calculation does not include durable scheduling. Generic confirmation DTOs
 do not enforce a destructive action. These are deliberate boundaries, not
 services enabled merely by adding a package.
