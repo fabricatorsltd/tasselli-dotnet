@@ -32,7 +32,9 @@ internal sealed class MailboxGrantErasure(
 
     public string Name => ParticipantName;
 
-    public SubjectErasureStage Stage => SubjectErasureStage.Product;
+    // A stage that runs again after the identity: a mailbox that the person was
+    // connecting during the first pass is found by the second.
+    public SubjectErasureStage Stage => SubjectErasureStage.Notifications;
 
     public ImmutableArray<string> Stores =>
         [MailboxGrantConfiguration.Table, MailboxRevocationConfiguration.Table];

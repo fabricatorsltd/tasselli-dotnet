@@ -46,7 +46,7 @@ public sealed class MailboxGrantErasureTests
             f.Consent("b", person: MailboxGrantFixture.Bob)
         );
         Assert.Equal("tasselli.mailbox-grants", node.Erasure.Name);
-        Assert.Equal(SubjectErasureStage.Product, node.Erasure.Stage);
+        Assert.Equal(SubjectErasureStage.Notifications, node.Erasure.Stage);
         Assert.Equal<string>(
             ["mailbox_grants", "mailbox_revocations"],
             node.Erasure.Stores
@@ -187,6 +187,35 @@ public sealed class MailboxGrantErasureTests
             ["a  google-mail RevocationAbandoned"],
             await f.NotesAsync()
         );
+    }
+
+    [Fact]
+    public async Task AConsentSavedDuringTheRunIsEndedByTheSecondPass()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        var late = new Completion(() =>
+            node.ConnectAsync(f.Consent("a", token: "late", person: h.A))
+        );
+
+        SubjectErasureReport report = await h.Eraser(
+                participants: [node.Erasure, late]
+            )
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        // The revocation waits, so the host runs it once more.
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        Assert.Equal(Due, report.RerunAfter);
+        Assert.Equal(
+            1,
+            report
+                .Stores.Single(store => store.Store == "mailbox_grants")
+                .Redacted
+        );
+        Assert.Null((await f.GrantAsync("a"))!.ProtectedPayload);
+        Assert.Single(await f.RevocationsAsync());
     }
 
     // SQLite lets no other write in once the erasure has begun its own.
@@ -365,5 +394,25 @@ public sealed class MailboxGrantErasureTests
             f.Revocation.Tokens.Order()
         );
         Assert.Equal(["a 2 google-mail Revoked"], await f.NotesAsync(2));
+    }
+
+    // The finish of a consent that had passed its checks before the run.
+    private sealed class Completion(Func<Task> save)
+        : ISubjectErasureParticipant
+    {
+        public string Name => "product.finish";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Product;
+
+        public ImmutableArray<string> Stores => ["mailboxes"];
+
+        public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            await save();
+            return [new(Name, "mailboxes", SubjectErasureOutcome.Done)];
+        }
     }
 }
