@@ -200,11 +200,14 @@ internal interface IMailboxGrantRenewal
     );
 }
 
+// Audience says whose token it is, so that one of Google never goes to Graph.
 internal sealed class MailboxRenewal(
+    MailTokenAudience audience,
     string accessToken,
     DateTimeOffset expiresAt
 )
 {
+    public MailTokenAudience Audience { get; } = audience;
     public DateTimeOffset ExpiresAt { get; } = expiresAt;
 
     public string RevealAccessToken() => accessToken;

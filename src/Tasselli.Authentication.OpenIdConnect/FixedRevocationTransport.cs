@@ -7,6 +7,8 @@ namespace Tasselli.Authentication.OpenIdConnect;
 // endpoints of Apple and Google, the token endpoints for a native code), each
 // pinned to that URL by ExternalHttpClientFactory: no redirect, 15 seconds,
 // 1 MiB. The endpoints are constants of the profile; discovery is never read.
+// Microsoft has a token endpoint for each directory: one client, pinned to the
+// origin, serves them all.
 internal sealed class FixedRevocationTransport : IDisposable
 {
     internal static readonly Uri Apple = new(
@@ -20,6 +22,9 @@ internal sealed class FixedRevocationTransport : IDisposable
     );
     internal static readonly Uri GoogleToken = new(
         "https://oauth2.googleapis.com/token"
+    );
+    private static readonly Uri MicrosoftOrigin = new(
+        "https://login.microsoftonline.com/"
     );
 
     private readonly Func<
@@ -50,6 +55,13 @@ internal sealed class FixedRevocationTransport : IDisposable
         }
     }
 
+    // The caller has checked that the tenant is a directory id or
+    // "organizations", so it cannot change the rest of the address.
+    internal static Uri MicrosoftToken(string tenant) =>
+        new(MicrosoftOrigin, tenant + "/oauth2/v2.0/token");
+
+    internal HttpClient Microsoft() => Client(MicrosoftOrigin);
+
     // Lazy: GetOrAdd may run its factory twice under a race, and the losing
     // client would never be disposed.
     internal HttpClient Client(Uri endpoint) =>
@@ -70,7 +82,7 @@ internal sealed class FixedRevocationTransport : IDisposable
             [
                 new Uri(endpoint.GetLeftPart(UriPartial.Authority)),
             ],
-            PinnedEndpoints = [endpoint],
+            PinnedEndpoints = endpoint == MicrosoftOrigin ? [] : [endpoint],
         };
         HttpClient client = ExternalHttpClientFactory.Create(
             policy,

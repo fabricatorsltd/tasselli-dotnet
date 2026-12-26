@@ -91,6 +91,19 @@ internal static class Rfc7009Client
                 : delay
             : null;
 
+    internal static TimeSpan? RetryAfter(
+        HttpResponseMessage response,
+        TimeProvider clock
+    ) =>
+        Clamp(
+            response.Headers.RetryAfter switch
+            {
+                { Delta: { } delta } => delta,
+                { Date: { } date } => date - clock.GetUtcNow(),
+                _ => null,
+            }
+        );
+
     private static async Task<ProviderTokenRevocationResult> MapAsync(
         HttpResponseMessage response,
         TimeProvider clock,
@@ -155,17 +168,4 @@ internal static class Rfc7009Client
             return null;
         }
     }
-
-    private static TimeSpan? RetryAfter(
-        HttpResponseMessage response,
-        TimeProvider clock
-    ) =>
-        Clamp(
-            response.Headers.RetryAfter switch
-            {
-                { Delta: { } delta } => delta,
-                { Date: { } date } => date - clock.GetUtcNow(),
-                _ => null,
-            }
-        );
 }

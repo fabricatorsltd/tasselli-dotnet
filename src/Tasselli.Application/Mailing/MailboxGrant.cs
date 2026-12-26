@@ -53,6 +53,12 @@ public sealed record MailboxGrant(
                 : ProtectedPayload.Length is > 0 and <= MaximumPayloadLength
         );
 
+    // The seal opens with the ids of the grant, so a store that answers with
+    // the row of another mailbox is noticed only here.
+    internal bool IsFor(string connectionId, short? databaseIndex) =>
+        string.Equals(ConnectionId, connectionId, StringComparison.Ordinal)
+        && DatabaseIndex == databaseIndex;
+
     // The bounds of MailConnection.Id and of MailOutboxItem.Sender.
     internal static bool IsConnectionId(string? value) =>
         !string.IsNullOrWhiteSpace(value)
