@@ -200,4 +200,106 @@ public sealed class MailboxConsentProductTests
         host.Failure.Throw = null;
         Assert.Equal("connected", await host.ConnectAsync());
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMailboxThatChangesDuringAnUploadLeavesNoUnknownOutcome(
+        bool reconnects
+    )
+    {
+        await using ProductHost host = await ProductHost.StartAsync(
+            attempts: 2
+        );
+        Assert.Equal("connected", await host.ConnectAsync());
+        string? word = null;
+        host.Provider.WhileUploading = async () =>
+        {
+            if (reconnects)
+            {
+                word = await host.ConnectAsync();
+            }
+            else
+            {
+                await host.DisconnectAsync();
+            }
+        };
+        MailOutboxRecord mail = await host.SendAsync(2_500_000);
+        Assert.Null(host.Provider.WhileUploading);
+        Assert.Equal(reconnects ? "connected" : null, word);
+        // Nothing was sent, and the outbox knows it.
+        Assert.Equal(MailOutboxState.Pending, mail.State);
+        Assert.Equal(MailFailure.Unavailable, mail.LastFailure);
+        Assert.Equal(0, mail.UnknownAttempts);
+        Assert.Empty(host.Provider.Sent);
+
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        mail = await host.TryAsync(mail.Id);
+        Assert.Equal(
+            reconnects ? MailOutboxState.Accepted : MailOutboxState.Failed,
+            mail.State
+        );
+        Assert.Equal(reconnects ? 1 : 0, host.Provider.Sent.Count);
+    }
+
+    [Fact]
+    public async Task AReconnectionAfterTheWaitSendsOnlyNewMail()
+    {
+        await using ProductHost host = await ProductHost.StartAsync();
+        Assert.Equal("connected", await host.ConnectAsync());
+        host.Provider.EndConsents();
+        MailOutboxRecord old = await host.SendAsync();
+        Assert.Equal(MailOutboxState.Pending, old.State);
+        Assert.StartsWith("Held; ", old.LastError);
+
+        host.Clock.Advance(TimeSpan.FromDays(3));
+        old = await host.TryAsync(old.Id);
+        Assert.Equal(MailOutboxState.Failed, old.State);
+        Assert.Null(old.Payload);
+
+        Assert.Equal("connected", await host.ConnectAsync());
+        // The one mail that is due is the new one.
+        MailOutboxRecord mail = await host.SendAsync();
+        Assert.Equal(MailOutboxState.Accepted, mail.State);
+        Assert.Single(host.Provider.Sent);
+        await using AppDb db = await host.OpenAsync();
+        Assert.Equal(
+            MailOutboxState.Failed,
+            db.Set<MailOutboxRecord>().Single(row => row.Id == old.Id).State
+        );
+    }
+
+    [Fact]
+    public async Task ASmallMailboxStaysSmallAfterAnErasure()
+    {
+        await using ProductHost host = await ProductHost.StartAsync();
+        Assert.Equal("connected", await host.ConnectAsync("?small=true"));
+        await host.EraseAsync();
+        MailboxGrantRecord erased = (await host.GrantAsync())!;
+        Assert.NotNull(erased.EndedUtcTicks);
+        Assert.Null(erased.ProtectedPayload);
+
+        host.Provider.Account = Second;
+        Assert.Equal("connected", await host.ConnectAsync());
+        Assert.DoesNotContain("Mail.ReadWrite", host.Provider.Scopes);
+        Assert.Contains("Mail.Send", host.Provider.Scopes);
+        MailboxGrantRecord grant = (await host.GrantAsync())!;
+        Assert.False(grant.LargeMessages);
+        Assert.Null(grant.EndedUtcTicks);
+    }
+
+    [Fact]
+    public async Task AFlowUnderWayDoesNotSurviveARecovery()
+    {
+        await using ProductHost host = await ProductHost.StartAsync();
+        Assert.Equal(
+            "failed",
+            await host.ConnectAsync(beforeFinish: host.RecoverAsync)
+        );
+        // The code was never used.
+        Assert.Equal(0, host.Provider.Redeemed);
+        Assert.Null(await host.GrantAsync());
+        Assert.False((await host.MailboxAsync()).Enabled);
+        Assert.Equal("connected", await host.ConnectAsync());
+    }
 }

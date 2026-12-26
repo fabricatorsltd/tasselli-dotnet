@@ -18,6 +18,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Tasselli.Application.Mailing;
+using Tasselli.Application.Recovery;
+using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -178,7 +180,7 @@ internal sealed class MailboxAuthority(IDbContextFactory<AppDb> databases)
             )?.Revision != connection.Revision
         )
         {
-            throw new UnauthorizedAccessException();
+            throw new MailSubmissionException(MailFailure.Unavailable);
         }
     }
 }
@@ -247,12 +249,13 @@ internal sealed class ProductHost : IAsyncDisposable
     private ProductHost() => Provider = new(Clock);
 
     public static async Task<ProductHost> StartAsync(
-        string provider = Microsoft
+        string provider = Microsoft,
+        int attempts = 1
     )
     {
         var host = new ProductHost();
         await host.Provider.StartAsync();
-        host._app = host.Build();
+        host._app = host.Build(attempts);
         await using (AppDb db = await host.OpenAsync())
         {
             await db.Database.EnsureCreatedAsync();
@@ -372,6 +375,12 @@ internal sealed class ProductHost : IAsyncDisposable
         MailEnqueueResult queued = await _app
             .Services.GetRequiredService<IMailOutbox>()
             .EnqueueAndSaveAsync(item);
+        return await TryAsync(queued.ItemId);
+    }
+
+    // One more try for the mail that is due.
+    public async Task<MailOutboxRecord> TryAsync(Guid id)
+    {
         Assert.Equal(
             1,
             await _app
@@ -380,7 +389,38 @@ internal sealed class ProductHost : IAsyncDisposable
         );
         await using AppDb db = await OpenAsync();
         return await db.Set<MailOutboxRecord>()
-            .SingleAsync(row => row.Id == queued.ItemId);
+            .SingleAsync(row => row.Id == id);
+    }
+
+    public async Task EraseAsync()
+    {
+        foreach (
+            ISubjectErasureParticipant participant in _app.Services.GetServices<ISubjectErasureParticipant>()
+        )
+        {
+            await participant.EraseAsync(
+                new(new(SignedIn.Person, "operator"), Clock.Now),
+                default
+            );
+        }
+    }
+
+    // Every step this host has, in the order of a recovery without a history.
+    public async Task RecoverAsync()
+    {
+        await using AsyncServiceScope scope = _app.Services.CreateAsyncScope();
+        var context = new FakeRecoveryContext { NoHistory = true };
+        foreach (
+            IRecoveryStep step in scope
+                .ServiceProvider.GetServices<IRecoveryStep>()
+                .OrderBy(step => step.Stage)
+        )
+        {
+            if (await step.AppliesAsync(default))
+            {
+                await step.RunAsync(context, default);
+            }
+        }
     }
 
     public Task PassAsync() =>
@@ -418,7 +458,7 @@ internal sealed class ProductHost : IAsyncDisposable
         File.Delete(_path);
     }
 
-    private WebApplication Build()
+    private WebApplication Build(int attempts)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -459,7 +499,7 @@ internal sealed class ProductHost : IAsyncDisposable
         {
             options.MessageIdDomain = "app.example.test";
             options.DefaultFrom = "noreply@app.example.test";
-            options.MaxAttempts = 1;
+            options.MaxAttempts = attempts;
         });
         services.AddTasselliMailOutboxDispatcher<AppDb>();
 
@@ -642,6 +682,10 @@ internal sealed class ProviderSide(TimeProvider clock) : HttpMessageHandler
     public string Address { get; } = "person@mail.example.test";
     public Uri Mail => new(_mail.Urls.Single());
 
+    // The scopes of the last consent, and how many codes were used.
+    public string Scopes { get; private set; } = "";
+    public int Redeemed { get; private set; }
+
     // Every refresh, and every mail with the token it came with.
     public ConcurrentQueue<string> Renewed { get; } = [];
     public ConcurrentQueue<(string Path, string Token)> Sent { get; } = [];
@@ -650,24 +694,19 @@ internal sealed class ProviderSide(TimeProvider clock) : HttpMessageHandler
     // Runs while the revocation is at the provider.
     public Func<Task>? WhileRevoking { get; set; }
 
+    // Runs while a file of a large mail is uploaded.
+    public Func<Task>? WhileUploading { get; set; }
+
+    // The provider ended every consent, as after a new password.
+    public void EndConsents() => _live.Clear();
+
     public async Task StartAsync()
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         _mail = builder.Build();
-        _mail.MapFallback(async context =>
-        {
-            await context.Request.Body.CopyToAsync(Stream.Null);
-            string path = context.Request.Path;
-            Sent.Enqueue((path, context.Request.Headers.Authorization!));
-            if (path.StartsWith("/v1.0/", StringComparison.Ordinal))
-            {
-                context.Response.StatusCode = 202;
-                return;
-            }
-            await context.Response.WriteAsJsonAsync(new { id = "sent" });
-        });
+        _mail.MapFallback(AnswerMailAsync);
         await _mail.StartAsync();
     }
 
@@ -685,6 +724,7 @@ internal sealed class ProviderSide(TimeProvider clock) : HttpMessageHandler
             .ParseQuery(new Uri(authorization).Query)
             .ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
         string code = "code-" + Interlocked.Increment(ref _count);
+        Scopes = asked["scope"];
         _codes[code] = new(
             asked["nonce"],
             asked["code_challenge"],
@@ -746,6 +786,76 @@ internal sealed class ProviderSide(TimeProvider clock) : HttpMessageHandler
             : Redeem(google, form);
     }
 
+    // A small mail in one request, or the draft of a large one.
+    private async Task AnswerMailAsync(HttpContext context)
+    {
+        using var reader = new StreamReader(context.Request.Body);
+        string body = await reader.ReadToEndAsync();
+        string path = context.Request.Path;
+        string method = context.Request.Method;
+        if (method == "GET")
+        {
+            // No draft and no sent mail of an earlier try.
+            await context.Response.WriteAsJsonAsync(
+                new { value = Array.Empty<object>() }
+            );
+        }
+        else if (method == "DELETE")
+        {
+            context.Response.StatusCode = 204;
+        }
+        else if (path.EndsWith("/attachments", StringComparison.Ordinal))
+        {
+            if (WhileUploading is { } during)
+            {
+                WhileUploading = null;
+                await during();
+            }
+            context.Response.StatusCode = 201;
+            await context.Response.WriteAsJsonAsync(new { id = "file" });
+        }
+        else if (
+            path.EndsWith(
+                "/v1.0/users/" + Account + "/messages",
+                StringComparison.Ordinal
+            )
+        )
+        {
+            string id = Encoding
+                .UTF8.GetString(Convert.FromBase64String(body))
+                .Split("\r\n")
+                .Single(line =>
+                    line.StartsWith(
+                        "Message-Id: ",
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )["Message-Id: ".Length..];
+            context.Response.StatusCode = 201;
+            await context.Response.WriteAsJsonAsync(
+                new
+                {
+                    id = "draft",
+                    isDraft = true,
+                    internetMessageId = id,
+                }
+            );
+        }
+        else
+        {
+            Sent.Enqueue((path, context.Request.Headers.Authorization!));
+            context.Response.StatusCode = path.StartsWith(
+                "/v1.0/",
+                StringComparison.Ordinal
+            )
+                ? 202
+                : 200;
+            if (context.Response.StatusCode == 200)
+            {
+                await context.Response.WriteAsJsonAsync(new { id = "sent" });
+            }
+        }
+    }
+
     private static HttpResponseMessage Json(
         object body,
         HttpStatusCode status = HttpStatusCode.OK
@@ -800,6 +910,7 @@ internal sealed class ProviderSide(TimeProvider clock) : HttpMessageHandler
         {
             return Refused();
         }
+        Redeemed++;
         string refresh = "refresh-of-" + form["code"];
         _live[refresh] = true;
         return Json(
