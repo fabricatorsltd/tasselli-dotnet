@@ -535,20 +535,24 @@ run the [recovery](doc:recovery-after-restore), prepare for this now.
 **With a history outside the database**, write `MailboxDisconnected(mailboxId)`
 for every disconnect, and for every change from large to small messages, and
 return it from your `IRecoveryHistory`. The recovery then ends the named
-consents. A disconnect that is missing from the history comes back connected, and
+consents, and the background pass revokes them after the hosts start. All the
+others are kept. A disconnect that is missing from the history comes back connected, and
 nothing can notice.
 
-Your own row went back too, and the recovery does not touch it. Disable the named
-mailboxes in [a step of your own](doc:recovery-after-restore#what-happens-to-your-data).
-A disconnected mailbox then stays disconnected. After a change to small messages
-the person connects again; until then its mail fails and is not held.
+Your own row went back too, and the recovery does not touch it. Without its consent
+the mailbox cannot send, but your pages show it as active. Disable the disconnected
+ones before the hosts start, in
+[a step of your own](doc:recovery-after-restore#what-happens-to-your-data) at the
+`Product` stage. The event does not say which of the two happened, so note it in
+your log: a mailbox changed to small messages stays enabled and the person connects
+it again. Until then its mail fails and is not held.
 
 **Without a history** (`WithoutHistory`), nobody can say which mailboxes were
 disconnected. Every consent is kept and counted in the report, so **a mailbox
 disconnected after the backup is connected again**, also one of an erased person,
 and can send as soon as the hosts start. At Microsoft its token still works. At
-Google a revocation that had completed makes it fail at its next renewal. Before
-you start the hosts:
+Google a revocation that had completed makes it fail at its next renewal. After the
+run has succeeded and before you start the hosts:
 
 1. compare your list of mailboxes with what you know, from tickets, mail to
    people or your own logs;
@@ -558,7 +562,11 @@ you start the hosts:
 
 Also expect this:
 
-- a consent given after the backup is lost, and the person connects again;
+- a consent given after the backup is lost here and still valid at the provider. A
+  mailbox with an older consent goes on with that one; otherwise the person
+  connects again;
+- a consent that ended after the backup is live again until its next renewal, and
+  the three days of its mail start then;
 - held mail is usually due by then, so the recovery turns it into
   `UnknownOutcome` like other [held mail](doc:recovery-after-restore#held-mail).
   The person connects first, then you requeue it;
@@ -566,6 +574,28 @@ Also expect this:
 - a copy for test or development loses both tables and calls no provider.
 
 A host with its own `IMailboxGrantStore` writes its own recovery step.
+
+### When the keys are lost
+
+The consents are sealed with your key ring. When it cannot be restored, nobody can
+connect a mailbox, new ones included: `mailbox_grants` also holds a key of its own,
+sealed in the same way, and Tasselli never replaces it. Removing that row alone does
+not help, because Tasselli refuses to make a new key while consents are left.
+
+**Look for the key ring first.** Go on only when no consent can be read: in the
+report of the recovery, `unreadable` of `mailbox-grants` is then the sum of its
+`kept` and `ended` counts. Otherwise you would throw away consents that still work.
+With every process stopped and after the recovery has succeeded, empty both tables,
+in the schema you gave them:
+
+```sql
+DELETE FROM mailbox_revocations;
+DELETE FROM mailbox_grants;
+```
+
+Then start the hosts. Every person connects again, and until then queued mail of
+these mailboxes fails and is not held. The old consents stay valid at the provider,
+where only the person or an administrator can remove them.
 
 ## Run it
 

@@ -553,22 +553,24 @@ usi il [recupero](doc:recovery-after-restore), preparati adesso.
 **Con una history fuori dal database**, scrivi
 `MailboxDisconnected(mailboxId)` a ogni scollegamento e a ogni passaggio da
 messaggi grandi a piccoli, e restituiscilo dal tuo `IRecoveryHistory`. Il
-recupero chiude allora i consensi indicati. Uno scollegamento che manca nella
+recupero chiude allora i consensi indicati, e il passaggio in background li revoca
+dopo l'avvio degli host. Tutti gli altri restano. Uno scollegamento che manca nella
 history torna collegato, e niente può accorgersene.
 
-Anche la tua riga è tornata indietro, e il recupero non la tocca. Disabilita le
-caselle indicate in
-[un tuo passo](doc:recovery-after-restore#what-happens-to-your-data). Una casella
-scollegata resta così scollegata. Dopo un passaggio ai messaggi piccoli la
-persona la ricollega; fino ad allora la sua posta fallisce e non viene
-trattenuta.
+Anche la tua riga è tornata indietro, e il recupero non la tocca. Senza il suo
+consenso la casella non può inviare, ma le tue pagine la mostrano attiva.
+Disabilita quelle scollegate prima di avviare gli host, in
+[un tuo passo](doc:recovery-after-restore#what-happens-to-your-data) alla fase
+`Product`. L'evento non dice quale delle due cose è successa, quindi annotalo nel
+tuo log: una casella passata ai messaggi piccoli resta abilitata e la persona la
+ricollega. Fino ad allora la sua posta fallisce e non viene trattenuta.
 
 **Senza history** (`WithoutHistory`), nessuno può dire quali caselle erano state
 scollegate. Tutti i consensi restano e il report li conta, quindi **una casella
 scollegata dopo il backup è di nuovo collegata**, anche quella di una persona
 cancellata, e può inviare appena partono gli host. Presso Microsoft il suo token
 funziona ancora. Presso Google una revoca già completata la fa fallire al rinnovo
-successivo. Prima di avviare gli host:
+successivo. Quando l'esecuzione è riuscita, e prima di avviare gli host:
 
 1. confronta il tuo elenco delle caselle con quello che sai, da ticket, posta
    alle persone o log tuoi;
@@ -578,7 +580,11 @@ successivo. Prima di avviare gli host:
 
 Aspettati anche questo:
 
-- un consenso dato dopo il backup è perso, e la persona ricollega la casella;
+- un consenso dato dopo il backup qui è perso, e presso il provider è ancora
+  valido. Una casella con un consenso precedente continua con quello; altrimenti la
+  persona la ricollega;
+- un consenso terminato dopo il backup è di nuovo attivo fino al prossimo rinnovo, e
+  i tre giorni della sua posta partono da lì;
 - per la posta trattenuta di solito l'ora di invio è già arrivata, quindi il
   recupero la porta in `UnknownOutcome` come l'altra
   [posta trattenuta](doc:recovery-after-restore#held-mail). Prima la persona
@@ -588,6 +594,30 @@ Aspettati anche questo:
   provider.
 
 Un host con un proprio `IMailboxGrantStore` scrive il proprio passo di recupero.
+
+### Quando le chiavi sono perse
+
+I consensi sono sigillati con il tuo key ring. Se non si può ripristinare, nessuno
+può collegare una casella, nemmeno nuova: `mailbox_grants` contiene anche una chiave
+propria, sigillata allo stesso modo, e Tasselli non la sostituisce mai. Togliere solo
+quella riga non serve, perché Tasselli rifiuta di creare una chiave nuova finché
+restano consensi.
+
+**Prima cerca il key ring.** Prosegui solo quando nessun consenso si legge: nel
+report del recupero, `unreadable` di `mailbox-grants` è allora la somma dei suoi
+conteggi `kept` ed `ended`. Altrimenti butteresti via consensi che funzionano ancora.
+Con tutti i processi fermi e dopo un recupero riuscito, svuota le due tabelle, nello
+schema che hai dato loro:
+
+```sql
+DELETE FROM mailbox_revocations;
+DELETE FROM mailbox_grants;
+```
+
+Poi avvia gli host. Ogni persona ricollega la propria casella, e fino ad allora la
+posta in coda di queste caselle fallisce e non viene trattenuta. I vecchi consensi
+restano validi presso il provider, dove solo la persona o un amministratore può
+toglierli.
 
 ## Gestirlo
 

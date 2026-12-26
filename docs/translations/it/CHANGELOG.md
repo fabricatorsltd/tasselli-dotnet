@@ -392,6 +392,15 @@
   Note di aggiornamento: nulla da cambiare, la versione dello stato resta 2; un client
   che rifiuta i membri sconosciuti deve accettare questi due, e un host che costruisce
   da sé `AuthenticationStateV2` imposta `EndsAt` e `ServerTime`.
+- Il recupero dopo un ripristino comprende le caselle collegate con il consenso (RFC
+  0022): `AddTasselliMailboxGrants` aggiunge i passi `tasselli.mailbox-grants.keys` e
+  `tasselli.mailbox-grants`. Un host con una history restituisce `MailboxDisconnected`
+  per ogni casella scollegata, o passata da messaggi grandi a piccoli, dopo il punto
+  di ripristino; il suo consenso viene chiuso di nuovo e revocato dopo l'avvio. Senza
+  history tutti i consensi restano, e il report li conta e dice cosa controllare prima
+  dell'avvio. Una copia elimina entrambe le tabelle senza chiavi e senza chiamare un
+  provider. `AcceptIncompleteErasures` accetta anche le revoche delle caselle che
+  aspettano il loro provider. Un host che non collega caselle non vede cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 

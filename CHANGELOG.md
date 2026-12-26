@@ -362,6 +362,15 @@
   Upgrade notes: no change to make, the version of the state stays 2; a client that
   rejects unknown members must accept these two, and a host that builds
   `AuthenticationStateV2` itself sets `EndsAt` and `ServerTime`.
+- The recovery after a restore covers mailboxes connected by consent (RFC 0022):
+  `AddTasselliMailboxGrants` adds the steps `tasselli.mailbox-grants.keys` and
+  `tasselli.mailbox-grants`. A host with a history returns `MailboxDisconnected` for
+  each mailbox disconnected, or changed from large to small messages, since the
+  restore point; its consent ends again and is revoked after the start. Without a
+  history every consent stays, and the report counts them and says what to check
+  before the start. A copy deletes both tables without a key and without a call to a
+  provider. `AcceptIncompleteErasures` also accepts revocations of mailboxes that wait
+  for their provider. A host that connects no mailbox sees no change.
 
 ## 0.39.2 (2026-12-24)
 

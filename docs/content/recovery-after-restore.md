@@ -244,10 +244,11 @@ The price:
 - passwords, factors and API keys replaced or revoked after it work again;
 - [mailboxes](doc:connecting-mailboxes#after-a-restore) disconnected after it are
   connected again, and those changed to small messages have the larger
-  permission again.
+  permission again. The report says what to check before you start the processes.
 
-The report lists what you then have to check by hand, also when a later attempt or
-another process has a history. Is the log back before the recovery has succeeded?
+When erased people may be back, the report says so before the steps, their
+mailboxes included. It lists what you then have to check by hand, also when a later
+attempt or another process has a history. Is the log back before the recovery has succeeded?
 Remove `WithoutHistory` and run the same command again: it repeats every step that
 an attempt of this run did without the history. The webhook subscriptions which
 that attempt disabled stay disabled. After a recovery that succeeded nothing is
@@ -530,7 +531,8 @@ steps always say it.
 | `alerts` | `repeated`; in a copy `ended` |
 | `decoys` | `created`; in a copy `deleted` |
 | `provider-grants` | `unbound`, `waiting for revocation`; in a copy `deleted` |
-| `mailbox-grants.keys`, `mailbox-grants` | The rows read; the consents kept for each provider, ended by the history, already ended or unreadable, and the revocations waiting; in a copy the rows deleted |
+| `mailbox-grants.keys` | `readable`, `unreadable` |
+| `mailbox-grants` | `kept` and the id of each provider, such as `kept google-mail`; `ended`: by the history; `ended before`, `unreadable`, `waiting for revocation`, `unknown`; in a copy `deleted`, `deleted revocations` |
 | `erasure` | `erased`, `incomplete`, and one count for each cause |
 | `audit` | `written` |
 
@@ -552,7 +554,9 @@ and the host does not start on it. Recover it from the
 **The keys.** The first steps read up to 100 of the newest protected rows of each
 store. A step fails when a store has rows and none can be read; some unreadable
 rows are only counted. The usual cause is a key ring that was not restored, so
-restore it. An outage of the key store fails the step too. If the keys are lost,
+restore it. An outage of the key store fails the step too. `mailbox-grants.keys`
+counts every row as unreadable when the key that the store of the mailboxes keeps
+in its own table cannot be read. If the keys are lost,
 pass `acceptUnreadableKeys=true`. The ring still needs a usable key, because
 passwords and factors are written.
 
@@ -641,8 +645,9 @@ history. It needs no production keys. It:
 
 - ends all outgoing work, whatever its date;
 - disables every webhook subscription;
-- deletes the provider grants without calling the provider, and the decoy
-  registry;
+- deletes the provider grants, and the consents and waiting revocations of
+  connected mailboxes, without calling a provider or reading a token;
+- deletes the decoy registry;
 - ends sessions and links;
 - runs your `Product` steps and records itself in the audit trail;
 - skips the key checks and the erasures.
@@ -734,12 +739,15 @@ step fails with `InvalidOperationException`.
 
 The stage fails when an erasure is refused or stays incomplete. The other people
 are still erased. The report lists the `ErasureId`s and the causes. Pass
-`acceptIncompleteErasures=true` only when the one unfinished store is the store
-of the provider grants or that of the
-[connected mailboxes](doc:connecting-mailboxes), because a provider does not
-answer. Then call the eraser again later for those ids. A Google mailbox of an
-erased person waits about 20 minutes for its revocation, and the run waits once
-for it.
+`acceptIncompleteErasures=true` only when a provider does not answer: the
+unfinished stores are then `provider_grants`, `mailbox_revocations`
+([connected mailboxes](doc:connecting-mailboxes)) or both. Then call the eraser
+again later for those ids. An unfinished `mailbox_grants` is not accepted, because
+the person's consent is still there: fix the cause in the log, such as a key store
+that does not answer, and run again.
+
+The revocation of an erased person's Google mailbox waits 15 minutes. The run waits
+for it once, with `MaxClockSkew` about 20 minutes, and then revokes by itself.
 
 Keep the report of each attempt: a resumed run does not list the ids that an
 earlier attempt accepted. If an attempt with `acceptIncompleteErasures` was
@@ -909,6 +917,8 @@ The report repeats the first part of this list. Check what matters to you.
 - Whether the decoy registry matches its export.
 - External login providers and mailbox connections that you manage at run time
   went back too.
+- The consent of a [mailbox](doc:connecting-mailboxes#after-a-restore) connected
+  after the restore point is lost here and still valid at the provider.
 - Mail and events created after the restore point are gone, with their
   deduplication markers. What your product creates again has new ids.
 - What your own tables and your other systems did in the meantime.
