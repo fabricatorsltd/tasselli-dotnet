@@ -2,7 +2,8 @@
 
 Available in this release. Tasselli supplies
 [connected sending and reading contracts](doc:connected-mail). The [OIDC bridge](doc:oidc-login) supports the flows described for the selected version; product admission,
-OAuth acquisition/consent/storage and incoming adapters remain separate work.
+other OAuth acquisition and incoming adapters remain separate work; the consent of
+a person's mailbox is [supplied](doc:connecting-mailboxes).
 No real provider or mailbox configuration is performed.
 
 ## Current reusable implementation

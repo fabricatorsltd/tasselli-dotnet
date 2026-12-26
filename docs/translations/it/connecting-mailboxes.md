@@ -65,8 +65,7 @@ Cosa devono fare gli altri:
   [default consigliato da Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/manage-app-consent-policies#microsoft-recommended-current-settings)
   lascia che una persona approvi `Mail.Send` ma non `Mail.ReadWrite`, e
   l'applicazione di un publisher non verificato può
-  [richiedere un amministratore](https://learn.microsoft.com/entra/identity/enterprise-apps/configure-risk-based-step-up-consent)
-  per qualsiasi permesso.
+  [richiedere un amministratore](https://learn.microsoft.com/entra/identity/enterprise-apps/configure-risk-based-step-up-consent).
 
 ## Registrazione presso Google
 
@@ -293,8 +292,10 @@ const post = url => fetch(url, {
   method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
 });
 
-async function connect(id) {
-  const response = await post(`/mailboxes/${id}/connect`);
+// small: true or false for a button that chooses, nothing to keep what it had.
+async function connect(id, small) {
+  const query = small === undefined ? "" : `?small=${small}`;
+  const response = await post(`/mailboxes/${id}/connect${query}`);
   if (!response.ok) return showError(response); // for example a step-up first
   location.assign((await response.json()).authorizationUrl);
 }
@@ -302,8 +303,9 @@ async function connect(id) {
 // On /settings/mailboxes, after the person comes back:
 if (new URLSearchParams(location.search).get("mailbox") === "finish") {
   await renewSession();
-  const { mailbox } = await (await post("/mailboxes/finish")).json();
-  show(mailbox);
+  const response = await post("/mailboxes/finish");
+  if (!response.ok) return showError(response); // signed out: renew, post again
+  show((await response.json()).mailbox);
 }
 ```
 
@@ -360,7 +362,8 @@ Per inviare di più, alza entrambi i limiti:
 [limiti e default](doc:connected-mail#limits-and-defaults)). Una casella
 Microsoft accetta
 [35 MB, salvo modifiche dell'amministratore](https://learn.microsoft.com/office365/servicedescriptions/exchange-online-service-description/exchange-online-limits#message-limits),
-e Gmail fino a 35 MiB. Nella posta in coda i file oltre 8 MiB vanno per
+e Gmail fino a 35 MiB. Una mail in coda conserva per valore al massimo 8 MiB di
+file, tutti insieme: allega quelli più grandi per
 [riferimento](doc:connected-mail#attach-by-value-or-by-reference).
 
 Cosa succede a un preventivo o a una fattura troppo grandi:
@@ -398,7 +401,9 @@ permesso.
 > piccoli".
 
 Tasselli non ripiega mai da solo sul permesso ridotto. Dopo l'approvazione di un
-amministratore, la persona preme di nuovo il primo pulsante.
+amministratore, la persona preme di nuovo il primo pulsante. A una casella già
+collegata per messaggi piccoli serve `?small=false`, altrimenti la route chiede
+ciò che aveva.
 
 - **Da piccoli a grandi:** un nuovo flusso con `?small=false`, stesso account. Il
   vecchio consenso continua a inviare finché quello nuovo non è salvato.
@@ -481,9 +486,9 @@ public sealed class MailboxNotices : IMailboxGrantObserver
 }
 ```
 
-Gli altri esiti riportano una revoca dopo uno scollegamento: `Revoked`,
-`RevocationUnsupported`, sempre per Microsoft, e `RevocationAbandoned`. Per
-mostrare lo stato in una pagina, leggi `EndedAt` del consenso da
+Gli altri esiti riportano una revoca dopo uno scollegamento o una cancellazione:
+`Revoked`, `RevocationUnsupported`, sempre per Microsoft, e
+`RevocationAbandoned`. Per mostrare lo stato in una pagina, leggi `EndedAt` del consenso da
 `IMailboxGrantStore`.
 
 **Può ricollegarsi solo lo stesso account.** Finché una casella ha un consenso,
@@ -548,8 +553,15 @@ usi il [recupero](doc:recovery-after-restore), preparati adesso.
 **Con una history fuori dal database**, scrivi
 `MailboxDisconnected(mailboxId)` a ogni scollegamento e a ogni passaggio da
 messaggi grandi a piccoli, e restituiscilo dal tuo `IRecoveryHistory`. Il
-recupero chiude allora i consensi indicati e la persona ricollega la casella. Uno
-scollegamento che manca nella history torna collegato, e niente può accorgersene.
+recupero chiude allora i consensi indicati. Uno scollegamento che manca nella
+history torna collegato, e niente può accorgersene.
+
+Anche la tua riga è tornata indietro, e il recupero non la tocca. Disabilita le
+caselle indicate in
+[un tuo passo](doc:recovery-after-restore#what-happens-to-your-data). Una casella
+scollegata resta così scollegata. Dopo un passaggio ai messaggi piccoli la
+persona la ricollega; fino ad allora la sua posta fallisce e non viene
+trattenuta.
 
 **Senza history** (`WithoutHistory`), nessuno può dire quali caselle erano state
 scollegate. Tutti i consensi restano e il report li conta, quindi **una casella
@@ -567,8 +579,8 @@ successivo. Prima di avviare gli host:
 Aspettati anche questo:
 
 - un consenso dato dopo il backup è perso, e la persona ricollega la casella;
-- la posta trattenuta di solito è ormai scaduta, quindi il recupero la porta in
-  `UnknownOutcome` come l'altra
+- per la posta trattenuta di solito l'ora di invio è già arrivata, quindi il
+  recupero la porta in `UnknownOutcome` come l'altra
   [posta trattenuta](doc:recovery-after-restore#held-mail). Prima la persona
   ricollega la casella, poi tu la riaccodi;
 - un flusso in corso fallisce alla conclusione;
@@ -587,7 +599,8 @@ Un host con un proprio `IMailboxGrantStore` scrive il proprio passo di recupero.
   [cancellazione di un interessato](doc:subject-erasure)). Riporta `Partial` con
   `RerunAfter` finché i token non sono spariti: ripeti la cancellazione. La riga
   terminata resta, quindi la posta in coda di quella casella aspetta e poi la può
-  collegare qualsiasi account. Il tuo observer non viene avvisato di questi casi.
+  collegare qualsiasi account. Il tuo observer non riceve `Ended`, ma solo l'esito
+  della revoca.
 - **Metriche** sul [meter della posta](doc:background-work#mail-meter).
 - **Uno store tuo.** Implementa `IMailboxGrantStore` al posto di
   `AddTasselliMailboxGrants`, e rinnova e revoca con `MailboxGrants`. Passaggio

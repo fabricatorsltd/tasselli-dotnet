@@ -666,7 +666,7 @@ Common failures and what they usually mean:
 | Google token `InvalidConfiguration` with `invalid_grant` | The mailbox user does not exist, the host clock is wrong, or the key was deleted or disabled |
 | Gmail `Throttled`, with a 429 or a 403 rate-limit reason | A sending or API quota is exhausted; wait for `RetryAfter` |
 | `MessageTooLarge` | The MIME message exceeds the host budget or the provider limit |
-| `MessageTooLarge` for a mail with files over Graph | The mail exceeds the 4,000,000-byte request and `LargeMessages` is off, or a file is between about 2.9 MB and 3 MiB, which neither a direct request nor an upload session accepts |
+| `MessageTooLarge` for a mail with files over Graph | The mail exceeds the 4,000,000-byte request and `LargeMessages` is off, or Graph refused an upload session for a file just under 3 MiB, which does not fit a direct request |
 | Graph `AccessDenied` on a large mail only | `Mail.ReadWrite` is missing or does not cover the mailbox; `Mail.Send` alone cannot create the draft |
 | `UnknownOutcome` | The provider may have accepted the message; reconcile before sending again |
 

@@ -3,7 +3,9 @@ using Tasselli.Application.Mailing;
 using Tasselli.Application.Scheduling;
 using Tasselli.Infrastructure.Persistence;
 using Tasselli.Caching.FusionCache;
+using Tasselli.Mailing;
 using Tasselli.Mailing.Google;
+using Tasselli.Infrastructure.Mailing;
 using Tasselli.Mailing.MailKit;
 using Tasselli.Mailing.MicrosoftGraph;
 using Tasselli.Observability;
@@ -138,6 +140,13 @@ if (new GraphMailOptions { MaximumRequestBytes = 4_000_001 }.IsValid())
     throw new Exception();
 _ = new ServiceCollection().AddTasselliGoogleSystemMail(_ => { });
 _ = new ServiceCollection().AddTasselliConnectedGmail();
+_ = new ServiceCollection()
+    .AddTasselliMailboxProviders(new OidcProvider(
+        "google-mail", OidcProviderProfile.Google, "package-consumer-mail",
+        new Uri("https://login.example.test")))
+    .AddTasselliMailboxTokens()
+    .AddTasselliMailboxGrants<ConsumerContext>()
+    .AddTasselliMailboxConsent<ConsumerMailboxes>();
 if (!new GmailOptions().IsValid() || new GoogleSystemMailOptions().IsValid())
     throw new Exception();
 if (new MailSubmission("id", DateTimeOffset.UtcNow) { ProviderMessageId = "1" }.ProviderMessageId != "1")
@@ -255,6 +264,11 @@ var read = await client.CallToolAsync("call_tool", new Dictionary<string, object
 }, cancellationToken: timeout.Token);
 if (read.IsError == true) throw new Exception(JsonSerializer.Serialize(read));
 Console.WriteLine("Independent adapters and installed MCP tool passed.");
+public sealed class ConsumerMailboxes : IMailboxConsentCompletion
+{
+    public Task CompleteAsync(MailboxConsent consent, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+}
 public sealed record Payload(string Name)
     : Tasselli.Application.Messaging.ICommand<string>;
 internal sealed class PayloadHandler

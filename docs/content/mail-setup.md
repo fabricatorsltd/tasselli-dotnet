@@ -13,7 +13,7 @@ application.
 | One deployment-owned SMTP sender | `AddTasselliMail` and `IMailTransport` | Trusted host SMTP settings and authorized system-mail use |
 | Customers configure their own SMTP | `AddTasselliConnectedSmtp` and `IConnectedMailTransport` | Current connection authority and runtime settings source |
 | Microsoft 365 mailbox or shared mailbox | `AddTasselliGraphMail` and `IConnectedMailTransport` | Exact selected mailbox, approved OAuth grant and token source |
-| Gmail mailbox of a person or a customer | `AddTasselliConnectedGmail` and `IConnectedMailTransport` | Exact selected mailbox, an OAuth grant with `gmail.send` and token source |
+| Gmail mailbox of a person or a customer | `AddTasselliConnectedGmail` and `IConnectedMailTransport` | Exact selected mailbox, an OAuth grant with `gmail.send` and a token source, or [consent through Tasselli](doc:connecting-mailboxes) |
 | One Microsoft 365 system mailbox | `AddTasselliGraphSystemMail` and `IMailTransport` | Entra app certificate, Exchange RBAC scope and allowed senders |
 | One Google Workspace system mailbox | `AddTasselliGoogleSystemMail` and `IMailTransport` | Service account key, `gmail.send` domain-wide delegation and allowed senders |
 | HTML/text from reviewed data | Optional Scriban adapter | Reviewed template, JSON data and rendering budget |
@@ -49,11 +49,13 @@ network submission. An opaque connection ID is a selector, not authorization.
 
 OAuth connections also need `IMailAccessTokenSource`. For Microsoft 365 mailboxes an
 application sends from with its own identity, `AddTasselliGraphConnectionTokens`
-[supplies it](doc:connected-mail#app-only-graph-tokens-for-each-connection). The token lease must match
+[supplies it](doc:connected-mail#app-only-graph-tokens-for-each-connection). For the mailbox of a
+person who consents, Tasselli runs the consent and supplies the token: see
+[connect a mailbox by consent](doc:connecting-mailboxes). A token lease must match
 the connection/revision/audience and remain valid for the submission window.
-Protect persisted refresh tokens, serialize refresh across replicas and handle
-revoked grants explicitly. Tasselli does not supply a consent UI, MSAL refresh
-store or silent fallback from OAuth to a password. These boundaries avoid hiding
+With a source of your own, protect persisted refresh tokens, serialize refresh across
+replicas and handle revoked grants explicitly. Tasselli does not supply a consent
+UI, an MSAL token cache or a silent fallback from OAuth to a password. These boundaries avoid hiding
 token-loss bugs inside the sender.
 
 Read the exact [connection and token contract](doc:connected-mail#product-authority-and-credentials)
@@ -85,8 +87,9 @@ types (PDF, XML, plain text, CSV, PNG, JPEG, plus the types you add). The
 attachments count toward the MIME limits above, so raise `MaximumMimeBytes`
 together with `MailAttachmentOptions.MaximumTotalBytes` (`AddTasselliMailAttachments`
 fails the start when the second does not fit the first). A Microsoft Graph mail
-over the 4,000,000-byte request ceiling needs the opt-in `LargeMessages` flow and
-the `Mail.ReadWrite` permission, scoped to the sending mailboxes. The content of
+over the 4,000,000-byte request ceiling needs the opt-in `LargeMessages` flow, or
+for a mailbox [connected by consent](doc:connecting-mailboxes#large-and-small-messages)
+a consent that allows it, and the `Mail.ReadWrite` permission, scoped to the sending mailboxes. The content of
 an attachment stays your responsibility: see
 [attachments](doc:connected-mail#attachments) and
 [large mail over Graph](doc:connected-mail#large-mail-over-microsoft-graph).

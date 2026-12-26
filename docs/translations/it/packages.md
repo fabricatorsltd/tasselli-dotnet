@@ -50,6 +50,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Instradamento tramite connessione e invio SMTP o Graph | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Posta in uscita](doc:mail-setup) |
 | Lettura di caselle IMAP | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit` | [Leggere una casella collegata](doc:reading-mailboxes) |
 | Invio tramite API Gmail, da una casella di sistema o da caselle collegate | `Tasselli.Mailing.Google` | [Posta transazionale](doc:transactional-mail), [Gmail connesso](doc:connected-mail#gmail-mailboxes) |
+| Caselle collegate con il consenso | `Tasselli.Authentication.OpenIdConnect`, `Tasselli.Mailing` e `Tasselli.Infrastructure` per salvarle | [Collegare una casella con il consenso](doc:connecting-mailboxes) |
 | Template revisionati con dati JSON | `Tasselli.Templating.Scriban` | [Composizione delle email](doc:connected-mail) |
 | Validatori e decoratori per gli handler | `Tasselli.Validation` | [Sviluppo](doc:authoring) |
 | Integrazione MCP progressiva nell'applicazione | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [Responsabilità dell'integrazione MCP](doc:mcp) |
@@ -98,9 +99,8 @@ nativo, con o senza password. Consulta le
 La directory dei clienti, il modello Company/Party, la contabilità, le licenze,
 il provisioning dei tenant e le ricorrenze di business restano a carico del
 prodotto. Il prodotto integra tramite interfacce esplicite la registrazione
-degli utenti, il collegamento degli account, la conservazione e il rinnovo dei
-token OAuth della posta, l'orchestrazione dell'outbox e i permessi effettivi dei
-tenant.
+degli utenti, il collegamento degli account, l'elenco delle caselle e chi può
+usarle, l'orchestrazione dell'outbox e i permessi effettivi dei tenant.
 
 Il reader delle caselle non comprende un job di polling, un webhook né un
 archivio dei messaggi. Il calcolo delle occorrenze cron richiede una

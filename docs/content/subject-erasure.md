@@ -65,6 +65,14 @@ be reached for is kept and reported `Partial` with `Pending` and `RerunAfter`, n
 thrown, so `StopProductsAfterFailure` does not hold back later participants: run again
 with the same `ErasureId`.
 
+`AddTasselliMailboxGrants<TContext>`
+([mailboxes connected by consent](doc:connecting-mailboxes)) registers
+`tasselli.mailbox-grants`, at the `Product` stage, with the stores
+`mailbox_grants` and `mailbox_revocations`. It ends every consent the subject
+gave, also for a mailbox that others use, and revokes at the provider. At Google
+the revocation waits, so the run reports `Partial` with `RerunAfter`: run again
+with the same `ErasureId`.
+
 A stage you do not register is not run and not reported. Register a stage for
 every Tasselli package that stores data in your host.
 
@@ -248,6 +256,7 @@ of every slice: the erasure is complete when each part of it was.
 | Attempt limits keyed by the subject or by a named login | Deleted for every window configured now; a login your resolver maps to another account now is skipped; `Failed` with `Erasure.StoreUnreachable` when the registered action limiter keeps them outside the identity context |
 | Action confirmation rows (`authentication_action_confirmations`) of the subject | Deleted; `Failed` with `Erasure.StoreUnreachable` when the registered `IActionConfirmationStore` keeps them outside the identity context |
 | Provider grants (`provider_grants`) bound to the subject | Revoked at the provider, then deleted: every client of every account. Kept, with `Partial`, when the provider rejected the request or could not be reached, unless `DeleteUnrevokedOnErasure` deletes them as abandoned. A grant that cannot be revoked (`Unsupported`) or whose own payload cannot be read is deleted and audited as abandoned; while the account hash key of the store cannot be read or its row is missing, every grant is kept with `Partial` and counted `Unreadable`. Only with `AddTasselliProviderGrantStore`; the audit events stay |
+| Consents of connected mailboxes (`mailbox_grants`, `mailbox_revocations`) given by the subject | The token is revoked at the provider and removed; Microsoft cannot revoke one consent. The ended row stays without token, account and subject, so queued mail waits until the mailbox is connected again, by any account. `Partial` with `RerunAfter` while a row of the subject holds a token. Only with `AddTasselliMailboxGrants` |
 | Remembered factor rows (`authentication_remembered_factors`) of the subject | Deleted; their audit events stay. `Failed` with `Erasure.StoreUnreachable` when the registered `IRememberedFactorStore` keeps them outside the identity context. A host that does not map the table, because it never sets `RememberedFactor`, has nothing to erase and no `Failed` |
 | `access.zone-test.subject` limit rows and the author key of runtime blocks | The limit rows are deleted. The author key of a block the subject wrote is set to null; the block stays. `Failed` with `Erasure.StoreUnreachable` when the access tables live outside the identity context |
 | Attempt limits keyed by login or subject and network (`*.pair`), or by session (`mfa.step-up.session`) | Kept until they expire: the network or the session is not known |

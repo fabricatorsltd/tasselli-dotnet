@@ -121,6 +121,7 @@ riporta indietro.
 | `SubjectToSecure` | Una password, un fattore o i codici di recupero vengono sostituiti | Imposta una password casuale e azzera i fattori che indichi |
 | `ApiKeyRevoked` | Una API key viene revocata | La revoca di nuovo |
 | `WebhookWithdrawn` | Una sottoscrizione viene eliminata, disabilitata o spostata a un altro URL | La disabilita |
+| `MailboxDisconnected` | Una [casella collegata](doc:connecting-mailboxes#after-a-restore) viene scollegata, o passa da messaggi grandi a piccoli | Chiude quel consenso |
 
 Regole del log:
 
@@ -243,7 +244,10 @@ perso. Il prezzo:
 
 - ogni sottoscrizione webhook viene disabilitata;
 - le persone cancellate dopo il punto di ripristino tornano, e restano;
-- password, fattori e API key sostituiti o revocati dopo tornano a funzionare.
+- password, fattori e API key sostituiti o revocati dopo tornano a funzionare;
+- le [caselle](doc:connecting-mailboxes#after-a-restore) scollegate dopo sono di
+  nuovo collegate, e quelle passate ai messaggi piccoli hanno di nuovo il
+  permesso più ampio.
 
 Il report elenca ciò che poi devi controllare a mano, anche quando un tentativo
 successivo o un altro processo ha una history. Il log è tornato prima che il
@@ -475,7 +479,7 @@ punto di ripristino sparisce, e con lei ciò che proteggeva fuori dal database.
 | `restart` | `Restart` | Per [ricominciare](doc:recovery-after-restore#interrupted-or-failed-runs) un'esecuzione non finita |
 | `acceptNewerRows` | `AcceptNewerRows` | Quando hai scelto apposta un punto di ripristino precedente, o sai perché ci sono righe successive, come un'esecuzione che ricominci |
 | `acceptUnreadableKeys` | `AcceptUnreadableKeys` | Quando le chiavi sono davvero perse. A ogni tentativo |
-| `acceptIncompleteErasures` | `AcceptIncompleteErasures` | Quando a non rispondere è solo il provider dei grant |
+| `acceptIncompleteErasures` | `AcceptIncompleteErasures` | Quando a non rispondere è solo il provider dei grant o delle caselle collegate |
 
 Il punto di ripristino e l'istante di stop non possono essere nel futuro, e il
 sistema non può essersi fermato prima del punto di ripristino.
@@ -533,6 +537,7 @@ un'esecuzione ripresa e una dei passi mancanti lo dicono sempre.
 | `alerts` | `repeated`; in una copia `ended` |
 | `decoys` | `created`; in una copia `deleted` |
 | `provider-grants` | `unbound`, `waiting for revocation`; in una copia `deleted` |
+| `mailbox-grants.keys`, `mailbox-grants` | Le righe lette; i consensi conservati per provider, chiusi dalla history, già terminati o illeggibili, e le revoche in attesa; in una copia le righe eliminate |
 | `erasure` | `erased`, `incomplete`, e un conteggio per ogni causa |
 | `audit` | `written` |
 
@@ -585,6 +590,7 @@ password casuale ed esegue di nuovo i partecipanti.
 | Sottoscrizioni webhook | Quelle indicate dalla history sono disabilitate; senza history tutte | Vedi [webhook disabilitati](doc:recovery-after-restore#disabled-webhooks) |
 | Alert di sicurezza | Inviati di nuovo | Avvisa il tuo team di sicurezza |
 | Grant dei provider | Conservati | Quelli in attesa di revoca, e di solito quelli `unbound`, vengono revocati presso il provider poco dopo l'avvio; la persona dà di nuovo il consenso |
+| Consensi delle caselle collegate | Conservati; quelli indicati dalla history vengono chiusi | Senza history, [le caselle scollegate sono di nuovo collegate](doc:connecting-mailboxes#after-a-restore) |
 | Registro dei decoy | Conservato | Confrontalo con il suo export |
 | Catene di audit | Proseguono dalla testa ripristinata, con un evento `recovery.completed` | Un checkpoint successivo tenuto altrove è segnalato come `Truncated`, o `CheckpointMismatch` quando la catena lo ha superato. È corretto |
 | Verifiche di audit in attesa | Conservate | Ripartono o scadono |
@@ -741,8 +747,11 @@ passo fallisce con `InvalidOperationException`.
 La fase fallisce quando una cancellazione è rifiutata o resta incompleta. Le altre
 persone vengono cancellate comunque. Il report elenca gli `ErasureId` e le cause.
 Passa `acceptIncompleteErasures=true` solo quando l'unico store non finito è
-quello dei grant dei provider, perché un provider non risponde. Poi richiama
-l'eraser più tardi per quegli id.
+quello dei grant dei provider o quello delle [caselle
+collegate](doc:connecting-mailboxes), perché un provider non risponde. Poi
+richiama l'eraser più tardi per quegli id. La casella Google di una persona
+cancellata aspetta circa 20 minuti prima della revoca, e l'esecuzione la attende
+una volta.
 
 Conserva il report di ogni tentativo: un'esecuzione ripresa non elenca gli id che
 un tentativo precedente ha accettato. Se un tentativo con

@@ -55,8 +55,10 @@ certificato. Un server SMTP privo di STARTTLS non può attivare il downgrade.
 
 Funzionalità disponibile. Questa pagina descrive l'invio e riassume la lettura;
 [leggere una casella collegata](doc:reading-mailboxes) è la guida per la posta in
-arrivo e i suoi allegati. Il job di importazione, i webhook, l'interfaccia di consenso
-OAuth e la persistenza delle credenziali del prodotto spettano alla tua applicazione.
+arrivo e i suoi allegati. Il job di importazione, i webhook, le schermate e la
+persistenza delle credenziali del prodotto spettano alla tua applicazione. Per il
+consenso alla casella Microsoft 365 o Gmail di una persona, vedi
+[collegare una casella con il consenso](doc:connecting-mailboxes).
 
 ## Pacchetti e compatibilità
 
@@ -487,6 +489,9 @@ che entrano sono meno del budget:
 | Graph senza `LargeMessages` | richiesta da 4.000.000 byte | circa 2,1 MiB |
 | Graph con `LargeMessages` | `MaximumMimeBytes` e il limite di invio della casella | fino al budget MIME |
 
+Per una casella collegata con il consenso, è il consenso a decidere quale delle
+due righe di Graph vale.
+
 Il valore predefinito di 6 MiB per `MaximumTotalBytes` lascia circa 1,8 MiB per
 corpi e immagini con il MIME predefinito di 10 MiB. Per inviare di più, aumenta
 entrambi:
@@ -579,7 +584,9 @@ mittente Graph solo applicazione e i due mittenti Gmail compongono tutti con
 
 ## Mail grandi con Microsoft Graph
 
-Disattivata per impostazione predefinita. `sendMail`
+Disattivata per impostazione predefinita, salvo per una casella
+[collegata con il consenso](doc:connecting-mailboxes#large-and-small-messages), dove
+decide il consenso. `sendMail`
 di Graph accetta l'intero MIME in base64 in una sola richiesta di al massimo
 4.000.000 byte, che lascia circa 2,1 MiB di contenuto grezzo. Microsoft documenta
 un flusso separato per file fino a 150 MB: creare una bozza, aggiungerle i file e
@@ -596,7 +603,12 @@ builder.Services.Configure<GraphMailOptions>(options =>
 
 Per il mittente solo applicazione imposta `options.Graph.LargeMessages` in
 `AddTasselliGraphSystemMail`. Senza `LargeMessages` nulla cambia: una mail oltre il
-limite della richiesta fallisce con `MessageTooLarge`. Con l'opzione attiva, solo
+limite della richiesta fallisce con `MessageTooLarge`. Una fonte dei token può
+decidere per ogni connessione con `AllowsLargeMessagesAsync`: `true` usa la nuova
+strada anche con l'opzione spenta, `false` la rifiuta anche con l'opzione accesa e
+`null`, il default, lascia decidere all'opzione. La fonte di
+`AddTasselliMailboxTokens` risponde dal consenso; con quella, l'avvio fallisce quando
+`MaximumRequestBytes` è inferiore a 4.000.000. Con i messaggi grandi attivi, solo
 una mail il cui `4 * ceil(mime / 3)` supera `MaximumRequestBytes` prende la nuova
 strada; ogni altra mail passa ancora da `sendMail`, con o senza allegati.
 
@@ -627,7 +639,8 @@ Usa lo scope creato per `Application Mail.Send` nella [guida alla posta
 transazionale](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications)
 e non aggiungere il permesso `Mail.ReadWrite` in Entra, perché i permessi di Entra e
 di RBAC si sommano. Per una connessione delegata l'utente concede `Mail.ReadWrite`
-tramite il tuo flusso di consenso; mantieni la connessione limitata alla casella
+tramite il tuo flusso di consenso o
+[quello di Tasselli](doc:connecting-mailboxes); mantieni la connessione limitata alla casella
 che seleziona. Microsoft elenca un problema noto per gli allegati grandi nelle
 caselle condivise e delegate, quindi prova quelle connessioni prima di abilitare il
 flusso.
@@ -666,11 +679,11 @@ l'autorità della connessione prima della prima scrittura, come fa prima di
 3. **File.** Ogni file rimasto viene aggiunto con `POST .../attachments` come
    `fileAttachment` quando quella richiesta JSON entra in `MaximumRequestBytes`,
    altrimenti tramite `createUploadSession`, poi con `PUT` di intervalli di
-   `UploadChunkBytes` in ordine fino al 201 finale. La sessione di caricamento più
-   piccola di Graph è di 3 MiB: un file che non entra né in una richiesta diretta né
-   in una sessione di caricamento, tra circa 2,9 MB e 3 MiB con il limite
-   predefinito, fallisce con `MessageTooLarge` e il tipo di limite
-   `ProviderRequest` prima di qualsiasi richiesta.
+   `UploadChunkBytes` in ordine fino al 201 finale. Microsoft indica 3 MB come file
+   più piccolo di una sessione di caricamento. Un file di poco inferiore a 3 MiB,
+   da circa 2,9 MB in su con il limite predefinito, non entra in una richiesta diretta
+   e viene provato come caricamento. Se Graph lo rifiuta, la bozza viene eliminata e
+   la mail fallisce con `MessageTooLarge` e il tipo di limite `ProviderRequest`.
 4. **Invio.** `POST users/{id}/messages/{draft}/send`; 202 è l'accettazione e viene
    riportata con il `request-id`, come per `sendMail`.
 
@@ -779,9 +792,10 @@ protegge la persistenza, riconvalida scope e audience e impedisce l'uso
 di sessioni o token dopo la disconnessione. Per le connessioni Graph
 solo applicazione la fornisce Tasselli: vedi
 [token Graph solo applicazione per ogni connessione](doc:connected-mail#app-only-graph-tokens-for-each-connection).
-Qui Tasselli non
-implementa acquisizione MSAL, database dei token di rinnovo o callback
-di consenso. MailAccessToken esiste solo a runtime, oscura ToString e
+Per le caselle che una persona collega con il consenso, Tasselli fornisce la fonte,
+il consenso e, con EF Core, il salvataggio: vedi
+[collegare una casella con il consenso](doc:connecting-mailboxes).
+MailAccessToken esiste solo a runtime, oscura ToString e
 non serializza il valore bearer. Il suo lease è associato a ID
 connessione, indice del database, revisione, audience e una scadenza ad almeno 30 secondi di
 distanza. Evita di accettare lease o istantanee di connessione tramite
@@ -983,7 +997,8 @@ Cosa deve fare l'host:
 
 `GraphConnectionTokenCache.Forget(databaseIndex, connectionId)` toglie subito dalla
 memoria una casella disconnessa, su questo nodo. Gli altri nodi tengono il token fino
-alla scadenza, ma l'autorità viene interrogata di nuovo prima di ogni invio.
+alla scadenza, ma l'autorità viene interrogata di nuovo prima di ogni invio. Non agisce
+sui token delle caselle [collegate con il consenso](doc:connecting-mailboxes).
 
 | `GraphConnectionTokenOptions` | Predefinito | Significato |
 | --- | --- | --- |
@@ -1046,9 +1061,10 @@ imposta `Scope`. Due verificatori per Graph fermano l'host all'avvio.
 ### Caselle Gmail
 
 `AddTasselliConnectedGmail`, in `Tasselli.Mailing.Google`, invia dalla casella Gmail di
-una persona che ha dato il consenso. **Il token lo fornisce il tuo host.** Tasselli non
-chiede ancora il consenso, non conserva il refresh token e non lo rinnova: la RFC 0022
-descrive quel flusso, e ne esiste solo questa prima parte.
+una persona che ha dato il consenso. Il token viene da
+[collegare una casella con il consenso](doc:connecting-mailboxes), dove Tasselli chiede
+il consenso, lo conserva e lo rinnova (RFC 0022), oppure da una tua fonte, come qui
+sotto.
 
 ```csharp
 builder.Services.AddScoped<IMailConnectionAuthority, MailboxAuthority>();
@@ -1096,8 +1112,10 @@ new MailConnection(row.Id, row.Revision, MailProvider.Gmail, MailboxOwnership.Us
   host registri un proprio `IMailConnectionVerifier` o `IMailboxProviderReader`.
 
 L'outbox invia da queste caselle come da qualsiasi altra
-[connessione](doc:background-work#persist-before-delivery). Un accesso rifiutato da
-Google viene ritentato fino a `MaxAttempts`, poi l'elemento fallisce.
+[connessione](doc:background-work#persist-before-delivery). Con una tua fonte, un accesso
+rifiutato da Google viene ritentato fino a `MaxAttempts`, poi l'elemento fallisce, a
+meno che la fonte imposti `MailSubmissionException.Hold`. Un
+[consenso terminato](doc:connecting-mailboxes#when-a-consent-ends) trattiene la mail.
 
 ## Mittente Microsoft Graph solo applicazione
 
@@ -1384,7 +1402,8 @@ la revoca prima dell'I/O, i redirect, la classificazione degli stati,
 la limitazione di frequenza e gli esiti ambigui di annullamento e
 disconnessione. Gmail connesso ha gli stessi test su un endpoint di
 caricamento in loopback e un passaggio attraverso l'outbox; nessuno lo ha
-ancora provato con un account reale. Progetti indipendenti compilano ed eseguono il nuovo
+ancora provato con un account reale. Lo stesso vale per il
+[flusso di consenso](doc:connecting-mailboxes#what-has-not-been-tried). Progetti indipendenti compilano ed eseguono il nuovo
 provider e i contratti di lettura indipendenti dal provider a partire
 dai pacchetti. Le suite esistenti per sessioni, MFA e PostgreSQL restano
 necessarie per individuare regressioni. Le verifiche non includono

@@ -13,7 +13,7 @@ e consenso dei destinatari.
 | Un mittente SMTP gestito dalla distribuzione | `AddTasselliMail` e `IMailTransport` | Impostazioni SMTP attendibili dell'host e uso autorizzato della posta di sistema |
 | Clienti che configurano il proprio SMTP | `AddTasselliConnectedSmtp` e `IConnectedMailTransport` | Autorità corrente della connessione e fonte delle impostazioni a runtime |
 | Casella Microsoft 365, anche condivisa | `AddTasselliGraphMail` e `IConnectedMailTransport` | Casella esatta selezionata, autorizzazione OAuth approvata e fonte dei token |
-| Casella Gmail di una persona o di un cliente | `AddTasselliConnectedGmail` e `IConnectedMailTransport` | Casella esatta selezionata, autorizzazione OAuth con `gmail.send` e fonte dei token |
+| Casella Gmail di una persona o di un cliente | `AddTasselliConnectedGmail` e `IConnectedMailTransport` | Casella esatta selezionata, autorizzazione OAuth con `gmail.send` e fonte dei token, o [consenso tramite Tasselli](doc:connecting-mailboxes) |
 | Una casella di sistema Microsoft 365 | `AddTasselliGraphSystemMail` e `IMailTransport` | Certificato dell'app Entra, ambito RBAC di Exchange e mittenti consentiti |
 | Una casella di sistema Google Workspace | `AddTasselliGoogleSystemMail` e `IMailTransport` | Chiave del service account, delega a livello di dominio `gmail.send` e mittenti consentiti |
 | Testo o HTML da dati verificati | Adattatore Scriban facoltativo | Template verificato, dati JSON e limiti di rendering |
@@ -56,14 +56,15 @@ della connessione serve solo da selettore.
 Le connessioni OAuth richiedono anche `IMailAccessTokenSource`. Per le caselle
 Microsoft 365 da cui un'applicazione invia con la propria identità
 [la fornisce](doc:connected-mail#app-only-graph-tokens-for-each-connection)
-`AddTasselliGraphConnectionTokens`. Il lease
-del token deve corrispondere a connessione, revisione e audience e
-restare valido per la finestra di invio. Proteggi i token di rinnovo
-persistenti, serializza i rinnovi tra repliche e gestisci esplicitamente
-le autorizzazioni revocate. Tasselli non fornisce un'interfaccia di
-consenso, un archivio di rinnovo MSAL o un fallback automatico da OAuth
-a password. La gestione esplicita di questi aspetti evita che
-l'adattatore nasconda errori di perdita dei token.
+`AddTasselliGraphConnectionTokens`. Per la casella di una persona che dà il
+consenso, Tasselli gestisce il consenso e fornisce il token: vedi
+[collegare una casella con il consenso](doc:connecting-mailboxes). Il lease del
+token deve corrispondere a connessione, revisione e audience e restare valido per
+la finestra di invio. Con una tua fonte, proteggi i token di rinnovo persistenti,
+serializza i rinnovi tra repliche e gestisci esplicitamente le autorizzazioni
+revocate. Tasselli non fornisce un'interfaccia di consenso, una cache dei token
+MSAL o un fallback automatico da OAuth a password. La gestione esplicita di questi
+aspetti evita che l'adattatore nasconda errori di perdita dei token.
 
 Leggi il [contratto di connessioni e token](doc:connected-mail#product-authority-and-credentials)
 prima di implementare queste porte. Le autorità con lifetime scoped
@@ -100,7 +101,9 @@ aggiungi). Gli allegati contano nei limiti MIME sopra, quindi aumenta
 `MaximumMimeBytes` insieme a `MailAttachmentOptions.MaximumTotalBytes`
 (`AddTasselliMailAttachments` fa fallire l'avvio quando il secondo non entra nel
 primo). Una mail Microsoft Graph oltre il limite di 4.000.000 byte per richiesta
-richiede il flusso `LargeMessages`, da attivare esplicitamente, e il permesso
+richiede il flusso `LargeMessages`, da attivare esplicitamente, o per una casella
+[collegata con il consenso](doc:connecting-mailboxes#large-and-small-messages) un
+consenso che lo permetta, e il permesso
 `Mail.ReadWrite`, limitato alle caselle mittenti. Il contenuto di un allegato resta
 una tua responsabilità: vedi [allegati](doc:connected-mail#attachments) e [mail
 grandi con Graph](doc:connected-mail#large-mail-over-microsoft-graph).

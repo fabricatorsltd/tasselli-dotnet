@@ -48,8 +48,10 @@ still rejects it. An SMTP server without STARTTLS cannot trigger a downgrade.
 
 Status: supplied. This page covers sending and gives an overview of reading;
 [read a connected mailbox](doc:reading-mailboxes) is the guide for incoming mail and
-its attachments. The import job, webhooks, OAuth consent UI and product credential
-persistence belong to your application.
+its attachments. The import job, webhooks, screens and product credential
+persistence belong to your application. For the consent of a person's Microsoft 365
+or Gmail mailbox, see
+[connect a mailbox by consent](doc:connecting-mailboxes).
 
 ## Packages and compatibility
 
@@ -439,6 +441,9 @@ than the budget:
 | Graph without `LargeMessages` | 4,000,000-byte request | about 2.1 MiB |
 | Graph with `LargeMessages` | `MaximumMimeBytes` and the mailbox's own size limit | up to the MIME budget |
 
+For a mailbox connected by consent, the consent decides which of the two Graph
+rows applies.
+
 The 6 MiB default of `MaximumTotalBytes` leaves about 1.8 MiB for bodies and
 images under the 10 MiB MIME default. To send more, raise both:
 
@@ -524,7 +529,9 @@ app-only Graph sender and both Gmail senders all compose through
 
 ## Large mail over Microsoft Graph
 
-Off by default. Graph's `sendMail` takes the whole
+Off by default, except for a mailbox
+[connected by consent](doc:connecting-mailboxes#large-and-small-messages), where the
+consent decides. Graph's `sendMail` takes the whole
 MIME as base64 in one request of at most 4,000,000 bytes, which leaves about
 2.1 MiB of raw content. Microsoft documents a separate flow for files up to
 150 MB: create a draft, add the files to it and send the draft. Tasselli
@@ -541,7 +548,11 @@ builder.Services.Configure<GraphMailOptions>(options =>
 
 For the app-only sender set `options.Graph.LargeMessages` in
 `AddTasselliGraphSystemMail`. Without `LargeMessages` nothing changes: a mail over
-the request ceiling fails with `MessageTooLarge`. With it, only a mail whose
+the request ceiling fails with `MessageTooLarge`. A token source can decide for each
+connection with `AllowsLargeMessagesAsync`: `true` takes the large route also with the
+option off, `false` refuses also with it on, and `null`, the default, leaves it to the
+option. The source of `AddTasselliMailboxTokens` answers from the consent; with it,
+start fails when `MaximumRequestBytes` is below 4,000,000. With large messages, only a mail whose
 `4 * ceil(mime / 3)` exceeds `MaximumRequestBytes` takes the new route; every
 other mail still goes through `sendMail`, attachments or not.
 
@@ -572,7 +583,8 @@ Use the scope you created for `Application Mail.Send` in the
 [transactional mail guide](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications)
 and do not add the Entra `Mail.ReadWrite` permission, because Entra and RBAC
 grants add up. For a delegated connection the user grants `Mail.ReadWrite`
-through your consent flow; keep the connection limited to the mailbox it
+through your consent flow or the
+[one of Tasselli](doc:connecting-mailboxes); keep the connection limited to the mailbox it
 selects. Microsoft lists a known issue for large attachments in shared and
 delegated mailboxes, so test those connections before you enable the flow for
 them.
@@ -609,10 +621,11 @@ authority before the first write, as it does before `sendMail`, then runs:
 3. **Files.** Each remaining file is added with `POST .../attachments` as a
    `fileAttachment` when that JSON request fits `MaximumRequestBytes`, or
    otherwise through `createUploadSession`, then `PUT` ranges of
-   `UploadChunkBytes` in order until the final 201. Graph's smallest upload
-   session is 3 MiB: a file that fits neither a direct request nor an upload
-   session, between about 2.9 MB and 3 MiB with the default ceiling, fails with
-   `MessageTooLarge` and the `ProviderRequest` limit kind before any request.
+   `UploadChunkBytes` in order until the final 201. Microsoft gives 3 MB as
+   the smallest file of an upload session. A file just under 3 MiB, about 2.9 MB
+   or more with the default ceiling, does not fit a direct request and is tried as
+   an upload. If Graph refuses it, the draft is deleted and the mail fails with
+   `MessageTooLarge` and the `ProviderRequest` limit kind.
 4. **Send.** `POST users/{id}/messages/{draft}/send`; 202 is acceptance and is
    reported with the `request-id`, as `sendMail` is.
 
@@ -707,7 +720,9 @@ acquire/cache tokens through the host's trusted OAuth implementation, serialize 
 protect persistence, recheck scopes/audience and fence disconnects. For app-only
 Graph connections Tasselli supplies it: see
 [app-only Graph tokens for each connection](doc:connected-mail#app-only-graph-tokens-for-each-connection).
-Tasselli does not implement MSAL acquisition, a refresh-token database or a consent callback here.
+For mailboxes that a person connects by consent, Tasselli supplies the source, the
+consent and, with EF Core, the storage: see
+[connect a mailbox by consent](doc:connecting-mailboxes).
 MailAccessToken is runtime-only, redacts ToString, and does not serialize its bearer
 value. Its lease is bound to connection ID, database index, revision, audience and an
 expiry at least 30 seconds away. Do not accept a lease or connection snapshot from a public API.
@@ -902,7 +917,8 @@ What the host must do:
 
 `GraphConnectionTokenCache.Forget(databaseIndex, connectionId)` removes a
 disconnected mailbox from memory at once, on this node. Other nodes keep the token
-until it expires, but the authority is asked again before every send.
+until it expires, but the authority is asked again before every send. It does not
+reach the tokens of mailboxes [connected by consent](doc:connecting-mailboxes).
 
 | `GraphConnectionTokenOptions` | Default | Meaning |
 | --- | --- | --- |
@@ -964,9 +980,10 @@ sets `Scope`. Two verifiers for Graph stop the host at start.
 ### Gmail mailboxes
 
 `AddTasselliConnectedGmail`, in `Tasselli.Mailing.Google`, sends from the Gmail
-mailbox of a person who gave consent. **Your host supplies the token.** Tasselli does
-not ask for the consent, store the refresh token or renew it yet: RFC 0022 describes
-that flow, and only this first part of it exists.
+mailbox of a person who gave consent. The token comes from
+[connect a mailbox by consent](doc:connecting-mailboxes), where Tasselli asks for
+the consent, stores it and renews it (RFC 0022), or from a source of your own, as
+below.
 
 ```csharp
 builder.Services.AddScoped<IMailConnectionAuthority, MailboxAuthority>();
@@ -1013,8 +1030,10 @@ new MailConnection(row.Id, row.Revision, MailProvider.Gmail, MailboxOwnership.Us
   `IMailConnectionVerifier` or `IMailboxProviderReader`.
 
 The outbox sends from these mailboxes like from any other
-[connection](doc:background-work#persist-before-delivery). A sign-in that Google refuses
-is retried until `MaxAttempts`, then the item fails.
+[connection](doc:background-work#persist-before-delivery). With your own source, a
+sign-in that Google refuses is retried until `MaxAttempts`, then the item fails,
+unless the source sets `MailSubmissionException.Hold`. A
+[consent that ended](doc:connecting-mailboxes#when-a-consent-ends) holds the mail.
 
 ## App-only Microsoft Graph sender
 
@@ -1271,7 +1290,8 @@ XOAUTH2, rejection and response loss. Graph tests use actual HTTP requests and M
 parsing for delegated/application modes, authority/token isolation, revocation before
 I/O, redirects, status classification, throttling and ambiguous cancellation/disconnect.
 Connected Gmail has the same tests over a loopback upload endpoint and one run through
-the outbox; nobody has tried it with a real account yet.
+the outbox; nobody has tried it with a real account yet. The same holds for the
+[consent flow](doc:connecting-mailboxes#what-has-not-been-tried).
 Independent packed consumers compile/run the new provider and provider-free reader
 contracts. Existing session/MFA/PostgreSQL suites remain required regression gates.
 No live mailbox/provider registration or delivery-to-recipient claim is made.

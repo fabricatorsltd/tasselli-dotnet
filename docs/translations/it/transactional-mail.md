@@ -705,7 +705,7 @@ Errori frequenti e loro significato più probabile:
 | `InvalidConfiguration` del token Google con `invalid_grant` | L'utente della casella non esiste, l'orologio dell'host è errato oppure la chiave è stata eliminata o disabilitata |
 | `Throttled` di Gmail, con un 429 o un 403 con motivo di limite di frequenza | È esaurita una quota di invio o dell'API; attendi `RetryAfter` |
 | `MessageTooLarge` | Il messaggio MIME supera il limite dell'host o del provider |
-| `MessageTooLarge` per una mail con file su Graph | La mail supera la richiesta da 4.000.000 byte e `LargeMessages` è disattivato, oppure un file è tra circa 2,9 MB e 3 MiB, che né una richiesta diretta né una sessione di caricamento accettano |
+| `MessageTooLarge` per una mail con file su Graph | La mail supera la richiesta da 4.000.000 byte e `LargeMessages` è disattivato, oppure Graph ha rifiutato la sessione di caricamento per un file di poco inferiore a 3 MiB, che non entra in una richiesta diretta |
 | `AccessDenied` di Graph solo su una mail grande | `Mail.ReadWrite` manca o non copre la casella; `Mail.Send` da solo non può creare la bozza |
 | `UnknownOutcome` | Il provider potrebbe aver accettato il messaggio; riconcilia prima di inviarlo di nuovo |
 

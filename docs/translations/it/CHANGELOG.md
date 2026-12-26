@@ -339,13 +339,52 @@
 - Invia dalla casella Gmail di una persona che ha dato il consenso (RFC 0022).
   `AddTasselliConnectedGmail` in `Tasselli.Mailing.Google` aggiunge il trasporto per
   il nuovo `MailProvider.Gmail`, con i limiti, gli allegati e gli errori del mittente
-  di sistema. L'host fornisce il token per il nuovo `MailTokenAudience.Gmail`, con lo
-  scope `gmail.send`: Tasselli non gestisce ancora il consenso e non rinnova i token.
-  Una fonte dei token con una cache può implementare la nuova `IRefusedTokenSource` di
+  di sistema. Il token per il nuovo `MailTokenAudience.Gmail`, con lo scope
+  `gmail.send`, viene da un consenso (sotto) o da una fonte dell'host. Una fonte dei
+  token con una cache può implementare la nuova `IRefusedTokenSource` di
   `Tasselli.Mailing`, e un 401 di Gmail o Graph le consegna il token rifiutato. Note
   di aggiornamento: un host che non lo registra non vede cambiamenti; una tua
   espressione `switch` su `MailProvider` o `MailTokenAudience` senza un caso
   predefinito riceve un avviso del compilatore.
+- La posta in coda può aspettare una persona (RFC 0022): quando una fonte dei token
+  imposta `MailSubmissionException.Hold`, il classificatore predefinito riprova la
+  mail ogni 15 minuti senza consumare tentativi, e solo il primo di questi viene
+  registrato nel log. Un classificatore dell'host fa lo stesso con
+  `MailFailureVerdict.SpendsAttempt = false`. Una fonte dei token può consentire o
+  rifiutare la posta grande di Graph per ogni connessione con
+  `AllowsLargeMessagesAsync`; senza risposta decide `GraphMailOptions.LargeMessages`,
+  come prima. Con `LargeMessages` attivo, un file di poco inferiore a 3 MiB, che
+  falliva sempre, ora viene caricato; se Graph lo rifiuta, la bozza viene rimossa e la
+  mail fallisce con `MessageTooLarge`. Per quella mail ora servono prima un token e
+  una bozza.
+- Le caselle collegate da una persona con il consenso possono inviare (RFC 0022):
+  `AddTasselliMailboxProviders` indica i client Microsoft e Google per le caselle, e
+  `AddTasselliMailboxTokens` trasforma un consenso salvato in access token per i
+  trasporti Graph e Gmail. Li rinnova su più nodi senza lock e segna un consenso come
+  terminato quando lo dice il provider; la posta in coda aspetta allora fino a tre
+  giorni (`HoldQueuedMail`). Funziona con `AddTasselliGraphConnectionTokens` in
+  qualsiasi ordine. L'avvio rifiuta un provider di caselle con l'id o il client id di
+  un provider di accesso. Un host con un proprio `IMailboxGrantStore` rinnova e revoca
+  con `MailboxGrants`.
+- I consensi delle caselle collegate si possono salvare con EF Core (RFC 0022):
+  `AddTasselliMailboxGrants<TContext>()` con `ApplyTasselliMailboxGrants()` aggiunge
+  le tabelle `mailbox_grants` e `mailbox_revocations`, per cui l'host genera una
+  migrazione. `IMailboxGrantWriter` salva o rimuove un consenso nella transazione
+  dell'host. Un passaggio in background revoca presso il provider i consensi delle
+  caselle scollegate e rinnova quelli che nessuno usa da 30 giorni (`RenewIdleAfter`),
+  e un partecipante alla cancellazione di un interessato, `tasselli.mailbox-grants`,
+  chiude i consensi dati da una persona. Funziona su ogni database di un
+  `ITenantDatabaseRouter`. Un host che non lo chiama non vede cambiamenti.
+- Una persona che ha fatto l'accesso può collegare una casella Microsoft 365 o Gmail
+  con il consenso (RFC 0022): `AddTasselliMailboxConsent<TCompletion>()`, dopo
+  `AddTasselliMailboxProviders`, aggiunge `MailboxConsentFlow` e la callback
+  `/auth/oidc/callback/{id}` di ogni provider di caselle. L'host mappa due route POST
+  che chiamano `BeginAsync` e `FinishAsync`, decide chi può collegare quale casella e
+  la salva nel suo `IMailboxConsentCompletion`. La persona ha bisogno di un accesso
+  recente, possono concludere solo il browser, la persona e la sessione che hanno
+  iniziato, e una casella collegata accetta di nuovo solo lo stesso account. Gli
+  account Microsoft personali sono rifiutati. Un host che non lo chiama non vede
+  cambiamenti. Vedi la guida `connecting-mailboxes`.
 
 ## 0.39.2 (2026-12-24)
 

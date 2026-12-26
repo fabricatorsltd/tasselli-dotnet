@@ -64,8 +64,7 @@ What the others have to do:
   [recommended default of Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/manage-app-consent-policies#microsoft-recommended-current-settings)
   lets a person approve `Mail.Send` but not `Mail.ReadWrite`, and an
   application of an unverified publisher can
-  [need an administrator](https://learn.microsoft.com/entra/identity/enterprise-apps/configure-risk-based-step-up-consent)
-  for any permission.
+  [need an administrator](https://learn.microsoft.com/entra/identity/enterprise-apps/configure-risk-based-step-up-consent).
 
 ## Register at Google
 
@@ -287,8 +286,10 @@ const post = url => fetch(url, {
   method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
 });
 
-async function connect(id) {
-  const response = await post(`/mailboxes/${id}/connect`);
+// small: true or false for a button that chooses, nothing to keep what it had.
+async function connect(id, small) {
+  const query = small === undefined ? "" : `?small=${small}`;
+  const response = await post(`/mailboxes/${id}/connect${query}`);
   if (!response.ok) return showError(response); // for example a step-up first
   location.assign((await response.json()).authorizationUrl);
 }
@@ -296,8 +297,9 @@ async function connect(id) {
 // On /settings/mailboxes, after the person comes back:
 if (new URLSearchParams(location.search).get("mailbox") === "finish") {
   await renewSession();
-  const { mailbox } = await (await post("/mailboxes/finish")).json();
-  show(mailbox);
+  const response = await post("/mailboxes/finish");
+  if (!response.ok) return showError(response); // signed out: renew, post again
+  show((await response.json()).mailbox);
 }
 ```
 
@@ -351,7 +353,8 @@ To send more, raise both limits: `MailAttachmentOptions.MaximumTotalBytes`, and
 (see [limits and defaults](doc:connected-mail#limits-and-defaults)). A Microsoft
 mailbox takes
 [35 MB unless its administrator changed it](https://learn.microsoft.com/office365/servicedescriptions/exchange-online-service-description/exchange-online-limits#message-limits),
-and Gmail up to 35 MiB. Files over 8 MiB in queued mail go by
+and Gmail up to 35 MiB. One queued mail stores at most 8 MiB of files by value,
+all together: attach larger ones by
 [reference](doc:connected-mail#attach-by-value-or-by-reference).
 
 What happens to a quote or an invoice that is too large:
@@ -386,7 +389,9 @@ application does more with the permission.
 > choose "Connect for small messages only".
 
 Tasselli never falls back to the small permission by itself. Once an
-administrator approves, the person presses the first button again.
+administrator approves, the person presses the first button again. A mailbox
+already connected for small messages needs `?small=false`, or the route asks for
+what it had.
 
 - **Small to large:** a new flow with `?small=false`, same account. The old
   consent goes on sending until the new one is saved.
@@ -465,8 +470,9 @@ public sealed class MailboxNotices : IMailboxGrantObserver
 }
 ```
 
-The other outcomes report a revocation after a disconnect: `Revoked`,
-`RevocationUnsupported`, always for Microsoft, and `RevocationAbandoned`. To show
+The other outcomes report a revocation after a disconnect or an erasure:
+`Revoked`, `RevocationUnsupported`, always for Microsoft, and
+`RevocationAbandoned`. To show
 the state on a page, read `EndedAt` of the grant from `IMailboxGrantStore`.
 
 **Only the same account can reconnect.** While a mailbox has a consent, ended or
@@ -529,8 +535,13 @@ run the [recovery](doc:recovery-after-restore), prepare for this now.
 **With a history outside the database**, write `MailboxDisconnected(mailboxId)`
 for every disconnect, and for every change from large to small messages, and
 return it from your `IRecoveryHistory`. The recovery then ends the named
-consents, and the person connects again. A disconnect that is missing from the
-history comes back connected, and nothing can notice.
+consents. A disconnect that is missing from the history comes back connected, and
+nothing can notice.
+
+Your own row went back too, and the recovery does not touch it. Disable the named
+mailboxes in [a step of your own](doc:recovery-after-restore#what-happens-to-your-data).
+A disconnected mailbox then stays disconnected. After a change to small messages
+the person connects again; until then its mail fails and is not held.
 
 **Without a history** (`WithoutHistory`), nobody can say which mailboxes were
 disconnected. Every consent is kept and counted in the report, so **a mailbox
@@ -565,7 +576,7 @@ A host with its own `IMailboxGrantStore` writes its own recovery step.
   [subject erasure](doc:subject-erasure)). It reports `Partial` with `RerunAfter`
   until the tokens are gone: run the erasure again. The ended row stays, so
   queued mail of that mailbox waits and any account may connect it next. Your
-  observer is not told about these.
+  observer gets no `Ended` for it, only the outcome of the revocation.
 - **Metrics** are on the [mail meter](doc:background-work#mail-meter).
 - **Your own store.** Implement `IMailboxGrantStore` instead of
   `AddTasselliMailboxGrants`, and renew and revoke with `MailboxGrants`. The

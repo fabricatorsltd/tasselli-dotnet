@@ -498,6 +498,14 @@ può ancora restituire (`AttachmentUnavailable`) e riprova uno mancante solo al
 primo tentativo dell'elemento (`AttachmentMissing`), a meno che non sia
 registrata alcuna `IMailAttachmentSource`, nel qual caso fallisce subito.
 
+Una `MailSubmissionException` con `Hold` impostato, diversa da `UnknownOutcome`,
+significa che la mail aspetta una persona, come per un
+[consenso terminato](doc:connecting-mailboxes#when-a-consent-ends). Il
+classificatore predefinito la riprova ogni 15 minuti senza consumare tentativi, e
+solo il primo di questi viene registrato nel log. Un tuo classificatore fa lo
+stesso con `MailFailureVerdict.SpendsAttempt = false`; uno che ignora `Hold`
+tratta l'errore come ogni altro.
+
 Dopo che l'elemento ha raggiunto `Submitting`, il dispatcher accetta un `Retry`
 solo per un errore che indica con certezza che non è stato inviato nulla:
 
@@ -966,6 +974,10 @@ un mittente, un indirizzo, un riferimento o un nome di file.
 | `tasselli.mail.mailbox.messages` | counter | `provider` | Messaggi elencati nelle pagine lette |
 | `tasselli.mail.mailbox.bytes` | counter, `By` | `provider` | Byte letti da allegati e messaggi originali |
 | `tasselli.mail.mailbox.failures` | counter | `provider`, `failure` | Chiamate di lettura e download falliti, per nome di `MailFailure` |
+| `tasselli.mail.mailbox.flows` | counter | `provider`, `outcome` | Flussi che collegano una casella |
+| `tasselli.mail.mailbox.renewals` | counter | `provider`, `outcome` | Rinnovi delle caselle collegate |
+| `tasselli.mail.mailbox.consents_ended` | counter | `provider` | Consensi che un rinnovo ha trovato terminati |
+| `tasselli.mail.mailbox.revocations` | counter | `provider`, `outcome` | Tentativi di chiudere presso il provider il consenso di una casella scollegata |
 
 `AddTasselliObservability` lo sottoscrive; un host con una propria
 configurazione OpenTelemetry aggiunge `AddMeter("Tasselli.Mailing")`. Un

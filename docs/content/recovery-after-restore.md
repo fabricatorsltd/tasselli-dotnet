@@ -118,6 +118,7 @@ The restored database cannot: the rows that said it are gone. So the log lives
 | `SubjectToSecure` | A password, a factor or the recovery codes are replaced | Sets a random password, resets the factors you name |
 | `ApiKeyRevoked` | An API key is revoked | Revokes it again |
 | `WebhookWithdrawn` | A subscription is deleted, disabled or moved to another URL | Disables it |
+| `MailboxDisconnected` | A [connected mailbox](doc:connecting-mailboxes#after-a-restore) is disconnected, or changed from large to small messages | Ends that consent |
 
 Rules for the log:
 
@@ -240,7 +241,10 @@ The price:
 
 - every webhook subscription is disabled;
 - people erased after the restore point are back, and stay;
-- passwords, factors and API keys replaced or revoked after it work again.
+- passwords, factors and API keys replaced or revoked after it work again;
+- [mailboxes](doc:connecting-mailboxes#after-a-restore) disconnected after it are
+  connected again, and those changed to small messages have the larger
+  permission again.
 
 The report lists what you then have to check by hand, also when a later attempt or
 another process has a history. Is the log back before the recovery has succeeded?
@@ -469,7 +473,7 @@ restore point is gone, and so is whatever it protected outside the database.
 | `restart` | `Restart` | To [begin again](doc:recovery-after-restore#interrupted-or-failed-runs) a run that did not finish |
 | `acceptNewerRows` | `AcceptNewerRows` | When you chose an earlier restore point on purpose, or know why rows are newer than it, such as a run that you begin again |
 | `acceptUnreadableKeys` | `AcceptUnreadableKeys` | When keys are really lost. At every attempt |
-| `acceptIncompleteErasures` | `AcceptIncompleteErasures` | When only the provider of the grants did not answer |
+| `acceptIncompleteErasures` | `AcceptIncompleteErasures` | When only the provider of the grants or of the connected mailboxes did not answer |
 
 The restore point and the stop instant cannot be in the future, and the system
 cannot have stopped before the restore point.
@@ -526,6 +530,7 @@ steps always say it.
 | `alerts` | `repeated`; in a copy `ended` |
 | `decoys` | `created`; in a copy `deleted` |
 | `provider-grants` | `unbound`, `waiting for revocation`; in a copy `deleted` |
+| `mailbox-grants.keys`, `mailbox-grants` | The rows read; the consents kept for each provider, ended by the history, already ended or unreadable, and the revocations waiting; in a copy the rows deleted |
 | `erasure` | `erased`, `incomplete`, and one count for each cause |
 | `audit` | `written` |
 
@@ -577,6 +582,7 @@ the participants again.
 | Webhook subscriptions | Those named by the history are disabled; without a history all are | See [disabled webhooks](doc:recovery-after-restore#disabled-webhooks) |
 | Security alerts | Sent again | Tell your security team |
 | Provider grants | Kept | Those waiting for revocation, and usually those `unbound`, are revoked at the provider soon after the start; that person consents again |
+| Consents of connected mailboxes | Kept; those the history names are ended | Without a history, [disconnected mailboxes are connected again](doc:connecting-mailboxes#after-a-restore) |
 | Decoy registry | Kept | Compare it with its export |
 | Audit chains | Continue from the restored head, with one `recovery.completed` event | A later checkpoint kept elsewhere is reported as `Truncated`, or `CheckpointMismatch` once the chain has grown past it. That is correct |
 | Audit verifications that waited | Kept | They start again or expire |
@@ -729,8 +735,11 @@ step fails with `InvalidOperationException`.
 The stage fails when an erasure is refused or stays incomplete. The other people
 are still erased. The report lists the `ErasureId`s and the causes. Pass
 `acceptIncompleteErasures=true` only when the one unfinished store is the store
-of the provider grants, because a provider does not answer. Then call the eraser
-again later for those ids.
+of the provider grants or that of the
+[connected mailboxes](doc:connecting-mailboxes), because a provider does not
+answer. Then call the eraser again later for those ids. A Google mailbox of an
+erased person waits about 20 minutes for its revocation, and the run waits once
+for it.
 
 Keep the report of each attempt: a resumed run does not list the ids that an
 earlier attempt accepted. If an attempt with `acceptIncompleteErasures` was

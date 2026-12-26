@@ -312,13 +312,49 @@
 - Send from the Gmail mailbox of a person who gave consent (RFC 0022).
   `AddTasselliConnectedGmail` in `Tasselli.Mailing.Google` adds the transport for the
   new `MailProvider.Gmail`, with the limits, attachments and failures of the system
-  sender. The host supplies the token for the new `MailTokenAudience.Gmail`, with the
-  scope `gmail.send`: Tasselli does not run the consent or renew tokens yet. A token
+  sender. The token for the new `MailTokenAudience.Gmail`, with the scope
+  `gmail.send`, comes from a consent (below) or from a source of the host. A token
   source that caches can implement the new `IRefusedTokenSource` of
   `Tasselli.Mailing`, and a 401 from Gmail or Graph gives it the refused token.
   Upgrade notes: a host that does not register it sees no change; a `switch`
   expression of yours over `MailProvider` or `MailTokenAudience` without a default
   gets a compiler warning.
+- Queued mail can wait for a person (RFC 0022): when a token source sets
+  `MailSubmissionException.Hold`, the default classifier tries the mail again every 15
+  minutes without spending an attempt, and only the first of these tries is logged. A
+  classifier of the host can do the same with `MailFailureVerdict.SpendsAttempt =
+  false`. A token source can allow or refuse large Graph mail for each connection with
+  `AllowsLargeMessagesAsync`; without an answer `GraphMailOptions.LargeMessages`
+  decides, as before. With `LargeMessages` on, a file just under 3 MiB, which always
+  failed, is now uploaded; if Graph refuses it, the draft is removed and the mail
+  fails with `MessageTooLarge`. Such a mail now needs a token and a draft first.
+- Mailboxes that a person connected by consent can send (RFC 0022):
+  `AddTasselliMailboxProviders` names the Microsoft and Google clients for mailboxes,
+  and `AddTasselliMailboxTokens` turns a stored consent into access tokens for the
+  Graph and Gmail transports. It renews them on several nodes without a lock, and
+  marks a consent as ended when the provider says so; queued mail then waits up to
+  three days (`HoldQueuedMail`). It works with `AddTasselliGraphConnectionTokens` in
+  either order. Start refuses a mailbox provider with the id or client id of a sign-in
+  provider. A host with its own `IMailboxGrantStore` renews and revokes with
+  `MailboxGrants`.
+- Consents of connected mailboxes can be stored with EF Core (RFC 0022):
+  `AddTasselliMailboxGrants<TContext>()` with `ApplyTasselliMailboxGrants()` adds the
+  tables `mailbox_grants` and `mailbox_revocations`, for which the host generates a
+  migration. `IMailboxGrantWriter` saves or removes a consent in the transaction of
+  the host. A background pass revokes the consents of disconnected mailboxes at the
+  provider and renews those that nobody used for 30 days (`RenewIdleAfter`), and a
+  subject erasure participant, `tasselli.mailbox-grants`, ends the consents a person
+  gave. It works on every database of an `ITenantDatabaseRouter`. A host that does not
+  call it sees no change.
+- A signed-in person can connect a Microsoft 365 or Gmail mailbox by consent (RFC
+  0022): `AddTasselliMailboxConsent<TCompletion>()`, after
+  `AddTasselliMailboxProviders`, adds `MailboxConsentFlow` and the callback
+  `/auth/oidc/callback/{id}` of each mailbox provider. The host maps two POST routes
+  that call `BeginAsync` and `FinishAsync`, decides who may connect which mailbox, and
+  saves it in its `IMailboxConsentCompletion`. The person needs a recent sign-in, only
+  the browser, person and session that began can finish, and a connected mailbox
+  accepts only the same account again. Personal Microsoft accounts are refused. A host
+  that does not call it sees no change. See the guide `connecting-mailboxes`.
 
 ## 0.39.2 (2026-12-24)
 

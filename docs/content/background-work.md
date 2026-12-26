@@ -465,6 +465,14 @@ cannot return yet (`AttachmentUnavailable`), and retries a missing one only on t
 item's first attempt (`AttachmentMissing`), unless no `IMailAttachmentSource` is
 registered, which fails at once.
 
+A `MailSubmissionException` with `Hold` set, other than `UnknownOutcome`, means
+that the mail waits for a person, as for a
+[consent that ended](doc:connecting-mailboxes#when-a-consent-ends). The default
+classifier tries it again every 15 minutes without spending an attempt, and only
+the first of these tries is logged. A classifier of your own does the same with
+`MailFailureVerdict.SpendsAttempt = false`; one that ignores `Hold` treats the
+failure as any other.
+
 After the item reached `Submitting`, the dispatcher accepts a `Retry` only for
 an error known to mean that nothing was sent:
 
@@ -910,6 +918,10 @@ an address, a reference or a file name.
 | `tasselli.mail.mailbox.messages` | counter | `provider` | Messages listed in the pages read |
 | `tasselli.mail.mailbox.bytes` | counter, `By` | `provider` | Bytes read from attachments and original messages |
 | `tasselli.mail.mailbox.failures` | counter | `provider`, `failure` | Reading calls and downloads that failed, by `MailFailure` name |
+| `tasselli.mail.mailbox.flows` | counter | `provider`, `outcome` | Flows that connect a mailbox |
+| `tasselli.mail.mailbox.renewals` | counter | `provider`, `outcome` | Renewals of connected mailboxes |
+| `tasselli.mail.mailbox.consents_ended` | counter | `provider` | Consents that a renewal found ended |
+| `tasselli.mail.mailbox.revocations` | counter | `provider`, `outcome` | Tries to end the consent of a disconnected mailbox at its provider |
 
 `AddTasselliObservability` subscribes it; a host with its own OpenTelemetry setup
 adds `AddMeter("Tasselli.Mailing")`. A rising
