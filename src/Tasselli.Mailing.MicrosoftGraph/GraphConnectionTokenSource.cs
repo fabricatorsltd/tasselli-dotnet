@@ -120,12 +120,6 @@ public static class GraphConnectionTokenRegistration
     }
 }
 
-/// <summary>A token source that takes back a token Graph refused.</summary>
-internal interface IRefusedTokenSource
-{
-    void Invalidate(MailAccessToken token);
-}
-
 /// <summary>Answers app-only Graph requests from the cache and sends every other one to the host's own source.</summary>
 internal sealed class GraphConnectionTokenSource(
     GraphConnectionTokenCache cache,
@@ -133,6 +127,9 @@ internal sealed class GraphConnectionTokenSource(
 ) : IMailAccessTokenSource, IRefusedTokenSource
 {
     public static readonly object HostSource = new();
+
+    private IMailAccessTokenSource? Host =>
+        services.GetKeyedService<IMailAccessTokenSource>(HostSource);
 
     public Task<MailAccessToken> GetAsync(
         MailConnection connection,
@@ -149,16 +146,19 @@ internal sealed class GraphConnectionTokenSource(
         {
             return cache.GetAsync(connection, cancellationToken);
         }
-        return
-            services.GetKeyedService<IMailAccessTokenSource>(HostSource)
-                is { } host
+        return Host is { } host
             ? host.GetAsync(connection, audience, cancellationToken)
             : throw new MailSubmissionException(
                 MailFailure.AuthenticationRequired
             );
     }
 
-    public void Invalidate(MailAccessToken token) => cache.Invalidate(token);
+    public void Invalidate(MailAccessToken token)
+    {
+        cache.Invalidate(token);
+        // The refused token may be one of the host's, of any provider.
+        (Host as IRefusedTokenSource)?.Invalidate(token);
+    }
 }
 
 /// <summary>Marks a start check; the options hold nothing.</summary>
