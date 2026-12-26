@@ -651,6 +651,23 @@
       ]
     },
     {
+      "id": "connecting-mailboxes",
+      "title": "Connect a person's mailbox by consent",
+      "summary": "Let people connect Microsoft 365 or Gmail mailboxes: register at both providers, run the flow, hold queued mail, disconnect and recover.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/connecting-mailboxes.md",
+      "keywords": [
+        "OAuth",
+        "consent",
+        "Microsoft 365",
+        "Gmail",
+        "mailbox",
+        "refresh token"
+      ]
+    },
+    {
       "id": "transactional-mail",
       "title": "Send transactional mail from Microsoft 365 or Google Workspace",
       "summary": "Fix relay authentication failures, prepare SPF, DKIM and DMARC, and configure the app-only Graph or Gmail API sender.",
