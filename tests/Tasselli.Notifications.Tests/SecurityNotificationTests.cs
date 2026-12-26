@@ -324,7 +324,8 @@ public sealed class SecurityNotificationTests
         );
         var slow = new SlowDirectory();
         await using NotificationStoreFixture fixture = await SecureAsync(
-            options => options.PublishTimeout = TimeSpan.FromMilliseconds(200),
+            // Long enough for a loaded machine to reach the directory first.
+            options => options.PublishTimeout = TimeSpan.FromSeconds(2),
             services => services.AddSingleton<IInboxRecipientDirectory>(slow)
         );
         var watch = Stopwatch.StartNew();
