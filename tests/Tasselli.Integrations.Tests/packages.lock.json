@@ -667,6 +667,12 @@
           "Tasselli.Application": "[0.39.2, )"
         }
       },
+      "tasselli.mailing.google": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Mailing": "[0.39.2, )"
+        }
+      },
       "tasselli.mailing.mailkit": {
         "type": "Project",
         "dependencies": {

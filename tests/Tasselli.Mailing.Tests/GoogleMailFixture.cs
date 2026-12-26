@@ -53,6 +53,9 @@ internal sealed class GoogleServer : IAsyncDisposable
     public bool SendHold { get; set; }
     public bool SendAbort { get; set; }
     public string? Redirect { get; set; }
+
+    // The account of every token; a send that names another mailbox is refused.
+    public string? TokenOwner { get; set; }
     public Uri Root { get; }
     public Uri TokenEndpoint => new(Root, "token");
     public static string PrivateKeyPem => SharedKey.Value;
@@ -185,6 +188,11 @@ internal sealed class GoogleServer : IAsyncDisposable
         if (SendHold)
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted);
+        }
+        if (TokenOwner is { } owner && owner != mailbox)
+        {
+            context.Response.StatusCode = 403;
+            return;
         }
         context.Response.StatusCode = SendStatus;
         context.Response.ContentType = "application/json";

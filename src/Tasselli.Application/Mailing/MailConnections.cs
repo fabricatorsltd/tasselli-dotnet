@@ -8,6 +8,7 @@ public enum MailProvider
     Smtp,
     MicrosoftGraph,
     Imap,
+    Gmail,
 }
 
 public enum MailboxOwnership
@@ -133,6 +134,7 @@ public enum MailTokenAudience
     MicrosoftGraph,
     Smtp,
     Imap,
+    Gmail,
 }
 
 /// <summary>Runtime-only bearer lease. Never serialize, persist or log its revealed value.</summary>

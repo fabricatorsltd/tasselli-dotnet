@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Mailing;
+using Tasselli.Mailing.Google;
 using Tasselli.Mailing.MailKit;
 using Tasselli.Mailing.MicrosoftGraph;
 
@@ -61,6 +62,7 @@ public sealed class MailDatabaseIndexTests
     [Theory]
     [InlineData(MailProvider.Smtp)]
     [InlineData(MailProvider.MicrosoftGraph)]
+    [InlineData(MailProvider.Gmail)]
     public async Task ADirectSendResolvesReferencesInTheNamedDatabase(
         MailProvider provider
     )
@@ -74,7 +76,7 @@ public sealed class MailDatabaseIndexTests
                 Authentication =
                     provider == MailProvider.Smtp
                         ? MailAuthentication.Anonymous
-                        : MailAuthentication.ApplicationOAuth,
+                        : MailAuthentication.DelegatedOAuth,
             },
         };
         using var graph = new GraphMailTransport(
@@ -85,17 +87,27 @@ public sealed class MailDatabaseIndexTests
             null,
             source
         );
-        IMailConnectionTransport adapter =
-            provider == MailProvider.Smtp
-                ? new ConnectedSmtpTransport(
-                    authority,
-                    authority,
-                    TimeProvider.System,
-                    authority,
-                    null,
-                    source
-                )
-                : graph;
+        using var gmail = new ConnectedGmailTransport(
+            Options.Create(new GmailOptions()),
+            authority,
+            authority,
+            TimeProvider.System,
+            null,
+            source
+        );
+        IMailConnectionTransport adapter = provider switch
+        {
+            MailProvider.Smtp => new ConnectedSmtpTransport(
+                authority,
+                authority,
+                TimeProvider.System,
+                authority,
+                null,
+                source
+            ),
+            MailProvider.Gmail => gmail,
+            _ => graph,
+        };
         var transport = new ConnectedMailTransport(authority, [adapter]);
         OutgoingMail mail = Message() with
         {

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Google Workspace service-account Gmail API MIME submission with explicit outcomes.</Description>
+    <Description>Gmail API MIME submission from connected mailboxes or one Google Workspace service account, with explicit outcomes.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Tasselli.Mailing/Tasselli.Mailing.csproj" />

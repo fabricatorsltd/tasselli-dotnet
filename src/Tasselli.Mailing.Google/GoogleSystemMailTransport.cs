@@ -139,12 +139,14 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
                 ),
                 _policy,
                 _attachmentSource,
+                null,
                 _clock,
                 async token =>
                 {
                     used = await _tokens.GetAsync(token);
                     return used.Reveal();
                 },
+                null,
                 cancellationToken
             );
         }

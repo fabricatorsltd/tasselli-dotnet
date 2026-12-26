@@ -39,8 +39,10 @@ internal static class GmailSend
         MailSizeLimit mimeLimit,
         MailAttachmentPolicy policy,
         IMailAttachmentSource? attachmentSource,
+        short? databaseIndex,
         TimeProvider clock,
         Func<CancellationToken, Task<string>> authorize,
+        Func<CancellationToken, Task>? admit,
         CancellationToken cancellationToken
     )
     {
@@ -49,7 +51,7 @@ internal static class GmailSend
                 message,
                 attachmentSource,
                 policy,
-                null,
+                databaseIndex,
                 cancellationToken
             );
         using MimeMessage mime = MailMessageComposer.Create(
@@ -90,6 +92,10 @@ internal static class GmailSend
         request.Content.Headers.ContentType = new MediaTypeHeaderValue(
             "message/rfc822"
         );
+        if (admit is not null)
+        {
+            await admit(cancellationToken);
+        }
         cancellationToken.ThrowIfCancellationRequested();
         HttpResponseMessage response;
         try
