@@ -97,6 +97,7 @@ public static class WebhookStoreRegistration
                 EfWebhookErasure
             >()
         );
+        WebhookRecoveryRegistration.Add(services);
         return services.AddTasselliWebhookWorkHint<TContext>();
     }
 
