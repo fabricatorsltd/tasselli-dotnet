@@ -113,7 +113,10 @@ internal sealed class MailboxGrantPass(
 
     // The revocations that are due, or those of one person for the erasure,
     // which gives a token up at once when nobody can read it. Returns how many
-    // rows lost their token. Each row is tried once.
+    // rows lost their token. Each row is tried once. For the pass it ends after
+    // five minutes, and so do the renewals after it: a provider that is slow
+    // holds back neither the other work nor the other databases. The erasure
+    // goes through all of them.
     public async Task<int> RevokeDueAsync(
         MailboxGrantDatabase database,
         IServiceProvider services,
@@ -124,6 +127,7 @@ internal sealed class MailboxGrantPass(
         IProviderTokenRevocation revocation =
             services.GetRequiredService<IProviderTokenRevocation>();
         int ended = 0;
+        long started = Now();
         Guid after = Guid.Empty;
         while (true)
         {
@@ -149,6 +153,10 @@ internal sealed class MailboxGrantPass(
             }
             foreach (Due due in page)
             {
+                if (subjectKey is null && IsOver(started))
+                {
+                    return ended;
+                }
                 try
                 {
                     ended += await RevokeAsync(
@@ -194,6 +202,10 @@ internal sealed class MailboxGrantPass(
                     MaximumBackoff.Ticks
                 )
         );
+
+    // Whether one part of a pass has used its time.
+    private bool IsOver(long started) =>
+        Now() - started >= MailboxGrantWorker.Interval.Ticks;
 
     private static IQueryable<MailboxRevocationRecord> Free(
         IQueryable<MailboxRevocationRecord> rows,
@@ -651,9 +663,8 @@ internal sealed class MailboxGrantPass(
                 {
                     continue;
                 }
-                // A provider that is slow for many of them does not hold the
-                // revocations back: the next pass goes on with the rest.
-                if (Now() - started >= MailboxGrantWorker.Interval.Ticks)
+                // The next pass goes on with the rest.
+                if (IsOver(started))
                 {
                     return;
                 }

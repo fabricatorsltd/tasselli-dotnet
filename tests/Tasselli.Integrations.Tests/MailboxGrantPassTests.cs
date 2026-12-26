@@ -316,6 +316,42 @@ public sealed class MailboxGrantPassTests
         Assert.Single(f.Log.Warnings);
     }
 
+    // Those of one pass end after five minutes and the renewals still run. An
+    // erasure goes through all of them.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManySlowRevocationsLeaveTimeForTheRenewals(bool erasure)
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        await node.ConnectAsync(
+            f.Consent("idle", "account-idle", person: MailboxGrantFixture.Bob)
+        );
+        f.Clock.Advance(TimeSpan.FromDays(30));
+        for (int index = 0; index < 5; index++)
+        {
+            await WaitingAsync(f, node, "box-" + index);
+        }
+        f.Revocation.During = _ =>
+        {
+            f.Clock.Advance(TimeSpan.FromMinutes(2));
+            return Task.CompletedTask;
+        };
+        if (erasure)
+        {
+            await node.EraseAsync(MailboxGrantFixture.Ada);
+            Assert.Equal(5, f.Revocation.Calls.Count);
+            return;
+        }
+        await node.PassAsync();
+        Assert.Equal(3, f.Revocation.Calls.Count);
+        Assert.Single(f.Renewal.Grants);
+        await node.PassAsync();
+        Assert.Equal(5, f.Revocation.Tokens.Distinct().Count());
+    }
+
     [Fact]
     public async Task ManySlowRenewalsLeaveTheRestToTheNextPass()
     {
