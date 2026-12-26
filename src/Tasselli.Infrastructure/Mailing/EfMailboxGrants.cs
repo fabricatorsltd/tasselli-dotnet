@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.Secrets;
@@ -347,7 +348,9 @@ internal sealed class EfMailboxGrantWriter(
     MailboxGrantDatabases databases,
     MailboxGrantKey keys,
     ISecretProtector protector,
-    TimeProvider clock
+    IServiceScopeFactory scopes,
+    TimeProvider clock,
+    ILogger<EfMailboxGrantWriter> logger
 ) : IMailboxGrantWriter
 {
     public async Task SaveAsync(
@@ -443,14 +446,36 @@ internal sealed class EfMailboxGrantWriter(
         {
             return false;
         }
-        MailboxRevocations.End(
-            context,
-            protector,
-            row,
-            index,
-            revokeAtProvider,
-            clock.GetUtcNow()
-        );
+        bool unreadable = false;
+        MailboxRevocationRecord? waiting = revokeAtProvider
+            ? MailboxRevocations.Create(
+                protector,
+                row,
+                index,
+                clock.GetUtcNow(),
+                out unreadable
+            )
+            : null;
+        if (unreadable)
+        {
+            // First, so that a throw leaves the consent in the context.
+            await scopes.ReportAsync(
+                new(
+                    row.ConnectionId,
+                    index,
+                    row.ProviderId,
+                    MailboxGrantOutcome.RevocationAbandoned
+                ),
+                context,
+                cancellationToken
+            );
+            MailboxRevocationTelemetry.Unreadable(logger, row.ProviderId);
+        }
+        context.Remove(row);
+        if (waiting is not null)
+        {
+            context.Add(waiting);
+        }
         return true;
     }
 
@@ -534,54 +559,35 @@ internal static class MailboxRevocations
     internal static readonly TimeSpan Wait = TimeSpan.FromMinutes(15);
     private const string Microsoft = "https://login.microsoftonline.com/";
 
-    // Tracks the delete of the grant and, with revoke, its revocation row: the
-    // seal is opened and closed again for the id of the new row. The caller
-    // saves. True when a revocation row was added; false when revoke is false,
-    // or the grant is without a token or can never be read. An outage of the
-    // protector throws and tracks nothing.
-    internal static bool End(
-        DbContext context,
-        ISecretProtector protector,
-        MailboxGrantRecord row,
-        short? database,
-        bool revoke,
-        DateTimeOffset now,
-        bool keysLost = false
-    )
-    {
-        MailboxRevocationRecord? waiting = revoke
-            ? Create(protector, row, database, now, keysLost)
-            : null;
-        context.Remove(row);
-        if (waiting is null)
-        {
-            return false;
-        }
-        context.Add(waiting);
-        return true;
-    }
-
-    // The revocation of a grant, tracked by nobody; null when there is no
-    // token to revoke or it can never be read.
+    // The revocation of a grant, tracked by nobody: the seal is opened and
+    // closed again for the id of the new row. Null when there is no token to
+    // revoke, or when it can never be read, which the caller then tells. An
+    // outage of the protector throws.
     internal static MailboxRevocationRecord? Create(
         ISecretProtector protector,
         MailboxGrantRecord row,
         short? database,
         DateTimeOffset now,
+        out bool unreadable,
         bool keysLost = false
     )
     {
+        unreadable = false;
+        if (row.ProtectedPayload is not { } payload)
+        {
+            return null;
+        }
         if (
-            row.ProtectedPayload is not { } payload
-            || MailboxGrantSeal.Open(
+            MailboxGrantSeal.Open(
                 protector,
                 MailboxGrantSeal.Grant(row.ConnectionId, database),
                 payload,
                 keysLost
             )
-                is not { } secret
+            is not { } secret
         )
         {
+            unreadable = true;
             return null;
         }
         var id = Guid.NewGuid();

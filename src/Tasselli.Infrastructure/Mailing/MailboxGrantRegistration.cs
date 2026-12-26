@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Recovery;
 using Tasselli.Application.Security.Erasure;
@@ -110,7 +112,9 @@ public static class MailboxGrantRegistration
                 provider => new MailboxGrantRecovery(
                     provider.GetRequiredService<MailboxGrantDatabases>(),
                     provider.GetRequiredService<ISecretProtector>,
-                    provider.GetRequiredService<TimeProvider>()
+                    provider.GetRequiredService<TimeProvider>(),
+                    provider.GetService<ILogger<MailboxGrantRecovery>>()
+                        ?? (ILogger)NullLogger.Instance
                 )
             )
         );

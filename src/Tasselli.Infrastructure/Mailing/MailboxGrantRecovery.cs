@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Recovery;
 using Tasselli.Application.Security.Secrets;
@@ -16,7 +17,8 @@ namespace Tasselli.Infrastructure.Mailing;
 internal sealed class MailboxGrantRecovery(
     MailboxGrantDatabases databases,
     Func<ISecretProtector> secrets,
-    TimeProvider clock
+    TimeProvider clock,
+    ILogger logger
 ) : IRecoveryStep, IRecoveryTables
 {
     public string Name => "tasselli.mailbox-grants";
@@ -111,15 +113,19 @@ internal sealed class MailboxGrantRecovery(
 
     // A page is one transaction: a grant is never deleted without the row that
     // revokes it. One whose commit lost its answer is not there any more when
-    // the page runs again.
-    private Task<bool> EndAsync(
+    // the page runs again. A token that nobody can read is told in the log and
+    // counted in the report, not to the observer: what a product writes here
+    // is for the steps of the recovery that come after.
+    private async Task EndAsync(
         MailboxGrantDatabase database,
         ISecretProtector protector,
         bool keysLost,
         string[] keys,
         CancellationToken cancellationToken
-    ) =>
-        database.TransactAsync(
+    )
+    {
+        Dictionary<string, string> unreadable = [];
+        await database.TransactAsync(
             async (context, _) =>
             {
                 DateTimeOffset now = clock.GetUtcNow();
@@ -131,20 +137,35 @@ internal sealed class MailboxGrantRecovery(
                         .ToArrayAsync(cancellationToken)
                 )
                 {
-                    MailboxRevocations.End(
-                        context,
-                        protector,
-                        row,
-                        database.Index,
-                        true,
-                        now,
-                        keysLost
-                    );
+                    if (
+                        MailboxRevocations.Create(
+                            protector,
+                            row,
+                            database.Index,
+                            now,
+                            out bool lost,
+                            keysLost
+                        ) is
+                        { } waiting
+                    )
+                    {
+                        context.Add(waiting);
+                    }
+                    if (lost)
+                    {
+                        unreadable[row.KeyHash] = row.ProviderId;
+                    }
+                    context.Remove(row);
                 }
                 return true;
             },
             cancellationToken
         );
+        foreach (string provider in unreadable.Values)
+        {
+            MailboxRevocationTelemetry.Unreadable(logger, provider);
+        }
+    }
 
     // The keys of the consents that the history names. An event can come twice.
     private static async Task<HashSet<string>> NamedAsync(

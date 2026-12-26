@@ -121,6 +121,43 @@ public sealed class MailboxGrantStoreTests
         Assert.Null(await f.GrantAsync("a", 1));
         Assert.Empty(await f.RevocationsAsync(0));
         Assert.Empty(await f.RevocationsAsync(1));
+        // Not in silence: the person can still end it at the provider.
+        Assert.Equal(
+            ["b 0 google-mail RevocationAbandoned"],
+            await f.NotesAsync(0)
+        );
+        Assert.Equal(
+            ["a 1 google-mail RevocationAbandoned"],
+            await f.NotesAsync(1)
+        );
+        Assert.Equal(2, f.Log.Warnings.Count);
+
+        // An observer that throws stops the disconnect, and nobody is told
+        // when no revocation was asked for.
+        await node.ConnectAsync(f.Consent("c", "third", index: 0));
+        await f.EditAsync<MailboxGrantRecord>(
+            row => row.ProtectedPayload = "damaged",
+            row => row.ConnectionId == "c",
+            0
+        );
+        f.Observer.Failure = () => new InvalidCastException();
+        await using DbContext context = f.Open(0);
+        await Assert.ThrowsAsync<InvalidCastException>(() =>
+            node.Writer.DisconnectAsync("c", context)
+        );
+        Assert.DoesNotContain(
+            context.ChangeTracker.Entries<MailboxGrantRecord>(),
+            entry => entry.State == EntityState.Deleted
+        );
+        context.ChangeTracker.Clear();
+        Assert.True(
+            await node.Writer.DisconnectAsync(
+                "c",
+                context,
+                revokeAtProvider: false
+            )
+        );
+        Assert.Equal(2, f.Log.Warnings.Count);
     }
 
     [Theory]

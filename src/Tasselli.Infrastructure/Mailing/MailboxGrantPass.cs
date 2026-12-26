@@ -18,6 +18,16 @@ internal static class MailboxRevocationTelemetry
             description: "Tries to end the consent of a disconnected mailbox at its provider, by provider and outcome."
         );
 
+    // A token that was given up before any row for the pass.
+    public static void Unreadable(ILogger logger, string provider)
+    {
+        logger.LogWarning(
+            "The token of a mailbox consent at provider {ProviderId} cannot be read, so it was not revoked and may still be in force there.",
+            provider
+        );
+        Tried(provider, "abandoned");
+    }
+
     public static void Tried(string provider, string outcome) =>
         Revocations.Add(
             1,

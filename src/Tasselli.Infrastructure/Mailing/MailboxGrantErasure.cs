@@ -231,9 +231,10 @@ internal sealed class MailboxGrantErasure(
     {
         for (int tries = 1; ; tries++)
         {
+            string? unreadable = null;
             try
             {
-                return await database.TransactAsync(
+                bool ended = await database.TransactAsync(
                     async (context, again) =>
                     {
                         MailboxGrantRecord? row = await context
@@ -255,12 +256,27 @@ internal sealed class MailboxGrantErasure(
                                 protector,
                                 row,
                                 database.Index,
-                                now
+                                now,
+                                out bool lost
                             ) is
                             { } waiting
                         )
                         {
                             context.Add(waiting);
+                        }
+                        unreadable = lost ? row.ProviderId : null;
+                        if (lost)
+                        {
+                            await scopes.ReportAsync(
+                                new(
+                                    row.ConnectionId,
+                                    database.Index,
+                                    row.ProviderId,
+                                    MailboxGrantOutcome.RevocationAbandoned
+                                ),
+                                context,
+                                cancellationToken
+                            );
                         }
                         row.AccountHash = null;
                         row.SubjectKey = null;
@@ -272,6 +288,11 @@ internal sealed class MailboxGrantErasure(
                     },
                     cancellationToken
                 );
+                if (ended && unreadable is { } provider)
+                {
+                    MailboxRevocationTelemetry.Unreadable(logger, provider);
+                }
+                return ended;
             }
             catch (DbUpdateConcurrencyException) when (tries < MaximumTries)
             {

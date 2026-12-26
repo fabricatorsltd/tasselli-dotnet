@@ -27,7 +27,9 @@ public interface IMailboxGrantWriter
     /// pass revokes it: Google then ends the access of the whole project to
     /// that account, unless another mailbox of this database still uses it.
     /// Microsoft cannot revoke one consent, so there it stays in force until
-    /// the person or an administrator removes it.
+    /// the person or an administrator removes it. A token that can never be
+    /// read is not revoked, and IMailboxGrantObserver receives
+    /// RevocationAbandoned with this context.
     /// </summary>
     Task<bool> DisconnectAsync(
         string connectionId,
@@ -41,7 +43,9 @@ public interface IMailboxGrantWriter
 /// Receives what happens to a consent when nobody is present, in the
 /// transaction that records it. Add tracked changes only: Tasselli saves and
 /// commits. A throw rolls the change back, and it is made again later. Connect
-/// and disconnect are not reported: the host does them itself.
+/// and disconnect are not reported, because the host does them itself, except
+/// a disconnect whose token can never be read: it reports RevocationAbandoned
+/// with the context of the host, which saves.
 /// </summary>
 public interface IMailboxGrantObserver
 {
@@ -79,6 +83,6 @@ public enum MailboxGrantOutcome
     /// <summary>The provider cannot end it, as Microsoft: the person or an administrator removes it there.</summary>
     RevocationUnsupported = 3,
 
-    /// <summary>The provider did not end it after every try; it may still be in force there.</summary>
+    /// <summary>The provider did not end it after every try, or its token can never be read; it may still be in force there.</summary>
     RevocationAbandoned = 4,
 }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
@@ -5,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Recovery;
@@ -231,7 +233,10 @@ public sealed class MailboxRecoveryTests
     public async Task A_consent_that_cannot_be_read_ends_without_a_revocation()
     {
         await using Mailboxes host = await Mailboxes.CreateAsync(false);
-        ServiceProvider process = host.Process();
+        using var log = new WarningLines();
+        ServiceProvider process = host.Process(services =>
+            services.AddLogging(logging => logging.AddProvider(log))
+        );
         await host.FillAsync(process);
         host.Protector.Fails = scope =>
             scope.Contains("gone") || scope.Contains("stays")
@@ -259,6 +264,8 @@ public sealed class MailboxRecoveryTests
             ["before", "office", "small"],
             (await host.RevocationsAsync()).Select(row => row.ConnectionId)
         );
+        // The one that ended. The other one stays as it is.
+        Assert.Contains("cannot be read", Assert.Single(log.Lines));
     }
 
     // Only the operator can say that such a failure means lost keys, and the
@@ -1063,6 +1070,39 @@ public sealed class MailboxRecoveryTests
                 )
             );
         }
+    }
+
+    private sealed class WarningLines : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<string> Lines { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) =>
+            logLevel == LogLevel.Warning;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        )
+        {
+            string line = formatter(state, exception);
+            if (
+                IsEnabled(logLevel)
+                && line.Contains("mailbox", StringComparison.Ordinal)
+            )
+            {
+                Lines.Enqueue(line);
+            }
+        }
+
+        public void Dispose() { }
     }
 
     private sealed class LostKeys : ISecretProtector

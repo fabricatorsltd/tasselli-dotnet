@@ -118,6 +118,15 @@ public sealed class MailboxGrantErasureTests
         );
         Assert.Null((await f.GrantAsync("a"))!.ProtectedPayload);
         Assert.Empty(await f.RevocationsAsync());
+        Assert.Equal(
+            ["a  google-mail RevocationAbandoned"],
+            await f.NotesAsync()
+        );
+        Assert.Single(f.Log.Warnings);
+        // An erased consent has no token, which is not one that is lost.
+        await node.DisconnectAsync("a");
+        Assert.Single(await f.NotesAsync());
+        Assert.Single(f.Log.Warnings);
     }
 
     // Left by a disconnect before the erasure, which would give it up at the
