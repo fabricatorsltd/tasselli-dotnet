@@ -46,7 +46,10 @@ public static class GraphConnectionTokenRegistration
         services
             .AddOptions<GraphConnectionTokenStart>()
             .Validate<IServiceScopeFactory>(
-                (_, scopes) => AnswersTokenRequests(scopes),
+                (_, scopes) =>
+                    TokenSourceChain.Reaches<GraphConnectionTokenSource>(
+                        scopes
+                    ),
                 "Another IMailAccessTokenSource replaced the one of AddTasselliGraphConnectionTokens. Register the host's own source before it."
             )
             .ValidateOnStart();
@@ -59,64 +62,15 @@ public static class GraphConnectionTokenRegistration
             provider.GetRequiredService<TimeProvider>()
         ));
         services.AddScoped<IGraphConnectionCredentials, TCredentials>();
-        KeepHostSource(services);
+        TokenSourceChain.KeepBehind(
+            services,
+            GraphConnectionTokenSource.HostSource
+        );
         services.AddScoped<
             IMailAccessTokenSource,
             GraphConnectionTokenSource
         >();
         return services;
-    }
-
-    private static bool AnswersTokenRequests(IServiceScopeFactory scopes)
-    {
-        // The host's services may only have an asynchronous disposal.
-        AsyncServiceScope scope = scopes.CreateAsyncScope();
-        try
-        {
-            return scope.ServiceProvider.GetRequiredService<IMailAccessTokenSource>()
-                is GraphConnectionTokenSource;
-        }
-        finally
-        {
-            scope.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        }
-    }
-
-    // Moves the host's registration under a key, with its own lifetime.
-    private static void KeepHostSource(IServiceCollection services)
-    {
-        ServiceDescriptor? host = services.LastOrDefault(service =>
-            service.ServiceType == typeof(IMailAccessTokenSource)
-            && !service.IsKeyedService
-        );
-        if (host is null)
-        {
-            return;
-        }
-        services.Remove(host);
-        object key = GraphConnectionTokenSource.HostSource;
-        services.Add(
-            host switch
-            {
-                { ImplementationInstance: { } instance } => new(
-                    host.ServiceType,
-                    key,
-                    instance
-                ),
-                { ImplementationFactory: { } factory } => new(
-                    host.ServiceType,
-                    key,
-                    (provider, _) => factory(provider),
-                    host.Lifetime
-                ),
-                _ => new(
-                    host.ServiceType,
-                    key,
-                    host.ImplementationType!,
-                    host.Lifetime
-                ),
-            }
-        );
     }
 }
 
@@ -124,11 +78,11 @@ public static class GraphConnectionTokenRegistration
 internal sealed class GraphConnectionTokenSource(
     GraphConnectionTokenCache cache,
     IServiceProvider services
-) : IMailAccessTokenSource, IRefusedTokenSource
+) : IMailAccessTokenSource, IRefusedTokenSource, ITokenSourceInFront
 {
     public static readonly object HostSource = new();
 
-    private IMailAccessTokenSource? Host =>
+    public IMailAccessTokenSource? Behind =>
         services.GetKeyedService<IMailAccessTokenSource>(HostSource);
 
     public Task<MailAccessToken> GetAsync(
@@ -138,27 +92,38 @@ internal sealed class GraphConnectionTokenSource(
     )
     {
         ArgumentNullException.ThrowIfNull(connection);
-        if (
-            connection.Provider == MailProvider.MicrosoftGraph
-            && connection.Authentication == MailAuthentication.ApplicationOAuth
-            && audience == MailTokenAudience.MicrosoftGraph
-        )
+        if (IsOwn(connection) && audience == MailTokenAudience.MicrosoftGraph)
         {
             return cache.GetAsync(connection, cancellationToken);
         }
-        return Host is { } host
+        return Behind is { } host
             ? host.GetAsync(connection, audience, cancellationToken)
             : throw new MailSubmissionException(
                 MailFailure.AuthenticationRequired
             );
     }
 
+    public Task<bool?> AllowsLargeMessagesAsync(
+        MailConnection connection,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        return !IsOwn(connection) && Behind is { } host
+            ? host.AllowsLargeMessagesAsync(connection, cancellationToken)
+            : Task.FromResult<bool?>(null);
+    }
+
     public void Invalidate(MailAccessToken token)
     {
         cache.Invalidate(token);
         // The refused token may be one of the host's, of any provider.
-        (Host as IRefusedTokenSource)?.Invalidate(token);
+        (Behind as IRefusedTokenSource)?.Invalidate(token);
     }
+
+    private static bool IsOwn(MailConnection connection) =>
+        connection.Provider == MailProvider.MicrosoftGraph
+        && connection.Authentication == MailAuthentication.ApplicationOAuth;
 }
 
 /// <summary>Marks a start check; the options hold nothing.</summary>
