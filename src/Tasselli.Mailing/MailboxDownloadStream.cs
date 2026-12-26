@@ -114,25 +114,42 @@ internal sealed class MailboxDownloadStream(
         CancellationToken cancellationToken
     )
     {
-        TimeSpan left = timeouts.Download - clock.GetElapsedTime(_opened);
-        if (left <= TimeSpan.Zero)
+        TimeSpan wait = Wait();
+        if (wait <= TimeSpan.Zero)
         {
             throw new TimeoutException();
         }
-        using var timer = new CancellationTokenSource(
-            left < timeouts.Idle ? left : timeouts.Idle,
-            clock
-        );
+        using var timer = new CancellationTokenSource(wait, clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             timer.Token
         );
-        return await download.Content.ReadAsync(
-            buffer.Length > _remaining + 1
-                ? buffer[..(int)(_remaining + 1)]
-                : buffer,
-            linked.Token
-        );
+        // One read can wait for many bytes on a slow line, which is not a
+        // server without a byte. The time in all stays as it is.
+        var activity = download.Content as IMailboxDownloadActivity;
+        activity?.Received = () => timer.CancelAfter(Wait());
+        try
+        {
+            return await download.Content.ReadAsync(
+                buffer.Length > _remaining + 1
+                    ? buffer[..(int)(_remaining + 1)]
+                    : buffer,
+                linked.Token
+            );
+        }
+        finally
+        {
+            activity?.Received = null;
+        }
+    }
+
+    // How long the next byte may take.
+    private TimeSpan Wait()
+    {
+        TimeSpan left = timeouts.Download - clock.GetElapsedTime(_opened);
+        return left < TimeSpan.Zero ? TimeSpan.Zero
+            : left < timeouts.Idle ? left
+            : timeouts.Idle;
     }
 
     private int Count(int read)
@@ -148,6 +165,12 @@ internal sealed class MailboxDownloadStream(
             Diagnostics = failure.Diagnostics,
             ProviderErrorCode = failure.ProviderErrorCode,
         };
+}
+
+/// <summary>The content of a download that says when bytes arrive inside one read.</summary>
+internal interface IMailboxDownloadActivity
+{
+    Action? Received { get; set; }
 }
 
 /// <summary>The time for one call, for a download without a byte and for a whole download.</summary>

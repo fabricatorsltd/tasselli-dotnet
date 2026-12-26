@@ -80,6 +80,43 @@ public sealed class MailboxDownloadTests
     }
 
     [Fact]
+    public async Task ASlowReadGoesOnWhileBytesArriveAndNotPastTheTimeInAll()
+    {
+        var clock = new StepClock();
+        await using var slow = new ActiveStream();
+        await using MailboxDownload file = await OpenAsync(
+            () => new(slow),
+            MailboxDownload.MaximumBytes,
+            MailboxTimeouts.Default,
+            clock
+        );
+        Task<int> read = file.Content.ReadAsync(new byte[1]).AsTask();
+        // Never 30 seconds without a byte, but one read of 9 minutes.
+        for (int second = 0; second < 540; second += 20)
+        {
+            clock.Advance(TimeSpan.FromSeconds(20));
+            Assert.False(read.IsCompleted);
+            slow.Received!();
+        }
+        slow.Answer.SetResult(1);
+        Assert.Equal(1, await read);
+        Assert.Null(slow.Received);
+
+        slow.Answer = new();
+        read = file.Content.ReadAsync(new byte[1]).AsTask();
+        clock.Advance(TimeSpan.FromSeconds(25));
+        slow.Received!();
+        clock.Advance(TimeSpan.FromSeconds(25));
+        slow.Received!();
+        clock.Advance(TimeSpan.FromSeconds(10));
+        MailboxReadException error =
+            await Assert.ThrowsAsync<MailboxReadException>(() =>
+                read.WaitAsync(TimeSpan.FromSeconds(10))
+            );
+        Assert.Equal(MailTransportCause.Timeout, error.Diagnostics!.Cause);
+    }
+
+    [Fact]
     public async Task AnErrorOfTheNetworkArrivesWithoutItsText()
     {
         await using var broken = new SlowStream(
@@ -173,11 +210,12 @@ public sealed class MailboxDownloadTests
     private static async Task<MailboxDownload> OpenAsync(
         Func<MailboxDownload> download,
         long maximumBytes,
-        MailboxTimeouts timeouts
+        MailboxTimeouts timeouts,
+        TimeProvider? clock = null
     ) =>
         (
             await new StubMailboxReader { Download = download }
-                .Reader(timeouts: timeouts)
+                .Reader(timeouts: timeouts, clock: clock)
                 .OpenAttachmentAsync(
                     "fixture",
                     null,
@@ -196,6 +234,18 @@ public sealed class MailboxDownloadTests
             Closed++;
             return ValueTask.CompletedTask;
         }
+    }
+
+    // Answers a read when the test says so, and reports bytes before that.
+    private sealed class ActiveStream : MemoryStream, IMailboxDownloadActivity
+    {
+        public Action? Received { get; set; }
+        public TaskCompletionSource<int> Answer { get; set; } = new();
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        ) => await Answer.Task.WaitAsync(cancellationToken);
     }
 
     // One byte after each pause, without an end, or an error.

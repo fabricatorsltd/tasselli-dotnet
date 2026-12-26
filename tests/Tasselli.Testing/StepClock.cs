@@ -46,13 +46,26 @@ internal sealed class StepClock : TimeProvider
         }
         lock (_gate)
         {
-            TimeSpan at =
-                dueTime == Timeout.InfiniteTimeSpan
-                    ? TimeSpan.MaxValue
-                    : _now + dueTime;
-            var step = new Step(this, at, () => callback(state));
+            var step = new Step(this, At(dueTime), () => callback(state));
             _steps.Add(step);
             return step;
+        }
+    }
+
+    private TimeSpan At(TimeSpan dueTime) =>
+        dueTime == Timeout.InfiniteTimeSpan
+            ? TimeSpan.MaxValue
+            : _now + dueTime;
+
+    // False for one that has ended, which then starts again.
+    private bool Move(Step step, TimeSpan dueTime)
+    {
+        lock (_gate)
+        {
+            bool waiting = _steps.Remove(step);
+            step.At = At(dueTime);
+            _steps.Add(step);
+            return waiting;
         }
     }
 
@@ -66,12 +79,14 @@ internal sealed class StepClock : TimeProvider
 
     private sealed class Step(StepClock clock, TimeSpan at, Action end) : ITimer
     {
-        public TimeSpan At => at;
+        public TimeSpan At { get; set; } = at;
 
         public void End() => end();
 
         public bool Change(TimeSpan dueTime, TimeSpan period) =>
-            throw new NotSupportedException();
+            period == Timeout.InfiniteTimeSpan
+                ? clock.Move(this, dueTime)
+                : throw new NotSupportedException();
 
         public void Dispose() => clock.Remove(this);
 

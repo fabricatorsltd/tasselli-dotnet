@@ -47,12 +47,13 @@ internal sealed class StubMailboxReader : IMailboxProviderReader
 
     public ConnectedMailboxReader Reader(
         IMailConnectionAuthority? authority = null,
-        MailboxTimeouts? timeouts = null
+        MailboxTimeouts? timeouts = null,
+        TimeProvider? clock = null
     ) =>
         new(
             authority ?? new MailboxTestAuthority(Connection()),
             [this],
-            TimeProvider.System
+            clock ?? TimeProvider.System
         )
         {
             Timeouts = timeouts ?? MailboxTimeouts.Default,
