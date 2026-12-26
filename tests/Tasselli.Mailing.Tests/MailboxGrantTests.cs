@@ -420,17 +420,55 @@ public sealed class MailboxGrantTests
                 )
             );
             // Only a recovery whose operator accepted lost keys.
-            Func<object?> accepted = () =>
+            object? Accepted() =>
                 MailboxGrantSeal.Open(protector, scope, "sealed", true);
             if (acceptable)
             {
-                Assert.Null(accepted());
+                Assert.Null(Accepted());
             }
             else
             {
-                Assert.Throws(thrown.GetType(), accepted);
+                Assert.Throws(thrown.GetType(), Accepted);
             }
         }
+    }
+
+    // The real one, whose keys are away for a while and then come back.
+    [Fact]
+    public void A_key_ring_without_keys_gives_nothing_up()
+    {
+        DirectoryInfo keys = Directory.CreateTempSubdirectory("tasselli-");
+        try
+        {
+            SecretProtectionScope scope = MailboxGrantSeal.Grant("box", null);
+            string value = MailboxGrantSeal.Protect(Ring(), scope, Secret);
+            string file = Assert.Single(keys.GetFiles()).FullName;
+            File.Move(file, file + ".away");
+
+            CryptographicException error =
+                Assert.Throws<CryptographicException>(() =>
+                    MailboxGrantSeal.Open(Ring(fixedKeys: true), scope, value)
+                );
+            Assert.IsType<InvalidOperationException>(error.InnerException);
+
+            File.Move(file + ".away", file);
+            Assert.NotNull(
+                MailboxGrantSeal.Open(Ring(fixedKeys: true), scope, value)
+            );
+        }
+        finally
+        {
+            keys.Delete(recursive: true);
+        }
+
+        DataProtectionSecretProtector Ring(bool fixedKeys = false) =>
+            new(DataProtectionProvider.Create(keys, builder =>
+                {
+                    if (fixedKeys)
+                    {
+                        builder.DisableAutomaticKeyGeneration();
+                    }
+                }));
     }
 
     [Fact]
