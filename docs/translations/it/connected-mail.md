@@ -78,6 +78,7 @@ OAuth e la persistenza delle credenziali del prodotto spettano alla tua applicaz
   API Gmail solo applicazione per una casella Google Workspace tramite un
   service account delegato, con lo stesso compositore e la stessa cache dei
   token e senza l'SDK Google. Vedi [posta transazionale](doc:transactional-mail).
+  Invia anche dalle [caselle Gmail collegate](doc:connected-mail#gmail-mailboxes).
 
 I limiti di invio attuali sono 50 destinatari complessivi To/Cc/Bcc,
 10 indirizzi ReplyTo, 50 References, 200 caratteri per ID di messaggio o
@@ -246,7 +247,7 @@ prima che venga richiesto un token. Cosa entra in pratica:
 | Trasporto | Limite applicato | Immagini inline grezze |
 | --- | --- | --- |
 | SMTP e SMTP connesso | `MaximumMimeBytes`, 10 MiB per impostazione predefinita | tutti i 4 MiB |
-| Mittente di sistema Gmail | `Gmail.MaximumMimeBytes`, 10 MiB per impostazione predefinita | tutti i 4 MiB |
+| Gmail, mittente di sistema o connesso | `GmailOptions.MaximumMimeBytes`, 10 MiB per impostazione predefinita | tutti i 4 MiB |
 | Graph, connesso o solo applicazione | richiesta da 4.000.000 byte | circa 2,1 MiB (2.190.000 byte), meno i corpi e le intestazioni |
 
 Il valore per Graph è `4.000.000 / (4/3 * 78/76 * 4/3)`. Mantieni le mail Graph
@@ -482,7 +483,7 @@ che entrano sono meno del budget:
 | Trasporto | Limite applicato | Allegati grezzi, corpi e immagini inclusi |
 | --- | --- | --- |
 | SMTP e SMTP connesso | `MaximumMimeBytes`, 10 MiB per impostazione predefinita | circa 7,3 MiB |
-| Mittente di sistema Gmail | `Gmail.MaximumMimeBytes`, 10 MiB per impostazione predefinita | circa 7,3 MiB |
+| Gmail, mittente di sistema o connesso | `GmailOptions.MaximumMimeBytes`, 10 MiB per impostazione predefinita | circa 7,3 MiB |
 | Graph senza `LargeMessages` | richiesta da 4.000.000 byte | circa 2,1 MiB |
 | Graph con `LargeMessages` | `MaximumMimeBytes` e il limite di invio della casella | fino al budget MIME |
 
@@ -572,7 +573,7 @@ Senza allegati l'albero è invariato. Con gli allegati la radice è
 `multipart/mixed`: la sua prima parte è l'albero di oggi (la parte di testo, o
 `multipart/alternative` con l'HTML correlato e le immagini), seguita da una parte
 per allegato nell'ordine indicato. SMTP, SMTP connesso, Graph connesso, il
-mittente Graph solo applicazione e il mittente Gmail compongono tutti con
+mittente Graph solo applicazione e i due mittenti Gmail compongono tutti con
 `MailMessageComposer.Create(mail, policy)`; l'overload senza policy usa
 `MailAttachmentPolicy.Default`.
 
@@ -726,14 +727,15 @@ conservi nella mail inviata header come `List-Unsubscribe` e `In-Reply-To` viene
 verificato contro un tenant di prova prima di ogni release, non dalla suite
 automatica; verificalo nel tuo prima di affidarti al controllo dei duplicati.
 
-SMTP, SMTP connesso e il mittente Gmail non hanno bisogno di un nuovo flusso: gli
+SMTP, SMTP connesso e i mittenti Gmail non hanno bisogno di un nuovo flusso: gli
 allegati fanno parte del MIME, che il budget MIME e `SIZE` del server (SMTP) o il
 caricamento di 35 MiB (Gmail) già limitano.
 
 ## Autorità e credenziali del prodotto
 
-Registra `AddTasselliConnectedSmtp` e/o `AddTasselliGraphMail`, poi
-risolvi `IConnectedMailTransport` nello scope di esecuzione autorizzato
+Registra `AddTasselliConnectedSmtp`, `AddTasselliGraphMail` e
+`AddTasselliConnectedGmail`, o solo quelli che ti servono, poi risolvi
+`IConnectedMailTransport` nello scope di esecuzione autorizzato
 del prodotto. SubmitAsync riceve un selettore opaco di connessione,
 l'[indice del database](doc:connected-mail#database-index) di quella connessione
 e una richiesta OutgoingMail. I selettori sconosciuti o negati restituiscono
@@ -770,7 +772,7 @@ disponibile per i chiamanti già autorizzati alla posta di sistema. Il
 [mittente Microsoft Graph solo applicazione](doc:connected-mail#app-only-microsoft-graph-sender)
 può sostituirlo.
 
-Graph richiede `IMailAccessTokenSource`. SMTP lo richiede solo per OAuth.
+Graph e Gmail richiedono `IMailAccessTokenSource`. SMTP lo richiede solo per OAuth.
 La fonte acquisisce e memorizza in cache i token tramite
 l'implementazione OAuth attendibile dell'host, serializza i rinnovi,
 protegge la persistenza, riconvalida scope e audience e impedisce l'uso
@@ -1041,6 +1043,62 @@ connessione anonima. L'accesso può appartenere a un relay, quindi neanche quest
 qualcosa sulla casella. Un verificatore scritto dall'host risponde `Unspecified` se non
 imposta `Scope`. Due verificatori per Graph fermano l'host all'avvio.
 
+### Caselle Gmail
+
+`AddTasselliConnectedGmail`, in `Tasselli.Mailing.Google`, invia dalla casella Gmail di
+una persona che ha dato il consenso. **Il token lo fornisce il tuo host.** Tasselli non
+chiede ancora il consenso, non conserva il refresh token e non lo rinnova: la RFC 0022
+descrive quel flusso, e ne esiste solo questa prima parte.
+
+```csharp
+builder.Services.AddScoped<IMailConnectionAuthority, MailboxAuthority>();
+builder.Services.AddScoped<IMailAccessTokenSource, MailboxTokens>(); // il tuo codice OAuth
+builder.Services.AddTasselliConnectedGmail();
+
+// Ciò che MailboxAuthority restituisce per una casella Gmail:
+new MailConnection(row.Id, row.Revision, MailProvider.Gmail, MailboxOwnership.User,
+    MailAuthentication.DelegatedOAuth, row.Address, MailCapability.Send, [row.Address])
+{
+    DatabaseIndex = databaseIndex,
+};
+```
+
+- **Scope.** Al token serve `https://www.googleapis.com/auth/gmail.send` e nient'altro.
+  Google lo considera uno scope sensibile ed
+  [esamina l'applicazione](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification)
+  prima che persone esterne alla tua organizzazione possano usarla senza un avviso.
+- **Casella.** `MailboxId` è l'indirizzo completo, e ogni richiesta lo indica. `me` è
+  rifiutato, perché invierebbe dalla casella a cui appartiene il token, qualunque sia. Un
+  403 per il token di un altro account diventa `AccessDenied`; questo caso non è stato
+  provato su Gmail.
+- **Autenticazione.** Solo `DelegatedOAuth`. `ApplicationOAuth` fallisce con
+  `InvalidConfiguration`; per una sola casella di un Workspace usa il
+  [mittente di sistema](doc:transactional-mail).
+- **Token.** Alla fonte viene chiesto `MailTokenAudience.Gmail`, e risponde con id,
+  revisione e [indice del database](doc:connected-mail#database-index) della
+  connessione. L'autorità viene interrogata prima del token e di nuovo subito prima che
+  la mail parta.
+- **Token rifiutato.** Se la tua fonte tiene i token in memoria, implementa
+  `IRefusedTokenSource` di `Tasselli.Mailing` sulla stessa classe. Dopo un 401 di Gmail
+  o Graph, `Invalidate` riceve il token rifiutato: eliminalo se è ancora quello che
+  tieni, e l'invio successivo ne chiede uno nuovo. Il metodo non deve generare errori.
+- **Con i token Graph solo applicazione.** Registra la tua fonte prima di
+  `AddTasselliGraphConnectionTokens`, che le passa le richieste per Gmail e i token
+  rifiutati.
+- **Limiti.** `GmailOptions` ha un timeout di 30 secondi e un budget MIME di 10 MiB per
+  impostazione predefinita. Il budget si può alzare fino ai 35 MiB che Gmail accetta, e
+  `MailConnection.MaximumMimeBytes` può abbassarlo.
+- **Esiti.** Quelli del
+  [mittente di sistema](doc:transactional-mail#configure-tasselli-for-google-workspace). Una
+  connessione interrotta dopo l'inizio del caricamento è `UnknownOutcome`.
+- **Nessun controllo e nessuna lettura.** `IConnectedMailConnectionVerifier` e
+  `IMailboxReader` rispondono `Unavailable` per una connessione Gmail, a meno che il tuo
+  host registri un proprio `IMailConnectionVerifier` o `IMailboxProviderReader`.
+
+L'outbox invia da queste caselle come da qualsiasi altra
+[connessione](doc:background-work#persist-before-delivery). Un accesso rifiutato da
+Google viene ritentato fino a `MaxAttempts`, poi l'elemento fallisce.
+
 ## Mittente Microsoft Graph solo applicazione
 
 `AddTasselliGraphSystemMail` registra un
@@ -1248,8 +1306,8 @@ esiste una modalità di test distinta. La policy dei certificati può
 essere allentata per singola connessione come descritto sopra, lasciando
 attiva la convalida globale. Vedi [compatibilità degli host](doc:host-compatibility).
 
-Entrambi gli adattatori restituiscono MailSubmission solo dopo
-l'accettazione SMTP o Graph HTTP 202. MessageId è un identificativo
+Gli adattatori restituiscono MailSubmission solo dopo
+l'accettazione SMTP, Graph HTTP 202 o Gmail HTTP 200. MessageId è un identificativo
 logico e non costituisce ricevuta di recapito, ID oggetto del provider
 o chiave di deduplicazione. Il ProviderRequestId facoltativo di Graph
 serve solo a correlare la richiesta.
@@ -1324,7 +1382,9 @@ risposta. I test Graph usano richieste HTTP effettive e parsing MIME per
 le modalità delegata e applicativa, l'isolamento di autorità e token,
 la revoca prima dell'I/O, i redirect, la classificazione degli stati,
 la limitazione di frequenza e gli esiti ambigui di annullamento e
-disconnessione. Progetti indipendenti compilano ed eseguono il nuovo
+disconnessione. Gmail connesso ha gli stessi test su un endpoint di
+caricamento in loopback e un passaggio attraverso l'outbox; nessuno lo ha
+ancora provato con un account reale. Progetti indipendenti compilano ed eseguono il nuovo
 provider e i contratti di lettura indipendenti dal provider a partire
 dai pacchetti. Le suite esistenti per sessioni, MFA e PostgreSQL restano
 necessarie per individuare regressioni. Le verifiche non includono

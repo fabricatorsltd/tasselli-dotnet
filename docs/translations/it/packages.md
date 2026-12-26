@@ -49,7 +49,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Calcolo delle occorrenze cron | `Tasselli.Scheduling.Cronos` | [Attività in background](doc:background-work) |
 | Instradamento tramite connessione e invio SMTP o Graph | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Posta in uscita](doc:mail-setup) |
 | Lettura di caselle IMAP | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit` | [Leggere una casella collegata](doc:reading-mailboxes) |
-| Invio di sistema tramite API Gmail | `Tasselli.Mailing.Google` | [Posta transazionale](doc:transactional-mail) |
+| Invio tramite API Gmail, da una casella di sistema o da caselle collegate | `Tasselli.Mailing.Google` | [Posta transazionale](doc:transactional-mail), [Gmail connesso](doc:connected-mail#gmail-mailboxes) |
 | Template revisionati con dati JSON | `Tasselli.Templating.Scriban` | [Composizione delle email](doc:connected-mail) |
 | Validatori e decoratori per gli handler | `Tasselli.Validation` | [Sviluppo](doc:authoring) |
 | Integrazione MCP progressiva nell'applicazione | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [Responsabilità dell'integrazione MCP](doc:mcp) |

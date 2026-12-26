@@ -66,6 +66,7 @@ persistence belong to your application.
 - `Tasselli.Mailing.Google` adds an app-only Gmail API sender for one
   Google Workspace mailbox through a delegated service account, with the same composer
   and token cache and no Google SDK. See [transactional mail](doc:transactional-mail).
+  It also sends from [connected Gmail mailboxes](doc:connected-mail#gmail-mailboxes).
 
 Current submission bounds are 50 total To/Cc/Bcc recipients, 10 ReplyTo addresses,
 50 References, 200 characters per message/thread ID and 500 subject characters.
@@ -209,7 +210,7 @@ token is requested. What fits in practice:
 | Transport | Bound that applies | Raw inline images |
 | --- | --- | --- |
 | SMTP and connected SMTP | `MaximumMimeBytes`, 10 MiB by default | the full 4 MiB |
-| Gmail system sender | `Gmail.MaximumMimeBytes`, 10 MiB by default | the full 4 MiB |
+| Gmail, system sender or connected | `GmailOptions.MaximumMimeBytes`, 10 MiB by default | the full 4 MiB |
 | Graph, connected or app-only | 4,000,000-byte request | about 2.1 MiB (2,190,000 bytes), less the bodies and headers |
 
 The Graph figure is `4,000,000 / (4/3 * 78/76 * 4/3)`. Keep Graph mails with
@@ -434,7 +435,7 @@ than the budget:
 | Transport | Bound that applies | Raw attachments, bodies and images included |
 | --- | --- | --- |
 | SMTP and connected SMTP | `MaximumMimeBytes`, 10 MiB by default | about 7.3 MiB |
-| Gmail system sender | `Gmail.MaximumMimeBytes`, 10 MiB by default | about 7.3 MiB |
+| Gmail, system sender or connected | `GmailOptions.MaximumMimeBytes`, 10 MiB by default | about 7.3 MiB |
 | Graph without `LargeMessages` | 4,000,000-byte request | about 2.1 MiB |
 | Graph with `LargeMessages` | `MaximumMimeBytes` and the mailbox's own size limit | up to the MIME budget |
 
@@ -517,7 +518,7 @@ Without attachments the tree is unchanged. With attachments the root is
 `multipart/mixed`: its first part is the tree of today (the text part, or
 `multipart/alternative` with the related HTML and images), followed by one part
 per attachment in the order given. SMTP, connected SMTP, connected Graph, the
-app-only Graph sender and the Gmail sender all compose through
+app-only Graph sender and both Gmail senders all compose through
 `MailMessageComposer.Create(mail, policy)`; the overload without a policy uses
 `MailAttachmentPolicy.Default`.
 
@@ -665,13 +666,14 @@ on it, keeps `Bcc` from MIME as a blind recipient and keeps headers such as
 tenant before each release, not by the automated suite; check it in yours before
 you rely on the duplicate check.
 
-SMTP, connected SMTP and the Gmail sender need no new flow: attachments are part
+SMTP, connected SMTP and the Gmail senders need no new flow: attachments are part
 of the MIME, which the MIME budget and the server's `SIZE` (SMTP) or the 35 MiB
 media upload (Gmail) already bound.
 
 ## Product authority and credentials
 
-Register `AddTasselliConnectedSmtp` and/or `AddTasselliGraphMail`, then resolve
+Register `AddTasselliConnectedSmtp`, `AddTasselliGraphMail` and
+`AddTasselliConnectedGmail`, or only those you need, then resolve
 `IConnectedMailTransport` inside the product's authorized execution scope. Its
 SubmitAsync receives an opaque connection selector, the
 [database index](doc:connected-mail#database-index) of that connection and an
@@ -700,7 +702,7 @@ The old deployment-level AddTasselliMail/IMailTransport path remains available
 for already authorized system-mail callers. The
 [app-only Microsoft Graph sender](doc:connected-mail#app-only-microsoft-graph-sender) can replace it.
 
-Graph requires `IMailAccessTokenSource`; SMTP requires it only for OAuth. It must
+Graph and Gmail require `IMailAccessTokenSource`; SMTP requires it only for OAuth. It must
 acquire/cache tokens through the host's trusted OAuth implementation, serialize refresh,
 protect persistence, recheck scopes/audience and fence disconnects. For app-only
 Graph connections Tasselli supplies it: see
@@ -959,6 +961,61 @@ anonymous connection. The login may belong to a relay, so it proves nothing abou
 the mailbox either. A verifier written by the host answers `Unspecified` unless it
 sets `Scope`. Two verifiers for Graph stop the host at start.
 
+### Gmail mailboxes
+
+`AddTasselliConnectedGmail`, in `Tasselli.Mailing.Google`, sends from the Gmail
+mailbox of a person who gave consent. **Your host supplies the token.** Tasselli does
+not ask for the consent, store the refresh token or renew it yet: RFC 0022 describes
+that flow, and only this first part of it exists.
+
+```csharp
+builder.Services.AddScoped<IMailConnectionAuthority, MailboxAuthority>();
+builder.Services.AddScoped<IMailAccessTokenSource, MailboxTokens>(); // your OAuth code
+builder.Services.AddTasselliConnectedGmail();
+
+// What MailboxAuthority returns for a Gmail mailbox:
+new MailConnection(row.Id, row.Revision, MailProvider.Gmail, MailboxOwnership.User,
+    MailAuthentication.DelegatedOAuth, row.Address, MailCapability.Send, [row.Address])
+{
+    DatabaseIndex = databaseIndex,
+};
+```
+
+- **Scope.** The token needs `https://www.googleapis.com/auth/gmail.send` and nothing
+  else. Google calls it a sensitive scope and
+  [reviews the application](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification)
+  before people outside your organization can use it without a warning.
+- **Mailbox.** `MailboxId` is the full address, and every request names it. `me` is
+  refused, because it would send from whichever mailbox the token belongs to. A 403 for
+  the token of another account becomes `AccessDenied`; this case has not been tried on
+  Gmail itself.
+- **Authentication.** Only `DelegatedOAuth`. `ApplicationOAuth` fails with
+  `InvalidConfiguration`; for one mailbox of a Workspace, use the
+  [system sender](doc:transactional-mail).
+- **Token.** The source is asked for `MailTokenAudience.Gmail` and answers with the id,
+  revision and [database index](doc:connected-mail#database-index) of the connection.
+  The authority is asked before the token and again just before the mail leaves.
+- **Refused token.** If your source keeps tokens in memory, implement
+  `IRefusedTokenSource` of `Tasselli.Mailing` on the same class. After a 401 from Gmail
+  or Graph, `Invalidate` receives the refused token: drop it if it is still the one you
+  hold, and the next send asks for a new one. The method must not throw.
+- **With app-only Graph tokens.** Register your source before
+  `AddTasselliGraphConnectionTokens`, which passes Gmail requests and refused tokens on
+  to it.
+- **Limits.** `GmailOptions` has a timeout of 30 seconds and a MIME budget of 10 MiB by
+  default. The budget can be raised up to the 35 MiB that Gmail accepts, and
+  `MailConnection.MaximumMimeBytes` can lower it.
+- **Outcomes.** Those of the
+  [system sender](doc:transactional-mail#configure-tasselli-for-google-workspace). A
+  connection cut after the upload began is `UnknownOutcome`.
+- **No check and no reading.** `IConnectedMailConnectionVerifier` and `IMailboxReader`
+  answer `Unavailable` for a Gmail connection, unless your host registers its own
+  `IMailConnectionVerifier` or `IMailboxProviderReader`.
+
+The outbox sends from these mailboxes like from any other
+[connection](doc:background-work#persist-before-delivery). A sign-in that Google refuses
+is retried until `MaxAttempts`, then the item fails.
+
 ## App-only Microsoft Graph sender
 
 `AddTasselliGraphSystemMail` registers a Graph
@@ -1146,7 +1203,8 @@ over cleartext require their own explicit opt-in. Numeric loopback has a separat
 test mode. Per-connection certificate relaxation is available as documented above;
 it does not disable validation globally. See [host compatibility](doc:host-compatibility).
 
-Both adapters return MailSubmission only after SMTP acceptance or Graph HTTP 202.
+The adapters return MailSubmission only after SMTP acceptance, Graph HTTP 202 or
+Gmail HTTP 200.
 The logical MessageId is not a delivery receipt, provider object ID or deduplication
 key. Graph's optional ProviderRequestId is request correlation only.
 
@@ -1212,6 +1270,8 @@ Real loopback SMTP tests cover old API compatibility, rich envelopes, password a
 XOAUTH2, rejection and response loss. Graph tests use actual HTTP requests and MIME
 parsing for delegated/application modes, authority/token isolation, revocation before
 I/O, redirects, status classification, throttling and ambiguous cancellation/disconnect.
+Connected Gmail has the same tests over a loopback upload endpoint and one run through
+the outbox; nobody has tried it with a real account yet.
 Independent packed consumers compile/run the new provider and provider-free reader
 contracts. Existing session/MFA/PostgreSQL suites remain required regression gates.
 No live mailbox/provider registration or delivery-to-recipient claim is made.

@@ -48,7 +48,7 @@ only in the integration layer that actually needs it.
 | Cron calculation | `Tasselli.Scheduling.Cronos` | [Background work](doc:background-work) |
 | Connection dispatch and SMTP/Graph sending | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Outgoing mail](doc:mail-setup) |
 | Reading IMAP mailboxes | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit` | [Read a connected mailbox](doc:reading-mailboxes) |
-| Gmail API system sending | `Tasselli.Mailing.Google` | [Transactional mail](doc:transactional-mail) |
+| Gmail API sending, from one system mailbox or connected mailboxes | `Tasselli.Mailing.Google` | [Transactional mail](doc:transactional-mail), [connected Gmail](doc:connected-mail#gmail-mailboxes) |
 | Reviewed JSON-data templates | `Tasselli.Templating.Scriban` | [Mail composition](doc:connected-mail) |
 | Validators and handler decorators | `Tasselli.Validation` | [Authoring](doc:authoring) |
 | Progressive application MCP | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [MCP boundaries](doc:mcp) |

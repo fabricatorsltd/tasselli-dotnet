@@ -336,6 +336,16 @@
   perché la chiave di hash degli account del loro store non si legge o manca (RFC
   0021). Nota di aggiornamento: nulla da cambiare; un tuo controllo che legge
   `Unreadable` ora vede queste righe.
+- Invia dalla casella Gmail di una persona che ha dato il consenso (RFC 0022).
+  `AddTasselliConnectedGmail` in `Tasselli.Mailing.Google` aggiunge il trasporto per
+  il nuovo `MailProvider.Gmail`, con i limiti, gli allegati e gli errori del mittente
+  di sistema. L'host fornisce il token per il nuovo `MailTokenAudience.Gmail`, con lo
+  scope `gmail.send`: Tasselli non gestisce ancora il consenso e non rinnova i token.
+  Una fonte dei token con una cache può implementare la nuova `IRefusedTokenSource` di
+  `Tasselli.Mailing`, e un 401 di Gmail o Graph le consegna il token rifiutato. Note
+  di aggiornamento: un host che non lo registra non vede cambiamenti; una tua
+  espressione `switch` su `MailProvider` o `MailTokenAudience` senza un caso
+  predefinito riceve un avviso del compilatore.
 
 ## 0.39.2 (2026-12-24)
 
