@@ -107,7 +107,7 @@ Proposed until a change accepts it.
 | [0019](0019-mail-for-many-mailboxes.md) | Mail for many mailboxes | Implemented | 0.39.0 |
 | [0020](0020-reading-mailboxes.md) | Reading connected mailboxes | Accepted | Not scheduled |
 | [0021](0021-recovery-after-a-restore.md) | Recovery after a restore | Accepted | Not scheduled |
-| [0022](0022-mailboxes-connected-by-consent.md) | Mailboxes connected by consent | Proposed | Not scheduled |
+| [0022](0022-mailboxes-connected-by-consent.md) | Mailboxes connected by consent | Accepted | Not scheduled |
 | [0023](0023-workflows.md) | Workflows drawn at run time | Proposed | Not scheduled |
 | [0024](0024-provider-connection-test.md) | Test the connection of a sign-in provider | Accepted | Not scheduled |
 | [0025](0025-signed-service-calls.md) | Signed calls between services | Proposed | Not scheduled |

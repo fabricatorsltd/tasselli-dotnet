@@ -1,10 +1,10 @@
 # RFC 0022: Mailboxes connected by consent
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-24
-- Discussion: None yet
-- Tracking issue: None yet
+- Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/70
+- Tracking issue: [#71](https://github.com/fabricatorsltd/tasselli-dotnet/issues/71)
 - Supersedes: None
 - Superseded by: None
 
@@ -35,7 +35,7 @@ mailbox of a person who consents, and Gmail:
 
 ### What the providers do
 
-Read in the official documentation on 2026-12-24.
+Read in the official documentation on 2026-12-24, and on 2026-12-26 for large messages.
 
 | | Microsoft 365 | Google |
 | --- | --- | --- |
@@ -74,13 +74,18 @@ sign-in.
 ### Connect
 
 ```csharp
-app.MapPost("/mailboxes/{id}/connect", async (string id, HttpContext http,
-    Mailboxes mailboxes, MailboxConsentFlow flow, CancellationToken ct) =>
+app.MapPost("/mailboxes/{id}/connect", async (string id, bool? small, HttpContext http,
+    Mailboxes mailboxes, IMailboxGrantStore grants, MailboxConsentFlow flow, CancellationToken ct) =>
 {
     Mailbox mailbox = await mailboxes.RequireOwnAsync(id, ct); // the host's rule
+    MailboxGrant? before = await grants.FindAsync(mailbox.Id, null, ct);
     await flow.BeginAsync(http, new MailboxConsentRequest(
-        "google-mail", mailbox.Id, DatabaseIndex: null, mailbox.Revision,
-        MailCapability.Send, "/settings/mailboxes"));
+        mailbox.ProviderId, mailbox.Id, DatabaseIndex: null, mailbox.Revision,
+        MailCapability.Send, "/settings/mailboxes")
+    {
+        // The choice of the person, then what the mailbox had, then the default.
+        LargeMessages = small is null ? before?.LargeMessages ?? true : !small.Value,
+    });
 });
 app.MapPost("/mailboxes/finish", (HttpContext http, MailboxConsentFlow flow, CancellationToken ct) =>
     flow.FinishAsync(http, ct));
@@ -88,9 +93,9 @@ app.MapPost("/mailboxes/finish", (HttpContext http, MailboxConsentFlow flow, Can
 
 The page calls the first route with `fetch`. `BeginAsync` answers 200 with
 `{ "authorizationUrl": "..." }` and the cookies of the flow, and the page goes to that
-address. The person chooses the account at Google and agrees. The page they return to
-finds `?mailbox=finish` and posts to the second route. The host then saves its own row
-and the consent in one transaction:
+address. The person chooses the account at the provider and agrees. The page they
+return to finds `?mailbox=finish` and posts to the second route. The host then saves
+its own row and the consent in one transaction:
 
 ```csharp
 public sealed class ConnectMailbox(IDbContextFactory<AppDb> databases, IMailboxGrantWriter grants)
@@ -111,15 +116,32 @@ public sealed class ConnectMailbox(IDbContextFactory<AppDb> databases, IMailboxG
 
 From here on the mailbox is an ordinary `MailConnection` with `DelegatedOAuth`.
 
+### When the organization does not allow it
+
+By default a Microsoft mailbox can send large messages, such as a quote with its
+drawings. For this Microsoft wants `Mail.ReadWrite`, and in many organizations only an
+administrator can approve it. The person then sees a page of Microsoft that says so, and
+may never come back to the host. So the page of the host always shows two buttons while
+a Microsoft mailbox is not connected or its consent has ended:
+
+- **Connect**, the default;
+- **Connect for small messages only**, the same route with `?small=true`, for a person
+  whose organization refused or who does not want to give the larger permission.
+
+The other way is the administrator: once they approve, the person presses the first
+button again.
+
 ### Reconnect and disconnect
 
-When a consent ends, queued mail waits. The host tells the person, who connects
-again with the same button and must choose the same account. To disconnect, the
-host disables its row and calls `grants.DisconnectAsync(id, db)` in the same
-transaction.
+When a consent ends, queued mail waits. The host tells the person, who connects again
+and must choose the same account. The route above asks for what the mailbox had, so a
+person who chose the small permission does not meet the larger one. Changing to it is a
+button of its own, with `?small=false`. To disconnect, the host disables its row and
+calls `grants.DisconnectAsync(id, db)` in the same transaction.
 
-For Microsoft the page must say that the permission stays listed in the person's
-account until they remove it there.
+For Microsoft the page must say that the permission, by default over all mail of the
+mailbox, stays in force at Microsoft until the person or an administrator removes it
+there.
 
 ## Reference-level explanation
 
@@ -174,6 +196,12 @@ public sealed record MailboxConsentRequest(
     MailCapability Capabilities, string ReturnPath)
 {
     public string? LoginHint { get; init; }
+
+    /// <summary>
+    /// Asks Microsoft for Mail.ReadWrite too, which a mail over about 2 MB needs. False asks for
+    /// Mail.Send alone. Changes nothing at Google.
+    /// </summary>
+    public bool LargeMessages { get; init; } = true;
 }
 
 public sealed record MailboxConsent(
@@ -197,12 +225,13 @@ public interface IMailboxConsentCompletion
    step-up rule of the host (question 11). It refuses an impersonation session, as
    linking does.
 2. **State.** Connection id, database index, connection revision, capabilities,
-   subject, session binding, nonce and return path travel in the state of the
-   ASP.NET handler. It is encrypted, lasts 10 minutes and is tied to a cookie of
-   that browser. None of these values is read from the query. `IOneTimeIntentStore`
-   gets a row with the id of the flow, the subject, the hash of a secret kept in the
-   state and, as credential version, the security version of the signed-in person. The
-   row lasts 15 minutes, as long as the state and the cookie of the finish together.
+   `LargeMessages`, subject, session binding, nonce and return path travel in the
+   state of the ASP.NET handler. It is encrypted, lasts 10 minutes and is tied to a
+   cookie of that browser. None of these values is read from the query.
+   `IOneTimeIntentStore` gets a row with the id of the flow, the subject, the hash of
+   a secret kept in the state and, as credential version, the security version of the
+   signed-in person. The row lasts 15 minutes, as long as the state and the cookie of
+   the finish together.
 3. **Redirect.** The person always chooses the account (`prompt=select_account`).
    Google also gets `access_type=offline` and `prompt=consent`, without which a
    returning person brings no refresh token. `LoginHint` fills in an address and
@@ -223,8 +252,9 @@ public interface IMailboxConsentCompletion
    nonce. A refresh token must be present, and every scope needed must be granted:
    Google lets the person [leave some
    out](https://developers.google.com/identity/protocols/oauth2/resources/granular-permissions).
-   A connection that already has a consent accepts only the same account (question
-   10): issuer and `sub` for Google, `tid` and `oid` for Microsoft.
+   A scope that was not asked for is no error, because Microsoft can return one that
+   was approved before. A connection that already has a consent accepts only the same
+   account (question 10): issuer and `sub` for Google, `tid` and `oid` for Microsoft.
 7. **Completion.** The host checks again and saves. The revision stops a second flow
    for the same mailbox, for example from another tab. Tasselli then reads the grant
    back, so a completion that forgot it is a failure.
@@ -259,29 +289,126 @@ still run. A flow that fails after step 6 drops the token and does not revoke it
 - **The address is a label, not proof.** The administrator of a foreign directory
   writes `mail` there. A host must not use it to find an account, admit someone
   to a company or confirm a domain.
-- Microsoft work and school accounts only: `common` and `consumers` fail at start
-  (question 6).
+- Microsoft work and school accounts only: `common` and `consumers` fail at start.
+  Personal accounts are not supported (question 6).
 
 ### Scopes
 
 | Capability | Microsoft Graph | Google | Who must agree |
 | --- | --- | --- | --- |
 | Always | `openid profile offline_access User.Read` | `openid email` | The person |
-| `Send` | `Mail.Send` | `gmail.send` | The person, unless the organization restricts it |
+| `Send`, the default | `Mail.Send Mail.ReadWrite` | `gmail.send` | Microsoft: often an administrator. Google: the person, unless the organization restricts it |
+| `Send` with `LargeMessages = false` | `Mail.Send` | `gmail.send` | The person, unless the organization restricts it |
 | `Read` | `Mail.Read` | `gmail.readonly` | Microsoft: often an administrator. Google: the person, after the assessment described below (question 7) |
 
-- **Ask late.** Connect for sending first, and for reading when it is needed. The
-  [default policy of a new Microsoft
+- **`Mail.ReadWrite` often needs an administrator.** The [default policy of a new
+  Microsoft
   tenant](https://learn.microsoft.com/entra/identity/enterprise-apps/manage-app-consent-policies#microsoft-recommended-current-settings)
   lets a person approve `Mail.Send` but not `Mail.Read` or `Mail.ReadWrite`.
-- **Ask for the whole set each time.** The second flow asks for sending and
-  reading and replaces the grant. Google's `include_granted_scopes` stays off,
+- **Reading is not in the first version** (question 7). Until then `BeginAsync` refuses
+  every capability other than `Send`. `ListFolders` will need the scopes of `Read`.
+- **Ask for the whole set each time.** A later flow asks for everything the mailbox
+  needs and replaces the grant. Google's `include_granted_scopes` stays off,
   because it adds every scope the person ever gave to the project.
-- **`LargeMessages`** of the Graph transport needs `Mail.ReadWrite`, not asked for
-  here (question 12). Such a mail fails with `AccessDenied`.
 - **Gmail through SMTP or IMAP** needs `https://mail.google.com/`, which can also
   [delete all mail](https://developers.google.com/workspace/gmail/api/auth/scopes).
   Tasselli uses the Gmail API.
+
+### Large messages
+
+A Microsoft mailbox sends a mail in one request of at most 4,000,000 bytes, which leaves
+about 2.1 MiB for files and images. Quotes and invoices exceed that. A larger mail goes
+out as a draft with uploaded files, the existing flow of `GraphMailOptions.LargeMessages`,
+and [the upload needs
+`Mail.ReadWrite`](https://learn.microsoft.com/graph/outlook-large-attachments#permissions).
+So a consent asks for it by default (question 12).
+
+**How large.** Up to the limits of the host, by default 6 MiB of attachments
+(`MailAttachmentOptions.MaximumTotalBytes`) and 10 MiB for the whole mail
+(`GraphMailOptions.MaximumMimeBytes`). A host raises both to send more, up to the limit
+of the mailbox, [35 MB unless the administrator changed
+it](https://learn.microsoft.com/office365/servicedescriptions/exchange-online-service-description/exchange-online-limits#message-limits).
+Above 8 MiB for one mail, queued files go by reference.
+
+**Files just under 3 MiB.** Today a file between about 2,999,000 bytes and 3 MiB is refused
+before any request, because it does not fit the direct request and Microsoft wants [3 MB for
+an upload](https://learn.microsoft.com/graph/outlook-large-attachments#errors). The transport
+will try the upload for it too, and turn the documented refusal,
+`ErrorAttachmentSizeShouldNotBeLessThanMinimumSize`, into `MessageTooLarge` after it has
+removed the draft.
+
+**From the consent to the transport.** The grant records `LargeMessages` as it was asked
+for. The transport asks the token source, through a new member of
+`IMailAccessTokenSource` with a default body, so that no existing source changes:
+
+```csharp
+/// <summary>Whether this connection may send large messages; null leaves it to the transport's options.</summary>
+Task<bool?> AllowsLargeMessagesAsync(MailConnection connection, CancellationToken cancellationToken) =>
+    Task.FromResult<bool?>(null);
+```
+
+| Answer | Mail over the request limit |
+| --- | --- |
+| `null`: app-only connections, the sources that hosts have today, no grant | `GraphMailOptions.LargeMessages` decides, off by default, as today |
+| `true` | Sent as a draft, also with the option off |
+| `false` | `MessageTooLarge`, also with the option on |
+
+The source of `AddTasselliMailboxTokens` answers from the grant and passes the question on
+for connections that are not its own, as the source of RFC 0019 does. The transport asks
+only for a mail over the limit and before it wants a token, so the order of today stays.
+The host has nothing to copy and cannot forget it. With `AddTasselliMailboxTokens`, start
+refuses a `GraphMailOptions.MaximumRequestBytes` below 4,000,000, as it does today with the
+option on.
+
+**A mail too large for a small mailbox** fails with `MessageTooLarge`, and with
+`ProviderRequest` in its `SizeViolation`, before any token or request. It is not tried
+again and not held, also when the consent has ended, because waiting changes nothing. To
+know beforehand, the host reads `MailboxGrant.LargeMessages` and compares the files and
+images of the mail with 2 MiB. Above it, the page offers the person to connect again with
+the larger permission. A mail that has already failed is not sent afterwards: the host
+queues it again.
+
+**When the administrator has to approve.** Microsoft [tells the person to ask an
+administrator](https://learn.microsoft.com/entra/identity-platform/application-consent-experience),
+or lets them send a request if the organization has turned that on. What comes back to
+the callback, if anything, is not verified. The host has saved nothing: the mailbox stays
+as it was, and the two buttons are still there. The second try is a new flow with
+`LargeMessages = false`. Tasselli never goes down to the small permission by itself,
+because the host would then promise large messages that fail. For the administrator to
+approve it for everyone, the registration of the application has to [list
+`Mail.ReadWrite`](https://learn.microsoft.com/entra/identity-platform/application-consent-experience)
+too.
+
+**From small to large** is a new flow with the default, for the same account. It
+replaces the grant when it succeeds. If the person leaves or the organization refuses,
+the old grant stays and goes on sending small messages.
+
+**From large to small** is a new flow with `LargeMessages = false`. From then on Tasselli
+asks for `Mail.Send` only and never takes the draft route, but this does not reduce the
+consent at Microsoft: a refresh token is [valid for all permissions already
+approved](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-auth-code-flow#refresh-the-access-token).
+To take the permission away, the person or an administrator removes the application's
+consent at Microsoft, and the person connects again with the small one. If a
+large message had failed and its draft could not be removed, the draft now stays in Drafts,
+because only the draft route looks for it.
+
+**Gmail** needs nothing more. `gmail.send` is enough for [the method that
+sends](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send),
+which takes up to 36,700,160 bytes (`maxSize` in the [description of the
+API](https://gmail.googleapis.com/$discovery/rest?version=v1)). A personal account has [25 MB
+of attachments](https://support.google.com/mail/answer/6584). `LargeMessages` is recorded
+and has no effect.
+
+**Text for the page of the host**, next to the first button for Microsoft:
+
+> Microsoft will ask you to let this application read and change all mail in your
+> mailbox. Microsoft requires this to send messages with more than about 2 MB of files. The
+> application uses it to prepare those messages in Drafts and to check that they were not
+> already sent. If you or your organization do not want this, choose "Connect for small
+> messages only".
+
+What this text says about the use is true of Tasselli. A host that does more with the
+permission has to say so.
 
 ### Storage
 
@@ -290,7 +417,8 @@ namespace Tasselli.Application.Mailing;
 
 public sealed record MailboxGrant(
     string ConnectionId, short? DatabaseIndex, long Version, string ProviderId, string? SubjectKey,
-    MailCapability Capabilities, DateTimeOffset RenewedAt, DateTimeOffset? EndedAt, string? ProtectedPayload);
+    MailCapability Capabilities, bool LargeMessages, DateTimeOffset RenewedAt, DateTimeOffset? EndedAt,
+    string? ProtectedPayload);
 
 public interface IMailboxGrantStore
 {
@@ -307,11 +435,11 @@ public interface IMailboxGrantStore
   implements the port. The pass and the erasure described below belong to the EF
   Core store, so this host runs its own under the same rules, with
   `MailboxGrants.RenewAsync(grant)` and `RevokeAsync(grant)`, which open the seal.
-- **Sealed by Tasselli.** The payload holds the refresh token, the client id, the
-  granted scopes and the provider account. `ISecretProtector` seals it for one
-  database index and connection id, so a copied row does not open elsewhere. Outside
-  the seal there is only a hash of the account, keyed as in RFC 0009. Access tokens
-  stay in memory.
+- **Sealed by Tasselli.** The payload holds the refresh token, the client id, the scopes
+  asked for and the provider account. `ISecretProtector` seals it for one database index
+  and connection id, so a copied row does not open elsewhere. Outside the seal there are
+  only hashes of the account and of the person, keyed as in RFC 0009. Access tokens stay
+  in memory.
 - **One row for each connection, in its database.** `IMailboxGrantWriter`, the EF
   Core part, adds its changes to the context of the caller, as `IMailOutboxWriter`
   does, so they share the transaction of the host.
@@ -328,6 +456,9 @@ membership again. The pass and the erasure go through every database of
 with the audiences `MicrosoftGraph` and `Gmail`. Everything else goes to the
 source registered before.
 
+- **Scopes.** A renewal asks for the scopes of the grant and nothing more. If an
+  administrator takes one of them away, the consent ends and the person connects again,
+  with the small permission if needed.
 - **Cache.** The rules of RFC 0019. The code moves to `Tasselli.Mailing`, and each
   source has an instance of its own, so that one never uses up the limit of the other.
   `GraphConnectionTokenCache`, with `Forget`, and `GraphConnectionTokenOptions` stay
@@ -428,18 +559,82 @@ flow still finds it, and is deleted then.
 
 ### Erasure, audit and metrics
 
-- **Erasure (question 4).** A participant ends every consent the subject gave, also
-  for a mailbox shared by a company: the consent was that person's. It leaves the same
-  rows, with the same wait, and reports `Partial` with a rerun until they hold no
-  token. A consent that someone else gave for the same Google account survives in that
+- **Erasure (question 4).** A participant ends every consent the subject gave, also for
+  a mailbox shared by a company: the consent was that person's. It leaves the same rows,
+  with the same wait, and reports `Partial` with a rerun until they hold no token. Every
+  row of `mailbox_revocations`, also one left by a disconnect or a recovery, has the
+  keyed hash of its subject while it holds a token, and the participant finds it by
+  that. A consent that someone else gave for the same Google account survives in that
   database and ends in the others. In `mailbox_grants` an ended row without token,
-  account or subject stays, so that queued mail is held until someone connects the
-  mailbox again, with any account.
+  account or subject stays, with its `LargeMessages`, so that queued mail is held until
+  someone connects the mailbox again, with any account. The repeated call revokes the
+  rows of the subject that are due by itself, with the same claim, and does not count on
+  the pass.
 - **Audit.** The host audits connect and disconnect in its own transactions. What
   happens with nobody present (ended, revoked, not supported, abandoned) reaches
   `IMailboxGrantObserver` with the context of that transaction.
 - **Counters** by provider and outcome, for flows, renewals, ended consents and
   revocations. No address, account, connection or token in a log, metric or error.
+
+### After a restore
+
+RFC 0021 wants a recovery step, or a reason, for every table and worker. The EF Core store
+brings two steps. `tasselli.mailbox-grants.keys` reads the newest sealed rows of both
+tables, up to 100, as the other key steps do. `tasselli.mailbox-grants`, in the stage
+`Outgoing`, works on both tables and answers for the pass.
+
+| What went back | In production |
+| --- | --- |
+| A consent disconnected after the restore point, on a host with a history | It is live again, and at Microsoft its token still works. A new event of `IRecoveryHistory`, `MailboxDisconnected(string ConnectionId)`, names it. The step does what the disconnect did: it deletes the grant and leaves its row in `mailbox_revocations`. An event from just before the restore point can end a consent given right after it; the person connects again |
+| The same, on a host `WithoutHistory` | Nobody can say which ones. Every consent stays, nothing goes to `mailbox_revocations`, and the report counts them. See below |
+| A change from large to small | The larger grant is live again. The host writes `MailboxDisconnected` for this change too, so the grant is deleted and the person chooses again; until then the mail of that mailbox fails and is not held. Without a history the larger grant stays, and the report says so |
+| A token replaced since | Nothing to do. Google keeps the token, and Microsoft does not revoke the old one when it is used. One that has expired ends at its next renewal |
+| A consent that ended since | It ends again at its next renewal, and the three days start then |
+| A consent given since | Its token is lost. A mailbox with an older consent goes on with that one. Without one the person connects again; until then the lost consent stays at the provider, unless it is removed there, and the report says so |
+| A revocation already done | It stays and is done again, which answers `AlreadyInvalid` |
+| A revocation that a later completion had deleted | It is done now, and ends that later consent too, whose token was lost anyway. The rule of the last consent protects the ones in the database |
+| Mail held for an ended consent | It is due within 15 minutes, so the step `tasselli.mail` usually turns it into `UnknownOutcome` like all other mail that was due; what is due later stays `Pending`, which is safe. The person connects first, then an operator requeues it, within the 7 days of RFC 0021: the three days count from the stored end and can be over |
+| A flow in progress | `tasselli.one-time-intents` deletes its row, so its finish fails |
+
+- **Why consents stay without a history.** Ending all of them would make everyone connect
+  again for the few who had disconnected. API keys and
+  passwords are treated the same way: the old ones work again, and the report says so. The
+  price is real. The row of the host went back too, so a mailbox that a person had
+  disconnected sends again as soon as the host starts, also the mail that was due later.
+  At Google a completed revocation makes the token fail at its next renewal. At Microsoft
+  nothing was revoked, the token works, and the pass keeps renewing it.
+- **Erased people.** Without a history no erasure is repeated, so their mailboxes are
+  connected again too. The first line of the report, which already warns of erased people,
+  says this too.
+- **The report** counts the consents that stay, for each provider, those ended by the
+  history, those already ended, those that cannot be read and the rows that wait for a
+  revocation. A grant that has to end but cannot be read is deleted without a revocation.
+  While any step was done without a history it also says:
+
+  > Mailboxes disconnected after the restore point are connected again and can send, and
+  > those changed to small messages have the larger permission again. Before you start
+  > the processes, compare the host's list of mailboxes with what you know, and disable
+  > and disconnect those that should not be there. At Microsoft the old token still works.
+
+- **A later attempt with a history** ends exactly the consents it names, because the first
+  one ended none.
+- **The history has to know the disconnects.** A host that connects mailboxes and has a
+  history writes each disconnect, and each change from large to small, to it, outside the
+  database, and returns `MailboxDisconnected`. If it does not, the mailbox comes back
+  connected as without a history, but the recovery cannot notice. The guide says so.
+- **The row of the host** went back too. The host repeats its own disconnects in a step of
+  its own.
+- **A copy** deletes both tables without a call to the provider and without opening a seal.
+  A row that stayed would let a test host end the consents of production. The mailboxes
+  then have no grant, and their mail fails.
+- **Erasures.** The recovery starts no worker, which is why the repeated call above
+  revokes by itself. The run waits for it once, about 20 minutes.
+  `AcceptIncompleteErasures`, which today accepts only the provider grants, accepts this
+  store too when only the provider did not answer.
+- **RFC 0021 changes with it:** its table of steps, its list of events, the text on
+  `AcceptIncompleteErasures` and the check behind it, which names only the provider grants.
+- **A host with its own `IMailboxGrantStore`** writes its own step with the same rules.
+- A host with a database for each tenant has no recovery yet, as RFC 0021 says.
 
 ### Gmail as a connected mailbox
 
@@ -448,8 +643,10 @@ flow still finds it, and is deleted then.
 system sender. It asks the authority before the token and again before it sends. A
 host with its own token source can use it without the rest of this RFC.
 
-Reading follows RFC 0020. Its Graph reader can use these tokens; Gmail needs a
-reader over the Gmail API with the same contracts.
+Reading comes later (question 7). RFC 0020 is accepted, and its contracts and the IMAP
+reader exist. The Graph reader is still to be written and will use these tokens, for the
+folders in `MailConnection.ReadableFolders`. Gmail needs a reader over the Gmail API with
+the same contracts.
 
 **Delegation for a whole Workspace** is a separate case: an administrator allows a
 service account to act for any user, and no person consents. It would be
@@ -482,14 +679,23 @@ in the directories of customers.
   their meaning: `MailProvider.Gmail` and `MailTokenAudience.Gmail`. Only a host that
   creates such a connection meets them. A `switch` expression without a default gets a
   compiler warning, as RFC 0009 accepted for `ExternalClientAuthentication`.
-- `MailSubmissionException.Hold` and `MailFailureVerdict.SpendsAttempt`, true by
-  default, are new properties. No constructor changes. `WithTransport` copies the
-  exception field by field and has to copy `Hold`.
+- `MailSubmissionException.Hold` and `MailFailureVerdict.SpendsAttempt`, true by default, are
+  new properties. No constructor changes. `WithTransport` copies the exception field by
+  field and has to copy `Hold`.
+- `IMailAccessTokenSource.AllowsLargeMessagesAsync` has a default body. A source without it
+  keeps the behavior of `GraphMailOptions.LargeMessages`, whose default stays off.
+- **Hosts with `GraphMailOptions.LargeMessages` on** see one change, for a file just under
+  3 MiB, which always fails today. It now needs a token and a draft before it is sent or
+  refused, so a token that fails is tried again, and the draft shows in Drafts for a
+  moment, or longer if its removal fails.
 - The public types of `AddTasselliGraphConnectionTokens`, released in 0.39.0, keep
   their package, names, defaults and behavior. Only the start check changes: it also
   accepts the source of mailboxes in front of its own.
 - A host that calls none of the new registrations sees no new table, route,
-  background work or behavior. No existing table changes.
+  background work or behavior, apart from the file just under 3 MiB above. No existing
+  table changes.
+- `MailboxDisconnected` is a new `RecoveryEvent`. Only a host that connects mailboxes has
+  to return it.
 
 ### Test plan
 
@@ -506,6 +712,20 @@ in the directories of customers.
   new id, before and after the disconnect; a completion before, during and after the
   call of a revocation; a disconnect during a completion; a node that dies with a
   claim; two Google providers with one account; an erasure while a provider is down.
+- Large messages: the scopes asked for with and without the default; `Mail.ReadWrite`
+  missing from the answer; each answer of the token source with the option on and off; a
+  source without the new member, with no token asked for before the refusal; a mail over
+  the limit from a small mailbox, with no token, no second try and no hold, also with an
+  ended consent; a file just under 3 MiB, accepted and refused, with the draft removed;
+  small to large and back, also refused halfway; a small mailbox that connects again,
+  also after an erasure; Gmail with both values.
+- Recovery, in `Tasselli.Recovery.Tests`: every row of the table above, with and without
+  a history; without one, all consents kept, no new revocation and no call; a first
+  attempt without a history and a second with it, which ends only the named ones; a run
+  stopped and resumed; a copy that makes no call and needs no key; an erasure that
+  revokes with no worker running, and one whose provider is down.
+  `RecoveryCoverageTests` gets the two tables, the pass and the two steps, which it also
+  looks for in the table of RFC 0021.
 - Nothing registered: no service, route or model change.
 
 By hand, and **not yet verified**:
@@ -518,14 +738,18 @@ By hand, and **not yet verified**:
 | The size of the finish cookie with a Microsoft code | A browser drops a cookie over about 4 KB, and servers limit the size of all headers |
 | The finish within the life of a Microsoft code, on a slow page | Otherwise people see `failed` and start again |
 | A Google account without Gmail | Consent may succeed and only the first send fail |
-| What each provider returns when an administrator must approve | Decides whether `denied` needs a finer value |
+| What each provider returns when an administrator must approve | Decides whether `denied` needs a finer value. At Microsoft this is likely to be common |
+| Whether a token asked for with `Mail.Send` alone still carries a `Mail.ReadWrite` approved before | Microsoft does not say so clearly. The text assumes that it does |
+| A large message with a delegated token of the mailbox's own user | The draft flow was built against a fake server |
+| An upload of a file between 2,999,000 bytes and 3 MiB | Microsoft writes "3 MB". If it is accepted, the gap for files just under 3 MiB closes |
 | A renamed Google address | The old one in the path should be refused or still work |
 
 ### Delivery plan
 
 1. The Gmail transport and the two enum members, which can ship alone.
 2. Together: the renewal, the token source, the port and the hold in the outbox; the
-   flow; the EF Core store, the pass and the erasure.
+   flow; the large messages; the EF Core store, the pass, the erasure and the recovery
+   steps, with the changes to RFC 0021.
 3. The guide, with the registration at both providers.
 
 ## Security considerations
@@ -540,14 +764,26 @@ By hand, and **not yet verified**:
 | Stolen database | A dump with refresh tokens | Sealed payloads; of the account only the keyed hash is outside |
 | Mail from the wrong person | A reconnection chooses another account | Refused while a consent exists, ended or not. After a disconnect or an erasure the host decides |
 | Use after disconnect | A node still holds an access token | The authority refuses before each send |
+| More access than sending needs | The default consent at Microsoft covers all mail | See below; `LargeMessages = false` asks for `Mail.Send` alone |
+| A disconnected mailbox comes back | A restore brings back its token | With a history the recovery step ends it. Without one it stays live, and the report says so |
 
 - **An unauthenticated caller** learns nothing and writes nothing: begin and finish
   need a session, and a callback without its cookie gets the generic refusal. The host
   removes the rows of begin with `AddTasselliIdentityCleanup` or its own purge.
-- **Not protected.** Whoever controls the host process can use every
-  connected mailbox, and an access token already issued lives for about an hour.
-- **After a restore** an old Microsoft token can still work for a mailbox that was
-  disconnected later. The recovery run of RFC 0021 has to end such grants.
+- **The default exposes the whole mailbox at Microsoft.** `Mail.ReadWrite` lets an
+  application [create, read, update and delete
+  mail](https://learn.microsoft.com/graph/permissions-reference#mailreadwrite). Tasselli
+  uses it to create, fill and delete the drafts of its own messages and to look for their
+  `Message-ID` in Drafts and Sent Items. It opens no other message, and a reader needs the
+  capability `Read` and `ReadableFolders` as well. This limits Tasselli, not the token:
+  whoever steals a token, or the refresh token with its key, can read and change
+  everything in that mailbox, where `Mail.Send` alone would let them only send. The host
+  tells the person before the consent, and offers the small permission.
+- **Not protected.** Whoever controls the host process can use every connected mailbox,
+  by default also to read and change its mail at Microsoft. An access token already issued
+  lives for about an hour. Disconnecting removes the token from the host, but the consent
+  stays at Microsoft. After a restore without a history, a mailbox disconnected since the
+  restore point is connected again until an operator disconnects it.
 
 ## Drawbacks
 
@@ -555,10 +791,17 @@ By hand, and **not yet verified**:
   routes, two new tables, and `one_time_intents` where it is missing.
 - More to maintain: a code redemption, a background pass and the rules of two
   providers.
+- The default asks Microsoft for more than most messages need, and in many organizations
+  the first try stops at the administrator.
 - Held mail can arrive days late. For some mail that is worse than a failure.
 
 ## Rationale and alternatives
 
+- **`Mail.Send` alone by default.** Fewer rights and fewer administrators, but the first
+  quote over 2 MB fails, when the person who could agree is not there.
+- **`LargeMessages` on `MailConnection`, or as a `MailCapability`.** Each host would have to
+  copy the value from the grant, and one that forgets loses large messages without an error
+  at start.
 - **The intent store of sign-in.** It would hold the whole flow, but needs a new
   purpose in every store written by a host. The state carries the flow, and
   `IOneTimeIntentStore` takes any purpose and only marks it as used.
@@ -578,15 +821,16 @@ consent has ended is lost.
 
 ## Unresolved questions
 
-Answered on 2026-12-24 with the recommendation of each question below. The RFC is
-still Proposed: the provider behaviours that nobody has tried yet come first.
+All questions are answered, the last ones on 2026-12-26: question 12 with another
+default than the one first recommended, all others with the recommendation below. The
+checks by hand in the test plan are done during the implementation and before the release.
 
 1. **Revoke at Google when the last connection of an account goes**, although that
    ends its connections in other databases, also those made later, for about a day
    while a failed call is tried again? Recommended: yes, with the switch for each
    call. The person asked for the access to end.
-2. **How long does mail wait** after a consent ends? Recommended: three days,
-   which covers a weekend.
+2. **How long does mail wait** after a consent ends? Answered: three days, which covers
+   a weekend.
 3. **Renew idle consents?** Recommended: yes, after 30 days, or a mailbox used once a
    quarter loses its Microsoft consent.
 4. **Erasing the person who connected a shared mailbox.** Recommended: end the
@@ -594,25 +838,25 @@ still Proposed: the provider behaviours that nobody has tried yet come first.
 5. **Same client for sign-in and mail.** Recommended: refuse it at start. At Google
    one revocation would end both, and people who only sign in should not be asked for
    their mail.
-6. **Personal Microsoft accounts.** Recommended: leave them out until tested by
-   hand.
-7. **What ships first.** Recommended: sending for both providers. Reading waits for
-   RFC 0020 to be accepted, and for a host that wants to pay for Google's
-   assessment.
+6. **Personal Microsoft accounts.** Answered: not supported.
+7. **What ships first.** Answered: sending for both providers. Reading waits for the Graph
+   reader of RFC 0020 and, at Google, for a host that wants to pay for the assessment.
 8. **Hold mail when the client secret of the host is wrong or expired?**
    Recommended: no. Such mail fails after about 15 minutes, like app-only Graph mail,
    and no end of a consent tells when the three days began.
 9. **Revoke after a failed flow?** Without it, Google keeps a consent whose token
    nobody has. Recommended: no, because it could end connections in other databases.
    The page can say where to remove the access by hand.
-10. **Same account when reconnecting?** Recommended: yes, so that a mailbox never
-    changes owner unnoticed. To change account, the person disconnects first.
+10. **Same account when reconnecting?** Answered: yes, only the same one, so that a
+    mailbox never changes owner unnoticed. To change account, the person disconnects
+    first.
 11. **Require a recent sign-in to connect?** A stolen session could otherwise connect
     the mailbox of the attacker and collect what the application sends from it.
     Recommended: yes, by default, with the step-up rule the host already has.
-12. **Large messages from consented mailboxes?** Recommended: not now.
-    `Mail.ReadWrite` lets the application read and change all mail, and often needs an
-    administrator.
+12. **Large messages from consented mailboxes?** Answered: yes, by default, because quotes
+    and invoices must not fail. `Mail.ReadWrite` lets the application read and change all
+    mail, and often needs an administrator, so a host or a person can choose `Mail.Send`
+    alone.
 13. **The ASP.NET Core runtime in workers?** Recommended: accept it. The alternative is
     one more package, only for the providers and the renewal.
 
