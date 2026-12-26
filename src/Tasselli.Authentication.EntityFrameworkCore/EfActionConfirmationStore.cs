@@ -1182,6 +1182,7 @@ public static class ActionConfirmationStoreRegistration
         services.TryAddScoped<IActionConfirmationStore>(provider =>
             provider.GetRequiredService<EfActionConfirmationStore<TContext>>()
         );
+        services.AddActionConfirmationRecovery<TContext>();
         return services;
     }
 

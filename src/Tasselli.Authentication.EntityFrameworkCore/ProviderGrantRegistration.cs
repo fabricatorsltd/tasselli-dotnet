@@ -136,6 +136,7 @@ public static class ProviderGrantRegistration
                 EfProviderGrantErasure<TContext>
             >()
         );
+        services.AddProviderGrantRecovery<TContext>();
         return services;
     }
 

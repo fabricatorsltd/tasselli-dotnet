@@ -52,6 +52,7 @@ internal sealed class EfProviderGrantErasure<TContext>(
             {
                 Deleted = result.Deleted,
                 Pending = result.Kept,
+                Unreadable = result.Unreadable,
                 RerunAfter = result.RerunAfter,
             },
         ];

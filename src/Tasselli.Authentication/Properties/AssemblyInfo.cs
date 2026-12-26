@@ -10,3 +10,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Tasselli.Authentication.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Integrations.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Search.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Recovery.Tests")]

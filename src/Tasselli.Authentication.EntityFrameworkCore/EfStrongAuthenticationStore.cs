@@ -993,6 +993,7 @@ public static class AuthenticationStoreRegistration
             IInteractiveSessionStore,
             EfStrongAuthenticationStore<TContext>
         >();
+        services.AddAccountRecovery<TContext>();
         return services;
     }
 }

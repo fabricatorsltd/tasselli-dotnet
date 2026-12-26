@@ -533,6 +533,7 @@ public static class OneTimeIntentStoreRegistration
             IOneTimeIntentStore,
             EfOneTimeIntentStore<TContext>
         >();
+        services.AddOneTimeIntentRecovery<TContext>();
         return services;
     }
 }

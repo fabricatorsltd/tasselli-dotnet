@@ -595,6 +595,7 @@ public static class PasswordStoreRegistration
             )
         );
         services.AddTasselliLoginContinuationStore<TContext>();
+        services.AddPasswordRecovery<TContext>();
         return services;
     }
 }

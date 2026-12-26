@@ -518,6 +518,7 @@ public static class LoginContinuationStoreRegistration
                     as EfStrongAuthenticationStore<TContext>,
             }
         );
+        services.AddLoginContinuationRecovery<TContext>();
         return services;
     }
 
@@ -545,6 +546,7 @@ public static class LoginContinuationStoreRegistration
                     as EfStrongAuthenticationStore<TContext>,
             }
         );
+        services.AddLoginContinuationRecovery<TContext>();
         return services;
     }
 }

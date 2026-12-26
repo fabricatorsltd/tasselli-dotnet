@@ -21,7 +21,11 @@ internal readonly record struct ProviderGrantErasure(
     int Deleted,
     int Kept,
     TimeSpan? RerunAfter
-);
+)
+{
+    // Of those kept, the ones that no key of this process can check.
+    public int Unreadable { get; init; }
+}
 
 // The counters of the grant store, on the Tasselli.Authentication meter.
 // Created at first use, so a host without the store never makes them.
@@ -686,7 +690,7 @@ internal sealed class EfProviderGrantStore<TContext>
                 return new(0, 0, null);
             }
             KeyUnreadable();
-            return new(0, bound, UnreadableDelay);
+            return new(0, bound, UnreadableDelay) { Unreadable = bound };
         }
         int deleted = 0;
         int kept = 0;

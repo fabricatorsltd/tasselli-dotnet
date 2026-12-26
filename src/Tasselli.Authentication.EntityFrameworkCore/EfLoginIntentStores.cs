@@ -465,6 +465,7 @@ public static class LoginIntentStoreRegistration
                 provider.GetRequiredService<IDbContextFactory<TContext>>()
             )
         );
+        services.AddOidcLoginIntentRecovery<TContext>();
         return services;
     }
 
@@ -485,6 +486,7 @@ public static class LoginIntentStoreRegistration
                 provider.GetRequiredService<IDbContextFactory<TContext>>()
             )
         );
+        services.AddExternalLoginIntentRecovery<TContext>();
         return services;
     }
 }

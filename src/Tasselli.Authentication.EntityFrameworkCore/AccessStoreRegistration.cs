@@ -158,6 +158,7 @@ public static class AccessStoreRegistration
         services.TryAddSingleton<IRememberedFactorPurge>(provider =>
             provider.GetRequiredService<EfRememberedFactorStore<TContext>>()
         );
+        services.AddRememberedFactorRecovery<TContext>();
         return services;
     }
 

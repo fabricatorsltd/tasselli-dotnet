@@ -145,6 +145,12 @@ public sealed class SessionEndGuardTests
             [
                 "EfInteractiveSessionStore.cs:PruneSessionsAsync:SessionDelete"
             ] = (1, "None: expired sessions"),
+            // Runs from a command after a restore, with every process of the
+            // host stopped: nobody listens to the end of a session.
+            ["SessionRecovery.cs:RunAsync:RevokedUtcTicks"] = (
+                1,
+                "None: no process runs during a recovery"
+            ),
         };
 
     [Fact]

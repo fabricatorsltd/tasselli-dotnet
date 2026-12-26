@@ -272,6 +272,7 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Equal(0, report.Deleted);
         Assert.Equal(1, report.Pending);
         Assert.Equal(TimeSpan.FromHours(6), report.RerunAfter);
+        Assert.Equal(report.Pending, report.Unreadable);
         Assert.Single(await h.RowsAsync());
         Assert.Empty(h.Revocation.Requests);
         Assert.False((await h.CodesAsync()).ContainsKey("Abandoned"));
