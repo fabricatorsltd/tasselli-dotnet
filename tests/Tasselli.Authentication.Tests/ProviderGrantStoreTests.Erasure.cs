@@ -243,6 +243,46 @@ public sealed partial class ProviderGrantStoreTests
         Assert.Empty(await h.RowsAsync());
     }
 
+    [Theory]
+    [InlineData(typeof(TimeoutException), false)]
+    [InlineData(typeof(InvalidOperationException), true)]
+    [InlineData(typeof(ObjectDisposedException), false)]
+    public async Task AnErasureKeepsARowWhileTheKeyStoreFails(
+        Type cause,
+        bool deleteUnrevoked
+    )
+    {
+        await using GrantHarness h = await GrantHarness.CreateAsync(
+            false,
+            options => options.DeleteUnrevokedOnErasure = deleteUnrevoked
+        );
+        await h.Store.AcceptAsync(h.Tokens(bound: h.Subject), default);
+        h.Protector.Cause = (Exception)
+            Activator.CreateInstance(cause, "The key store failed.")!;
+        h.Protector.Broken = true;
+
+        SubjectErasureStoreReport report = Assert.Single(
+            await Erase(h, h.Subject)
+        );
+
+        Assert.Equal(SubjectErasureOutcome.Partial, report.Outcome);
+        Assert.Equal(0, report.Deleted);
+        Assert.Equal(1, report.Pending);
+        Assert.Equal(1, report.Unreadable);
+        Assert.NotNull(report.RerunAfter);
+        Assert.Single(await h.RowsAsync());
+        Assert.Empty(h.Revocation.Requests);
+        Assert.Empty(h.Signals.Written);
+
+        h.Protector.Broken = false;
+        report = Assert.Single(await Erase(h, h.Subject));
+
+        Assert.Equal(SubjectErasureOutcome.Done, report.Outcome);
+        Assert.Equal(1, report.Deleted);
+        Assert.Single(h.Revocation.Requests);
+        Assert.Empty(await h.RowsAsync());
+    }
+
     [Fact]
     public async Task DeleteUnrevokedOnErasureKeepsTheRowsWhileTheKeyCannotBeRead()
     {

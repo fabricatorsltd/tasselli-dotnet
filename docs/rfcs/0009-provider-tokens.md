@@ -1374,8 +1374,9 @@ Implementation notes for phase two, where the code reads this document one way:
   revokes and deletes nothing: its pruner pass touches no row, and an erasure keeps every row
   of the subject and reports `Partial` with a rerun after six hours, since the payloads may
   still be revocable; `DeleteUnrevokedOnErasure`, which answers a provider outage, does not
-  change that. Only a payload that cannot be read on its own is deleted as abandoned by
-  an erasure. A missing key row while grant rows are left is treated as one that cannot be
+  change that. Only a payload that can never be read on its own is deleted as abandoned by
+  an erasure; one that a failing key store or a key ring without keys hides is kept, with
+  `Partial` and a rerun. A missing key row while grant rows are left is treated as one that cannot be
   read: no node makes a new key. Deleting the key row by hand leaves the existing rows
   unfindable by a login and kept by every erasure: restore it from a backup.
 

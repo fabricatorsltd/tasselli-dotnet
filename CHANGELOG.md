@@ -371,6 +371,9 @@
   before the start. A copy deletes both tables without a key and without a call to a
   provider. `AcceptIncompleteErasures` also accepts revocations of mailboxes that wait
   for their provider. A host that connects no mailbox sees no change.
+- A subject erasure keeps a provider grant, reports `Partial` and asks for a rerun
+  when the key store does not answer while the grant is read. Before, it deleted the
+  grant as abandoned, and nobody could revoke it any more.
 
 ## 0.39.2 (2026-12-24)
 

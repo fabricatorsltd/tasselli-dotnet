@@ -34,6 +34,9 @@ internal sealed class GrantProtector : ISecretProtector
 
     public bool Broken { get; set; }
 
+    // What the key store fails with: a lost key unless the test says more.
+    public Exception? Cause { get; set; }
+
     // Fails only the scopes that carry this purpose.
     public string? BrokenPurpose { get; set; }
 
@@ -57,7 +60,10 @@ internal sealed class GrantProtector : ISecretProtector
             || BrokenPurpose is { } purpose && scope.Purposes.Contains(purpose)
         )
         {
-            throw new CryptographicException("The key ring has no such key.");
+            throw new CryptographicException(
+                "The key ring has no such key.",
+                Cause
+            );
         }
         string text = Encoding.UTF8.GetString(
             Convert.FromHexString(ciphertext[(ciphertext.IndexOf(':') + 1)..])

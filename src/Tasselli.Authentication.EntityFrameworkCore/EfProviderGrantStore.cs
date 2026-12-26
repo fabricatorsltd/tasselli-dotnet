@@ -694,6 +694,7 @@ internal sealed class EfProviderGrantStore<TContext>
         }
         int deleted = 0;
         int kept = 0;
+        int unreadable = 0;
         TimeSpan? rerun = null;
         Guid after = Guid.Empty;
         while (true)
@@ -726,7 +727,16 @@ internal sealed class EfProviderGrantStore<TContext>
             foreach (ProviderGrantRecord row in rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Payload? payload = Read(row, hashKey);
+                Payload? payload = Read(row, hashKey, out bool lost);
+                if (payload is null && !lost)
+                {
+                    // A key store that does not answer: the token may still
+                    // be revocable, so the row waits for a rerun.
+                    Unreadable(row.ProviderId);
+                    unreadable++;
+                    kept++;
+                    continue;
+                }
                 if (payload is null)
                 {
                     // Only an erasure deletes what it cannot read: the
@@ -846,7 +856,10 @@ internal sealed class EfProviderGrantStore<TContext>
                 : TimeSpan.FromTicks(
                     Math.Max((rerun ?? TimeSpan.Zero).Ticks, MinimumRerun.Ticks)
                 )
-        );
+        )
+        {
+            Unreadable = unreadable,
+        };
     }
 
     // One claimed row of the pruner.
@@ -859,7 +872,7 @@ internal sealed class EfProviderGrantStore<TContext>
         CancellationToken cancellationToken
     )
     {
-        Payload? payload = Read(row, hashKey);
+        Payload? payload = Read(row, hashKey, out _);
         if (payload is null)
         {
             // Never deleted here: another node with the key ring may read it.
@@ -1219,18 +1232,38 @@ internal sealed class EfProviderGrantStore<TContext>
 
     // Null for anything that cannot be read back as this row's own grant: a
     // lost or other key, a tampered payload, or a payload whose account is not
-    // the one the row's hash and provider id name.
-    private Payload? Read(ProviderGrantRecord row, byte[]? hashKey)
+    // the one the row's hash and provider id name. lost is false when the key
+    // or the key store failed in a way that can pass.
+    private Payload? Read(
+        ProviderGrantRecord row,
+        byte[]? hashKey,
+        out bool lost
+    )
     {
+        lost = false;
         if (hashKey is null)
         {
             return null;
         }
+        string value;
         try
         {
-            Payload? payload = JsonSerializer.Deserialize<Payload>(
-                _secrets.Unprotect(Scope(row.ProviderId), row.ProtectedPayload)
+            value = _secrets.Unprotect(
+                Scope(row.ProviderId),
+                row.ProtectedPayload
             );
+        }
+#pragma warning disable CA1031 // Any failure to read is an unreadable row, never an exception to the caller.
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            lost = KeyLost(error);
+            return null;
+        }
+        lost = true;
+        try
+        {
+            Payload? payload = JsonSerializer.Deserialize<Payload>(value);
             if (
                 payload is not { Version: PayloadVersion }
                 || !ValidToken(payload.Token)
@@ -1249,6 +1282,7 @@ internal sealed class EfProviderGrantStore<TContext>
             {
                 return null;
             }
+            lost = false;
             return payload;
         }
 #pragma warning disable CA1031 // Any failure to read is an unreadable row, never an exception to the caller.
@@ -1257,6 +1291,22 @@ internal sealed class EfProviderGrantStore<TContext>
         {
             return null;
         }
+    }
+
+    // Data Protection reports every failure as cryptographic, with the cause
+    // inside. A cause of another kind can pass: a store that does not answer,
+    // a full connection pool, a key ring that has no keys yet.
+    private static bool KeyLost(Exception error)
+    {
+        for (Exception? cause = error; cause is not null; )
+        {
+            if (cause is not (CryptographicException or FormatException))
+            {
+                return false;
+            }
+            cause = cause.InnerException;
+        }
+        return true;
     }
 
     private SecretProtectionScope Scope(string providerId) =>

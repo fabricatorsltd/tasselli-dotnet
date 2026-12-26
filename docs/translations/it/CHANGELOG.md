@@ -401,6 +401,9 @@
   dell'avvio. Una copia elimina entrambe le tabelle senza chiavi e senza chiamare un
   provider. `AcceptIncompleteErasures` accetta anche le revoche delle caselle che
   aspettano il loro provider. Un host che non collega caselle non vede cambiamenti.
+- La cancellazione di un soggetto conserva un grant di un provider, riporta `Partial` e
+  chiede di essere ripetuta quando l'archivio delle chiavi non risponde durante la
+  lettura del grant. Prima lo eliminava come abbandonato, e nessuno poteva più revocarlo.
 
 ## 0.39.2 (2026-12-24)
 
