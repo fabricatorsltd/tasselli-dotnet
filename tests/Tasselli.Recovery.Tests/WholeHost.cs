@@ -274,6 +274,7 @@ internal sealed class WholeHost : IAsyncDisposable
         await AddPeopleAsync(services, clock);
         await AddCredentialsAsync(services, clock);
         await AddWorkAsync(services, clock);
+        await AddMailboxesAsync(services, clock);
         await AddOneTimeStateAsync(services, clock);
     }
 
@@ -330,10 +331,19 @@ internal sealed class WholeHost : IAsyncDisposable
             await services
                 .GetRequiredService<IWebhookSubscriptions>()
                 .DeleteAsync(Scope, _withdrawn, default);
+            await DisconnectAsync(services, "box-gone");
             await ForgetAsync(Cam);
             await EraseAsync(services, SubjectErasureStatus.Incomplete);
-            clock.Advance(TimeSpan.FromMinutes(5));
-            await EraseAsync(services, SubjectErasureStatus.Completed);
+            // The revocation of a mailbox waits for a quarter of an hour. A
+            // worker can have it in its hands, and then the next call counts.
+            clock.Advance(TimeSpan.FromMinutes(16));
+            await UntilAsync(async () =>
+                (
+                    await services
+                        .GetRequiredService<ISubjectEraser>()
+                        .EraseAsync(Erasure, default)
+                ).Status == SubjectErasureStatus.Completed
+            );
             await services
                 .GetRequiredService<IMailOutbox>()
                 .EnqueueAndSaveAsync(Mail("since", clock.GetUtcNow()));
@@ -354,6 +364,8 @@ internal sealed class WholeHost : IAsyncDisposable
             new ApiKeyRevoked(_apiKeyId.ToString("N")),
             new WebhookWithdrawn(_withdrawn),
             new WebhookWithdrawn(Guid.NewGuid()),
+            new MailboxDisconnected("box-gone"),
+            new MailboxDisconnected("box-since"),
             new SubjectErased(Erasure),
         ]);
 
@@ -445,6 +457,7 @@ internal sealed class WholeHost : IAsyncDisposable
             .GetRequiredService<IPasswordCredentialStore>()
             .ReadAsync(Ada, default);
         await using DbContext identity = Identity();
+        await using DbContext work = Work();
         (string Name, bool Works)[] things =
         [
             ("session", await RefreshAsync(services, clock)),
@@ -496,6 +509,11 @@ internal sealed class WholeHost : IAsyncDisposable
                 await identity.Set<RememberedFactorRecord>().AnyAsync()
             ),
             ("cam", (await CamAsync()).Length > 0),
+            (
+                "disconnected mailbox",
+                await work.Set<MailboxGrantRecord>()
+                    .AnyAsync(row => row.ConnectionId == "box-gone")
+            ),
         ];
         return [.. things.Where(thing => thing.Works).Select(x => x.Name)];
     }
@@ -567,6 +585,11 @@ internal sealed class WholeHost : IAsyncDisposable
                 "provider grant",
                 await identity.Set<ProviderGrantRecord>().AnyAsync()
             ),
+            ("mailbox", await work.Set<MailboxGrantRecord>().AnyAsync()),
+            (
+                "mailbox revocation",
+                await work.Set<MailboxRevocationRecord>().AnyAsync()
+            ),
         ];
         return [.. tables.Where(table => table.Waits).Select(x => x.Name)];
     }
@@ -601,6 +624,13 @@ internal sealed class WholeHost : IAsyncDisposable
                 await work.Set<NotificationRecord>()
                     .AnyAsync(row => row.AudienceKey == key)
             ),
+            (
+                "mailbox",
+                await work.Set<MailboxGrantRecord>()
+                    .AnyAsync(row => row.SubjectKey == key)
+                    || await work.Set<MailboxRevocationRecord>()
+                        .AnyAsync(row => row.SubjectKey == key)
+            ),
         ];
         return [.. rows.Where(row => row.Exists).Select(row => row.Name)];
     }
@@ -622,10 +652,13 @@ internal sealed class WholeHost : IAsyncDisposable
         };
 
     // A worker reaches it on its own thread; the limit is only for a failure.
-    public async Task UntilAsync(Func<bool> done)
+    public Task UntilAsync(Func<bool> done) =>
+        UntilAsync(() => Task.FromResult(done()));
+
+    public async Task UntilAsync(Func<Task<bool>> done)
     {
         DateTime limit = DateTime.UtcNow.AddSeconds(60);
-        while (!done())
+        while (!await done())
         {
             Assert.True(
                 DateTime.UtcNow < limit,
@@ -821,6 +854,10 @@ internal sealed class WholeHost : IAsyncDisposable
             })
             .AddTasselliAuditTrail<TContext>()
             .AddTasselliUsageStore<TContext>()
+            .AddSingleton<IMailboxGrantRenewal, NoRenewal>()
+            .AddTasselliMailboxGrants<TContext>(options =>
+                options.RenewIdleAfter = null
+            )
             .AddTasselliMailErasure<TContext>()
             .AddTasselliNotificationErasure()
             .AddTasselliDetectionErasure<TContext>()
@@ -1081,6 +1118,77 @@ internal sealed class WholeHost : IAsyncDisposable
             )
                 .Subscription
                 .Id;
+    }
+
+    // One that is disconnected after the restore point, one that stays, the
+    // one of the person who is erased, and one that was disconnected before.
+    // The client id of each says which one it is.
+    private async Task AddMailboxesAsync(
+        IServiceProvider services,
+        TimeProvider clock
+    )
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        await ConnectAsync("box-gone", Bea);
+        await ConnectAsync("box-kept", Bea);
+        await ConnectAsync("box-cam", Cam);
+        await ConnectAsync("box-before", Bea);
+        await DisconnectAsync(services, "box-before");
+
+        async Task ConnectAsync(string id, AuthenticationSubject person)
+        {
+            var account = new ProviderAccountKey(
+                "google-mail",
+                "https://accounts.google.com",
+                id
+            );
+            await using DbContext work = Work();
+            await services
+                .GetRequiredService<IMailboxGrantWriter>()
+                .SaveAsync(
+                    new(
+                        id,
+                        0,
+                        1,
+                        person,
+                        account,
+                        MailProvider.Gmail,
+                        "mailbox",
+                        id + "@example.test",
+                        MailCapability.Send,
+                        now,
+                        new(
+                            id,
+                            0,
+                            now.UtcTicks,
+                            account.ProviderId,
+                            InboxRealtimeGroups.SubjectKey(person),
+                            MailCapability.Send,
+                            true,
+                            now,
+                            null,
+                            MailboxGrantSeal.Protect(
+                                services.GetRequiredService<ISecretProtector>(),
+                                MailboxGrantSeal.Grant(id, 0),
+                                new(account, id, ["openid"], "refresh-" + id)
+                            )
+                        )
+                    ),
+                    work
+                );
+            await work.SaveChangesAsync();
+        }
+    }
+
+    private async Task DisconnectAsync(IServiceProvider services, string id)
+    {
+        await using DbContext work = Work();
+        Assert.True(
+            await services
+                .GetRequiredService<IMailboxGrantWriter>()
+                .DisconnectAsync(id, work)
+        );
+        await work.SaveChangesAsync();
     }
 
     // Rows that only a login or a confirmation in progress leaves.

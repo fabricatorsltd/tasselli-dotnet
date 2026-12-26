@@ -27,6 +27,8 @@ public sealed partial class RecoveryCoverageTests
         "tasselli.login-continuations",
         "tasselli.mail",
         "tasselli.mail.keys",
+        "tasselli.mailbox-grants",
+        "tasselli.mailbox-grants.keys",
         "tasselli.notifications",
         "tasselli.oidc-login-intents",
         "tasselli.one-time-intents",
@@ -87,6 +89,8 @@ public sealed partial class RecoveryCoverageTests
         ["MailOutboxRecord"] = "tasselli.mail",
         ["MailOutboxMarkerRecord"] =
             "It stops a second mail with the same key; the RFC says that later ones are gone.",
+        ["MailboxGrantRecord"] = "tasselli.mailbox-grants",
+        ["MailboxRevocationRecord"] = "tasselli.mailbox-grants",
         ["MailDeliveryLogRecord"] = Log,
         ["MailPreviewRecord"] =
             "What a sent mail looked like; nothing sends from it, and it expires.",
@@ -155,6 +159,7 @@ public sealed partial class RecoveryCoverageTests
     {
         ["MailOutboxDispatcher"] = "tasselli.mail",
         ["MailOutboxTenantDispatcher"] = "tasselli.mail",
+        ["MailboxGrantWorker"] = "tasselli.mailbox-grants",
         ["NotificationDispatcher"] = "tasselli.notifications",
         ["WebhookDispatcher"] = "tasselli.webhooks",
         ["SecurityAlertDispatcher"] = "tasselli.alerts",
@@ -253,6 +258,7 @@ public sealed partial class RecoveryCoverageTests
                 "tasselli.accounts.keys",
                 "tasselli.erasure",
                 "tasselli.mail.keys",
+                "tasselli.mailbox-grants.keys",
                 "tasselli.provider-grants.keys",
             ],
             Steps.Except(Tables.Values)

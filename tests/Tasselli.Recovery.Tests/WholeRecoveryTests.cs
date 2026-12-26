@@ -34,6 +34,7 @@ public sealed class WholeRecoveryTests
         "confirmation",
         "remembered factor",
         "cam",
+        "disconnected mailbox",
     ];
 
     [Fact]
@@ -58,7 +59,7 @@ public sealed class WholeRecoveryTests
             new() { Keys = whole.Keys, Generation = null }
         );
         Assert.Equal(
-            ["account", "grant", "mail", "notification"],
+            ["account", "grant", "mail", "notification", "mailbox"],
             await whole.CamAsync()
         );
         await host.StartAsync();
@@ -222,7 +223,7 @@ public sealed class WholeRecoveryTests
         clock.Waiting = null;
         // The erasure has run, and everybody is still there.
         Assert.Equal(
-            ["account", "grant", "mail", "notification"],
+            ["account", "grant", "mail", "notification", "mailbox"],
             await whole.CamAsync()
         );
 
@@ -255,6 +256,8 @@ public sealed class WholeRecoveryTests
                 "webhook subscription",
                 "alert",
                 "provider grant",
+                "mailbox",
+                "mailbox revocation",
             ],
             await whole.WaitingAsync()
         );
@@ -294,6 +297,7 @@ public sealed class WholeRecoveryTests
                 "tasselli.accounts.keys",
                 "tasselli.erasure",
                 "tasselli.mail.keys",
+                "tasselli.mailbox-grants.keys",
                 "tasselli.provider-grants.keys",
                 "tasselli.webhooks.keys",
             ],
@@ -401,10 +405,10 @@ public sealed class WholeRecoveryTests
         int sent
     )
     {
-        // The provider is asked again to revoke the grant of the erased
-        // person, and nobody else heard of the recovery.
+        // The providers are asked again to revoke what the erased person
+        // granted, and nobody else heard of the recovery.
         Assert.Equal(
-            before.Append("revoked cam").Order(),
+            before.Append("revoked cam").Append("revoked box-cam").Order(),
             whole.World.Calls.Order()
         );
 
@@ -417,6 +421,10 @@ public sealed class WholeRecoveryTests
             && Count(whole.World.Alerts, SecurityRules.DecoyLoginVerified)
                 == sent + 1
             && Count(whole.World.Revoked, "unbound") == 1
+            && Count(whole.World.Revoked, "box-gone")
+                == Count(before, "revoked box-gone") + 1
+            && Count(whole.World.Revoked, "box-before")
+                == Count(before, "revoked box-before") + 1
         );
         // The digest of the next morning and the mail due after the stop.
         now.Advance(TimeSpan.FromDays(1));
@@ -435,6 +443,7 @@ public sealed class WholeRecoveryTests
         Assert.Equal(1, Count(whole.World.Mail, WholeHost.Digest));
         Assert.DoesNotContain("cam", whole.World.Mail);
         Assert.DoesNotContain("ada", whole.World.Revoked);
+        Assert.DoesNotContain("box-kept", whole.World.Revoked);
         Assert.Empty(await whole.CamAsync());
         await using DbContext work = whole.Work();
         Assert.Equal(

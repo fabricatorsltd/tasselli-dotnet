@@ -1018,14 +1018,6 @@ public sealed class MailboxRecoveryTests
         }
     }
 
-    private sealed class NoRenewal : IMailboxGrantRenewal
-    {
-        public Task<MailboxRenewal> RenewAsync(
-            MailboxGrant grant,
-            CancellationToken cancellationToken
-        ) => throw new NotSupportedException();
-    }
-
     private sealed class LostKeys : ISecretProtector
     {
         private readonly DataProtectionSecretProtector _inner = new(

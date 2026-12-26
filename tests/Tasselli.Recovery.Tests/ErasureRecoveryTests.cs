@@ -7,6 +7,7 @@ using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Infrastructure.Mailing;
 using Tasselli.Recovery;
 
 namespace Tasselli.Integrations.Tests;
@@ -22,6 +23,16 @@ public sealed class ErasureRecoveryTests
     private static readonly SubjectErasureStoreReport Provider = new(
         ErasureRecovery.ProviderGrants,
         ErasureRecovery.ProviderGrantStore,
+        SubjectErasureOutcome.Partial
+    )
+    {
+        Pending = 1,
+        RerunAfter = Day,
+    };
+
+    private static readonly SubjectErasureStoreReport Mailbox = new(
+        ErasureRecovery.MailboxGrants,
+        ErasureRecovery.MailboxRevocationStore,
         SubjectErasureOutcome.Partial
     )
     {
@@ -247,18 +258,22 @@ public sealed class ErasureRecoveryTests
     // The report of the eraser has the longest delay only, the one of the
     // provider.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
     public async Task A_provider_that_does_not_answer_is_accepted_when_the_request_says_so(
-        bool accept
+        bool accept,
+        bool mailbox
     )
     {
+        SubjectErasureStoreReport down = mailbox ? Mailbox : Provider;
         using var host = new Host
         {
             Answer = (request, call) =>
                 call > 1
-                    ? Incomplete(request, Provider)
-                    : Incomplete(request, Provider, Usage),
+                    ? Incomplete(request, down)
+                    : Incomplete(request, down, Usage),
         };
         SubjectErasureRequest person = Person();
 
@@ -274,16 +289,15 @@ public sealed class ErasureRecoveryTests
         Assert.Equal([person.ErasureId], host.Step.Incomplete);
         Assert.Equal(0, result.Counts["erased"]);
         Assert.Equal(1, result.Counts["incomplete"]);
-        Assert.Equal(
-            1,
-            result.Counts["tasselli.provider-grants/provider_grants"]
-        );
+        Assert.Equal(1, result.Counts[down.Participant + "/" + down.Store]);
     }
 
     [Theory]
     [InlineData("another store")]
     [InlineData("another store of the participant")]
     [InlineData("the same store of another participant")]
+    [InlineData("a consent of a mailbox that stays")]
+    [InlineData("a mailbox that cannot be read")]
     [InlineData("grants that threw")]
     [InlineData("grants that cannot be read")]
     [InlineData("a participant that did not run")]
@@ -325,6 +339,23 @@ public sealed class ErasureRecoveryTests
                         Provider with
                         {
                             Participant = "product.grants",
+                        }
+                    ),
+                    // Its key store did not answer, and the person can still
+                    // send from there.
+                    "a consent of a mailbox that stays" => Incomplete(
+                        request,
+                        Mailbox,
+                        Mailbox with
+                        {
+                            Store = MailboxGrantConfiguration.Table,
+                        }
+                    ),
+                    "a mailbox that cannot be read" => Incomplete(
+                        request,
+                        Mailbox with
+                        {
+                            Unreadable = 1,
                         }
                     ),
                     "grants that threw" => Incomplete(
@@ -727,9 +758,9 @@ public sealed class ErasureRecoveryTests
         await process.StartAsync();
     }
 
-    // Its names are the only thing the step knows of that package.
+    // Their names are the only thing the step knows of those packages.
     [Fact]
-    public void The_participant_of_the_provider_grants_has_the_name_that_is_accepted()
+    public void The_participants_that_wait_for_a_provider_have_the_names_that_are_accepted()
     {
         Type grants = new ServiceCollection()
             .AddTasselliProviderGrantStore<RecoveryDb>()
@@ -747,6 +778,14 @@ public sealed class ErasureRecoveryTests
             Constant("ParticipantName")
         );
         Assert.Equal(ErasureRecovery.ProviderGrantStore, Constant("StoreName"));
+        Assert.Equal(
+            ErasureRecovery.MailboxGrants,
+            MailboxGrantErasure.ParticipantName
+        );
+        Assert.Equal(
+            ErasureRecovery.MailboxRevocationStore,
+            MailboxRevocationConfiguration.Table
+        );
     }
 
     // The very requests of the history: nothing of them is lost.

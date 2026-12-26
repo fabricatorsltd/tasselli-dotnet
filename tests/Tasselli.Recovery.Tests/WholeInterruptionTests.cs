@@ -25,6 +25,8 @@ public sealed class WholeInterruptionTests
         "authentication_audit_chain.AuditId",
         "authentication_audit_chain.ContentHash",
         "authentication_passwords.ProtectedHash",
+        "mailbox_revocations.Id",
+        "mailbox_revocations.ProtectedPayload",
         "provider_grants.ProtectedPayload",
     ];
 

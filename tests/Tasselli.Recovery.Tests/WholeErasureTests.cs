@@ -9,7 +9,7 @@ namespace Tasselli.Integrations.Tests;
 // The erasures of a recovery with the participants that the packages have.
 public sealed class WholeErasureTests
 {
-    // The grant stays with its account until the provider answers: the run
+    // The grant, and the token of the mailbox, stay with the person until the provider answers: the run
     // fails and is resumed, or the operator accepts it and the product calls
     // the eraser again after the start.
     [Theory]
@@ -24,8 +24,9 @@ public sealed class WholeErasureTests
         whole.Log();
         await whole.ForgetAsync(WholeHost.Cam);
         whole.World.ProviderIsDown = true;
+        var clock = new WaitClock(WholeHost.RestorePoint.AddHours(1));
         using IHost command = whole.Process(
-            new WaitClock(WholeHost.RestorePoint.AddHours(1)),
+            clock,
             new() { Keys = whole.Keys, Generation = 1 }
         );
         RecoveryRequest request = RecoveryFixture.Request() with
@@ -40,11 +41,13 @@ public sealed class WholeErasureTests
             whole.Erasure.ErasureId,
             report.IncompleteErasures.Single()
         );
-        Assert.Equal(["grant"], await whole.CamAsync());
+        Assert.Equal(["grant", "mailbox"], await whole.CamAsync());
         whole.World.ProviderIsDown = false;
         if (accept)
         {
             await command.CheckAsync();
+            // The next try of the mailbox is not due before.
+            clock.Advance(TimeSpan.FromMinutes(5));
             await whole.EraseAsync(command);
         }
         else
@@ -58,7 +61,11 @@ public sealed class WholeErasureTests
             await command.CheckAsync();
         }
         Assert.Empty(await whole.CamAsync());
-        Assert.Equal(["revoked cam"], whole.World.Calls);
+        // No worker runs in the command.
+        Assert.Equal(
+            ["revoked box-cam", "revoked cam"],
+            whole.World.Calls.Order(StringComparer.Ordinal)
+        );
     }
 
     // The backup is older than the decoys. The erasures read the registry

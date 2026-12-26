@@ -146,7 +146,8 @@ mail, and the product sends new ones.
 
 `IRecoveryHistory` reads what the product wrote outside the database since the
 restore point: people erased, people whose password or factors were replaced, API
-keys revoked, webhook subscriptions withdrawn. Without it Tasselli cannot know any
+keys revoked, webhook subscriptions withdrawn, mailboxes disconnected (RFC 0022).
+Without it Tasselli cannot know any
 of this. A host that has no such log says so with `options.WithoutHistory = true`,
 and the recovery takes the careful side: it disables every webhook subscription
 and lists in the report what an operator must check by hand. Erased people are then
@@ -158,8 +159,8 @@ back in the database and the host starts all the same. When the host registers a
 A test host has another `Environment`, so it refuses to start on a copy of
 production. Run the same command there with `Purpose = RecoveryPurpose.Copy` and
 `SourceEnvironment = "production"`. It ends all outgoing work, whatever its date,
-disables every webhook subscription and deletes the provider grants without calling
-the provider. It reads no history and needs no production keys. A copy still holds
+disables every webhook subscription and deletes the provider grants and the consents of
+mailboxes without calling the provider. It reads no history and needs no production keys. A copy still holds
 personal data, also of people erased after the backup: this does not make it
 anonymous. A restore test uses `Copy` too, because after a `Production` run the host
 sends webhooks and revokes grants for real.
@@ -207,11 +208,11 @@ do not change. Nothing resolves them in a host without the recovery.
 | Stage | Steps (`tasselli.` + name) | Package |
 | --- | --- | --- |
 | `Keys` | `accounts.keys`, `provider-grants.keys` | `Tasselli.Authentication.EntityFrameworkCore` |
-| `Keys` | `mail.keys`; mail can have its own protector | `Tasselli.Infrastructure` |
+| `Keys` | `mail.keys`, `mailbox-grants.keys`; mail can have its own protector | `Tasselli.Infrastructure` |
 | `Keys` | `webhooks.keys` | `Tasselli.Webhooks.EntityFrameworkCore` |
 | `Access` | `sessions`, `challenges`, `factors`, `passwords`, `login-continuations`, `oidc-login-intents`, `external-login-intents`, `one-time-intents`, `action-confirmations`, `remembered-factors` | `Tasselli.Authentication.EntityFrameworkCore` |
 | `Access` | `refresh-sessions`, `api-keys` | `Tasselli.Infrastructure` |
-| `Outgoing` | `mail`, `notifications` | `Tasselli.Infrastructure` |
+| `Outgoing` | `mail`, `notifications`, `mailbox-grants` | `Tasselli.Infrastructure` |
 | `Outgoing` | `webhooks` | `Tasselli.Webhooks.EntityFrameworkCore` |
 | `Outgoing` | `alerts`, `decoys` | `Tasselli.Detection.EntityFrameworkCore` |
 | `Outgoing` | `provider-grants` | `Tasselli.Authentication.EntityFrameworkCore` |
@@ -327,13 +328,13 @@ public sealed record SubjectToSecure(
     FactorResetScope Factors) : RecoveryEvent;
 public sealed record ApiKeyRevoked(string KeyId) : RecoveryEvent;
 public sealed record WebhookWithdrawn(Guid SubscriptionId) : RecoveryEvent;
+public sealed record MailboxDisconnected(string ConnectionId) : RecoveryEvent;  // RFC 0022
 ```
 
 A request is refused when `StoppedAt` is before `RestorePoint`, when either is in
 the future, or when `ActorKey` is not 1 to 128 ASCII letters, digits, `.`, `_`, `:`
-or `-`. An event that names a subject, key or
-subscription the database does not have is counted and is not a failure: it was
-created after the restore point. A step reads `Request.Apply`: without it, it counts
+or `-`. An event that names a subject, key, subscription or mailbox the database does
+not have is counted and is not a failure: it was created after the restore point. A step reads `Request.Apply`: without it, it counts
 and answers `WouldChange`. A product registers its own `IRecoveryStep` in
 `BeforeErasure` or `Product`, for example to pause a job that would repeat a reminder.
 
@@ -512,7 +513,9 @@ unprotect them: a key ring that is too old fails on those first. It writes nothi
 also where the store itself would wrap a key again. When a store has rows and none can
 be read, the run stops before any store changes: the usual cause is a key ring that
 was not restored. The row of `recovery_state` is written by then, so the next run is a
-resume. When only some fail, the report counts them.
+resume. When only some fail, the report counts them. `mailbox-grants.keys` also needs
+the key of the account hashes: when that one cannot be read, no row counts as readable,
+because nobody could connect a mailbox.
 
 If the keys are really lost, `AcceptUnreadableKeys` continues. Accounts whose data
 cannot be read then need a new enrollment, which is the product's work. `Copy`
@@ -566,7 +569,8 @@ factor makes no call. In an account that cannot be read the factors do not work 
 The report always names what the database cannot show:
 
 - without a history: passwords and factors replaced, and API keys revoked, after the
-  restore point;
+  restore point, and where mailboxes are connected by consent, those disconnected or
+  changed to small messages;
 - recovery codes used after the restore point work again;
 - an API consumer disabled since is enabled, and its scopes are the old ones;
 - access rules, runtime blocks, notification preferences, unsubscribes and opt-outs
@@ -579,7 +583,9 @@ The report always names what the database cannot show:
 - a webhook signing secret rotated after the restore point is the old one again;
 - the decoy registry must be compared with its export, as the guide says today;
 - external login providers and mailbox connections that the host manages at run time
-  are rows of the product, and go back with them.
+  are rows of the product, and go back with them;
+- where mailboxes are connected by consent, a consent given since is lost here and still
+  valid at the provider.
 
 ### Stage 3: outgoing work
 
@@ -631,6 +637,14 @@ again. The pruner compares the instant it was received with `UnboundLifetime`, s
 usually revokes the grant at its first pass, and that person has to consent again. The
 report counts the unbound grants and those that already wait for their revocation.
 
+**Mailboxes connected by consent (RFC 0022).** Each consent that a `MailboxDisconnected`
+names ends as at a disconnect: its row is deleted and one in `mailbox_revocations` stays
+with the token, which the host revokes after it starts. One that cannot be read is
+deleted without a revocation. All the others stay, and with `WithoutHistory` nothing is
+written. The report counts those that stay for each provider, those ended by the
+history, those already ended, those that cannot be read, the rows that wait for a
+revocation and the names that the database does not know.
+
 **Decoys.** A backup can be older than the decoys. When the registry has no rows, the
 step writes the empty ones that the next start would write, because the erasures read
 them.
@@ -650,6 +664,7 @@ only the restored chain and expires.
 | Security alert | Its failed state |
 | Webhook subscription | `Disabled` |
 | Provider grant, then the key row of its store | Deleted, without a call to the provider |
+| Mailbox consent and waiting revocation, then the key row of their store | Deleted, without a call to the provider and without reading a token |
 | Decoy registry | Deleted: a host with another decoy key does not start on it. The next start creates an empty one |
 
 Mail and events created after the restore point are lost with their rows. A
@@ -673,9 +688,11 @@ original `ErasureId`. Without `Apply` it only counts the events.
   with the same id, once for all subjects. It waits for one hour at most: a provider
   can ask for a day, and that erasure stays `Incomplete` without a wait.
 - What is still `Incomplete` fails the stage. With `AcceptIncompleteErasures` the run
-  goes on when the only unfinished store is the one of the provider grants, because a
-  provider does not answer. The report lists the ids, and the product calls the eraser
-  again later. Any other cause can leave the person in the database, and fails.
+  goes on when the only unfinished stores are the one of the provider grants and
+  `mailbox_revocations`, because a provider does not answer. `mailbox_grants` is not
+  accepted: it is unfinished only while a consent of the person is still there. The
+  report lists the ids, and the product calls the eraser again later. Any other cause
+  can leave the person in the database, and fails.
 
 The eraser asks the decoy registry about each subject, and a hosted service loads it.
 The command starts none, so the step first calls the existing

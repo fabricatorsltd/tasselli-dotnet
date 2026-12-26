@@ -140,6 +140,15 @@ internal sealed class KeyRing : IXmlRepository
         _keys.Enqueue(new XElement(element));
 }
 
+// No mailbox of the tests is idle for long.
+internal sealed class NoRenewal : IMailboxGrantRenewal
+{
+    public Task<MailboxRenewal> RenewAsync(
+        MailboxGrant grant,
+        CancellationToken cancellationToken
+    ) => throw new NotSupportedException();
+}
+
 // The subject of the mail is the key of its template.
 internal sealed class KeyRenderer : IMailOutboxRenderer
 {

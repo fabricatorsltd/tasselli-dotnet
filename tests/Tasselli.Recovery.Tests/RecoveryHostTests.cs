@@ -17,7 +17,7 @@ namespace Tasselli.Integrations.Tests;
 // Hosts whose registrations do not fit the recovery: they stop with the reason.
 public sealed class RecoveryHostTests
 {
-    // Webhooks and notifications ask the router for their database, and the
+    // Webhooks, notifications and mailboxes ask the router for their database, and the
     // catalog behind this one cannot be read.
     [Fact]
     public async Task A_catalog_router_is_named_before_a_store_opens_its_database()
@@ -51,6 +51,7 @@ public sealed class RecoveryHostTests
                 options.Locales = ["en"];
                 options.DefaultLocale = "en";
             })
+            .AddTasselliMailboxGrants<WholeDb>()
             .AddTasselliRecovery<WholeDb>(options =>
             {
                 options.Environment = "production";
