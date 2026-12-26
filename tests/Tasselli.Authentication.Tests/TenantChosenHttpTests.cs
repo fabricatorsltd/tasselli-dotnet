@@ -401,7 +401,9 @@ public sealed partial class SessionHttpTests
         await StartTenantScopeAsync(host, work: work, extra: services =>
         {
             services.AddSingleton<TimeProvider>(
-                new QuickLimit(host.State.Base.Clock)
+                new QuickLimit(host.State.Base.Clock, () =>
+                    !hanging.Answer.Task.IsCompleted
+                )
             );
             services.AddSingleton<ISessionClaimsSource>(hanging);
         });

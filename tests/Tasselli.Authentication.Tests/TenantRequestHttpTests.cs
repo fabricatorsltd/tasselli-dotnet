@@ -237,7 +237,9 @@ public sealed partial class SessionHttpTests
         {
             services.AddSingleton<ITenantScope>(scope);
             services.AddSingleton<TimeProvider>(
-                new QuickLimit(host.State.Base.Clock)
+                new QuickLimit(host.State.Base.Clock, () =>
+                    failing.Failure is not null
+                )
             );
             services.AddSingleton<ISessionClaimsSource>(failing);
             services.AddSingleton<IAuthenticationFactsSource>(failing);
@@ -2121,7 +2123,9 @@ public sealed partial class SessionHttpTests
             );
             services.AddSingleton<IAuthenticationFactsSource>(facts);
             services.AddSingleton<TimeProvider>(
-                new QuickLimit(host.State.Base.Clock)
+                new QuickLimit(host.State.Base.Clock, () =>
+                    facts._failure is not null
+                )
             );
             services.Configure<TasselliIdentityOptions>(options =>
                 options.AdmissionReads = AdmissionReads.Always
@@ -2238,8 +2242,12 @@ public sealed partial class SessionHttpTests
     }
 
     // The clock of the fixture with the limit of a host source run out in a
-    // moment.
-    private sealed class QuickLimit(TimeProvider clock) : TimeProvider
+    // moment, or only while during says so: on a busy machine a healthy source
+    // can need more than that moment.
+    private sealed class QuickLimit(
+        TimeProvider clock,
+        Func<bool>? during = null
+    ) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
 
@@ -2254,7 +2262,7 @@ public sealed partial class SessionHttpTests
             clock.CreateTimer(
                 callback,
                 state,
-                dueTime == TimeSpan.FromSeconds(5)
+                dueTime == TimeSpan.FromSeconds(5) && during?.Invoke() != false
                     ? TimeSpan.FromMilliseconds(50)
                     : dueTime,
                 period
