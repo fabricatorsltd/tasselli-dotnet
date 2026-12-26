@@ -160,15 +160,16 @@ public sealed class MailTemplateCacheTests
     [Fact]
     public async Task ACallerThatGivesUpIsNotAnsweredFromTheDatabase()
     {
-        await using Harness h = await Harness.CreateAsync(new HungCache(true));
+        using var gone = new CancellationTokenSource();
+        // The caller leaves while the cache is asked, whatever the load.
+        var cache = new HungCache(true) { OnRead = gone.Cancel };
+        await using Harness h = await Harness.CreateAsync(cache);
         await h.SaveAsync("en", "Hello");
-        using var gone = new CancellationTokenSource(
-            TimeSpan.FromMilliseconds(50)
-        );
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             h.Store.ReadAsync("qa", "welcome", ["en"], gone.Token)
         );
+        Assert.Equal(1, cache.Reads);
     }
 
     [Theory]
@@ -348,6 +349,8 @@ public sealed class MailTemplateCacheTests
 
         public int Writes { get; private set; }
 
+        public Action? OnRead { get; init; }
+
         public Task<T?> GetOrSetAsync<T>(
             string key,
             Func<CancellationToken, Task<T>> factory,
@@ -361,6 +364,7 @@ public sealed class MailTemplateCacheTests
         )
         {
             Reads++;
+            OnRead?.Invoke();
             return onRead
                 ? new TaskCompletionSource<T?>().Task
                 : Task.FromResult(default(T));
