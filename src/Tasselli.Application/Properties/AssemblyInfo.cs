@@ -25,3 +25,6 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Tasselli.Webhooks.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Search.AspNetCore")]
 [assembly: InternalsVisibleTo("Tasselli.Search.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Mailing")]
+[assembly: InternalsVisibleTo("Tasselli.Mailing.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Authentication.OpenIdConnect.Tests")]

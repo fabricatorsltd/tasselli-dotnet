@@ -20,6 +20,7 @@ public sealed class RecoveryContractsTests
             new SubjectToSecure(subject, true, FactorResetScope.Passkeys),
             new ApiKeyRevoked("key-id"),
             new WebhookWithdrawn(Guid.NewGuid()),
+            new MailboxDisconnected("mailbox-id"),
         ];
 
         Assert.All(events, item =>

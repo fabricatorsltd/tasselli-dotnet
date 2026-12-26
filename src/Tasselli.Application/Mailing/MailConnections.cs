@@ -169,6 +169,19 @@ public interface IMailAccessTokenSource
         MailTokenAudience audience,
         CancellationToken cancellationToken
     );
+
+    /// <summary>
+    /// Whether this connection may send a mail over the request limit of
+    /// Graph; null leaves it to GraphMailOptions.LargeMessages. The Graph
+    /// transport asks only for such a mail, before it asks for a token. A
+    /// source that passes requests on to another one passes this one on too.
+    /// Throw MailSubmissionException only: the outbox reads any other error as
+    /// an unknown outcome.
+    /// </summary>
+    Task<bool?> AllowsLargeMessagesAsync(
+        MailConnection connection,
+        CancellationToken cancellationToken
+    ) => Task.FromResult<bool?>(null);
 }
 
 public enum MailFailure
@@ -202,6 +215,14 @@ public sealed class MailSubmissionException(
     public string? Transport { get; init; }
 
     /// <summary>
+    /// True when the mail should wait for a person, as after the end of a
+    /// consent: the default classifier of the outbox tries it again every 15
+    /// minutes and spends no attempt. The token source sets it, and stops
+    /// setting it when the wait is over. Ignored with UnknownOutcome.
+    /// </summary>
+    public bool Hold { get; init; }
+
+    /// <summary>
     /// This failure named after an adapter: the same instance when Transport
     /// is already set, otherwise a copy with every field and the original
     /// stack trace.
@@ -225,6 +246,7 @@ public sealed class MailSubmissionException(
             SizeViolation = SizeViolation,
             ProviderErrorCode = ProviderErrorCode,
             Transport = transport,
+            Hold = Hold,
         };
         return StackTrace is { } trace
             ? (MailSubmissionException)

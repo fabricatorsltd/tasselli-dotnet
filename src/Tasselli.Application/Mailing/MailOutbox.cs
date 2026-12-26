@@ -385,7 +385,16 @@ public sealed record MailFailureVerdict(
     string Reason,
     TimeSpan? RetryAfter = null,
     TimeSpan? PauseSender = null
-);
+)
+{
+    /// <summary>
+    /// False gives the attempt back, so the item waits however many it has
+    /// spent: it is tried again after RetryAfter, or BackOffBase without one,
+    /// and at most MaxRetryAfter. Counts only for Retry; the classifier decides
+    /// when the wait ends.
+    /// </summary>
+    public bool SpendsAttempt { get; init; } = true;
+}
 
 /// <summary>
 /// Decides what happens after a failed attempt. After submission started, the

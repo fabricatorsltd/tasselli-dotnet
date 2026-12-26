@@ -118,7 +118,7 @@ public sealed class MailboxContractTypesTests
                     && type.GetMethod("<Clone>$") is not null
                 ),
         ];
-        Assert.True(types.Length >= 14);
+        Assert.True(types.Length >= 17);
         foreach (Type type in types)
         {
             object value = Filled(
