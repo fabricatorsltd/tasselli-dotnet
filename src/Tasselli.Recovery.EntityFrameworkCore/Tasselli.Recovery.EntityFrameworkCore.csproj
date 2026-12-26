@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>The state of a recovery after a restore in the restored database, the start check that reads it and the audit step.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Tasselli.Application/Tasselli.Application.csproj" />
+    <ProjectReference Include="../Tasselli.Recovery/Tasselli.Recovery.csproj" />
+    <ProjectReference Include="../Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+  </ItemGroup>
+</Project>

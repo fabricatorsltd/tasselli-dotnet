@@ -19,6 +19,7 @@ internal static class TelemetryNames
         "Tasselli.Notifications",
         "Tasselli.Presence",
         "Tasselli.Realtime",
+        "Tasselli.Recovery",
         "Tasselli.Search",
         "Tasselli.Tenancy",
         "Tasselli.Usage",

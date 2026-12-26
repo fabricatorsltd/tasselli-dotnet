@@ -644,6 +644,12 @@
           "Tasselli.Application": "[0.39.2, )"
         }
       },
+      "tasselli.recovery": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.39.2, )"
+        }
+      },
       "tasselli.search.aspnetcore": {
         "type": "Project",
         "dependencies": {

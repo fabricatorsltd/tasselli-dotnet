@@ -43,6 +43,8 @@
     <Project Path="src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
     <Project Path="src/Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj" />
     <Project Path="src/Tasselli.Kernel/Tasselli.Kernel.csproj" />
+    <Project Path="src/Tasselli.Recovery.EntityFrameworkCore/Tasselli.Recovery.EntityFrameworkCore.csproj" />
+    <Project Path="src/Tasselli.Recovery/Tasselli.Recovery.csproj" />
     <Project Path="src/Tasselli.Tenancy.Catalog.EntityFrameworkCore/Tasselli.Tenancy.Catalog.EntityFrameworkCore.csproj" />
     <Project Path="src/Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj" />
     <Project Path="src/Tasselli.Tenancy.Rows.EntityFrameworkCore/Tasselli.Tenancy.Rows.EntityFrameworkCore.csproj" />
@@ -65,6 +67,7 @@
     <Project Path="tests/Tasselli.Observability.Tests/Tasselli.Observability.Tests.csproj" />
     <Project Path="tests/Tasselli.Presence.Tests/Tasselli.Presence.Tests.csproj" />
     <Project Path="tests/Tasselli.Realtime.Tests/Tasselli.Realtime.Tests.csproj" />
+    <Project Path="tests/Tasselli.Recovery.Tests/Tasselli.Recovery.Tests.csproj" />
     <Project Path="tests/Tasselli.Search.Tests/Tasselli.Search.Tests.csproj" />
     <Project Path="tests/Tasselli.Tenancy.Catalog.Tests/Tasselli.Tenancy.Catalog.Tests.csproj" />
     <Project Path="tests/Tasselli.Tenancy.Rows.Tests/Tasselli.Tenancy.Rows.Tests.csproj" />

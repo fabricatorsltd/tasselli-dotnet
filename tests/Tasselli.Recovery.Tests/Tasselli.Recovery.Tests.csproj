@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <!-- The namespace of the shared test server. -->
+    <RootNamespace>Tasselli.Integrations.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+    <Using Include="Tasselli.Testing.ManualClock" Alias="TestClock" />
+    <ProjectReference Include="../../src/Tasselli.Recovery/Tasselli.Recovery.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Recovery.EntityFrameworkCore/Tasselli.Recovery.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Security.DataProtection/Tasselli.Security.DataProtection.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Security.DataProtection.EntityFrameworkCore/Tasselli.Security.DataProtection.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Tenancy.Catalog.EntityFrameworkCore/Tasselli.Tenancy.Catalog.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Tenancy.Rows.EntityFrameworkCore/Tasselli.Tenancy.Rows.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Testing/Tasselli.Testing.csproj" />
+  </ItemGroup>
+  <!-- With the ones above, every package that registers a hosted service. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.OpenIdConnect/Tasselli.Authentication.OpenIdConnect.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Detection.AspNetCore/Tasselli.Detection.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Detection.EntityFrameworkCore/Tasselli.Detection.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Mcp.AspNetCore/Tasselli.Mcp.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Notifications.AspNetCore/Tasselli.Notifications.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Observability/Tasselli.Observability.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Presence.AspNetCore/Tasselli.Presence.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Realtime.SignalR/Tasselli.Realtime.SignalR.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Webhooks.AspNetCore/Tasselli.Webhooks.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Webhooks.EntityFrameworkCore/Tasselli.Webhooks.EntityFrameworkCore.csproj" />
+  </ItemGroup>
+  <!-- Helpers that need no Tasselli project, shared as source. -->
+  <ItemGroup>
+    <Compile Include="../Tasselli.Testing/CountingLogger.cs" Link="Shared/CountingLogger.cs" />
+    <Compile
+      Include="../Tasselli.Testing/FakeRecoveryContext.cs"
+      Link="Shared/FakeRecoveryContext.cs"
+    />
+    <Compile Include="../Tasselli.Testing/FakeTenantRouter.cs" Link="Shared/FakeTenantRouter.cs" />
+    <Compile
+      Include="../Tasselli.Testing/PostgresFactAttribute.cs"
+      Link="Shared/PostgresFactAttribute.cs"
+    />
+    <Compile Include="../Tasselli.Testing/RetryingStrategy.cs" Link="Shared/RetryingStrategy.cs" />
+    <Compile Include="../Tasselli.Testing/SavepointCounter.cs" Link="Shared/SavepointCounter.cs" />
+    <Compile Include="../Tasselli.Testing/SentCommands.cs" Link="Shared/SentCommands.cs" />
+    <Compile Include="../Tasselli.Testing/StepClock.cs" Link="Shared/StepClock.cs" />
+    <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
+    <Compile Include="../Tasselli.Testing/TestUserIds.cs" Link="Shared/TestUserIds.cs" />
+  </ItemGroup>
+</Project>

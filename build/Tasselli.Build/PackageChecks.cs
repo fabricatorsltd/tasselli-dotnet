@@ -482,6 +482,8 @@ internal static class PackageChecks
                 "Tasselli.Tenancy.EntityFrameworkCore",
                 "Tasselli.Tenancy.Catalog.EntityFrameworkCore",
                 "Tasselli.Tenancy.Rows.EntityFrameworkCore",
+                "Tasselli.Recovery",
+                "Tasselli.Recovery.EntityFrameworkCore",
                 "Tasselli.Notifications.AspNetCore",
                 "Tasselli.Presence.AspNetCore",
                 "Tasselli.Search.AspNetCore",
