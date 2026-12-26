@@ -173,14 +173,28 @@ public static class MailboxProviderRegistration
             signIn.Any(provider =>
                 provider.Id == mailbox.Id
                 || provider.Profile == mailbox.Profile
-                    && MailboxProviders.IsSameClient(
-                        mailbox.Profile,
-                        provider.ClientId,
-                        mailbox.ClientId
-                    )
+                    && ClientIds(provider)
+                        .Any(client =>
+                            MailboxProviders.IsSameClient(
+                                mailbox.Profile,
+                                client,
+                                mailbox.ClientId
+                            )
+                        )
             ) || drivers.Contains(mailbox.Id, StringComparer.Ordinal)
         );
     }
+
+    // Every client that people sign in with, those of the apps included.
+    private static IEnumerable<string> ClientIds(OidcProvider provider) =>
+        provider
+            .NativeClients.SelectMany(client =>
+                client
+                    .ValidAudiences.Concat(client.ValidAuthorizedParties)
+                    .Append(client.CodeRedemptionClientId)
+            )
+            .Append(provider.ClientId)
+            .OfType<string>();
 }
 
 /// <summary>Marks a start check; the options hold nothing.</summary>

@@ -146,6 +146,25 @@ public sealed class MailboxProviderTests
                     MicrosoftTenantId = "common",
                     ClientId = MicrosoftClient.ToUpperInvariant(),
                 },
+                // The mailbox client is one of the mobile app's.
+                Google with
+                {
+                    Id = "google",
+                    ClientId = "sign-in",
+                    NativeClients = [new("android", [Google.ClientId])],
+                },
+                Google with
+                {
+                    Id = "google",
+                    ClientId = "sign-in",
+                    NativeClients =
+                    [
+                        new("android", ["sign-in"])
+                        {
+                            ValidAuthorizedParties = [Google.ClientId],
+                        },
+                    ],
+                },
             }
         )
         {
@@ -162,6 +181,7 @@ public sealed class MailboxProviderTests
                 Id = "google",
                 // Google compares them with their case.
                 ClientId = "Google-mail-client",
+                NativeClients = [new("ios", ["ios-client"])],
             },
             Microsoft with
             {
