@@ -25,6 +25,7 @@
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>
     <Compile Include="../Tasselli.Testing/CountingLogger.cs" Link="Shared/CountingLogger.cs" />
+    <Compile Include="../Tasselli.Testing/FakeRecoveryContext.cs" Link="Shared/FakeRecoveryContext.cs" />
     <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
     <Compile Include="../Tasselli.Testing/RetryingStrategy.cs" Link="Shared/RetryingStrategy.cs" />
     <Compile Include="../Tasselli.Testing/SavepointCounter.cs" Link="Shared/SavepointCounter.cs" />

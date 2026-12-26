@@ -106,6 +106,7 @@ public static class SecurityAlertsRegistration
         }
         sinks?.Invoke(new SecurityAlertsBuilder(services));
         DispatcherRegistration.Add(services, state);
+        SecurityAlertRecovery.Add<TContext>(services);
         return services;
     }
 }

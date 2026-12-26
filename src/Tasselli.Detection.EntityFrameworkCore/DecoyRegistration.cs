@@ -137,6 +137,7 @@ public static class DecoyRegistration
             provider.GetRequiredService<DecoyProvisioningJob>()
         );
         SweepRegistration.Add(services, state);
+        DecoyRecovery.Add(services, detection);
         return services;
     }
 }
