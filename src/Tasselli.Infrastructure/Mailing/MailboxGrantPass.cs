@@ -670,28 +670,36 @@ internal sealed class MailboxGrantPass(
                 }
                 try
                 {
-                    if (
-                        await RenewAsync(
-                            database,
-                            authority,
-                            renewal,
-                            grant.Key,
-                            before,
-                            cancellationToken
-                        )
-                    )
-                    {
-                        // Still unused at the next pass when the renewal could
-                        // not be stored.
-                        LeaveAlone(database.Index, grant, null);
-                    }
+                    await RenewAsync(
+                        database,
+                        authority,
+                        renewal,
+                        grant.Key,
+                        before,
+                        cancellationToken
+                    );
+                    // Still unused at the next pass when the renewal could not
+                    // be stored, or when the host has no such mailbox now.
+                    LeaveAlone(database.Index, grant, null);
                 }
                 catch (Exception error)
                     when (error is not OperationCanceledException
                         || !cancellationToken.IsCancellationRequested
                     )
                 {
-                    LeaveAlone(database.Index, grant, error);
+                    LeaveAlone(
+                        database.Index,
+                        grant,
+                        // The consent ended, which the renewal has logged: no
+                        // later try follows.
+                        error
+                            is MailSubmissionException
+                            {
+                                Failure: MailFailure.AuthenticationRequired,
+                            }
+                            ? null
+                            : error
+                    );
                 }
             }
             if (page.Length < Page)
@@ -741,8 +749,7 @@ internal sealed class MailboxGrantPass(
         }
     }
 
-    // False when there was nothing to renew.
-    private static async Task<bool> RenewAsync(
+    private static async Task RenewAsync(
         MailboxGrantDatabase database,
         IMailConnectionAuthority authority,
         IMailboxGrantRenewal renewal,
@@ -764,23 +771,21 @@ internal sealed class MailboxGrantPass(
                 );
         }
         if (
-            row is null
-            || await authority.ResolveAsync(
+            row is not null
+            && await authority.ResolveAsync(
                 row.ConnectionId,
                 database.Index,
                 MailCapability.Send,
                 cancellationToken
             )
-                is null
+                is not null
         )
         {
-            return false;
+            await renewal.RenewAsync(
+                EfMailboxGrantStore.Read(row, database.Index),
+                cancellationToken
+            );
         }
-        await renewal.RenewAsync(
-            EfMailboxGrantStore.Read(row, database.Index),
-            cancellationToken
-        );
-        return true;
     }
 
     private static IQueryable<MailboxGrantRecord> Idle(

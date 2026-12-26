@@ -316,6 +316,47 @@ public sealed class MailboxGrantPassTests
         Assert.Single(f.Log.Warnings);
     }
 
+    // A mailbox that the host disabled without a disconnect.
+    [Fact]
+    public async Task AnUnusedMailboxTheHostDoesNotKnowIsLeftAloneInSilence()
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        await node.ConnectAsync(f.Consent("gone"));
+        f.Authority.Gone.Add("gone");
+        f.Clock.Advance(TimeSpan.FromDays(30));
+
+        await node.PassAsync();
+        await node.PassAsync();
+
+        Assert.Single(f.Authority.Asked);
+        Assert.Empty(f.Log.Warnings);
+        f.Authority.Gone.Clear();
+        f.Clock.Advance(TimeSpan.FromHours(1));
+        await node.PassAsync();
+        Assert.Single(f.Renewal.Grants);
+    }
+
+    // The renewal has logged the end itself, and no later try follows.
+    [Fact]
+    public async Task ARenewalThatFindsTheEndPromisesNoOtherTry()
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        await node.ConnectAsync(f.Consent("a"));
+        f.Clock.Advance(TimeSpan.FromDays(30));
+        f.Renewal.Failure = _ => new MailSubmissionException(
+            MailFailure.AuthenticationRequired
+        );
+
+        await node.PassAsync();
+
+        Assert.Single(f.Renewal.Grants);
+        Assert.Empty(f.Log.Warnings);
+    }
+
     // Those of one pass end after five minutes and the renewals still run. An
     // erasure goes through all of them.
     [Theory]
