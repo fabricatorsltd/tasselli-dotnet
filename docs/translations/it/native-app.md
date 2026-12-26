@@ -900,10 +900,11 @@ una concessione che non ha ammesso la sessione corrente.
 ```json
 {
   "version": 2,
-  "session": { "id": "...", "assurance": "primary", "authenticatedAt": "...", "absoluteExpiresAt": "..." },
+  "session": { "id": "...", "assurance": "primary", "authenticatedAt": "...", "absoluteExpiresAt": "...", "endsAt": "..." },
   "factors": { "password": true, "totp": false, "passkeys": 1, "recoveryCodes": false, "deviceKeys": 0 },
   "stepUp": { "assurance": "multiFactor", "methods": ["passkey"] },
-  "features": { "actionConfirmation": true }
+  "features": { "actionConfirmation": true },
+  "serverTime": "..."
 }
 ```
 
@@ -911,6 +912,10 @@ I valori qui sono inventati e la risposta reale ha più membri: vedi
 [leggi lo stato di autenticazione](doc:identity-http#read-the-authentication-state).
 Leggi `features.actionConfirmation` prima di inviare una scrittura che la persona
 non ha ancora confermato: un host senza conferma di azione lo omette.
+
+`session.endsAt` è quando la persona deve accedere di nuovo anche se l'app
+continua a rinnovare. Confrontalo con `serverTime`, non con l'orologio del
+dispositivo. Una sessione inattiva per `RefreshLifetime` finisce prima.
 
 `factors.deviceKeys` conta le chiavi del dispositivo dell'account su ogni client.
 `stepUp.methods` elenca `deviceKey` dopo `passkey` solo per una sessione di un

@@ -1389,6 +1389,10 @@ public sealed partial class SessionHttpTests
                     _binding
                 );
 
+        // A new CSRF token for a browser that was away longer than one lives.
+        public Task ReturnAsync() =>
+            _browser?.BeginAsync() ?? Task.CompletedTask;
+
         public async Task<JsonElement> RefreshAsync()
         {
             using HttpResponseMessage response = await SendRefreshAsync();

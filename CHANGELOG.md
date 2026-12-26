@@ -355,6 +355,13 @@
   the browser, person and session that began can finish, and a connected mailbox
   accepts only the same account again. Personal Microsoft accounts are refused. A host
   that does not call it sees no change. See the guide `connecting-mailboxes`.
+- `GET /auth/identity/state` says when the session really ends: `session.endsAt` is
+  the first instant at which the host refuses it whatever the client does (the
+  absolute expiry, the expiry of a restriction or the maximum age of the sign-in), and
+  `serverTime` is the time of the server. An idle session can still end earlier.
+  Upgrade notes: no change to make, the version of the state stays 2; a client that
+  rejects unknown members must accept these two, and a host that builds
+  `AuthenticationStateV2` itself sets `EndsAt` and `ServerTime`.
 
 ## 0.39.2 (2026-12-24)
 

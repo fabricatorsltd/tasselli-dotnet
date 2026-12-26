@@ -455,12 +455,17 @@ public sealed partial class InteractiveSessionService(
             principal.Policy,
             clock.GetUtcNow()
         );
-        return new(
-            Elevated(Restrict(state, principal), principal.Policy),
-            principal.Roles
-        )
+        SessionState admitted = Elevated(
+            Restrict(state, principal),
+            principal.Policy
+        );
+        return new(admitted, principal.Roles)
         {
             ActorRoles = actorRoles,
+            EndsAt = SessionRules.EndsAt(
+                admitted,
+                principal.Policy.MaximumAuthenticationAge
+            ),
         };
     }
 
@@ -2082,7 +2087,7 @@ public static class SessionRules
             || proof.Method == StrongAuthenticationMethods.None
             || (policy.Methods & proof.Method) != proof.Method
             || proof.AuthenticatedAt > now
-            || now - proof.AuthenticatedAt > policy.MaximumAuthenticationAge
+            || AgeEndsAt(proof, policy.MaximumAuthenticationAge) <= now
         )
         {
             throw new StrongAuthenticationException(
@@ -2112,6 +2117,33 @@ public static class SessionRules
             );
         }
     }
+
+    // The first instant at which the session is refused whatever its client
+    // does: its absolute expiry, the expiry of its restriction or the age of
+    // its sign-in. The idle expiry is left out, as a refresh moves it.
+    internal static DateTimeOffset EndsAt(
+        SessionState session,
+        TimeSpan maximumAge
+    )
+    {
+        DateTimeOffset end = AgeEndsAt(session.Authentication, maximumAge);
+        if (session.AbsoluteExpiresAt < end)
+        {
+            end = session.AbsoluteExpiresAt;
+        }
+        return
+            session.Restriction is { } restriction
+            && restriction.ExpiresAt < end
+            ? restriction.ExpiresAt
+            : end;
+    }
+
+    // A sign-in exactly as old as the maximum still passes, so the first
+    // refused instant is one tick later.
+    private static DateTimeOffset AgeEndsAt(
+        SessionAuthentication proof,
+        TimeSpan maximumAge
+    ) => proof.AuthenticatedAt + maximumAge + TimeSpan.FromTicks(1);
 }
 
 public static class InteractiveSessionRegistration

@@ -879,10 +879,11 @@ current session.
 ```json
 {
   "version": 2,
-  "session": { "id": "...", "assurance": "primary", "authenticatedAt": "...", "absoluteExpiresAt": "..." },
+  "session": { "id": "...", "assurance": "primary", "authenticatedAt": "...", "absoluteExpiresAt": "...", "endsAt": "..." },
   "factors": { "password": true, "totp": false, "passkeys": 1, "recoveryCodes": false, "deviceKeys": 0 },
   "stepUp": { "assurance": "multiFactor", "methods": ["passkey"] },
-  "features": { "actionConfirmation": true }
+  "features": { "actionConfirmation": true },
+  "serverTime": "..."
 }
 ```
 
@@ -890,6 +891,10 @@ The values here are invented and the real answer has more members: see
 [read the authentication state](doc:identity-http#read-the-authentication-state).
 Read `features.actionConfirmation` before you send a write that the person has
 not confirmed yet: a host without action confirmation omits it.
+
+`session.endsAt` is when the person must sign in again even if the app keeps
+refreshing. Compare it with `serverTime`, not with the clock of the device. A
+session that is idle for `RefreshLifetime` ends earlier.
 
 `factors.deviceKeys` counts the account's device keys on every client.
 `stepUp.methods` lists `deviceKey` after `passkey` only for a session of a client

@@ -367,6 +367,10 @@ public sealed record SessionIdentity(
     // check of each request; empty otherwise.
     internal ImmutableArray<string> ActorRoles { get; init; } = [];
 
+    // The first instant the session service refuses this session under the
+    // policy that admitted it; null when the service did not judge one.
+    internal DateTimeOffset? EndsAt { get; init; }
+
     /// <summary>For hosts that call InteractiveSessionService directly instead of the TasselliSession handler.</summary>
     public void RequireUnrestricted()
     {

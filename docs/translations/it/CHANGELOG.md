@@ -385,6 +385,13 @@
   iniziato, e una casella collegata accetta di nuovo solo lo stesso account. Gli
   account Microsoft personali sono rifiutati. Un host che non lo chiama non vede
   cambiamenti. Vedi la guida `connecting-mailboxes`.
+- `GET /auth/identity/state` dice quando la sessione finisce davvero: `session.endsAt`
+  è il primo istante in cui l'host la rifiuta qualunque cosa faccia il client (la
+  scadenza assoluta, la scadenza di una restrizione o l'età massima dell'accesso), e
+  `serverTime` è l'ora del server. Una sessione inattiva può comunque finire prima.
+  Note di aggiornamento: nulla da cambiare, la versione dello stato resta 2; un client
+  che rifiuta i membri sconosciuti deve accettare questi due, e un host che costruisce
+  da sé `AuthenticationStateV2` imposta `EndsAt` e `ServerTime`.
 
 ## 0.39.2 (2026-12-24)
 

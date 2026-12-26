@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,6 +42,45 @@ public sealed class RememberedFactorStateHttpTests
 
         Assert.Equal(expiresAt, host.F.Clock.GetUtcNow());
         Assert.False(await ActiveAsync(client));
+    }
+
+    // A login a remembered factor admits carries the age of that factor and
+    // ends with its grant.
+    [Fact]
+    public async Task TheStateOfARememberedLoginEndsWithTheGrant()
+    {
+        AccessPeer peer = new() { Address = Inside };
+        await using LoginHost host = await StartAsync(peer, access: options =>
+            options.RememberedFactor!.Lifetime = TimeSpan.FromHours(1)
+        );
+        string totp = await host.SeedFactorsAsync();
+        (string token, DateTimeOffset expiresAt) = await IssueAsync(host, totp);
+        Advance(host, TimeSpan.FromMinutes(10));
+        LoginClient client = await host.ClientAsync(SessionProfile.Native);
+        client.Headers[Header] = token;
+        client.Remember(await LoginHost.ValueAsync(await client.LoginAsync()));
+        client.Headers.Remove(Header);
+        Assert.Equal(expiresAt, await EndsAsync(client));
+
+        while (expiresAt - host.F.Clock.GetUtcNow() > TimeSpan.FromMinutes(20))
+        {
+            await AgeAsync(host, client, TimeSpan.FromMinutes(20));
+        }
+        var tick = TimeSpan.FromTicks(1);
+        await AgeAsync(
+            host,
+            client,
+            expiresAt - tick - host.F.Clock.GetUtcNow()
+        );
+        Assert.Equal(expiresAt, await EndsAsync(client));
+
+        host.F.Clock.Advance(tick);
+        using HttpResponseMessage state = await client.SendAsync(
+            "/auth/identity/state"
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, state.StatusCode);
+        using HttpResponseMessage refresh = await client.RefreshAsync();
+        Assert.False(refresh.IsSuccessStatusCode);
     }
 
     [Theory]
@@ -180,11 +220,22 @@ public sealed class RememberedFactorStateHttpTests
         TimeSpan by
     )
     {
+        Advance(host, by);
+        await client.RefreshedAsync();
+    }
+
+    private static void Advance(LoginHost host, TimeSpan by)
+    {
         host.F.Clock.Advance(by);
         host.App.Services.GetRequiredService<AccessPolicySnapshot>()
             .ReplaceRuntimeBlocks([], host.F.Clock.GetUtcNow());
-        await client.RefreshedAsync();
     }
+
+    private static async Task<DateTimeOffset> EndsAsync(LoginClient client) =>
+        (await StateAsync(client))
+            .GetProperty("session")
+            .GetProperty("endsAt")
+            .GetDateTimeOffset();
 
     private static async Task<bool> ActiveAsync(LoginClient client) =>
         (await StateAsync(client))

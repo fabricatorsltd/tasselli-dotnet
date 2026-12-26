@@ -1607,7 +1607,8 @@ l'[impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-
     "authenticatedAt": "2026-11-22T08:00:00+00:00",
     "absoluteExpiresAt": "2026-12-22T08:00:00+00:00",
     "restriction": null,
-    "elevation": null
+    "elevation": null,
+    "endsAt": "2026-12-22T08:00:00+00:00"
   },
   "degradedRecovery": false,
   "factors": { "password": true, "totp": false, "passkeys": 0, "recoveryCodes": false, "deviceKeys": 0 },
@@ -1620,7 +1621,8 @@ l'[impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-
     { "tenantId": "t1", "mfaRequired": true, "setupRequired": false, "compliant": false, "enforceFrom": null }
   ],
   "tenantsTruncated": false,
-  "product": null
+  "product": null,
+  "serverTime": "2026-11-22T08:05:00+00:00"
 }
 ```
 
@@ -1636,6 +1638,44 @@ quel tenant, letto tramite `GetTenantAsync`. `userId` e `actor.userId` sono il
 testo `"D"` minuscolo dell'[id utente](doc:strong-authentication#user-ids). Alla
 versione 2 possono essere aggiunti nuovi membri; una modifica incompatibile
 diventa la versione 3.
+
+`session.endsAt` è il primo istante in cui l'host rifiuta questa sessione
+qualunque cosa faccia il client, e `serverTime` è l'ora del server quando ha
+letto lo stato. Confrontali tra loro, non con l'orologio del dispositivo.
+`endsAt` è il primo tra:
+
+- `absoluteExpiresAt`, che contiene già il limite di una sessione con restrizione,
+  di una sessione non persistente, del fattore ricordato che ha ammesso il login e
+  di una concessione di impersonificazione;
+- `restriction.expiresAt`, quando la sessione ha una restrizione;
+- l'età dell'accesso: `authenticatedAt` più `MaximumAuthenticationAge` della policy
+  di sessione in vigore. È `SessionMaximumAuthenticationAge`, oppure l'età più breve
+  della policy che una restrizione del prodotto porta con sé, oppure l'età che
+  restituisce il tuo `ISessionPrincipalSource`. Un accesso vecchio esattamente così
+  passa ancora, quindi questa fine è un tick (100 nanosecondi) più tardi.
+
+Un nuovo accesso avvia una sessione con il proprio `endsAt`. Una verifica
+rafforzata, un'elevazione e un refresh non rendono l'accesso più recente, quindi
+non lo spostano mai più avanti. Può spostarsi prima: quando un refresh trova una
+concessione di impersonificazione più breve, o quando la policy diventa più
+severa. Si sposta più avanti solo quando la policy diventa meno severa, come
+quando togli una restrizione che portava un'età più breve. Rileggi lo stato dopo
+ognuno di questi.
+
+Una sessione può finire prima di `endsAt`. Una sessione inattiva finisce quando
+`RefreshLifetime` passa senza un refresh; quella fine si sposta a ogni refresh,
+quindi non fa parte di `endsAt`. Una sessione finisce anche quando viene
+revocata, quando l'account cambia o quando una tua regola la rifiuta: una
+sorgente del principal che restituisce null, una regola di accesso, un
+authorizer di impersonificazione che nega. Tasselli non può conoscere in
+anticipo l'ora di un rifiuto così. Se una tua regola chiude le sessioni a un'età
+nota, restituisci quell'età come `MaximumAuthenticationAge` nella policy di
+sessione: Tasselli la applica e la riporta. Considera `endsAt` come l'ultima
+fine possibile con la policy attuale e gestisci comunque un 401 in qualsiasi
+momento.
+
+Solo lo stato porta i due membri; `/auth/session/me`, i grant e l'elenco delle
+sessioni no.
 
 Compare `access`, `{ "zone": { "id", "displayName" } oppure null, "reason": null }`,
 quando `AddTasselliAccess` è registrato: la zona dell'host in cui si trova l'indirizzo

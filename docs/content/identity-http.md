@@ -1515,7 +1515,8 @@ Two more calls map routes. `MapTasselliSessionContext()` maps `POST
     "authenticatedAt": "2026-11-22T08:00:00+00:00",
     "absoluteExpiresAt": "2026-12-22T08:00:00+00:00",
     "restriction": null,
-    "elevation": null
+    "elevation": null,
+    "endsAt": "2026-12-22T08:00:00+00:00"
   },
   "degradedRecovery": false,
   "factors": { "password": true, "totp": false, "passkeys": 0, "recoveryCodes": false, "deviceKeys": 0 },
@@ -1528,7 +1529,8 @@ Two more calls map routes. `MapTasselliSessionContext()` maps `POST
     { "tenantId": "t1", "mfaRequired": true, "setupRequired": false, "compliant": false, "enforceFrom": null }
   ],
   "tenantsTruncated": false,
-  "product": null
+  "product": null,
+  "serverTime": "2026-11-22T08:05:00+00:00"
 }
 ```
 
@@ -1542,6 +1544,41 @@ it is empty without both. With `?tenantId=`, `tenants` holds that tenant only,
 read through `GetTenantAsync`. `userId` and `actor.userId` are the lowercase
 `"D"` text of the [user id](doc:strong-authentication#user-ids). New members may
 be added to version 2; a breaking change becomes version 3.
+
+`session.endsAt` is the first instant at which the host refuses this session
+whatever the client does, and `serverTime` is the time of the server when it
+read the state. Compare the two with each other, not with the clock of the
+device. `endsAt` is the earliest of:
+
+- `absoluteExpiresAt`, which already holds the cap of a restricted session, of a
+  session that is not persistent, of the remembered factor that admitted the login
+  and of an impersonation grant;
+- `restriction.expiresAt`, when the session is restricted;
+- the age of the sign-in: `authenticatedAt` plus `MaximumAuthenticationAge` of the
+  session policy in force. That is `SessionMaximumAuthenticationAge`, or the
+  shorter age of the policy a product restriction carries, or the age your own
+  `ISessionPrincipalSource` returns. A sign-in exactly that old still passes, so
+  this end is one tick (100 nanoseconds) later.
+
+A new sign-in starts a session with its own `endsAt`. A step-up, an elevation
+and a refresh do not make the sign-in younger, so they never move it later. It
+can move earlier: when a refresh finds a shorter impersonation grant, or when
+the policy becomes stricter. It moves later only when the policy becomes looser,
+as when you clear a restriction that carried a shorter age. Read the state again
+after each of them.
+
+A session can end before `endsAt`. An idle one ends when `RefreshLifetime`
+passes without a refresh; that end moves at every refresh, so it is not part of
+`endsAt`. A session also ends when it is revoked, when the account changes, or
+when a rule of yours refuses it: a principal source that returns null, an access
+rule, an impersonation authorizer that denies. Tasselli cannot know the time of
+such a refusal in advance. If a rule of yours ends sessions at a known age,
+return that age as `MaximumAuthenticationAge` in the session policy, and
+Tasselli both enforces it and reports it. Treat `endsAt` as the latest end under
+the present policy, and still handle a 401 at any time.
+
+Only the state carries the two members; `/auth/session/me`, the grants and the
+session list do not.
 
 `factors.deviceKeys` is the subject's count of device keys on every client,
 `stepUp.methods` lists `deviceKey` after `passkey` for a session of a client that owns a key

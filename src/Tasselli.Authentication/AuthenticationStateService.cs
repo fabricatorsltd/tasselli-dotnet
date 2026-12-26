@@ -30,6 +30,9 @@ public sealed record AuthenticationStateV2(
     [JsonPropertyOrder(-1)]
     public int Version => 2;
 
+    /// <summary>The time of the server when it read this state. A client compares Session.EndsAt with it, not with its own clock.</summary>
+    public DateTimeOffset ServerTime { get; init; }
+
     /// <summary>Omitted without the password services.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AuthenticationPasswordStateV2? Password { get; init; }
@@ -102,7 +105,11 @@ public sealed record AuthenticationSessionStateV2(
     DateTimeOffset AbsoluteExpiresAt,
     AuthenticationRestrictionStateV2? Restriction,
     AuthenticationElevationStateV2? Elevation
-);
+)
+{
+    /// <summary>The first instant at which the host refuses this session whatever the client does: the earliest of AbsoluteExpiresAt, the expiry of the restriction and the maximum age of the sign-in under the session policy in force. An idle session can end earlier, and so can one that is revoked or that a rule of the host refuses.</summary>
+    public DateTimeOffset EndsAt { get; init; }
+}
 
 public sealed record AuthenticationRestrictionStateV2(
     string Kind,
@@ -184,6 +191,7 @@ public sealed class AuthenticationStateService(
     private const int MaximumTenants = 100;
     private const int MaximumProductBytes = 16 * 1024;
 
+    /// <summary>Reads the state of session, which should come from InteractiveSessionService.AuthenticateAsync: it carries the end of the session under the policy that admitted it. For an identity the host builds itself, EndsAt uses the shorter of TasselliIdentityOptions.SessionMaximumAuthenticationAge and the age of the policy a product restriction carries, and knows no policy of the host's own ISessionPrincipalSource.</summary>
     public async Task<AuthenticationStateV2> ReadAsync(
         SessionIdentity session,
         string? tenantId,
@@ -313,7 +321,11 @@ public sealed class AuthenticationStateService(
                         elevation.ExpiresAt
                     )
                     : null
-            ),
+            )
+            {
+                EndsAt = session.EndsAt
+                    ?? SessionRules.EndsAt(state, MaximumAge(principal)),
+            },
             login.Assurance == AuthenticationAssurance.Recovery,
             new(
                 hasPassword,
@@ -390,6 +402,7 @@ public sealed class AuthenticationStateService(
             read.Product
         )
         {
+            ServerTime = now,
             Actor = state.Actor is { } staff ? new(staff.Subject.UserId) : null,
             Password = await PasswordStateAsync(
                 subject,
@@ -408,6 +421,19 @@ public sealed class AuthenticationStateService(
                 )
                 : null,
         };
+    }
+
+    // For an identity the session service did not build, which carries no
+    // policy: the age of the options, or the shorter one of the policy a
+    // product restriction carries.
+    private TimeSpan MaximumAge(AuthenticationPrincipalFacts principal)
+    {
+        TimeSpan age = evaluator.Options.SessionMaximumAuthenticationAge;
+        return
+            principal.Restriction?.Policy is { } carried
+            && carried.MaximumAuthenticationAge < age
+            ? carried.MaximumAuthenticationAge
+            : age;
     }
 
     // Present only with the password services; the marker counts while the
