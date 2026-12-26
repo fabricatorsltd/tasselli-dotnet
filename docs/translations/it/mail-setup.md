@@ -13,6 +13,7 @@ e consenso dei destinatari.
 | Un mittente SMTP gestito dalla distribuzione | `AddTasselliMail` e `IMailTransport` | Impostazioni SMTP attendibili dell'host e uso autorizzato della posta di sistema |
 | Clienti che configurano il proprio SMTP | `AddTasselliConnectedSmtp` e `IConnectedMailTransport` | Autorità corrente della connessione e fonte delle impostazioni a runtime |
 | Casella Microsoft 365, anche condivisa | `AddTasselliGraphMail` e `IConnectedMailTransport` | Casella esatta selezionata, autorizzazione OAuth approvata e fonte dei token |
+| Casella Gmail di una persona o di un cliente | `AddTasselliConnectedGmail` e `IConnectedMailTransport` | Casella esatta selezionata, autorizzazione OAuth con `gmail.send` e fonte dei token |
 | Una casella di sistema Microsoft 365 | `AddTasselliGraphSystemMail` e `IMailTransport` | Certificato dell'app Entra, ambito RBAC di Exchange e mittenti consentiti |
 | Una casella di sistema Google Workspace | `AddTasselliGoogleSystemMail` e `IMailTransport` | Chiave del service account, delega a livello di dominio `gmail.send` e mittenti consentiti |
 | Testo o HTML da dati verificati | Adattatore Scriban facoltativo | Template verificato, dati JSON e limiti di rendering |
