@@ -1545,6 +1545,7 @@ public sealed class ConnectionLimitCheckTests
         private readonly List<TcpClient> _open = [];
         private readonly Answer _answer;
         private readonly Task _serving;
+        private volatile bool _stopped;
 
         public List<string> Databases { get; } = [];
 
@@ -1572,6 +1573,7 @@ public sealed class ConnectionLimitCheckTests
 
         public async ValueTask DisposeAsync()
         {
+            _stopped = true;
             _listener.Stop();
             await _serving;
             _open.ForEach(client => client.Dispose());
@@ -1586,8 +1588,7 @@ public sealed class ConnectionLimitCheckTests
                 {
                     client = await _listener.AcceptTcpClientAsync();
                 }
-                catch (Exception error)
-                    when (error is SocketException or ObjectDisposedException)
+                catch (Exception) when (_stopped)
                 {
                     return;
                 }
