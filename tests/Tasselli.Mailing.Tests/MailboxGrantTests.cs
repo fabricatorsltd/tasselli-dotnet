@@ -391,6 +391,48 @@ public sealed class MailboxGrantTests
         );
     }
 
+    // Each can go away by itself, so nothing may be given up for it. Data
+    // Protection wraps it as cryptographic.
+    [Theory]
+    [InlineData(typeof(InvalidOperationException), true)]
+    [InlineData(typeof(ObjectDisposedException), false)]
+    [InlineData(typeof(ArgumentException), true)]
+    public void A_key_store_that_fails_is_no_lost_key(
+        Type type,
+        bool acceptable
+    )
+    {
+        SecretProtectionScope scope = MailboxGrantSeal.Grant("mailbox", null);
+        var error = (Exception)Activator.CreateInstance(type, "")!;
+        foreach (
+            Exception thrown in new[]
+            {
+                error,
+                new CryptographicException("key", error),
+            }
+        )
+        {
+            var protector = new Unreachable(thrown);
+            Assert.Same(
+                thrown,
+                Assert.Throws(thrown.GetType(), () =>
+                    MailboxGrantSeal.Open(protector, scope, "sealed")
+                )
+            );
+            // Only a recovery whose operator accepted lost keys.
+            Func<object?> accepted = () =>
+                MailboxGrantSeal.Open(protector, scope, "sealed", true);
+            if (acceptable)
+            {
+                Assert.Null(accepted());
+            }
+            else
+            {
+                Assert.Throws(thrown.GetType(), accepted);
+            }
+        }
+    }
+
     [Fact]
     public void An_account_is_its_issuer_and_subject()
     {

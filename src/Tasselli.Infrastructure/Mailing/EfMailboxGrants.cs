@@ -545,11 +545,12 @@ internal static class MailboxRevocations
         MailboxGrantRecord row,
         short? database,
         bool revoke,
-        DateTimeOffset now
+        DateTimeOffset now,
+        bool keysLost = false
     )
     {
         MailboxRevocationRecord? waiting = revoke
-            ? Create(protector, row, database, now)
+            ? Create(protector, row, database, now, keysLost)
             : null;
         context.Remove(row);
         if (waiting is null)
@@ -566,7 +567,8 @@ internal static class MailboxRevocations
         ISecretProtector protector,
         MailboxGrantRecord row,
         short? database,
-        DateTimeOffset now
+        DateTimeOffset now,
+        bool keysLost = false
     )
     {
         if (
@@ -574,7 +576,8 @@ internal static class MailboxRevocations
             || MailboxGrantSeal.Open(
                 protector,
                 MailboxGrantSeal.Grant(row.ConnectionId, database),
-                payload
+                payload,
+                keysLost
             )
                 is not { } secret
         )

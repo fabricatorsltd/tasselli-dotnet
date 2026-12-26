@@ -159,8 +159,8 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
             )
         );
 
-    // For the recovery: false when the row can never be read. An outage of the
-    // protector passes.
+    // For the recovery, whose operator can accept lost keys: false also for a
+    // key ring without keys. Another outage of the protector passes.
     internal static bool CanRead(
         ISecretProtector protector,
         MailboxGrantRecord row,
@@ -178,7 +178,7 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
                     )
                     .Length == KeyBytes;
         }
-        catch (Exception error) when (MailboxGrantSeal.CannotRead(error))
+        catch (Exception error) when (MailboxGrantSeal.CannotRead(error, true))
         {
             return false;
         }

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -555,8 +556,25 @@ internal sealed class PlayedProtector : ISecretProtector
         new EphemeralDataProtectionProvider()
     );
 
+    // What a key store that fails throws: no answer, a key ring without keys,
+    // a node that stops. None says that a key is lost.
+    public static TheoryData<Type> Outages =>
+        [
+            typeof(TimeoutException),
+            typeof(InvalidOperationException),
+            typeof(ObjectDisposedException),
+        ];
+
     // Runs before each read; an exception of it is an outage.
     public Action? OnRead { get; set; }
+
+    // As Data Protection reports it.
+    public void Fail(Type type) =>
+        OnRead = () =>
+            throw new CryptographicException(
+                "key",
+                (Exception)Activator.CreateInstance(type, "")!
+            );
 
     public string Protect(SecretProtectionScope scope, string plaintext) =>
         _inner.Protect(scope, plaintext);

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Tasselli.Application.Mailing;
@@ -122,17 +123,21 @@ public sealed class MailboxGrantStoreTests
         Assert.Empty(await f.RevocationsAsync(1));
     }
 
-    [Fact]
-    public async Task AProtectorThatDoesNotAnswerStopsTheDisconnect()
+    [Theory]
+    [MemberData(
+        nameof(PlayedProtector.Outages),
+        MemberType = typeof(PlayedProtector)
+    )]
+    public async Task AProtectorThatDoesNotAnswerStopsTheDisconnect(Type outage)
     {
         await using MailboxGrantFixture f =
             await MailboxGrantFixture.CreateAsync(false);
         await using MailboxGrantFixture.Node node = f.Start();
         await node.ConnectAsync(f.Consent("a"));
-        f.Protector.OnRead = () => throw new TimeoutException();
+        f.Protector.Fail(outage);
         await using MailboxGrantContext context = f.CreateDbContext();
 
-        await Assert.ThrowsAsync<TimeoutException>(() =>
+        await Assert.ThrowsAsync<CryptographicException>(() =>
             node.Writer.DisconnectAsync("a", context)
         );
 

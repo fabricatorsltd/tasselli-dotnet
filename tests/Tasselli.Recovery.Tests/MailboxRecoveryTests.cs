@@ -261,6 +261,53 @@ public sealed class MailboxRecoveryTests
         );
     }
 
+    // Only the operator can say that such a failure means lost keys, and the
+    // named consents then end all the same.
+    [Theory]
+    [InlineData(typeof(InvalidOperationException), true)]
+    [InlineData(typeof(ObjectDisposedException), false)]
+    public async Task A_key_ring_that_fails_ends_nothing_unless_accepted(
+        Type type,
+        bool acceptable
+    )
+    {
+        await using Mailboxes host = await Mailboxes.CreateAsync(false);
+        ServiceProvider process = host.Process();
+        await host.FillAsync(process);
+        string[] before = await host.RowsAsync();
+        host.Protector.Fails = _ => new CryptographicException(
+            "key",
+            (Exception)Activator.CreateInstance(type, "")!
+        );
+
+        await Assert.ThrowsAsync<CryptographicException>(() =>
+            RunAsync(process, Step, new() { History = Since })
+        );
+        Assert.Equal(before, await host.RowsAsync());
+
+        var accepted = new FakeRecoveryContext
+        {
+            History = Since,
+            With = RecoveryFixture.Request() with
+            {
+                AcceptUnreadableKeys = true,
+            },
+        };
+        if (!acceptable)
+        {
+            await Assert.ThrowsAsync<CryptographicException>(() =>
+                RunAsync(process, Step, accepted)
+            );
+            Assert.Equal(before, await host.RowsAsync());
+            return;
+        }
+        RecoveryStepResult result = await RunAsync(process, Step, accepted);
+        Assert.Equal(3, result.Counts["ended"]);
+        Assert.Equal(5, result.Counts["unreadable"]);
+        Assert.Equal(1, result.Counts["waiting for revocation"]);
+        Assert.Equal(["Gone", "ended", "stays"], await host.GrantsAsync());
+    }
+
     [Fact]
     public Task A_run_stopped_between_two_pages_is_resumed() =>
         PagesAsync(server: false);

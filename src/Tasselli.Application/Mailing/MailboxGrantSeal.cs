@@ -117,18 +117,31 @@ internal static class MailboxGrantSeal
 
     // Null when the value can never be read: a lost key, another row, damage.
     // Any other failure passes, such as a key store that does not answer,
-    // because callers delete or give up what cannot be read.
+    // because callers delete or give up what cannot be read. keysLost is for a
+    // recovery whose operator can say that the keys are gone.
     public static MailboxGrantSecret? Open(
         ISecretProtector protector,
         SecretProtectionScope scope,
-        string protectedPayload
+        string protectedPayload,
+        bool keysLost = false
     )
     {
+        if (protectedPayload.Length == 0)
+        {
+            return null;
+        }
+        string value;
         try
         {
-            Payload? payload = JsonSerializer.Deserialize<Payload>(
-                protector.Unprotect(scope, protectedPayload)
-            );
+            value = protector.Unprotect(scope, protectedPayload);
+        }
+        catch (Exception error) when (CannotRead(error, keysLost))
+        {
+            return null;
+        }
+        try
+        {
+            Payload? payload = JsonSerializer.Deserialize<Payload>(value);
             return payload is { Version: Format }
                 ? new(
                     new(payload.ProviderId, payload.Issuer, payload.Subject),
@@ -138,26 +151,30 @@ internal static class MailboxGrantSeal
                 )
                 : null;
         }
-        catch (Exception error) when (CannotRead(error))
+        catch (Exception error)
+            when (error is JsonException or ArgumentException)
         {
             return null;
         }
     }
 
     // Data Protection reports every failure as cryptographic, with the cause
-    // inside. A key ring without keys is an InvalidOperationException.
-    internal static bool CannotRead(Exception error)
+    // inside. Only a cause that says nothing else is certain: an
+    // InvalidOperationException can be a key ring without keys, but also a
+    // connection pool that is full or a missing registration. With keysLost it
+    // counts too, but never a service that was disposed.
+    internal static bool CannotRead(Exception error, bool keysLost)
     {
         for (Exception? cause = error; cause is not null; )
         {
             if (
-                cause
-                is not (
-                    CryptographicException
-                    or FormatException
-                    or JsonException
-                    or ArgumentException
-                    or InvalidOperationException
+                cause is not (CryptographicException or FormatException)
+                && !(
+                    keysLost
+                    && cause
+                        is ArgumentException
+                            or InvalidOperationException
+                            and not ObjectDisposedException
                 )
             )
             {

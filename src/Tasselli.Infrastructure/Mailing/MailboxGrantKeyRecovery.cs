@@ -98,7 +98,12 @@ internal sealed class MailboxGrantKeyRecovery(
         long all = sealedRows.Length;
         long readable = hashes
             ? sealedRows.LongCount(row =>
-                MailboxGrantSeal.Open(protector, row.Scope, row.Payload)
+                MailboxGrantSeal.Open(
+                    protector,
+                    row.Scope,
+                    row.Payload,
+                    keysLost: true
+                )
                     is not null
             )
             : 0;

@@ -73,6 +73,10 @@ internal sealed class MailboxGrantRecovery(
     )
     {
         ISecretProtector protector = secrets();
+        // An operator who accepted lost keys has the named consents end also
+        // when the key ring has no key left; without that, such a failure
+        // stops the step before it writes anything.
+        bool keysLost = context.Request.AcceptUnreadableKeys;
         HashSet<string> named = await NamedAsync(context, cancellationToken);
         // Before anything changes, so a dry run has the same numbers.
         ImmutableArray<(string Name, long Count)> counts = await CountAsync(
@@ -80,6 +84,7 @@ internal sealed class MailboxGrantRecovery(
             rows,
             database.Index,
             protector,
+            keysLost,
             named,
             cancellationToken
         );
@@ -96,7 +101,8 @@ internal sealed class MailboxGrantRecovery(
                         .Select(row => row.KeyHash)
                         .Take(size)
                         .ToArrayAsync(token),
-                (page, token) => EndAsync(database, protector, page, token),
+                (page, token) =>
+                    EndAsync(database, protector, keysLost, page, token),
                 cancellationToken
             );
         }
@@ -109,6 +115,7 @@ internal sealed class MailboxGrantRecovery(
     private Task<bool> EndAsync(
         MailboxGrantDatabase database,
         ISecretProtector protector,
+        bool keysLost,
         string[] keys,
         CancellationToken cancellationToken
     ) =>
@@ -130,7 +137,8 @@ internal sealed class MailboxGrantRecovery(
                         row,
                         database.Index,
                         true,
-                        now
+                        now,
+                        keysLost
                     );
                 }
                 return true;
@@ -169,6 +177,7 @@ internal sealed class MailboxGrantRecovery(
         DbContext rows,
         short? index,
         ISecretProtector protector,
+        bool keysLost,
         HashSet<string> named,
         CancellationToken cancellationToken
     )
@@ -210,7 +219,8 @@ internal sealed class MailboxGrantRecovery(
                     && MailboxGrantSeal.Open(
                         protector,
                         MailboxGrantSeal.Grant(row.ConnectionId, index),
-                        payload
+                        payload,
+                        keysLost
                     )
                         is not null;
                 // An erasure left the others without a token.

@@ -85,14 +85,20 @@ public sealed class MailboxGrantErasureTests
         );
     }
 
-    [Fact]
-    public async Task AProtectorThatDoesNotAnswerKeepsTheConsentForTheNextRun()
+    [Theory]
+    [MemberData(
+        nameof(PlayedProtector.Outages),
+        MemberType = typeof(PlayedProtector)
+    )]
+    public async Task AProtectorThatDoesNotAnswerKeepsTheConsentForTheNextRun(
+        Type outage
+    )
     {
         await using MailboxGrantFixture f =
             await MailboxGrantFixture.CreateAsync(false);
         await using MailboxGrantFixture.Node node = f.Start();
         await node.ConnectAsync(f.Consent("a"));
-        f.Protector.OnRead = () => throw new TimeoutException();
+        f.Protector.Fail(outage);
         SubjectErasureStoreReport grants = (
             await node.EraseAsync(MailboxGrantFixture.Ada)
         )[0];
@@ -112,6 +118,38 @@ public sealed class MailboxGrantErasureTests
         );
         Assert.Null((await f.GrantAsync("a"))!.ProtectedPayload);
         Assert.Empty(await f.RevocationsAsync());
+    }
+
+    // Left by a disconnect before the erasure, which would give it up at the
+    // first try.
+    [Theory]
+    [MemberData(
+        nameof(PlayedProtector.Outages),
+        MemberType = typeof(PlayedProtector)
+    )]
+    public async Task AnOutageDoesNotGiveUpAWaitingRevocation(Type outage)
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        await node.ConnectAsync(f.Consent("a", token: "a"));
+        await node.DisconnectAsync("a");
+        f.Clock.Advance(Due);
+        f.Protector.Fail(outage);
+
+        Assert.Equal(
+            1,
+            (await node.EraseAsync(MailboxGrantFixture.Ada))[1].Pending
+        );
+        await node.PassAsync();
+
+        MailboxRevocationRecord row = Assert.Single(await f.RevocationsAsync());
+        Assert.NotNull(row.ProtectedPayload);
+        Assert.Equal(0, row.Attempts);
+        Assert.Empty(await f.NotesAsync());
+        f.Protector.OnRead = null;
+        await node.EraseAsync(MailboxGrantFixture.Ada);
+        Assert.Equal(["a"], f.Revocation.Tokens);
     }
 
     [Fact]
