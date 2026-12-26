@@ -1,6 +1,5 @@
 using Tasselli.Application.Mailing;
 using Tasselli.Infrastructure.Mailing;
-using Tasselli.Integrations.Tests.MailboxProduct;
 
 namespace Tasselli.Integrations.Tests;
 

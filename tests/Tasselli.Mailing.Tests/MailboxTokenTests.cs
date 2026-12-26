@@ -156,7 +156,7 @@ public sealed class MailboxTokenTests
             default
         );
         Assert
-            .IsAssignableFrom<IRefusedTokenSource>(source)
+            .IsType<IRefusedTokenSource>(source, exactMatch: false)
             .Invalidate(refused);
         Assert.Same(refused, Assert.Single(host.Refused));
     }

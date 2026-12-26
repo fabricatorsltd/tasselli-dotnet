@@ -47,9 +47,9 @@ public sealed class MailboxGrantErasureTests
         );
         Assert.Equal("tasselli.mailbox-grants", node.Erasure.Name);
         Assert.Equal(SubjectErasureStage.Product, node.Erasure.Stage);
-        Assert.Equal(
+        Assert.Equal<string>(
             ["mailbox_grants", "mailbox_revocations"],
-            node.Erasure.Stores.ToArray()
+            node.Erasure.Stores
         );
 
         ImmutableArray<SubjectErasureStoreReport> reports =

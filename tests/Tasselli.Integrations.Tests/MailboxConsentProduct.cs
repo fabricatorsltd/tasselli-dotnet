@@ -30,8 +30,7 @@ using Tasselli.Mailing.MicrosoftGraph;
 using Tasselli.Security.DataProtection;
 using Tasselli.Templating.Scriban;
 
-// A namespace of its own, so that the code of the host reads as in RFC 0022.
-namespace Tasselli.Integrations.Tests.MailboxProduct;
+namespace Tasselli.Integrations.Tests;
 
 internal sealed class Mailbox
 {

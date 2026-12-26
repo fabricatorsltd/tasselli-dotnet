@@ -28,7 +28,7 @@ public sealed class MailboxProviderTests
         Origin
     );
 
-    public static TheoryData<string, OidcProvider> Refused =>
+    private static readonly Dictionary<string, OidcProvider> RefusedProviders =
         new()
         {
             {
@@ -83,16 +83,16 @@ public sealed class MailboxProviderTests
             { "an invalid id", Google with { Id = "Google" } },
         };
 
+    public static TheoryData<string> Refused => [.. RefusedProviders.Keys];
+
     [Theory]
     [MemberData(nameof(Refused))]
-    public void AProviderThatCannotServeMailboxesIsRefused(
-        string why,
-        OidcProvider provider
-    )
+    public void AProviderThatCannotServeMailboxesIsRefused(string why)
     {
-        Assert.NotEmpty(why);
         Assert.Throws<ArgumentException>(() =>
-            new ServiceCollection().AddTasselliMailboxProviders(provider)
+            new ServiceCollection().AddTasselliMailboxProviders(
+                RefusedProviders[why]
+            )
         );
     }
 
@@ -229,11 +229,11 @@ public sealed class MailboxProviderTests
             }
         );
         await using ServiceProvider provider = services.BuildServiceProvider();
-        Assert.Equal(
+        Assert.Equal<string>(
             ["google"],
             provider
                 .GetRequiredService<IReauthenticationProviderCatalog>()
-                .ProviderIds.ToArray()
+                .ProviderIds
         );
         Assert.DoesNotContain(
             await provider

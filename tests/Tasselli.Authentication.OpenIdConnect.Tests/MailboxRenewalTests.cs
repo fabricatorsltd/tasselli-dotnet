@@ -59,7 +59,7 @@ public sealed class MailboxRenewalTests
         Assert.Equal(f.Clock.Now, stored.RenewedAt);
         MailboxGrantSecret secret = f.Open(stored);
         Assert.Equal("refresh-2", secret.RevealRefreshToken());
-        Assert.Equal(["openid", "Mail.Send"], secret.Scopes.ToArray());
+        Assert.Equal<string>(["openid", "Mail.Send"], secret.Scopes);
         Assert.Equal(Client.ToUpperInvariant(), secret.ClientId);
     }
 
