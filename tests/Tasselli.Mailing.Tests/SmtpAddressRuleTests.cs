@@ -643,7 +643,7 @@ public sealed class SmtpAddressRuleTests
     private static async Task<(
         SslPolicyErrors Errors,
         X509ChainPolicy Policy
-    )> HandshakeAsync(SmtpOptions settings, SmtpAddressRule? rule)
+    )> HandshakeAsync(SmtpOptions settings, MailAddressRule? rule)
     {
         var transport = new SmtpMailTransport(
             Options.Create(settings),

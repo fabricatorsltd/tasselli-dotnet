@@ -61,7 +61,7 @@ public sealed class ConnectedSmtpTransport(
         clock,
         tokens
     );
-    private readonly SmtpAddressRule? _rule = SmtpAddressRule.From(
+    private readonly MailAddressRule? _rule = MailAddressRule.From(
         options?.Value
     );
 

@@ -7,16 +7,16 @@ using Tasselli.Kernel.Net;
 
 namespace Tasselli.Mailing.MailKit;
 
-// Connects connected mail under ConnectedSmtpOptions.AllowAddress. The server
-// is resolved once and the socket goes to an address the rule allowed, while
-// MailKit keeps the name for TLS to check. Every failure but the refusal is
-// the one a connection by name reports.
-internal sealed class SmtpAddressRule(
+// Connects connected mail under ConnectedSmtpOptions.AllowAddress, and the
+// IMAP reader under its own rule. The server is resolved once and the socket
+// goes to an address the rule allowed, while MailKit keeps the name for TLS to
+// check. Every failure but the refusal is the one a connection by name reports.
+internal sealed class MailAddressRule(
     Func<IPAddress, bool> allow,
     Func<string, CancellationToken, Task<IPAddress[]>> resolve
 )
 {
-    public static SmtpAddressRule? From(ConnectedSmtpOptions? options) =>
+    public static MailAddressRule? From(ConnectedSmtpOptions? options) =>
         options?.AllowAddress is { } allow ? new(allow, options.Resolve) : null;
 
     public async Task ConnectAsync(
@@ -57,7 +57,7 @@ internal sealed class SmtpAddressRule(
 
     // One timeout for the resolution, the rule and the connection, as MailKit
     // has one for the resolution and the connection.
-    private async Task<Socket> OpenAsync(
+    public async Task<Socket> OpenAsync(
         string host,
         int port,
         int timeout,

@@ -95,7 +95,7 @@ public sealed class SmtpMailTransport(
         ?? MailAttachmentPolicy.Default;
 
     // Only connected mail sets it; without it MailKit connects by name.
-    internal SmtpAddressRule? AddressRule { get; init; }
+    internal MailAddressRule? AddressRule { get; init; }
 
     public async Task<MailSubmission> SubmitAsync(
         OutgoingMail message,
