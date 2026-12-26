@@ -228,6 +228,46 @@ public sealed class MailboxGrantStoreTests
         Assert.False(row.LargeMessages);
     }
 
+    // Two flows for one mailbox that both found it without a consent, on a
+    // host that forgot to compare the revision.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AConsentOfAnotherAccountIsNeverReplaced(bool ended)
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        await node.ConnectAsync(f.Consent("b", "second"));
+        await node.DisconnectAsync("b");
+        await node.ConnectAsync(f.Consent("a", "first", token: "first"));
+        if (ended)
+        {
+            await node.Store.TryEndAsync(
+                (await node.Store.FindAsync("a", null, default))!,
+                f.Clock.Now,
+                default
+            );
+        }
+        MailboxGrantRecord before = (await f.GrantAsync("a"))!;
+        await using (MailboxGrantContext context = f.CreateDbContext())
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                node.Writer.SaveAsync(f.Consent("a", "second"), context)
+            );
+            // Nor is the waiting revocation of that account taken back.
+            Assert.False(context.ChangeTracker.HasChanges());
+        }
+        MailboxGrantRecord after = (await f.GrantAsync("a"))!;
+        Assert.Equal(before.Version, after.Version);
+        Assert.Equal(before.ProtectedPayload, after.ProtectedPayload);
+
+        await node.ConnectAsync(f.Consent("a", "first"));
+        await node.DisconnectAsync("a");
+        await node.ConnectAsync(f.Consent("a", "second"));
+        Assert.Null((await f.GrantAsync("a"))!.EndedUtcTicks);
+    }
+
     [Fact]
     public async Task OnlyTheConsentOfThisDatabaseAndPersonIsSaved()
     {

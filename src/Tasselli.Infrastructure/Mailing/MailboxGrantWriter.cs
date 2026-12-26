@@ -13,7 +13,9 @@ public interface IMailboxGrantWriter
     /// <summary>
     /// Stores the consent in place of the one the mailbox has. Throws
     /// MailboxConsentConflictException while access to the same account is
-    /// being ended at the provider.
+    /// being ended at the provider, and InvalidOperationException when the
+    /// mailbox has a consent of another account, ended or not, that was not
+    /// disconnected before or with this context.
     /// </summary>
     Task SaveAsync(
         MailboxConsent consent,

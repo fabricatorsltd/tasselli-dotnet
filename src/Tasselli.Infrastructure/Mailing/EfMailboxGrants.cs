@@ -386,6 +386,24 @@ internal sealed class EfMailboxGrantWriter(
                 cancellationToken
             );
         string account = MailboxGrantKey.OfAccount(key, consent.Account);
+        MailboxGrantRecord? row = await RowAsync(
+            context,
+            consent.ConnectionId,
+            cancellationToken
+        );
+        // The flow has compared them already. Two flows for one mailbox can
+        // both find it without a consent, though, and the token of the first
+        // would be lost here without a revocation.
+        if (
+            row?.AccountHash is { } known
+            && known != account
+            && context.Entry(row).State != EntityState.Deleted
+        )
+        {
+            throw new InvalidOperationException(
+                "The mailbox has a consent of another account; disconnect it first."
+            );
+        }
         // Microsoft revokes nothing, so its rows are left to the pass.
         if (!MailboxRevocations.IsMicrosoft(consent.Account))
         {
@@ -396,11 +414,6 @@ internal sealed class EfMailboxGrantWriter(
                 cancellationToken
             );
         }
-        MailboxGrantRecord? row = await RowAsync(
-            context,
-            consent.ConnectionId,
-            cancellationToken
-        );
         MailboxGrant grant = consent.Grant;
         // Above the stored version also when a renewal raised it since the
         // flow read it.
