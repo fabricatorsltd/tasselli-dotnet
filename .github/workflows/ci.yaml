@@ -257,6 +257,8 @@ jobs:
       - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
+      # The service is not always up when the job starts.
+      - run: Start-Service docker
       - run: >-
           dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true --
           argon2 --missing-runtime
