@@ -1,10 +1,10 @@
 # RFC 0020: Reading connected mailboxes
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-22
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/51
-- Tracking issue: None
+- Tracking issue: [#68](https://github.com/fabricatorsltd/tasselli-dotnet/issues/68)
 - Supersedes: None
 - Superseded by: None
 
@@ -204,7 +204,8 @@ size, and a host that finds a message it already has downloads nothing more.
   shared check of a connection has to accept it.
 - A key of another mailbox or provider is refused with `InvalidConfiguration`.
 - Ids that go into a request are checked first: an attachment id of IMAP must be
-  a part number, and those of Graph are escaped.
+  a part number of digits and points and nothing else, and those of Graph are
+  escaped. An id that has another form finds nothing, like an unknown one.
 
 ### Identity of a message
 
@@ -293,38 +294,61 @@ database that ignores case would otherwise take two messages for one.
   that accepts any certificate.
 - **Destination.** A customer often types the host name. The reader connects
   through the connector of the guarded HTTP client, which refuses private,
-  loopback and link-local addresses and uses the address it checked. That
-  connector is internal to `Tasselli.Kernel` today and is opened to this
-  package.
+  loopback and link-local addresses and uses the address it checked. Nothing is
+  downloaded to check the certificate, so the server must send its intermediate
+  certificates, and revocation is not checked.
 - **Exceptions** are options of the host at registration, never part of a
-  connection: more ports, `AllowPrivate`, which opens all private networks, and
-  loopback without encryption for tests.
+  connection: more ports, `AllowAddress`, a function that replaces the address
+  rule as the one of connected SMTP does, and loopback without encryption for
+  tests.
+- **Signing in.** One mechanism is chosen and tried once, so that a refused
+  password is not sent again under another one and does not lock the account.
 - **Read only.** The folder is opened with `EXAMINE`, so the server itself
-  refuses any change, the read flag included.
+  refuses any change, the read flag included. When the server does not confirm
+  that the folder is read-only, the call fails.
 - **Position.** The state is the account, `UIDVALIDITY`, the highest UID that is
   done, the last UID of the round and the bound of the first round. At the start
   of a round the reader notes the last UID the folder has. The round covers the
   UIDs up to it in ascending order, and at its end that UID is the position,
   also when nothing matched. A message that a server returns outside the range
-  is dropped.
+  is dropped, and the order of a search answer is not trusted, since RFC 4731
+  promises none. The UIDs are searched in windows, because the answer for a whole
+  large folder has no useful limit. An empty window moves the position on and
+  makes the next one larger, so gaps in the numbers cost few searches.
 - **Lost position.** Another `UIDVALIDITY` gives `Restart = FolderReplaced`.
 - **`ReceivedSince`** uses the server's search from two days earlier, because
   that search ignores time and time zone, and then the exact time.
-- **A message that breaks the list.** MailKit stops with an error and closes the
-  connection when a server sends some long texts of the envelope. The reader
-  then connects again and asks for each message of the page alone. One that
-  fails again with an error of content or protocol, not of the network, is
-  listed with its key and `Unreadable`. After three such reconnections, or
-  shortly before its deadline, the reader returns the messages done so far, at
-  least one, with the position after the last of them and `HasMore` true. Many
-  bad messages in a row then slow the import down and do not stop it.
+- **The list** asks for the UID, the time received, the size and a few header
+  fields, not for the envelope or the structure. MailKit ends the connection on
+  many malformed envelopes, and reads a malformed header field without harm.
+  `HasAttachments` is then a guess from the content type. The structure is asked
+  for one message at a time, with its content.
+- **A message that breaks the list.** When a page still fails, the reader
+  connects again and asks for each message alone. The failed page counts as the
+  first failure of the first message it did not bring. One that fails twice, a
+  server that stops answering included, while the server answers another command,
+  is listed with its key and `Unreadable`. So is one whose header is too long to
+  be read; the time received is set when the server gave it. After three such
+  reconnections, or shortly before its deadline, the reader returns the messages
+  done so far, at least one, with the position after the last of them and
+  `HasMore` true. Many bad messages in a row then slow the import down and do
+  not stop it.
+- **A slow server.** When a list breaks or the deadline ends it, the messages
+  that had arrived before the first missing one are done. A call that has
+  nothing done yet goes on until its deadline: it moves the position or fails,
+  and never returns an empty page with the same position. A server that is this
+  slow and also leaves the first message for last makes every call fail: taking
+  the later messages first could lose the earlier ones.
 - **Memory.** MailKit loads a whole section before it returns a stream, and
   reads as much as the server announces. The reader therefore asks for sections
   in ranges of 256 KB and decodes them as they come. Under MailKit, the network
-  stream has a limit of bytes for each command, and the connection is cut beyond
-  it.
+  stream has a limit of bytes for each command, and what a command may open in
+  parentheses is limited as well, since each one costs far more memory than its
+  byte. A range of a section has no limit of parentheses: its text may hold any
+  number of them, and they cost no more than other bytes there. The connection
+  is cut beyond either limit.
 - **Connections.** One per call. A download owns its connection until it is
-  disposed. The reader opens at most two at once for a connection id and
+  disposed or its 10 minutes are over. The reader opens at most two at once for a connection id and
   database on each node; a third call waits within its deadline.
 
 ### Starting again
@@ -389,6 +413,7 @@ that did not expect it.
 - `IsAutomatic`: true when `Auto-Submitted` has a value other than `no`, when
   the return path is present and empty, or when the message is a delivery
   report. It is null, for unknown, when the headers are missing or were cut.
+  Headers without the empty line at their end count as cut.
 
 What a host has to do with them:
 
@@ -409,7 +434,9 @@ HTML is not safe, not even after the cleaning Graph does. It must be sanitized
 before it is shown, in a frame without scripts and without loading remote
 images, which tell the sender that the message was opened. A body with an
 unknown or broken encoding is decoded with replacement characters and does not
-stop the import.
+stop the import. When the deadline of the call comes after a part of the bodies
+was read, that part is returned with `Incomplete`, because a slow line is no
+faster the next time.
 
 ### Limits and failures
 
@@ -463,6 +490,9 @@ stop the import.
   that changes between list and content, a connection cut in the middle, no
   `STARTTLS`, a host name that resolves to a private address and one that
   changes its answer.
+  The shared suite passed against Dovecot 2.4.5 on 2026-12-26 with TLS,
+  `STARTTLS` and a plain loopback connection. CI does not run that part: set
+  `TASSELLI_TEST_IMAP` to a disposable server to repeat it.
 - Hostile messages: deep nesting, thousands of parts, huge headers, broken
   encodings, names with paths and direction characters.
 - After every test the mailbox is compared with its state before: no flag, no
@@ -543,12 +573,16 @@ If nothing changes, a host with replies to handle writes all this itself.
 
 ## Unresolved questions
 
+Accepted on 2026-12-26 with the recommendation of each question below. The IMAP
+reader comes first. Only the Graph reader waits for the test of question 3.
+
 1. **Which reader first.** Recommended: IMAP, if certified mail is needed soon;
    Graph otherwise.
 2. **Deletions.** Recommended: leave them out until a host needs them.
 3. **Messages moved into a folder.** Microsoft does not say whether
-   `changeType=created` reports them. Recommended: test it before this RFC is
-   accepted, and read all changes if it does not.
+   `changeType=created` reports them. Recommended: test it before the
+   Graph reader is written, and read all changes if it does not. The contracts
+   are the same in both cases.
 4. **The old contracts in the meantime.** Recommended: keep them, with the
    database index, until the first reader replaces them.
 
