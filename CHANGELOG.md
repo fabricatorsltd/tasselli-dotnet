@@ -374,6 +374,15 @@
 - A subject erasure keeps a provider grant, reports `Partial` and asks for a rerun
   when the key store does not answer while the grant is read. Before, it deleted the
   grant as abandoned, and nobody could revoke it any more.
+- An error of the host while a connected transport prepares a mail now counts as
+  `Unavailable`, so the outbox tries the mail again. It covers the
+  `IMailConnectionAuthority`, the SMTP settings source and the token source, for
+  Microsoft Graph, Gmail and SMTP, and a cancellation while they are asked. Before, a
+  database that did not answer at that moment left the mail in `UnknownOutcome`,
+  although it had never been sent. Upgrade notes: no change to make; code that calls
+  `IConnectedMailTransport` or a connected transport directly and catches its own
+  exceptions or an `OperationCanceledException` there now gets a
+  `MailSubmissionException`, and so does an `IMailFailureClassifier` of the host.
 
 ## 0.39.2 (2026-12-24)
 

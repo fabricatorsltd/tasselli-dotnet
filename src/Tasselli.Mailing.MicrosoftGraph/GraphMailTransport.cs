@@ -178,9 +178,13 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
             _clock,
             async token =>
             {
-                MailAccessToken access = await _tokens.GetAsync(
-                    connection,
-                    MailTokenAudience.MicrosoftGraph,
+                MailAccessToken access = await MailHostCall.RunAsync(
+                    () =>
+                        _tokens.GetAsync(
+                            connection,
+                            MailTokenAudience.MicrosoftGraph,
+                            token
+                        ),
                     token
                 );
                 obtained(access);
@@ -193,43 +197,31 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
                 return access.Reveal();
             },
             token =>
-                _authority.EnsureCurrentAsync(
-                    connection,
-                    MailCapability.Send,
+                MailHostCall.RunAsync(
+                    () =>
+                        _authority.EnsureCurrentAsync(
+                            connection,
+                            MailCapability.Send,
+                            token
+                        ),
                     token
                 ),
             cancellationToken
         );
     }
 
-    // Asked before any token or request: whatever goes wrong, nothing was sent.
+    // Asked before any token or request.
     private async Task<GraphLargeMessages?> AllowLargeAsync(
         MailConnection connection,
         CancellationToken cancellationToken
     )
     {
-        try
-        {
-            bool? allowed = await _tokens.AllowsLargeMessagesAsync(
-                connection,
-                cancellationToken
-            );
-            return allowed ?? _largeByDefault ? _large : null;
-        }
-        catch (Exception error)
-            when (error
-                    is not MailSubmissionException
-                        or MailSubmissionException
-                        {
-                            Failure: MailFailure.UnknownOutcome
-                        }
-            )
-        {
-            throw new MailSubmissionException(MailFailure.Unavailable)
-            {
-                Diagnostics = GraphSendMail.TimedOut(error),
-            };
-        }
+        bool? allowed = await MailHostCall.RunAsync(
+            () =>
+                _tokens.AllowsLargeMessagesAsync(connection, cancellationToken),
+            cancellationToken
+        );
+        return allowed ?? _largeByDefault ? _large : null;
     }
 }
 

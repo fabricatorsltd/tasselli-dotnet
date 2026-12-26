@@ -26,10 +26,14 @@ public sealed class ConnectedMailTransport(
         {
             throw new ArgumentException("Invalid connection selector.");
         }
-        MailConnection? connection = await authority.ResolveAsync(
-            connectionId,
-            databaseIndex,
-            MailCapability.Send,
+        MailConnection? connection = await MailHostCall.RunAsync(
+            () =>
+                authority.ResolveAsync(
+                    connectionId,
+                    databaseIndex,
+                    MailCapability.Send,
+                    cancellationToken
+                ),
             cancellationToken
         );
         if (connection is null || connection.Id != connectionId)

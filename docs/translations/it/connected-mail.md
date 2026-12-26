@@ -763,9 +763,10 @@ immediatamente prima dell'invio in rete. Il contratto richiede di
 convalidare anche casella, mittente e autorizzazioni, che potrebbero
 appartenere a un'istantanea contraffatta. Rifiuta con una
 `MailSubmissionException`, per esempio
-`new MailSubmissionException(MailFailure.Unavailable)`: durante un invio la
-outbox legge ogni altra eccezione, anche una del database dell'host, come un
-esito sconosciuto e per impostazione predefinita non ritenta la mail. L'input del client e il DTO
+`new MailSubmissionException(MailFailure.Unavailable)`. Ogni altra eccezione
+durante un invio, anche una del database dell'host, vale come `Unavailable`: la
+mail non è partita e la outbox la ritenta. Lo stesso vale per la sorgente delle
+impostazioni SMTP e per quella dei token. L'input del client e il DTO
 non costituiscono prove. Il pacchetto non fornisce un'autorità permissiva
 o un'implementazione delle credenziali.
 

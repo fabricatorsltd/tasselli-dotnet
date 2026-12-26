@@ -404,6 +404,16 @@
 - La cancellazione di un soggetto conserva un grant di un provider, riporta `Partial` e
   chiede di essere ripetuta quando l'archivio delle chiavi non risponde durante la
   lettura del grant. Prima lo eliminava come abbandonato, e nessuno poteva più revocarlo.
+- Un errore dell'host mentre un trasporto collegato prepara una mail vale ora come
+  `Unavailable`, quindi la outbox ritenta la mail. Riguarda la
+  `IMailConnectionAuthority`, la sorgente delle impostazioni SMTP e quella dei token,
+  per Microsoft Graph, Gmail e SMTP, e una cancellazione mentre vengono interrogate.
+  Prima, un database che non rispondeva in quel momento lasciava la mail in
+  `UnknownOutcome`, anche se non era mai partita. Note di aggiornamento: nessuna
+  modifica da fare; il codice che chiama direttamente `IConnectedMailTransport` o un
+  trasporto collegato e lì intercetta le proprie eccezioni o una
+  `OperationCanceledException` riceve ora una `MailSubmissionException`, e così un
+  `IMailFailureClassifier` dell'host.
 
 ## 0.39.2 (2026-12-24)
 

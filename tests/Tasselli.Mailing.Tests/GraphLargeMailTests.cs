@@ -568,8 +568,12 @@ public sealed class GraphLargeMailTests
         );
     }
 
-    [Fact]
-    public async Task AConnectionRefusedDuringTheUploadsIsNotSentAndTheDraftRemoved()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AConnectionRefusedDuringTheUploadsIsNotSentAndTheDraftRemoved(
+        bool fails
+    )
     {
         await using LargeGraphServer server =
             await LargeGraphServer.StartAsync();
@@ -581,7 +585,10 @@ public sealed class GraphLargeMailTests
         {
             if (call.Step == "upload")
             {
-                authority.Active = false;
+                authority.Active = fails;
+                authority.OnHost = fails
+                    ? _ => throw new InvalidOperationException()
+                    : null;
             }
             return null;
         };

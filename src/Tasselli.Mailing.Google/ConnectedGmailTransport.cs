@@ -127,9 +127,13 @@ public sealed class ConnectedGmailTransport
             async token =>
             {
                 await EnsureCurrentAsync(connection, token);
-                MailAccessToken access = await _tokens.GetAsync(
-                    connection,
-                    MailTokenAudience.Gmail,
+                MailAccessToken access = await MailHostCall.RunAsync(
+                    () =>
+                        _tokens.GetAsync(
+                            connection,
+                            MailTokenAudience.Gmail,
+                            token
+                        ),
                     token
                 );
                 obtained(access);
@@ -150,9 +154,13 @@ public sealed class ConnectedGmailTransport
         MailConnection connection,
         CancellationToken cancellationToken
     ) =>
-        _authority.EnsureCurrentAsync(
-            connection,
-            MailCapability.Send,
+        MailHostCall.RunAsync(
+            () =>
+                _authority.EnsureCurrentAsync(
+                    connection,
+                    MailCapability.Send,
+                    cancellationToken
+                ),
             cancellationToken
         );
 }

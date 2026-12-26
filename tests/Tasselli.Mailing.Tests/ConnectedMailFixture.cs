@@ -28,6 +28,9 @@ internal sealed class MailAuthority
         );
     public bool Active { get; set; } = true;
     public Action? OnToken { get; set; }
+
+    // Called with "resolve", "check 1", "check 2" and so on, or "settings".
+    public Action<string>? OnHost { get; set; }
     public Func<MailAccessToken>? Token { get; set; }
     public SmtpConnectionSettings Smtp { get; set; } = new(new SmtpOptions());
     public int Rechecks { get; private set; }
@@ -38,8 +41,10 @@ internal sealed class MailAuthority
         short? databaseIndex,
         MailCapability capability,
         CancellationToken cancellationToken
-    ) =>
-        Task.FromResult(
+    )
+    {
+        OnHost?.Invoke("resolve");
+        return Task.FromResult(
             Active
             && connectionId == Connection.Id
             && databaseIndex == Connection.DatabaseIndex
@@ -47,6 +52,7 @@ internal sealed class MailAuthority
                 ? Connection
                 : null
         );
+    }
 
     public Task EnsureCurrentAsync(
         MailConnection connection,
@@ -55,6 +61,7 @@ internal sealed class MailAuthority
     )
     {
         Rechecks++;
+        OnHost?.Invoke("check " + Rechecks);
         if (
             !Active
             || connection != Connection
@@ -90,7 +97,11 @@ internal sealed class MailAuthority
     public Task<SmtpConnectionSettings> ResolveAsync(
         MailConnection connection,
         CancellationToken cancellationToken
-    ) => Task.FromResult(Smtp);
+    )
+    {
+        OnHost?.Invoke("settings");
+        return Task.FromResult(Smtp);
+    }
 }
 
 internal sealed class GraphServer : IAsyncDisposable

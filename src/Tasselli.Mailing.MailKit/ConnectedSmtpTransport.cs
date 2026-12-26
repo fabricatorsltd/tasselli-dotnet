@@ -152,9 +152,13 @@ public sealed class ConnectedSmtpTransport(
                 connection.DatabaseIndex,
                 cancellationToken
             );
-        ResolvedSmtpConnection profile = await _access.ResolveAsync(
-            connection,
-            MailCapability.Send,
+        ResolvedSmtpConnection profile = await MailHostCall.RunAsync(
+            () =>
+                _access.ResolveAsync(
+                    connection,
+                    MailCapability.Send,
+                    cancellationToken
+                ),
             cancellationToken
         );
         using MimeMessage mime = MailMessageComposer.Create(

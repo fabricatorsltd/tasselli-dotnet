@@ -218,13 +218,15 @@ public sealed class MailOutboxHoldTests
                 new(MailRetryDecision.Retry, "Own") { SpendsAttempt = false }
             )
         );
-        bench.Tokens.Failure = new(MailFailure.UnknownOutcome) { Hold = true };
+        // Graph took the mail and then failed.
+        bench.Tokens.Failure = null;
+        bench.Status = 500;
         await bench.QueueAsync();
         await bench.DispatchAsync();
         MailOutboxRecord row = await bench.RowAsync();
         Assert.Equal(MailOutboxState.UnknownOutcome, row.State);
         Assert.Equal(1, row.Attempts);
-        Assert.Equal("Own; failure=UnknownOutcome", row.LastError);
+        Assert.Equal("Own; failure=UnknownOutcome; status=500", row.LastError);
     }
 
     [Fact]
@@ -305,6 +307,7 @@ public sealed class MailOutboxHoldTests
         public Tokens Tokens { get; private set; } = null!;
         public LogLines Lines { get; } = new();
         public int Sent => _sent;
+        public int Status { get; set; } = 202;
 
         public static async Task<Bench> StartAsync(
             Action<MailOutboxOptions>? configure = null,
@@ -322,7 +325,7 @@ public sealed class MailOutboxHoldTests
             bench._server.MapFallback(context =>
             {
                 Interlocked.Increment(ref bench._sent);
-                context.Response.StatusCode = 202;
+                context.Response.StatusCode = bench.Status;
                 return Task.CompletedTask;
             });
             await bench._server.StartAsync();

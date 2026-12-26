@@ -215,10 +215,9 @@ Qui contano tre regole:
 - **Continua a restituire una casella il cui consenso è terminato.** Altrimenti
   l'invio fallisce come `Unavailable` prima che venga interrogata la fonte dei
   token, e la posta non viene trattenuta.
-- **Rifiuta con `MailSubmissionException`, come sopra.** La outbox legge ogni altra
-  eccezione, anche una del tuo database, come un esito sconosciuto: una mail mai
-  partita non viene più ritentata. Questo controllo viene eseguito anche a metà di
-  una mail grande.
+- **Rifiuta con `MailSubmissionException`, come sopra.** Ogni altra eccezione, anche
+  una del tuo database, vale come `Unavailable`: la mail non è partita e la outbox la
+  ritenta. Questo controllo viene eseguito anche a metà di una mail grande.
 - **Non dipendere da una persona con accesso effettuato.** La interrogano anche i
   worker e il passaggio in background che rinnova i consensi inutilizzati.
 

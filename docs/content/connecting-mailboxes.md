@@ -211,9 +211,9 @@ Three rules matter here:
 
 - **Keep returning a mailbox whose consent ended.** Otherwise the send fails as
   `Unavailable` before the token source is asked, and the mail is not held.
-- **Refuse with `MailSubmissionException`, as above.** The outbox reads any other
-  exception, also one of your database, as an unknown outcome: a mail that never
-  left is then not tried again. This check also runs in the middle of a large mail.
+- **Refuse with `MailSubmissionException`, as above.** Any other exception, also
+  one of your database, counts as `Unavailable`: the mail did not leave, and the
+  outbox tries it again. This check also runs in the middle of a large mail.
 - **Do not depend on a signed-in person.** Workers ask too, and so does the
   background pass that renews unused consents.
 

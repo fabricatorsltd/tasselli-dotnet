@@ -91,7 +91,11 @@ public interface IMailConnectionAuthority
         CancellationToken cancellationToken
     );
 
-    /// <summary>Revalidate all snapshot fields, revision, enabled state and caller grants before I/O.</summary>
+    /// <summary>
+    /// Revalidate all snapshot fields, revision, enabled state and caller
+    /// grants before I/O. Refuse with MailSubmissionException; during a send
+    /// any other error counts as Unavailable.
+    /// </summary>
     Task EnsureCurrentAsync(
         MailConnection connection,
         MailCapability capability,
@@ -177,8 +181,7 @@ public interface IMailAccessTokenSource
     /// Graph; null leaves it to GraphMailOptions.LargeMessages. The Graph
     /// transport asks only for such a mail, before it asks for a token. A
     /// source that passes requests on to another one passes this one on too.
-    /// Throw MailSubmissionException only: the outbox reads any other error as
-    /// an unknown outcome.
+    /// Any error other than a MailSubmissionException counts as Unavailable.
     /// </summary>
     Task<bool?> AllowsLargeMessagesAsync(
         MailConnection connection,

@@ -15,6 +15,8 @@ public sealed class GraphTokenOutboxTests
     private const string ClientId = "11111111-2222-3333-4444-555555555555";
 
     [Theory]
+    [InlineData("authority throws", MailFailure.Unavailable)]
+    [InlineData("authority hangs", MailFailure.Unavailable)]
     [InlineData("throws", MailFailure.Unavailable)]
     [InlineData("throws unknown", MailFailure.Unavailable)]
     [InlineData("hangs", MailFailure.Unavailable)]
@@ -131,7 +133,7 @@ public sealed class GraphTokenOutboxTests
         return app;
     }
 
-    private sealed class Authority : IMailConnectionAuthority
+    private sealed class Authority(Port port) : IMailConnectionAuthority
     {
         public static MailConnection Connection(string id) =>
             new(
@@ -145,12 +147,16 @@ public sealed class GraphTokenOutboxTests
                 ["noreply@app.test"]
             );
 
-        public Task<MailConnection?> ResolveAsync(
+        public async Task<MailConnection?> ResolveAsync(
             string connectionId,
             short? databaseIndex,
             MailCapability capability,
             CancellationToken cancellationToken
-        ) => Task.FromResult<MailConnection?>(Connection(connectionId));
+        )
+        {
+            await port.AnswerAsync(cancellationToken);
+            return Connection(connectionId);
+        }
 
         public Task EnsureCurrentAsync(
             MailConnection connection,
@@ -164,6 +170,15 @@ public sealed class GraphTokenOutboxTests
         public TaskCompletionSource Release { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Action? Forget { get; set; }
+
+        // The database of the host, asked for the connection.
+        public Task AnswerAsync(CancellationToken cancellationToken) =>
+            cause switch
+            {
+                "authority throws" => throw new InvalidOperationException(),
+                "authority hangs" => Release.Task.WaitAsync(cancellationToken),
+                _ => Task.CompletedTask,
+            };
 
         public async Task<GraphApplicationCredential?> OpenAsync()
         {
