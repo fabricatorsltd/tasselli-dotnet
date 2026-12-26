@@ -269,7 +269,6 @@ internal static class MailboxConsentScheme
                     ?? "invalid"
             );
         }
-        OidcLoginBridge.SecureResponse(http);
         http.Response.Redirect(Location(state, outcome));
         return Task.CompletedTask;
     }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.OneTimeIntents;
@@ -165,6 +166,7 @@ public sealed class MailboxConsentAttackTests
                 // A site of the provider, but not the one asked.
                 () => browser.PostAsync(path, Other),
                 () => browser.PostAsync(path, site, "text/plain"),
+                () => browser.PostAsync(path, method: HttpMethod.Put),
                 () =>
                     browser.PostAsync(
                         path,
@@ -191,10 +193,13 @@ public sealed class MailboxConsentAttackTests
         Assert.Equal("connected", await browser.FinishAsync());
     }
 
-    [Fact]
-    public async Task TheFlowEndsOnTheSiteWhereItBegan()
+    [Theory]
+    [InlineData(Microsoft)]
+    // This one does not have the other site at all.
+    [InlineData(Google)]
+    public async Task TheFlowEndsOnTheSiteWhereItBegan(string provider)
     {
-        await using MailboxConsentFixture f = await StartAsync();
+        await using MailboxConsentFixture f = await StartAsync(provider);
         ConsentBrowser browser = await ReturnedAsync(f);
         using HttpResponseMessage response = await browser.PostAsync(
             "/finish",
@@ -343,6 +348,69 @@ public sealed class MailboxConsentAttackTests
         f.AssertCodeUnused();
     }
 
+    [Theory]
+    [InlineData("code")]
+    [InlineData("state")]
+    [InlineData("iss")]
+    [InlineData("error")]
+    public async Task AParameterSentTwiceIsRefused(string name)
+    {
+        await using MailboxConsentFixture f = await StartAsync();
+        ConsentBrowser browser = f.Browser();
+        Dictionary<string, string?> answer = f.Agree(
+            await browser.BeginAsync()
+        );
+        if (name == "error")
+        {
+            answer.Remove("code");
+            answer["error"] = "access_denied";
+        }
+        else if (name == "iss")
+        {
+            answer["iss"] = "";
+        }
+        string address = QueryHelpers.AddQueryString(
+            "/auth/oidc/callback/" + Microsoft,
+            answer
+        );
+        Assert.Null(
+            await browser.ReturnAtAsync(
+                QueryHelpers.AddQueryString(address, name, "second")
+            )
+        );
+        f.AssertCodeUnused();
+    }
+
+    [Theory]
+    [InlineData("POST", "https://app.example.test", null)]
+    [InlineData("GET", "http://app.example.test", null)]
+    [InlineData("GET", "https://evil.example.test", null)]
+    // A site of the provider, and not the one where this flow began.
+    [InlineData("GET", Other, "failed")]
+    public async Task TheCallbackIsAGetOnTheSiteWhereItBegan(
+        string method,
+        string site,
+        string? word
+    )
+    {
+        await using MailboxConsentFixture f = await StartAsync();
+        ConsentBrowser browser = f.Browser();
+        Dictionary<string, string?> answer = f.Agree(
+            await browser.BeginAsync()
+        );
+        string address = site + "/auth/oidc/callback/" + Microsoft;
+        Assert.Equal(
+            word,
+            method == "POST"
+                ? await browser.ReturnAtAsync(address, answer)
+                : await browser.ReturnAtAsync(
+                    QueryHelpers.AddQueryString(address, answer)
+                )
+        );
+        Assert.Empty(browser.FinishCookies);
+        f.AssertCodeUnused();
+    }
+
     [Fact]
     public async Task EveryStepHasItsTime()
     {
@@ -474,6 +542,31 @@ public sealed class MailboxConsentAttackTests
         Assert.Equal("failed", await f.ConnectAsync());
         Assert.StartsWith("id-token, ", f.Reason());
         AssertNotSaved(f);
+    }
+
+    [Fact]
+    public async Task AProviderOfOneDirectoryTakesOnlyThatOne()
+    {
+        const string other = "7c1f0f5c-2f8e-4a57-9d5e-3c1b7a9d2e11";
+        await using MailboxConsentFixture f = await StartAsync(
+            MailboxConsentFixture.OneDirectory
+        );
+        f.Claims = claims => claims["tid"] = other;
+        Assert.Equal("failed", await f.ConnectAsync());
+        f.Claims = claims =>
+        {
+            claims["tid"] = other;
+            claims["iss"] =
+                "https://login.microsoftonline.com/" + other + "/v2.0";
+        };
+        Assert.Equal("failed", await f.ConnectAsync());
+        AssertNotSaved(f, flows: 2);
+        f.Claims = null;
+        Assert.Equal("connected", await f.ConnectAsync());
+        Assert.Contains(
+            "/" + MailboxConsentFixture.Directory + "/oauth2/v2.0/token",
+            f.Provider.Seen.First().Uri.AbsolutePath
+        );
     }
 
     [Fact]
@@ -706,6 +799,34 @@ public sealed class MailboxConsentAttackTests
         Assert.Equal("failed", await f.ConnectAsync());
         Assert.Equal("address, missing", f.Reason());
         AssertNotSaved(f);
+    }
+
+    [Fact]
+    public async Task AnAddressThatIsTooLongIsNotSaved()
+    {
+        await using MailboxConsentFixture f = await StartAsync(Google);
+        f.Claims = claims =>
+            claims["email"] = new string('a', 320) + "@example.test";
+        Assert.Equal("failed", await f.ConnectAsync());
+        Assert.Equal("completion, invalid", f.Reason());
+        AssertNotSaved(f);
+    }
+
+    [Fact]
+    public async Task BothNamesOfGoogleAreOneAccount()
+    {
+        await using MailboxConsentFixture f = await StartAsync(Google);
+        f.Claims = claims => claims["iss"] = "accounts.google.com";
+        Assert.Equal("connected", await f.ConnectAsync());
+        f.Claims = null;
+        f.Request = f.Request with { ConnectionRevision = 8 };
+        Assert.Equal("connected", await f.ConnectAsync());
+        Assert.All(f.Completion.Consents, consent =>
+            Assert.Equal(
+                MailboxConsentFixture.GoogleIssuer,
+                consent.Account.Issuer
+            )
+        );
     }
 
     [Fact]

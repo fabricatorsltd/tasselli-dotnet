@@ -7,7 +7,6 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
@@ -34,12 +33,16 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
     public const string Connection = "mailbox-1";
     public const string Google = "google-mail";
     public const string Microsoft = "microsoft-mail";
+    public const string OneDirectory = "one-directory";
     public const string Directory = "0b3f0f5c-2f8e-4a57-9d5e-3c1b7a9d2e11";
     public const string GoogleIssuer = "https://accounts.google.com";
     public const string MicrosoftIssuer =
         "https://login.microsoftonline.com/" + Directory + "/v2.0";
     public const string Address = "person@mail.example.test";
     public static readonly Uri Origin = new("https://app.example.test");
+
+    // The flow refuses the second by itself.
+    private static readonly string[] Methods = ["POST", "PUT"];
 
     private readonly WebApplication _product;
     private readonly RSA _signing = RSA.Create(2048);
@@ -79,6 +82,10 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
     /// <summary>Runs while the token endpoint answers.</summary>
     public Action? WhileRedeeming { get; set; }
     public int CodeLength { get; set; } = 32;
+    public CountingClientSecretSource Secrets { get; } = new();
+
+    /// <summary>Ends the request of the next finish, as a browser that leaves.</summary>
+    public CancellationTokenSource? Gone { get; set; }
 
     public int TokenCalls =>
         Provider.Seen.Count(seen =>
@@ -103,9 +110,7 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
         services.AddSingleton<IOneTimeIntentStore>(Intents);
         services.AddSingleton<IMailboxGrantStore>(Grants);
         services.AddSingleton<ISecretProtector>(Protector);
-        services.AddSingleton<IOidcClientSecretSource>(
-            new CountingClientSecretSource()
-        );
+        services.AddSingleton<IOidcClientSecretSource>(Secrets);
         services.AddSingleton(Completion);
         services.AddSingleton(_ => new FixedRevocationTransport(_ => Provider));
         services.AddTasselliMailboxProviders(
@@ -120,6 +125,13 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
                 AdditionalPublicOrigins = [new("https://other.example.test")],
             },
             new(
+                OneDirectory,
+                OidcProviderProfile.Microsoft,
+                "6f1a7c1e-93f5-4a0b-8b0f-7a1c2d3e4f50",
+                Origin,
+                Directory
+            ),
+            new(
                 Google,
                 OidcProviderProfile.Google,
                 "google-mail-client",
@@ -128,7 +140,7 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
         );
         services.AddTasselliMailboxConsent<ScopedCompletion>();
         configure?.Invoke(services);
-        foreach (string id in new[] { Microsoft, Google })
+        foreach (string id in new[] { Microsoft, OneDirectory, Google })
         {
             services.Configure<OpenIdConnectOptions>(
                 "tasselli.oidc." + id,
@@ -144,8 +156,9 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
             new ExceptionHandlerOptions { ExceptionHandler = RefuseAsync }
         );
         _product.UseAuthentication();
-        _product.MapPost(
+        _product.MapMethods(
             "/connect",
+            Methods,
             (HttpContext http, MailboxConsentFlow flow) =>
             {
                 if (Verified)
@@ -157,10 +170,18 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
                 return flow.BeginAsync(http, Request);
             }
         );
-        _product.MapPost(
+        _product.MapMethods(
             "/finish",
+            Methods,
             (HttpContext http, MailboxConsentFlow flow, CancellationToken ct) =>
-                flow.FinishAsync(http, ct)
+            {
+                if (Gone is { } gone)
+                {
+                    http.RequestAborted = gone.Token;
+                    ct = gone.Token;
+                }
+                return flow.FinishAsync(http, ct);
+            }
         );
     }
 
@@ -237,6 +258,7 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
     public void AssertCodeUnused()
     {
         Assert.Empty(Provider.Seen);
+        Assert.Empty(Secrets.Calls);
         Assert.All(Intents.Rows, row => Assert.Null(row.ConsumedAt));
         Assert.Empty(Completion.Consents);
     }
@@ -277,7 +299,7 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
                 KeyId = "key",
             }
         );
-        if (provider == Microsoft)
+        if (provider != Google)
         {
             key.AdditionalData["issuer"] =
                 "https://login.microsoftonline.com/{tenantid}/v2.0";
@@ -478,20 +500,35 @@ internal sealed class ConsentBrowser(
     }
 
     /// <summary>The callback; the word the page finds, or null for a refusal.</summary>
-    public async Task<string?> ReturnAsync(
+    public Task<string?> ReturnAsync(
         Dictionary<string, string?> answer,
         string? provider = null
+    ) =>
+        ReturnAtAsync(
+            QueryHelpers.AddQueryString(
+                "/auth/oidc/callback/"
+                    + (provider ?? fixture.Request.ProviderId),
+                answer
+            )
+        );
+
+    /// <summary>The callback at an address, as a POST when it has a form.</summary>
+    public async Task<string?> ReturnAtAsync(
+        string address,
+        Dictionary<string, string?>? form = null
     )
     {
         using HttpResponseMessage response = await SendAsync(
-            new(
-                HttpMethod.Get,
-                QueryHelpers.AddQueryString(
-                    "/auth/oidc/callback/"
-                        + (provider ?? fixture.Request.ProviderId),
-                    answer
-                )
-            )
+            new(form is null ? HttpMethod.Get : HttpMethod.Post, address)
+            {
+                Content = form is null ? null : new FormUrlEncodedContent(form),
+            }
+        );
+        // The address of this answer held the code.
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal(
+            "no-referrer",
+            Assert.Single(response.Headers.GetValues("Referrer-Policy"))
         );
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {

@@ -1,14 +1,15 @@
 using System.Net;
-using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
+using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Secrets;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.OpenIdConnect;
 using Xunit.Abstractions;
@@ -370,11 +371,9 @@ public sealed class MailboxConsentTests(ITestOutputHelper output)
     public async Task TheBrowserThatGoesAwayDoesNotLoseTheConsent()
     {
         await using MailboxConsentFixture f =
-            await MailboxConsentFixture.StartAsync(configure: services =>
-                services.AddSingleton<IStartupFilter, Leaving>()
-            );
+            await MailboxConsentFixture.StartAsync();
         using var gone = new CancellationTokenSource();
-        Leaving.Token.Value = gone.Token;
+        f.Gone = gone;
         f.WhileRedeeming = gone.Cancel;
         Assert.Equal("connected", await f.ConnectAsync());
         Assert.True(gone.IsCancellationRequested);
@@ -486,14 +485,36 @@ public sealed class MailboxConsentTests(ITestOutputHelper output)
             one.GetRequiredService<IAuthenticationSchemeProvider>();
         Assert.Null(await schemes.GetDefaultAuthenticateSchemeAsync());
         Assert.Null(await schemes.GetDefaultChallengeSchemeAsync());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(typeof(IStrongAuthenticationAuthority))]
+    [InlineData(typeof(IOneTimeIntentStore))]
+    [InlineData(typeof(IMailboxGrantStore))]
+    [InlineData(typeof(ISecretProtector))]
+    [InlineData(typeof(IOidcClientSecretSource))]
+    public async Task TheStartNamesWhatIsMissing(Type? missing)
+    {
+        async Task StartAsync()
+        {
+            await using MailboxConsentFixture f =
+                await MailboxConsentFixture.StartAsync(configure: services =>
+                {
+                    if (missing is not null)
+                    {
+                        services.RemoveAll(missing);
+                    }
+                });
+        }
+        if (missing is null)
+        {
+            await StartAsync();
+            return;
+        }
         OptionsValidationException error =
-            Assert.Throws<OptionsValidationException>(() =>
-                one.GetRequiredService<IStartupValidator>().Validate()
-            );
-        Assert.Contains(
-            "needs an IStrongAuthenticationAuthority",
-            error.Message
-        );
+            await Assert.ThrowsAsync<OptionsValidationException>(StartAsync);
+        Assert.Contains("AddTasselliMailboxConsent needs an", error.Message);
     }
 
     [Fact]
@@ -548,31 +569,5 @@ public sealed class MailboxConsentTests(ITestOutputHelper output)
             "/auth/oidc/callback/" + Google
         );
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-    }
-
-    private sealed class Leaving : IStartupFilter
-    {
-        public static AsyncLocal<CancellationToken> Token { get; } = new();
-
-        public Action<IApplicationBuilder> Configure(
-            Action<IApplicationBuilder> next
-        ) =>
-            app =>
-            {
-                app.Use(
-                    (http, run) =>
-                    {
-                        if (
-                            http.Request.Path == "/finish"
-                            && Token.Value.CanBeCanceled
-                        )
-                        {
-                            http.RequestAborted = Token.Value;
-                        }
-                        return run(http);
-                    }
-                );
-                next(app);
-            };
     }
 }
