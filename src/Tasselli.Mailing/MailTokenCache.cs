@@ -205,6 +205,7 @@ public sealed class MailTokenCache<TToken>
             {
                 Diagnostics = Source.Diagnostics,
                 ProviderErrorCode = Source.ProviderErrorCode,
+                Hold = Source.Hold,
             };
     }
 }
