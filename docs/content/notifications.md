@@ -1166,6 +1166,9 @@ Your product makes the subject unknown to `IInboxAccess` and the recipient
 directory before it calls the eraser. A notification published after the
 second pass is removed by a rerun.
 
+After a restore of the database, the [recovery](doc:recovery-after-restore#what-happens-to-your-data)
+ends the notification mail that may already have been sent.
+
 ## Go live
 
 Check each item before the first notification reaches a person.

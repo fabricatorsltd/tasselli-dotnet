@@ -628,6 +628,9 @@ memorizzate e conserva la riga: l'id e l'indice non vengono mai più usati.
 Un database ripristinato porta la stessa riga di identità, quindi nulla distingue
 due copie. Non eseguirle mai entrambe sotto un solo catalogo.
 
+Il [recupero dopo un ripristino](doc:recovery-after-restore) lavora su un solo database e rifiuta un
+host con i database dei tenant, quindi segui i passi qui.
+
 1. Chiama `SuspendAsync` e attendi più di `MaximumStaleness` più l'unità di lavoro
    più lunga.
 2. Ferma il sigillatore e la conservazione, e non avviare cancellazioni né

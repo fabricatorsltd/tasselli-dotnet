@@ -1339,7 +1339,8 @@ Sono note e accettate. Pianifica tenendone conto:
   un riavvio di ogni nodo, rende i decoy sconosciuti e non può essere rilevato
   senza un riferimento fuori dal database. L'export dell'escrow è quel
   riferimento: confronta il registro con il tuo ultimo export dopo qualsiasi
-  incidente al database. Prima che ogni nodo si riavvii, un rollback è anche
+  incidente al database. Il [recupero dopo un ripristino](doc:recovery-after-restore) non lo fa
+  per te. Prima che ogni nodo si riavvii, un rollback è anche
   invisibile ai nodi che già hanno lo snapshot.
 - **Una riga di secondo fattore in una flotta mista.** Un codice valido di secondo
   fattore di un decoy scrive `Authentication.Verified` invece di un rifiuto e può

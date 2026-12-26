@@ -315,6 +315,27 @@
   `MailboxReadCursor`, `MailboxReadPage`, `MailboxItemKey` e `IMailboxReader` hanno
   una nuova forma, e un cursore salvato non è più valido. Un host che invia soltanto
   non vede cambiamenti.
+- Aggiunge il recupero dopo un ripristino (RFC 0021), nei nuovi pacchetti
+  `Tasselli.Recovery` e `Tasselli.Recovery.EntityFrameworkCore`. Un comando del tuo
+  host chiama `IRecoveryRunner`, che chiude le sessioni e i link tornati indietro,
+  trattiene la posta che forse è già stata inviata, ripete cancellazioni e revoche da
+  una `IRecoveryHistory` che tieni fuori dal database e registra un evento di audit, e
+  nessun host parte su un database indietro rispetto alla sua generazione. Non fa
+  backup e lavora su un solo database. Note di aggiornamento: un host che lo adotta
+  chiama `AddTasselliRecovery` in ogni processo, con una history o `WithoutHistory`,
+  imposta `Environment` e `Generation`, chiama `ApplyTasselliRecovery`, genera una
+  migrazione e aggiunge il comando; un host che non registra nulla non vede
+  cambiamenti, nessuna tabella nuova e nessun controllo all'avvio. Vedi la guida
+  `recovery-after-restore`.
+- Un health check, `AddTasselliBackups` in `Tasselli.Recovery`, segnala un backup o
+  una prova di ripristino troppo vecchi (RFC 0021).
+- Un controllo dei file, `AddTasselliFileCheck`, segnala i file referenziati che
+  mancano e quelli conservati a cui nulla fa riferimento, e non cancella mai (RFC
+  0021).
+- Il report di cancellazione conta come `Unreadable` i grant dei provider che conserva
+  perché la chiave di hash degli account del loro store non si legge o manca (RFC
+  0021). Nota di aggiornamento: nulla da cambiare; un tuo controllo che legge
+  `Unreadable` ora vede queste righe.
 
 ## 0.39.2 (2026-12-24)
 

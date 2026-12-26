@@ -1256,7 +1256,8 @@ These are known and accepted. Plan around them:
   `security_decoy_registry`, or restoring an old copy, followed by a restart of
   every node, makes the decoys unknown and cannot be detected without a reference
   outside the database. The escrow export is that reference: compare the registry
-  with your latest export after any database incident. Before every node
+  with your latest export after any database incident. The
+  [recovery after a restore](doc:recovery-after-restore) does not do this for you. Before every node
   restarts, a rollback is also invisible to the nodes that already hold the
   snapshot.
 - **A second-factor row in a mixed fleet.** A valid decoy second-factor code

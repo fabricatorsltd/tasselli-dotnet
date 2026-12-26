@@ -1549,6 +1549,9 @@ lento.
 - Chiama `PurgeScopeAsync` quando rimuovi un tenant, e imposta `SubjectKeys` su
   ogni evento il cui `data` nomina una persona.
 
+Dopo un ripristino del database, leggi [cosa fa il recupero con i
+webhook](doc:recovery-after-restore#disabled-webhooks) prima di abilitare una sottoscrizione.
+
 ## Consigli per i consumatori
 
 Tasselli non garantisce né l'ordine né la consegna singola: le consegne girano

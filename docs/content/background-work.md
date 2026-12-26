@@ -559,6 +559,9 @@ of this option:
   live canary). The Gmail API path is not verified; the log stores the
   provider message id either way.
 
+After a restore of the database, the [recovery](doc:recovery-after-restore#held-mail) holds as
+`UnknownOutcome` the mail that may already have been sent.
+
 ### Observe failures
 
 `IMailOutboxObserver` receives `Failed` and `UnknownOutcome` items inside the

@@ -184,6 +184,9 @@ Tasselli does not detect a reused id and keeps no tombstone. Your product:
 - re-applies erasures from its own log after restoring a backup, and does not copy
   user rows between environments with their ids.
 
+The [recovery after a restore](doc:recovery-after-restore) repeats those erasures, ends the sessions that
+came back and keeps replaced passwords and factors out.
+
 ### Authority, identity providers and what to store
 
 Tasselli's identity is the pair (authority, id): the account key includes the

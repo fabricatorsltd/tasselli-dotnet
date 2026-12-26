@@ -598,6 +598,9 @@ opzione:
   un canary reale). Il percorso della Gmail API non è verificato; il registro
   salva in ogni caso l'id del messaggio del provider.
 
+Dopo un ripristino del database, il [recupero](doc:recovery-after-restore#held-mail) trattiene come
+`UnknownOutcome` la posta che forse è già stata inviata.
+
 ### Osservare gli errori
 
 `IMailOutboxObserver` riceve gli elementi `Failed` e `UnknownOutcome` dentro la

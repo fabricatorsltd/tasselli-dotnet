@@ -2699,7 +2699,8 @@ esempi da adattare.
 4. Tieni ogni host su NTP e monitora lo scarto: la chain non può rilevare un
    orologio sbagliato.
 5. Fai il backup delle chiavi di firma e delle tabelle di audit, e prova un
-   ripristino.
+   ripristino. Dopo un ripristino le catene proseguono dalla testa ripristinata:
+   vedi il [recupero dopo un ripristino](doc:recovery-after-restore).
 
 ### Concedere i permessi del database
 

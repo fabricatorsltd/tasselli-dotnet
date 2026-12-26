@@ -295,9 +295,15 @@ ripete. Nel tuo codice:
 - somma i tentativi al timeout: il caso peggiore di una richiesta è la somma di
   tutti i suoi tentativi e delle attese tra l'uno e l'altro.
 
+## Backup e ripristini
+
+Tasselli non fa backup. Prima che serva, prepara il
+[recupero dopo un ripristino](doc:recovery-after-restore) e aggiungi il suo health check dei backup.
+
 ## Health check
 
-Tasselli ha due controlli pronti per gli health check di ASP.NET Core. Sono
+Per il database e il key ring, Tasselli ha due controlli pronti per gli health
+check di ASP.NET Core. Sono
 spenti finché non li aggiungi:
 
 ```csharp

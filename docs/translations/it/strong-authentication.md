@@ -204,6 +204,9 @@ Tasselli non rileva un id riutilizzato e non conserva tombstone. Il tuo prodotto
 - riapplica le cancellazioni dal proprio log dopo il ripristino di un backup, e non
   copia le righe degli utenti tra ambienti insieme ai loro id.
 
+Il [recupero dopo un ripristino](doc:recovery-after-restore) ripete quelle cancellazioni, chiude le
+sessioni tornate indietro e tiene fuori password e fattori sostituiti.
+
 ### Autorità, identity provider e cosa salvare
 
 L'identità di Tasselli è la coppia (autorità, id): la chiave dell'account include

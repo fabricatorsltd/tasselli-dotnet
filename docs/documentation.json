@@ -894,6 +894,21 @@
       ]
     },
     {
+      "id": "recovery-after-restore",
+      "title": "Recover after a restore",
+      "summary": "Prepare for a database restore, then start again without sending mail twice, accepting revoked sessions or bringing back erased people.",
+      "group": "Operate",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/recovery-after-restore.md",
+      "keywords": [
+        "backup",
+        "restore",
+        "disaster recovery",
+        "runbook"
+      ]
+    },
+    {
       "id": "performance",
       "title": "Measured performance",
       "summary": "See what a sign-in and a session request cost on one machine, and how the last two versions compare.",
@@ -1093,6 +1108,14 @@
     {
       "id": "Tasselli.Tenancy.Rows.EntityFrameworkCore",
       "project": "src/Tasselli.Tenancy.Rows.EntityFrameworkCore/Tasselli.Tenancy.Rows.EntityFrameworkCore.csproj"
+    },
+    {
+      "id": "Tasselli.Recovery",
+      "project": "src/Tasselli.Recovery/Tasselli.Recovery.csproj"
+    },
+    {
+      "id": "Tasselli.Recovery.EntityFrameworkCore",
+      "project": "src/Tasselli.Recovery.EntityFrameworkCore/Tasselli.Recovery.EntityFrameworkCore.csproj"
     },
     {
       "id": "Tasselli.Notifications.AspNetCore",

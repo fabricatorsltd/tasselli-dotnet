@@ -1482,6 +1482,9 @@ endpoints fail, not that the dispatcher is slow.
 - Call `PurgeScopeAsync` when you remove a tenant, and set `SubjectKeys` on every
   event whose `data` names a person.
 
+After a restore of the database, read [what the recovery does with
+webhooks](doc:recovery-after-restore#disabled-webhooks) before you enable a subscription.
+
 ## Advice for consumers
 
 Tasselli guarantees neither order nor single delivery: deliveries run in

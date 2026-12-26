@@ -290,6 +290,25 @@
   affected. `IncomingMail` is gone, `MailboxReadRequest`, `MailboxReadCursor`,
   `MailboxReadPage`, `MailboxItemKey` and `IMailboxReader` have new shapes, and a
   saved cursor is not valid any more. A host that only sends sees no change.
+- Add the recovery after a restore (RFC 0021), in the new packages `Tasselli.Recovery`
+  and `Tasselli.Recovery.EntityFrameworkCore`. A command of your host calls
+  `IRecoveryRunner`, which ends the sessions and links that came back, holds mail that
+  may already have been sent, repeats erasures and revocations from an
+  `IRecoveryHistory` that you keep outside the database and records an audit event,
+  and no host starts on a database that is behind its generation. It makes no backup
+  and works on one database. Upgrade notes: a host that adopts it calls
+  `AddTasselliRecovery` in every process, with a history or `WithoutHistory`, sets
+  `Environment` and `Generation`, calls `ApplyTasselliRecovery`, generates a migration
+  and adds the command; a host that registers nothing sees no change, no new table and
+  no check at start. See the guide `recovery-after-restore`.
+- A health check, `AddTasselliBackups` in `Tasselli.Recovery`, reports a backup or a
+  restore test that is too old (RFC 0021).
+- A file check, `AddTasselliFileCheck`, reports referenced files that are missing and
+  stored files that nothing references, and never deletes (RFC 0021).
+- The erasure report counts as `Unreadable` the provider grants that it keeps because
+  the account hash key of their store cannot be read or is missing (RFC 0021). Upgrade
+  note: no change to make; a check of your own that reads `Unreadable` now sees these
+  rows.
 
 ## 0.39.2 (2026-12-24)
 

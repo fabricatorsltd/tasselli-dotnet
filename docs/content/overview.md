@@ -18,6 +18,7 @@ your customer directory, tenant membership, database migrations or frontend.
 - Product architect: [choose package boundaries](doc:packages).
 - API author: [secure browser and machine requests](doc:request-security).
 - Operator: [configure logs and request measurements](doc:observability).
+- Operator: [recover after a restore of the database](doc:recovery-after-restore), and prepare for it.
 - App developer: [use the authoring contract](doc:authoring).
 - Documentation frontend author: [consume the content bundle](doc:documentation).
 

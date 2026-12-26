@@ -282,10 +282,15 @@ your own code:
 - add the retries to the timeout: the worst case of a request is the sum of all
   its attempts and the waits between them.
 
+## Backups and restores
+
+Tasselli makes no backup. Before you need one, prepare the
+[recovery after a restore](doc:recovery-after-restore) and add its health check of the backups.
+
 ## Health checks
 
-Tasselli has two ready-made checks for ASP.NET Core health checks. They are off
-unless you add them:
+For the database and the key ring, Tasselli has two ready-made checks for
+ASP.NET Core health checks. They are off unless you add them:
 
 ```csharp
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;

@@ -603,6 +603,9 @@ and keeps the row: the id and the index are never used again.
 A restored database carries the same identity row, so nothing tells two copies
 apart. Never run both under one catalog.
 
+The [recovery after a restore](doc:recovery-after-restore) works on one database and refuses a host
+with tenant databases, so follow the steps here.
+
 1. Call `SuspendAsync` and wait longer than `MaximumStaleness` plus the longest
    unit of work.
 2. Stop the sealer and the retention, and start no erasure and no provisioning: a

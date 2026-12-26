@@ -259,7 +259,7 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Intent monouso, consumati o no | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando lo store di intent registrato li tiene fuori dal contesto di identità |
 | Limiti di tentativi con chiave sul soggetto o su un login indicato | Eliminati per ogni finestra configurata ora; un login che il tuo resolver ora associa a un altro account viene saltato; `Failed` con `Erasure.StoreUnreachable` quando l'action limiter registrato li tiene fuori dal contesto di identità |
 | Righe di conferma delle azioni (`authentication_action_confirmations`) del soggetto | Eliminate; `Failed` con `Erasure.StoreUnreachable` quando l'`IActionConfirmationStore` registrato le tiene fuori dal contesto di identità |
-| Grant dei provider (`provider_grants`) associati al soggetto | Revocati presso il provider, poi eliminati: ogni client di ogni account. Conservati, con `Partial`, quando il provider ha rifiutato la richiesta o non è stato raggiungibile, a meno che `DeleteUnrevokedOnErasure` non li elimini come abbandonati. Un grant che non si può revocare (`Unsupported`) o il cui payload non si può leggere viene eliminato e registrato come abbandonato; finché la chiave dell'hash degli account dello store non si può leggere o la sua riga manca, ogni grant viene conservato con `Partial`. Solo con `AddTasselliProviderGrantStore`; gli eventi di audit restano |
+| Grant dei provider (`provider_grants`) associati al soggetto | Revocati presso il provider, poi eliminati: ogni client di ogni account. Conservati, con `Partial`, quando il provider ha rifiutato la richiesta o non è stato raggiungibile, a meno che `DeleteUnrevokedOnErasure` non li elimini come abbandonati. Un grant che non si può revocare (`Unsupported`) o il cui payload non si può leggere viene eliminato e registrato come abbandonato; finché la chiave dell'hash degli account dello store non si può leggere o la sua riga manca, ogni grant viene conservato con `Partial` e contato `Unreadable`. Solo con `AddTasselliProviderGrantStore`; gli eventi di audit restano |
 | Righe dei fattori ricordati (`authentication_remembered_factors`) del soggetto | Eliminate; i relativi eventi di audit restano. `Failed` con `Erasure.StoreUnreachable` quando l'`IRememberedFactorStore` registrato le tiene fuori dal contesto di identità. Un host che non mappa la tabella, perché non imposta mai `RememberedFactor`, non ha nulla da cancellare e nessun `Failed` |
 | Righe del limite `access.zone-test.subject` e chiave autore dei blocchi runtime | Le righe del limite vengono eliminate. La chiave autore di un blocco scritto dal soggetto diventa null; il blocco resta. `Failed` con `Erasure.StoreUnreachable` quando le tabelle di accesso stanno fuori dal contesto di identità |
 | Limiti di tentativi con chiave su login o soggetto e rete (`*.pair`), o sulla sessione (`mfa.step-up.session`) | Conservati fino alla scadenza: la rete o la sessione non è nota |
@@ -595,6 +595,10 @@ indica l'indirizzo di un terzo con della posta, e il tentativo genera comunque
 
 Tieni disattivato il logging dei dati sensibili di EF in produzione: la
 cancellazione passa indirizzi e login come parametri delle query.
+
+Un ripristino del database riporta le persone cancellate. Il
+[recupero dopo un ripristino](doc:recovery-after-restore#erasures) le cancella di
+nuovo da un log che tieni fuori dal database.
 
 ## Cancellare righe lasciate con un id utente legacy
 

@@ -2543,7 +2543,9 @@ to apply. Tasselli ships no SQL; these scripts are examples to adapt.
 3. Turn on `READ_COMMITTED_SNAPSHOT` on SQL Server.
 4. Keep every host on NTP and monitor the drift: the chain cannot detect a wrong
    clock.
-5. Back up the signing keys and the audit tables, and test a restore.
+5. Back up the signing keys and the audit tables, and test a restore. After a
+   restore, the chains continue from the restored head: see the
+   [recovery after a restore](doc:recovery-after-restore).
 
 ### Grant database permissions
 

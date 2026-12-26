@@ -1250,6 +1250,9 @@ Il tuo prodotto rende il soggetto sconosciuto a `IInboxAccess` e alla
 directory dei destinatari prima di chiamare l'eraser. Una notifica pubblicata
 dopo il secondo passaggio viene rimossa da una nuova esecuzione.
 
+Dopo un ripristino del database, il [recupero](doc:recovery-after-restore#what-happens-to-your-data)
+termina la posta di notifica che forse è già stata inviata.
+
 ## Prima di andare in produzione
 
 Controlla ogni punto prima che la prima notifica raggiunga una persona.
