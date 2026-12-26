@@ -4100,7 +4100,7 @@
   "Begins the run in progress again with the values of this request.": "Ricomincia l'esecuzione in corso con i valori di questa richiesta.",
   "Goes on when the database holds rows newer than the restore point. Set it only when their cause is known.": "Prosegue quando il database contiene righe più recenti del punto di ripristino. Impostalo solo quando la loro causa è nota.",
   "Goes on when the protected values of a store cannot be read, because their keys are lost.": "Prosegue quando i valori protetti di uno store non si possono leggere, perché le loro chiavi sono perdute.",
-  "Goes on when an erasure is incomplete only because the provider of the grants did not answer.": "Prosegue quando una cancellazione è incompleta solo perché il provider dei grant non ha risposto.",
+  "Goes on when an erasure is incomplete only because the provider of the grants or of the connected mailboxes did not answer.": "Prosegue quando una cancellazione è incompleta solo perché il provider dei grant o delle caselle collegate non ha risposto.",
   "How a step ended.": "Come è terminato un passo.",
   "The step finished.": "Il passo è concluso.",
   "The run did not apply: the counts say what would change.": "L'esecuzione non ha applicato nulla: i conteggi dicono che cosa cambierebbe.",

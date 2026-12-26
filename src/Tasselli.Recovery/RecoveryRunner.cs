@@ -130,7 +130,7 @@ internal sealed class RecoveryRunner(
         )
         {
             First = RecoveryNotes.First(run, known),
-            Unknown = RecoveryNotes.Unknown(run, plan.Repeats),
+            Unknown = RecoveryNotes.Unknown(run, known, plan.Repeats),
         };
     }
 

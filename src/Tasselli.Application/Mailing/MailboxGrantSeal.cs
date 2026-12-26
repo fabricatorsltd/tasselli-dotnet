@@ -149,7 +149,7 @@ internal static class MailboxGrantSeal
 
     // Data Protection reports every failure as cryptographic, with the cause
     // inside. A key ring without keys is an InvalidOperationException.
-    private static bool CannotRead(Exception error)
+    internal static bool CannotRead(Exception error)
     {
         for (Exception? cause = error; cause is not null; )
         {

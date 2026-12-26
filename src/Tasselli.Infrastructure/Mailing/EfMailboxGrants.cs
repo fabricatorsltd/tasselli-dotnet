@@ -74,6 +74,10 @@ internal sealed class MailboxGrantDatabases(
 
     public MailboxGrantDatabase Single { get; } = new(null, single);
 
+    // For the recovery, which refuses a host with several databases.
+    public MailboxGrantDatabase Account =>
+        router is null ? Single : Of(router.AccountDatabase);
+
     public MailboxGrantDatabase Of(TenantDatabase database) =>
         new(database.Index, token =>
             router!.OpenAsync(database, TenantDatabaseAccess.Application, token)

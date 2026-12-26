@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Secrets;
 
@@ -157,6 +158,31 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
                 )
             )
         );
+
+    // For the recovery: false when the row can never be read. An outage of the
+    // protector passes.
+    internal static bool CanRead(
+        ISecretProtector protector,
+        MailboxGrantRecord row,
+        short? index
+    )
+    {
+        try
+        {
+            return Convert
+                    .FromBase64String(
+                        protector.Unprotect(
+                            Scope(index),
+                            row.ProtectedPayload ?? ""
+                        )
+                    )
+                    .Length == KeyBytes;
+        }
+        catch (Exception error) when (MailboxGrantSeal.CannotRead(error))
+        {
+            return false;
+        }
+    }
 
     private static Task<MailboxGrantRecord?> RowAsync(
         DbContext context,

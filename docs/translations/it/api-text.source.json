@@ -4063,7 +4063,7 @@
   "Begins the run in progress again with the values of this request.",
   "Goes on when the database holds rows newer than the restore point. Set it only when their cause is known.",
   "Goes on when the protected values of a store cannot be read, because their keys are lost.",
-  "Goes on when an erasure is incomplete only because the provider of the grants did not answer.",
+  "Goes on when an erasure is incomplete only because the provider of the grants or of the connected mailboxes did not answer.",
   "How a step ended.",
   "The step finished.",
   "The run did not apply: the counts say what would change.",

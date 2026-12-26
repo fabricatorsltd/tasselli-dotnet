@@ -23,6 +23,9 @@ internal sealed class RecoverySteps
 {
     public const string Erasure = "tasselli.erasure";
 
+    // Its package is not a reference of this one.
+    public const string Mailboxes = "tasselli.mailbox-grants";
+
     public ImmutableArray<RecoveryStepEntry> Entries { get; }
 
     // Whether this process can repeat an erasure.

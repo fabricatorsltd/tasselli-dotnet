@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Mailing;
+using Tasselli.Application.Recovery;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Secrets;
@@ -95,6 +96,23 @@ public static class MailboxGrantRegistration
         );
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IHostedService, MailboxGrantWorker>()
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Scoped<IRecoveryStep, MailboxGrantKeyRecovery>(
+                provider => new MailboxGrantKeyRecovery(
+                    provider.GetRequiredService<MailboxGrantDatabases>(),
+                    provider.GetRequiredService<ISecretProtector>
+                )
+            )
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Scoped<IRecoveryStep, MailboxGrantRecovery>(
+                provider => new MailboxGrantRecovery(
+                    provider.GetRequiredService<MailboxGrantDatabases>(),
+                    provider.GetRequiredService<ISecretProtector>,
+                    provider.GetRequiredService<TimeProvider>()
+                )
+            )
         );
         return services;
     }

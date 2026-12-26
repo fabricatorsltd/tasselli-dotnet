@@ -122,7 +122,7 @@ public sealed record RecoveryRequest(
     /// <summary>Goes on when the protected values of a store cannot be read, because their keys are lost.</summary>
     public bool AcceptUnreadableKeys { get; init; }
 
-    /// <summary>Goes on when an erasure is incomplete only because the provider of the grants did not answer.</summary>
+    /// <summary>Goes on when an erasure is incomplete only because the provider of the grants or of the connected mailboxes did not answer.</summary>
     public bool AcceptIncompleteErasures { get; init; }
 
     /// <summary>Redacted.</summary>

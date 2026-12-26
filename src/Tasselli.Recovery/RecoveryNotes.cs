@@ -27,6 +27,16 @@ internal static class RecoveryNotes
         "Webhook subscriptions withdrawn after the restore point are back, disabled like all the others: confirm each endpoint before you enable it.",
     ];
 
+    // The next three only where mailboxes are connected by consent.
+    private const string NoHistoryOfMailboxes =
+        "Mailboxes disconnected after the restore point are connected again and can send, and those changed to small messages have the larger permission again. Before you start the processes, compare the host's list of mailboxes with what you know, and disable and disconnect those that should not be there. At Microsoft the old token still works.";
+
+    private const string Mailboxes =
+        "The consent of a mailbox connected after the restore point is lost here and still valid at the provider. Without an older consent the person connects the mailbox again.";
+
+    private const string ErasedMailboxes =
+        " The mailboxes they connected are connected again too.";
+
     private const string Repeated =
         "An earlier attempt had no history, and this one does its steps again. The webhook subscriptions that it disabled stay disabled: enable those that the history does not call withdrawn.";
 
@@ -36,11 +46,16 @@ internal static class RecoveryNotes
             ? "This copy can hold people who were erased after the restore point: a copy repeats no erasure."
         : LeavesErased(run, known)
             ? "People who were erased after the restore point are back in the database: without a history no erasure is repeated."
+                + (HasMailboxes(run, known) ? ErasedMailboxes : "")
         : null;
 
     // A copy goes on in another environment, where none of this matters. The
     // marks speak for the earlier attempts and the other processes.
-    public static ImmutableArray<string> Unknown(RecoveryRun run, bool repeats)
+    public static ImmutableArray<string> Unknown(
+        RecoveryRun run,
+        RecoverySteps known,
+        bool repeats
+    )
     {
         if (run.Request.Purpose == RecoveryPurpose.Copy)
         {
@@ -49,13 +64,23 @@ internal static class RecoveryNotes
         bool without =
             run.WithoutHistory
             || run.Row.Marks().Values.Any(mark => mark.WithoutHistory != null);
+        bool mailboxes = HasMailboxes(run, known);
         return
         [
             .. repeats ? [Repeated] : (string[])[],
             .. without ? NoHistory : [],
+            .. without && mailboxes ? [NoHistoryOfMailboxes] : (string[])[],
             .. Always,
+            .. mailboxes ? [Mailboxes] : (string[])[],
         ];
     }
+
+    // In this process, or in one that ran before it.
+    private static bool HasMailboxes(RecoveryRun run, RecoverySteps known) =>
+        run.Row.Marks().ContainsKey(RecoverySteps.Mailboxes)
+        || known.Entries.Any(entry =>
+            entry.Applies && entry.Step.Name == RecoverySteps.Mailboxes
+        );
 
     private static bool LeavesErased(RecoveryRun run, RecoverySteps known)
     {
