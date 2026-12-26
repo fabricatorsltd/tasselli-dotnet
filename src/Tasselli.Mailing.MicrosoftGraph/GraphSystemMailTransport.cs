@@ -103,7 +103,7 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
                 _policy,
                 _attachmentSource,
                 null,
-                _large,
+                _ => Task.FromResult(_large),
                 _clock,
                 async token =>
                 {

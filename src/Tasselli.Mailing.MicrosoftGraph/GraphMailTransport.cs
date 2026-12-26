@@ -23,7 +23,8 @@ public sealed class GraphMailOptions
     /// with uploaded files, then sends the draft. Off by default; needs the
     /// Mail.ReadWrite permission as well as Mail.Send, and MaximumRequestBytes
     /// of 4,000,000. The draft shows in the mailbox's Drafts folder while the
-    /// files upload.
+    /// files upload. For a connection, an answer of
+    /// IMailAccessTokenSource.AllowsLargeMessagesAsync comes first.
     /// </summary>
     public bool LargeMessages { get; set; }
 
@@ -65,7 +66,8 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
     private readonly HttpClient _http;
     private readonly long _maximumMimeBytes;
     private readonly long _maximumRequestBytes;
-    private readonly GraphLargeMessages? _large;
+    private readonly GraphLargeMessages _large;
+    private readonly bool _largeByDefault;
     private readonly MailAttachmentPolicy _policy;
     private readonly IMailAttachmentSource? _attachmentSource;
 
@@ -97,7 +99,8 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
         _attachmentSource = attachmentSource;
         _maximumMimeBytes = settings.MaximumMimeBytes;
         _maximumRequestBytes = settings.MaximumRequestBytes;
-        _large = settings.LargeMessages ? new(settings.UploadChunkBytes) : null;
+        _large = new(settings.UploadChunkBytes);
+        _largeByDefault = settings.LargeMessages;
         _http = new HttpClient(GraphSendMail.Handler, disposeHandler: false)
         {
             Timeout = TimeSpan.FromMilliseconds(settings.TimeoutMilliseconds),
@@ -171,7 +174,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
             _policy,
             _attachmentSource,
             connection.DatabaseIndex,
-            _large,
+            token => AllowLargeAsync(connection, token),
             _clock,
             async token =>
             {
@@ -198,6 +201,36 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
             cancellationToken
         );
     }
+
+    // Asked before any token or request: whatever goes wrong, nothing was sent.
+    private async Task<GraphLargeMessages?> AllowLargeAsync(
+        MailConnection connection,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            bool? allowed = await _tokens.AllowsLargeMessagesAsync(
+                connection,
+                cancellationToken
+            );
+            return allowed ?? _largeByDefault ? _large : null;
+        }
+        catch (Exception error)
+            when (error
+                    is not MailSubmissionException
+                        or MailSubmissionException
+                        {
+                            Failure: MailFailure.UnknownOutcome
+                        }
+            )
+        {
+            throw new MailSubmissionException(MailFailure.Unavailable)
+            {
+                Diagnostics = GraphSendMail.TimedOut(error),
+            };
+        }
+    }
 }
 
 public static class GraphMailRegistration
@@ -222,9 +255,32 @@ public static class GraphMailRegistration
                 GraphAttachmentLimit
             >()
         );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IValidateOptions<GraphMailOptions>,
+                GraphMailboxRequestLimit
+            >()
+        );
         services.AddScoped<IMailConnectionTransport, GraphMailTransport>();
         return services;
     }
+}
+
+// A mailbox connected by consent may send large messages with the option off,
+// so its request ceiling has the same minimum as with the option on.
+internal sealed class GraphMailboxRequestLimit(
+    IEnumerable<MailboxTokensEnabled> enabled
+) : IValidateOptions<GraphMailOptions>
+{
+    public ValidateOptionsResult Validate(
+        string? name,
+        GraphMailOptions options
+    ) =>
+        enabled.Any() && options.MaximumRequestBytes < 4_000_000
+            ? ValidateOptionsResult.Fail(
+                "Mailboxes connected by consent need a Graph MaximumRequestBytes of 4,000,000."
+            )
+            : ValidateOptionsResult.Success;
 }
 
 internal sealed class GraphAttachmentLimit(

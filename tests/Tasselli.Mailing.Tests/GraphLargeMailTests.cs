@@ -254,11 +254,36 @@ public sealed class GraphLargeMailTests
         );
     }
 
-    [Fact]
-    public async Task AFileBelowTheUploadSessionMinimumThatNeedsOneFailsBeforeAnyRequest()
+    [Theory]
+    [InlineData(3_000_000)]
+    [InlineData(3 * 1024 * 1024 - 1)]
+    public async Task AFileJustUnderThreeMiBIsUploadedWhenGraphTakesIt(int size)
     {
         await using LargeGraphServer server =
             await LargeGraphServer.StartAsync();
+        await SendAsync(
+            server,
+            Ceiling,
+            Mail(LargeGraphServer.Pdf("a.pdf", size))
+        );
+        Assert.StartsWith(
+            "list drafts,lookup sent,create draft,create session,upload,",
+            server.Steps
+        );
+        Assert.EndsWith("upload,send", server.Steps);
+        Assert.Equal(size, Assert.Single(server.Uploaded).Length);
+    }
+
+    [Fact]
+    public async Task AFileJustUnderThreeMiBThatGraphRefusesIsTooLargeAndTheDraftRemoved()
+    {
+        const string code = "ErrorAttachmentSizeShouldNotBeLessThanMinimumSize";
+        await using LargeGraphServer server =
+            await LargeGraphServer.StartAsync();
+        server.Override = call =>
+            call.Step == "create session"
+                ? new(400, $$$"""{"error":{"code":"{{{code}}}"}}""")
+                : null;
         MailSubmissionException error =
             await Assert.ThrowsAsync<MailSubmissionException>(() =>
                 SendAsync(
@@ -274,7 +299,12 @@ public sealed class GraphLargeMailTests
         );
         Assert.Equal(Ceiling, error.SizeViolation?.MaximumBytes);
         Assert.True(error.SizeViolation?.ObservedMinimumBytes > Ceiling);
-        Assert.Empty(server.Calls);
+        Assert.Equal(400, error.StatusCode);
+        Assert.Equal(code, error.ProviderErrorCode);
+        Assert.Equal(
+            "list drafts,lookup sent,create draft,create session,delete draft",
+            server.Steps
+        );
     }
 
     [Fact]

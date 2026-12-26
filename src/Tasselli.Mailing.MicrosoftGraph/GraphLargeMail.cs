@@ -34,11 +34,13 @@ internal sealed class GraphLargeMail(
     Func<CancellationToken, Task> admit
 )
 {
-    // Graph takes a file below 3 MiB only as a direct fileAttachment.
-    private const long UploadSessionMinimum = 3 * 1024 * 1024;
     private const int ResponseLimit = 16 * 1024 * 1024;
     private const string ProviderCodeMismatch = "DraftMessageIdMismatch";
     private const string ProviderCodeUploadUrl = "UploadUrlRefused";
+
+    // Graph takes a file below about 3 MB only in a direct request.
+    private const string ProviderCodeTooSmall =
+        "ErrorAttachmentSizeShouldNotBeLessThanMinimumSize";
 
     private readonly string _messages =
         "users/" + Uri.EscapeDataString(mailboxId) + "/messages";
@@ -90,7 +92,6 @@ internal sealed class GraphLargeMail(
         {
             await admit(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            RequireAttachable();
             string internetMessageId = "<" + message.MessageId + ">";
             string filter =
                 "$filter="
@@ -145,32 +146,6 @@ internal sealed class GraphLargeMail(
         using (send)
         {
             return await SendAsync(draft, send, cancellationToken);
-        }
-    }
-
-    // A file that fits neither one direct request nor the minimum of an
-    // upload session cannot be added: fail before any request.
-    private void RequireAttachable()
-    {
-        ImmutableArray<string> names = FileNames();
-        for (int index = 0; index < names.Length; index++)
-        {
-            MailAttachment file = message.Attachments[index];
-            long direct = DirectRequestBytes(file, names[index]);
-            if (
-                direct > maximumRequestBytes
-                && file.Length < UploadSessionMinimum
-            )
-            {
-                throw new MailSubmissionException(MailFailure.MessageTooLarge)
-                {
-                    SizeViolation = new(
-                        MailSizeLimitKind.ProviderRequest,
-                        maximumRequestBytes,
-                        direct
-                    ),
-                };
-            }
         }
     }
 
@@ -520,10 +495,11 @@ internal sealed class GraphLargeMail(
             cancellationToken
         );
         create.Content = Json(body);
-        using HttpResponseMessage created = await SendEarlyAsync(
+        using HttpResponseMessage created = await CreateSessionAsync(
             create,
-            cancellationToken,
-            HttpStatusCode.Created
+            file,
+            name,
+            cancellationToken
         );
         Uri session = await ReadUploadUrlAsync(created, cancellationToken)
             ?? throw new MailSubmissionException(MailFailure.Rejected)
@@ -557,6 +533,41 @@ internal sealed class GraphLargeMail(
             );
         }
         _session = null;
+    }
+
+    // A file just under the minimum of an upload session may fit no direct
+    // request either: then the mail is too large, by the size of that request.
+    private async Task<HttpResponseMessage> CreateSessionAsync(
+        HttpRequestMessage request,
+        MailAttachment file,
+        string name,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            return await SendEarlyAsync(
+                request,
+                cancellationToken,
+                HttpStatusCode.Created
+            );
+        }
+        catch (MailSubmissionException error)
+            when (error.ProviderErrorCode == ProviderCodeTooSmall)
+        {
+            throw new MailSubmissionException(
+                MailFailure.MessageTooLarge,
+                statusCode: error.StatusCode
+            )
+            {
+                ProviderErrorCode = error.ProviderErrorCode,
+                SizeViolation = new(
+                    MailSizeLimitKind.ProviderRequest,
+                    maximumRequestBytes,
+                    DirectRequestBytes(file, name)
+                ),
+            };
+        }
     }
 
     // Step 4: the only call after which the mail may have left.

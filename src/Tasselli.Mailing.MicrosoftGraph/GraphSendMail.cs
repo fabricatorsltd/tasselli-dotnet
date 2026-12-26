@@ -36,7 +36,7 @@ internal static class GraphSendMail
         MailAttachmentPolicy policy,
         IMailAttachmentSource? attachmentSource,
         short? databaseIndex,
-        GraphLargeMessages? large,
+        Func<CancellationToken, Task<GraphLargeMessages?>> allowLarge,
         TimeProvider clock,
         Func<CancellationToken, Task<string>> authorize,
         Func<CancellationToken, Task> admit,
@@ -65,7 +65,10 @@ internal static class GraphSendMail
             cancellationToken
         );
         long requestBytes = GraphMimeContent.EncodedBytes(mimeBytes);
-        if (requestBytes > maximumRequestBytes && large is not null)
+        if (
+            requestBytes > maximumRequestBytes
+            && await allowLarge(cancellationToken) is { } large
+        )
         {
             return await new GraphLargeMail(
                 http,
