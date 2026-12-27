@@ -246,13 +246,15 @@ internal sealed partial class NotificationDispatcher
             await context
                 .Set<NotificationDigestSettingRecord>()
                 .AsNoTracking()
-                .AnyAsync(
-                    row =>
-                        row.SubjectKey == key
-                        && row.Scope == digestScope
-                        && !row.Enabled,
-                    cancellationToken
+                .Where(row =>
+                    row.SubjectKey == key
+                    && row.Scope == digestScope
+                    && !row.Enabled
                 )
+                .Select(row => row.Scope)
+                .FirstOrDefaultAsync(cancellationToken)
+                is { } off
+            && NotificationScopes.Same(off, digestScope)
         )
         {
             await SkipDigestAsync(context, lease, cancellationToken);
@@ -578,9 +580,10 @@ internal sealed partial class NotificationDispatcher
                     row.Id,
                     row.SubjectKey,
                     row.PeriodKey,
+                    row.Scope,
                 })
                 .ToArrayAsync(cancellationToken)
-        ).ToDictionary(row => (row.SubjectKey, row.PeriodKey), row => row.Id);
+        ).Where(row => NotificationScopes.Same(row.Scope, scope)).ToDictionary(row => (row.SubjectKey, row.PeriodKey), row => row.Id);
         NotificationDigestRecord[] missing =
         [
             .. sorted
@@ -674,7 +677,7 @@ internal sealed partial class NotificationDispatcher
             string key = row.SubjectKey;
             string scope = row.Scope;
             string period = row.PeriodKey;
-            Guid[] existing = await context
+            var existing = await context
                 .Set<NotificationDigestRecord>()
                 .AsNoTracking()
                 .Where(item =>
@@ -682,13 +685,16 @@ internal sealed partial class NotificationDispatcher
                     && item.Scope == scope
                     && item.PeriodKey == period
                 )
-                .Select(item => item.Id)
-                .ToArrayAsync(cancellationToken);
-            if (existing.Length == 0)
+                .Select(item => new { item.Id, item.Scope })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (
+                existing is null
+                || !NotificationScopes.Same(existing.Scope, scope)
+            )
             {
                 ExceptionDispatchInfo.Throw(inserted);
             }
-            return existing[0];
+            return existing.Id;
         }
         finally
         {

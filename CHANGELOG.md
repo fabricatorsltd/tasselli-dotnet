@@ -70,15 +70,15 @@
   methods sees no change.
 - Add the package `Tasselli.Tenancy.Rows.EntityFrameworkCore`, opt-in, for a host
   whose tables hold the rows of many tenants (RFC 0017). `IsTenantOwned` and
-  `IsSharedByTenants` declare each entity and `AddTasselliTenantRows` protects them:
-  a query returns the rows of the current tenant, a save writes no row of another
-  one, and the host does not start while an entity is undeclared or a mapping would
-  leave rows unprotected. Without `AddTasselliTenantRows` the first query throws; a
-  context that only reads can call `UseTasselliReadOnlyTenantRows`. `ITenantRows.RunAcrossTenantsAsync` runs the work that is
-  meant for every tenant. A table that already has its tenant column needs no
-  migration. An audited entity of a tenant still needs a concurrency token of its
-  own for `DisconnectedUpdates.Reload`. A host that does not use the package sees no
-  change.
+  `IsSharedByTenants` declare each entity and `AddTasselliTenantRows` protects them: a
+  query returns the rows of the current tenant, a save writes no row of another one,
+  and the host does not start while an entity is undeclared or a mapping would leave
+  rows unprotected. Without `AddTasselliTenantRows` the first query throws; a context
+  that only reads can call `UseTasselliReadOnlyTenantRows`.
+  `ITenantRows.RunAcrossTenantsAsync` runs the work that is meant for every tenant. A
+  table that already has its tenant column needs no migration. An audited entity of a
+  tenant still needs a concurrency token of its own for `DisconnectedUpdates.Reload`.
+  A host that does not use the package sees no change.
 - Add the package `Tasselli.Tenancy.Catalog.EntityFrameworkCore`, opt-in, for a host
   with a database for each tenant (RFC 0017). `AddTasselliTenantDatabases` registers
   the router over a catalog in the account database and the `IDbContextFactory` of
@@ -97,10 +97,10 @@
   Tasselli records each step, so a creation goes on after a process that died, and
   checks that a database belongs to the tenant before it is migrated. Use it only in a
   separate process with a login that writes the catalog. An operation that is refused
-  says why: `ErrorType` of its result, or `Reason` of `TenantProvisioningException`.
-  A new id that differs from a known one only in letter case or in spaces at the end
-  is refused with `IdInUse`. With the audit trail registered, each change of a tenant adds an entry in the same
-  transaction. A host that does not call it sees no change.
+  says why: `ErrorType` of its result, or `Reason` of `TenantProvisioningException`. A
+  new id that differs from a known one only in letter case or in spaces at the end is
+  refused with `IdInUse`. With the audit trail registered, each change of a tenant
+  adds an entry in the same transaction. A host that does not call it sees no change.
 - Add a connection test for the sign-in providers of `AddTasselliExternalProviders`. An
   administrator makes a real sign-in at the provider, also while it is disabled, and
   sees the name, the email and the sign-in methods it sent, or the reason it failed.
@@ -619,6 +619,11 @@
   next address when the system lacks the family of one.
 - Webhooks: scopes share a full fan-out page, a URL check gives up on a name after 5
   seconds without an answer, and a management request that is not UTF-8 answers 400.
+- Access policies, webhooks and notifications compare the tenant or scope of a stored
+  row exactly. A write that meets the row of an id differing only in case or spaces at
+  the end fails.
+- After a failed read of the access policy of a tenant, its requests get the same
+  answer for 2 seconds before the store is read again.
 
 ## 0.39.2 (2026-12-24)
 

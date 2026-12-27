@@ -569,8 +569,8 @@ only there.
 ### Check URLs without DNS
 
 The URL check resolves the host name, so the process that creates subscriptions
-needs DNS. A name without an answer after 5 seconds is refused. When that process runs without it on purpose, leave the name to the
-process that delivers:
+needs DNS. A name without an answer after 5 seconds is refused. When that
+process runs without it on purpose, leave the name to the process that delivers:
 
 ```csharp
 options.ResolveNamesAtUrlCheck = false;

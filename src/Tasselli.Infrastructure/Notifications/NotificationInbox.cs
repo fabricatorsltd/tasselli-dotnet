@@ -59,13 +59,15 @@ internal sealed class EfNotificationInbox(
                     || row.CreatedUtcTicks == ticks && row.Id < id
                 );
             }
-            List<Head> page = await rows.OrderByDescending(row =>
-                    row.CreatedUtcTicks
-                )
-                .ThenByDescending(row => row.Id)
-                .Take(limit + 1)
-                .Select(HeadOf(Read(reading, store)))
-                .ToListAsync(cancellationToken);
+            List<Head> page = await OwnAsync(
+                rows.OrderByDescending(row => row.CreatedUtcTicks)
+                    .ThenByDescending(row => row.Id)
+                    .Select(HeadOf(Read(reading, store))),
+                head => head.Scope,
+                store.Scopes,
+                limit + 1,
+                cancellationToken
+            );
             heads.Add((store, page, page.Count > limit));
         }
         // Merge newest first; a tie on the instant takes the scope store
@@ -201,17 +203,22 @@ internal sealed class EfNotificationInbox(
                 .Context.Set<NotificationReadRecord>()
                 .Where(read => read.SubjectKey == key);
             // Null when the notification is not visible; else its own read row.
-            bool? marked = await Visible(reading, store)
+            var found = await Visible(reading, store)
                 .Where(row => row.Id == id)
-                .Select(row =>
-                    (bool?)reads.Any(read => read.NotificationId == row.Id)
-                )
+                .Select(row => new
+                {
+                    row.Scope,
+                    Stored = reads.Any(read => read.NotificationId == row.Id),
+                })
                 .FirstOrDefaultAsync(cancellationToken);
-            if (marked is null)
+            if (
+                found is null
+                || !store.Scopes.Contains(found.Scope, StringComparer.Ordinal)
+            )
             {
                 continue;
             }
-            bool stored = marked.Value;
+            bool stored = found.Stored;
             if (!stored)
             {
                 store
@@ -255,12 +262,24 @@ internal sealed class EfNotificationInbox(
             foreach (string marked in store.Scopes)
             {
                 string only = marked;
-                var newest = await Visible(reading, store)
-                    .Where(row => row.Scope == only)
-                    .OrderByDescending(row => row.CreatedUtcTicks)
-                    .ThenByDescending(row => row.Id)
-                    .Select(row => new { row.CreatedUtcTicks, row.Id })
-                    .FirstOrDefaultAsync(cancellationToken);
+                var newest = (
+                    await OwnAsync(
+                        Visible(reading, store)
+                            .Where(row => row.Scope == only)
+                            .OrderByDescending(row => row.CreatedUtcTicks)
+                            .ThenByDescending(row => row.Id)
+                            .Select(row => new
+                            {
+                                row.Scope,
+                                row.CreatedUtcTicks,
+                                row.Id,
+                            }),
+                        row => row.Scope,
+                        [marked],
+                        1,
+                        cancellationToken
+                    )
+                ).FirstOrDefault();
                 if (newest is not null)
                 {
                     await RaiseMarkAsync(
@@ -300,7 +319,9 @@ internal sealed class EfNotificationInbox(
                 .AsNoTracking()
                 .Where(row => row.SubjectKey == key && row.Scope == product)
                 .ToArrayAsync(cancellationToken)
-        ).ToDictionary(row => (row.Type, row.Channel), row => row.Setting);
+        )
+            .Where(row => NotificationScopes.Same(row.Scope, product))
+            .ToDictionary(row => (row.Type, row.Channel), row => row.Setting);
         if (types.Any(type => NotificationKeys.IsReservedType(type.Key)))
         {
             (DbContext account, string accountScope) = PreferenceStore(
@@ -328,7 +349,7 @@ internal sealed class EfNotificationInbox(
                 cancellationToken
             );
         return new(
-            digest is null
+            digest is null || !NotificationScopes.Same(digest.Scope, product)
                 ? InboxDigestSettings.Default
                 : new(digest.Enabled, digest.Hour, digest.Weekday),
             [
@@ -403,6 +424,7 @@ internal sealed class EfNotificationInbox(
         }
         else
         {
+            NotificationScopes.RequireOwn(row.Scope, product);
             row.Setting = setting;
             row.UpdatedUtcTicks = reading.Now;
         }
@@ -444,6 +466,7 @@ internal sealed class EfNotificationInbox(
             };
             context.Set<NotificationDigestSettingRecord>().Add(row);
         }
+        NotificationScopes.RequireOwn(row.Scope, product);
         if (row.Enabled != settings.Enabled)
         {
             row.EnabledChangedUtcTicks = reading.Now;
@@ -571,6 +594,10 @@ internal sealed class EfNotificationInbox(
                     row => row.SubjectKey == key && row.Scope == scope,
                     cancellationToken
                 );
+            if (mark is not null)
+            {
+                NotificationScopes.RequireOwn(mark.Scope, scope);
+            }
             if (mark is null)
             {
                 context
@@ -837,6 +864,35 @@ internal sealed class EfNotificationInbox(
         );
     }
 
+    // The first rows of exactly these scopes. Only when others were among the
+    // rows read does it read again, twice as many each time.
+    private static async Task<List<T>> OwnAsync<T>(
+        IQueryable<T> rows,
+        Func<T, string> scope,
+        string[] scopes,
+        int count,
+        CancellationToken cancellationToken
+    )
+    {
+        for (int take = count; ; take = checked(take * 2))
+        {
+            int limit = take;
+            List<T> read = await rows.Take(limit)
+                .ToListAsync(cancellationToken);
+            List<T> own =
+            [
+                .. read.Where(row =>
+                        scopes.Contains(scope(row), StringComparer.Ordinal)
+                    )
+                    .Take(count),
+            ];
+            if (own.Count == count || read.Count < take)
+            {
+                return own;
+            }
+        }
+    }
+
     // What a list page needs of a row, with its read flag from the same query.
     private sealed record Head(
         Guid Id,
@@ -844,7 +900,8 @@ internal sealed class EfNotificationInbox(
         InboxTone Tone,
         string? Link,
         long CreatedUtcTicks,
-        bool Read
+        bool Read,
+        string Scope
     );
 
     private static Expression<Func<NotificationRecord, Head>> HeadOf(
@@ -863,7 +920,8 @@ internal sealed class EfNotificationInbox(
                     row,
                     nameof(NotificationRecord.CreatedUtcTicks)
                 ),
-                read.Body
+                read.Body,
+                Expression.Property(row, nameof(NotificationRecord.Scope))
             ),
             row
         );
@@ -1027,10 +1085,16 @@ internal sealed class EfNotificationInbox(
         int total = 0;
         foreach (Store store in reading.Stores)
         {
-            total += await Visible(reading, store)
-                .Where(Not(Read(reading, store)))
-                .Take(UnreadCap + 1)
-                .CountAsync(cancellationToken);
+            List<string> unread = await OwnAsync(
+                Visible(reading, store)
+                    .Where(Not(Read(reading, store)))
+                    .Select(row => row.Scope),
+                scope => scope,
+                store.Scopes,
+                UnreadCap + 1,
+                cancellationToken
+            );
+            total += unread.Count;
         }
         return new(Math.Min(total, UnreadCap), total > UnreadCap);
     }

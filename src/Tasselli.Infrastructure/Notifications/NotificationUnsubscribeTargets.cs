@@ -44,6 +44,7 @@ internal sealed partial class NotificationDispatcher
         foreach (
             TargetRow row in await ReadTargetsAsync(
                 rows,
+                scope,
                 keys,
                 cancellationToken
             )
@@ -134,7 +135,12 @@ internal sealed partial class NotificationDispatcher
         {
             if (
                 (
-                    await ReadTargetsAsync(rows, [key], cancellationToken)
+                    await ReadTargetsAsync(
+                        rows,
+                        scope,
+                        [key],
+                        cancellationToken
+                    )
                 ).FirstOrDefault() is
                 { } found
             )
@@ -159,7 +165,12 @@ internal sealed partial class NotificationDispatcher
             {
                 context.ChangeTracker.Clear();
                 targets[key] = (
-                    await ReadTargetsAsync(rows, [key], cancellationToken)
+                    await ReadTargetsAsync(
+                        rows,
+                        scope,
+                        [key],
+                        cancellationToken
+                    )
                 )
                     .Single()
                     .Id;
@@ -216,26 +227,33 @@ internal sealed partial class NotificationDispatcher
 
     private static async Task<TargetRow[]> ReadTargetsAsync(
         IQueryable<NotificationUnsubscribeTargetRecord> rows,
+        string scope,
         IReadOnlyList<string> keys,
         CancellationToken cancellationToken
     ) =>
-        await rows.AsNoTracking()
-            .Where(
-                EfNotificationInbox.In<
-                    NotificationUnsubscribeTargetRecord,
-                    string
-                >(row => row.SubjectKey, keys)
-            )
-            .Select(row => new TargetRow(
-                row.Id,
-                row.SubjectKey,
-                row.ExpiresUtcTicks
-            ))
-            .ToArrayAsync(cancellationToken);
+        [
+            .. (
+                await rows.AsNoTracking()
+                    .Where(
+                        EfNotificationInbox.In<
+                            NotificationUnsubscribeTargetRecord,
+                            string
+                        >(row => row.SubjectKey, keys)
+                    )
+                    .Select(row => new TargetRow(
+                        row.Id,
+                        row.SubjectKey,
+                        row.ExpiresUtcTicks,
+                        row.Scope
+                    ))
+                    .ToArrayAsync(cancellationToken)
+            ).Where(row => NotificationScopes.Same(row.Scope, scope)),
+        ];
 
     private sealed record TargetRow(
         Guid Id,
         string SubjectKey,
-        long ExpiresUtcTicks
+        long ExpiresUtcTicks,
+        string Scope
     );
 }

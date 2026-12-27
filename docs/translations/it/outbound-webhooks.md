@@ -600,8 +600,8 @@ a `IWebhookSubscriptionObserver` arrivano dal processo che consegna, e
 
 Il controllo dell'URL risolve il nome dell'host, quindi il processo che crea le
 sottoscrizioni ha bisogno del DNS. Un nome senza risposta dopo 5 secondi viene
-rifiutato. Quando quel processo ne è privo di proposito,
-lascia il nome al processo che consegna:
+rifiutato. Quando quel processo ne è privo di proposito, lascia il nome al
+processo che consegna:
 
 ```csharp
 options.ResolveNamesAtUrlCheck = false;

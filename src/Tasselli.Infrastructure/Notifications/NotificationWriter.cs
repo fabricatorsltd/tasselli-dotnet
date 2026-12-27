@@ -235,7 +235,7 @@ internal sealed class EfNotificationWriter(
         {
             return added.Id;
         }
-        Guid[] found = await context
+        var found = await context
             .Set<NotificationRecord>()
             .AsNoTracking()
             .Where(row =>
@@ -243,10 +243,11 @@ internal sealed class EfNotificationWriter(
                 && row.PublisherApp == publisherApp
                 && row.SourceKey == sourceKey
             )
-            .Select(row => row.Id)
-            .Take(1)
-            .ToArrayAsync(cancellationToken);
-        return found.Length == 0 ? null : found[0];
+            .Select(row => new { row.Id, row.Scope })
+            .FirstOrDefaultAsync(cancellationToken);
+        return found is not null && NotificationScopes.Same(found.Scope, scope)
+            ? found.Id
+            : null;
     }
 
     internal static bool IsLink(string link, IEnumerable<string> origins)

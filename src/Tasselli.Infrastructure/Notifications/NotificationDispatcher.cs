@@ -594,9 +594,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         string scope = notification.Scope;
         string typeKey = notification.Type;
         // A mandatory type ignores preferences and digest settings.
-        Dictionary<string, InboxSetting> stored = type.Mandatory
-            ? []
-            : (
+        Dictionary<string, InboxSetting> stored = type.Mandatory ? [] : (
                 await context
                     .Set<NotificationPreferenceRecord>()
                     .AsNoTracking()
@@ -611,9 +609,14 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                             string
                         >(row => row.SubjectKey, keys)
                     )
-                    .Select(row => new { row.SubjectKey, row.Setting })
+                    .Select(row => new
+                    {
+                        row.SubjectKey,
+                        row.Setting,
+                        row.Scope,
+                    })
                     .ToArrayAsync(cancellationToken)
-            ).ToDictionary(row => row.SubjectKey, row => row.Setting);
+            ).Where(row => NotificationScopes.Same(row.Scope, scope)).ToDictionary(row => row.SubjectKey, row => row.Setting);
         string[] digestKeys =
         [
             .. keys.Where(key =>
@@ -642,14 +645,16 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                             >(row => row.SubjectKey, digestKeys)
                         )
                         .ToArrayAsync(cancellationToken)
-                ).ToDictionary(
-                    row => row.SubjectKey,
-                    row => new InboxDigestSettings(
-                        row.Enabled,
-                        row.Hour,
-                        row.Weekday
-                    )
-                );
+                )
+                    .Where(row => NotificationScopes.Same(row.Scope, scope))
+                    .ToDictionary(
+                        row => row.SubjectKey,
+                        row => new InboxDigestSettings(
+                            row.Enabled,
+                            row.Hour,
+                            row.Weekday
+                        )
+                    );
         DateTimeOffset now = _clock.GetUtcNow();
         var plans = new List<RecipientPlan>();
         for (int index = 0; index < allowed.Length; index++)

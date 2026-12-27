@@ -139,6 +139,11 @@ internal sealed class EfNotificationUnsubscriber(
             );
         for (int attempt = 0; ; attempt++)
         {
+            await NotificationScopes.RequireOwnAsync(
+                rows.Select(row => row.Scope),
+                scope,
+                cancellationToken
+            );
             int changed = await rows.Where(row =>
                     row.UpdatedUtcTicks <= issued
                     && row.Setting != InboxSetting.Off
@@ -205,6 +210,11 @@ internal sealed class EfNotificationUnsubscriber(
             .Where(row => row.SubjectKey == key && row.Scope == scope);
         for (int attempt = 0; ; attempt++)
         {
+            await NotificationScopes.RequireOwnAsync(
+                rows.Select(row => row.Scope),
+                scope,
+                cancellationToken
+            );
             int changed = await rows.Where(row =>
                     row.Enabled
                     && (

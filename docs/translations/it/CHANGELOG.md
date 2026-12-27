@@ -100,16 +100,16 @@
 - Aggiunto `AddTasselliTenantProvisioning`, opt-in, a
   `Tasselli.Tenancy.Catalog.EntityFrameworkCore`: `ITenantProvisioning` crea, adotta,
   migra, sospende e ritira i database dei tenant, sostituisce e sigilla di nuovo le
-  loro connessioni ed esegue un lavoro come un'importazione in un tenant sospeso
-  (RFC 0017). L'host scrive in `ITenantDatabaseHost` il codice che richiede un
+  loro connessioni ed esegue un lavoro come un'importazione in un tenant sospeso (RFC
+  0017). L'host scrive in `ITenantDatabaseHost` il codice che richiede un
   amministratore. Tasselli registra ogni passo, quindi una creazione prosegue dopo un
   processo interrotto, e controlla che un database appartenga al tenant prima di
   migrarlo. Usalo solo in un processo separato con un login che scrive il catalogo.
   Un'operazione rifiutata dice perché: `ErrorType` del suo risultato, o `Reason` di
-  `TenantProvisioningException`. Un nuovo id diverso da uno noto solo per le
-  maiuscole o per gli spazi finali è rifiutato con `IdInUse`. Con l'audit trail registrato, ogni modifica di un
-  tenant aggiunge una voce nella stessa transazione. Un host che non lo chiama non
-  vede cambiamenti.
+  `TenantProvisioningException`. Un nuovo id diverso da uno noto solo per le maiuscole
+  o per gli spazi finali è rifiutato con `IdInUse`. Con l'audit trail registrato, ogni
+  modifica di un tenant aggiunge una voce nella stessa transazione. Un host che non lo
+  chiama non vede cambiamenti.
 - Aggiunge una prova di connessione per i provider di accesso di
   `AddTasselliExternalProviders`. Un amministratore fa un vero accesso presso il
   provider, anche mentre è disabilitato, e vede il nome, l'email e i metodi di accesso
@@ -677,6 +677,11 @@
 - Webhook: gli scope si dividono una pagina piena della distribuzione, il controllo di
   un URL rinuncia a un nome dopo 5 secondi senza risposta, e una richiesta di gestione
   che non è UTF-8 risponde 400.
+- Le regole di accesso, i webhook e le notifiche confrontano in modo esatto il tenant
+  o lo scope di una riga salvata. Una scrittura che incontra la riga di un id diverso
+  solo per maiuscole o spazi finali fallisce.
+- Dopo una lettura fallita della regola di accesso di un tenant, le sue richieste
+  ricevono la stessa risposta per 2 secondi prima che lo store venga riletto.
 
 ## 0.39.2 (2026-12-24)
 
