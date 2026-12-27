@@ -687,6 +687,72 @@ public sealed class PasswordCredentialTests
     }
 
     [Fact]
+    public async Task ALoginTheGateRefusesGivesBackAllButItsNetworkAttempt()
+    {
+        await using var f = new PasswordFixture(configure: options =>
+        {
+            options.MaximumConcurrentVerifications = 1;
+            options.LoginPairLimit = new(TimeSpan.FromMinutes(15), 1);
+            // The most windows a limit has.
+            options.LoginNameLimits =
+            [
+                .. Enumerable
+                    .Range(1, 4)
+                    .Select(hours => new AttemptLimit(
+                        TimeSpan.FromHours(hours),
+                        1
+                    )),
+            ];
+            options.NetworkLimit = new(TimeSpan.FromMinutes(15), 2);
+        });
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        using var block = new ManualResetEventSlim(false);
+        var entered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        f.Hasher.Block = block;
+        f.Hasher.OnVerify = () => entered.TrySetResult();
+        Task<PasswordLoginResult> other = Task.Run(() =>
+            f.LoginAsync("nobody@example.com", network: "203.0.113.50")
+        );
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            using IServiceScope scope = f.NewScope();
+            Assert.Equal(
+                new(PasswordLoginStatus.Throttled) { RetryAfterSeconds = 1 },
+                await scope
+                    .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+                    .VerifyLoginAsync(
+                        new(
+                            "alice@example.com",
+                            PasswordFixture.Password,
+                            PasswordFixture.NewClient()
+                        )
+                        {
+                            NetworkPartition = PasswordFixture.Network,
+                        }
+                    )
+            );
+        }
+        finally
+        {
+            block.Set();
+        }
+        Assert.Equal(PasswordLoginStatus.Failed, (await other).Status);
+
+        Assert.Equal(
+            PasswordLoginStatus.Succeeded,
+            (await f.LoginAsync()).Status
+        );
+        // The refused login and the one that succeeded.
+        PasswordLoginResult full = await f.LoginAsync("someone@example.com");
+        Assert.Equal(PasswordLoginStatus.Throttled, full.Status);
+        Assert.True(full.RetryAfterSeconds > 1);
+    }
+
+    [Fact]
     public async Task SetPasswordAppliesTheLengthPolicyAndTheSessionEffect()
     {
         await using var f = new PasswordFixture();

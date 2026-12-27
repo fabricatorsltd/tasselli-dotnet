@@ -22,6 +22,8 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
 {
     internal const string AccountLimitKey = "password.login.account";
 
+    private const string NetworkLimitKey = "password.network";
+
     private const string AnonymousNetwork = "anonymous";
     private const string InvalidLoginPartition = "invalid-login";
 
@@ -32,7 +34,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     private static readonly Counter<long> ReleaseFailures =
         Telemetry.CreateCounter<long>(
             "tasselli.password_login.release_failures",
-            description: "Verified logins whose login-name and account attempts could not be given back."
+            description: "Logins, verified or refused by a full gate, whose attempts could not be given back."
         );
 
     private static readonly Counter<long> AccountLimited =
@@ -292,7 +294,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             keys.Add(
                 Key(
-                    "password.network",
+                    NetworkLimitKey,
                     AuthenticationRules.Hash(network),
                     _options.NetworkLimit
                 )
@@ -619,7 +621,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             keys.Add(
                 Key(
-                    "password.network",
+                    NetworkLimitKey,
                     AuthenticationRules.Hash(network),
                     _options.NetworkLimit
                 )
@@ -762,7 +764,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             );
             keys.Add(
                 Key(
-                    "password.network",
+                    NetworkLimitKey,
                     AuthenticationRules.Hash(network),
                     _options.NetworkLimit
                 )
@@ -825,6 +827,16 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         );
         if (verified is null)
         {
+            // No hash ran, so nothing was learned about the password. The
+            // network attempt stays spent: it limits who fills the gate.
+            await ReleaseNamesAsync(
+                [.. keys.Where(key => key.Name != NetworkLimitKey)],
+                now
+            );
+            if (accountAdmitted)
+            {
+                await ReleaseNamesAsync(accountKeys, now);
+            }
             return Throttled(1);
         }
         // The password was hashed either way; only a decoy's report still
@@ -1232,8 +1244,8 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     {
         try
         {
-            // Best effort and not cancellable: a verified password keeps its
-            // outcome, and a failed release only leaves the attempt counted.
+            // Best effort and not cancellable: the login keeps its outcome,
+            // and a failed release only leaves the attempt counted.
             await _limiter.ReleaseAsync(
                 keys,
                 acquiredAt,
