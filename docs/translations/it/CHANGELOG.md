@@ -734,6 +734,36 @@
   `EfRepositoryBase.AddAsync` restituisce un'entità salvata se un handler fallisce.
 - Un host con un certificato per le chiavi avvisa all'avvio, e `AddTasselliKeyRing` è
   `Degraded`, finché la chiave corrente è archiviata in chiaro.
+- I `RequiredScopes` di uno strumento MCP sono controllati quando il binder imposta
+  `McpCaller.GrantedScopes`. Note di aggiornamento: senza, il controllo resta tuo.
+- La pagina delle API risponde 404 per un documento non pubblicato. Note di
+  aggiornamento: nessuna modifica da fare.
+- Una sessione tiene al massimo 200 connessioni agli hub in un processo e una persona
+  1000. Note di aggiornamento: se serve alza `MaximumConnectionsPerSession` e
+  `MaximumConnectionsPerPerson`.
+- La posta delle notifiche obbligatorie parte prima del resto di un gruppo numeroso;
+  `MandatoryTemplateKey` permette a una corsia dell'outbox di nominarla. Note di
+  aggiornamento: nessuna modifica da fare.
+- Un digest tralascia un tipo disattivato nel frattempo e chiede al nuovo
+  `IInboxAccess.VisibleDigestItemsAsync`. Note di aggiornamento: nessuna modifica.
+- La cancellazione delle notifiche trova un nome anche nella forma che salvano, senza i
+  caratteri che nessuno vede. Note di aggiornamento: nessuna modifica da fare.
+- La presenza legge al massimo due voci di ogni persona per una risorsa. Note di
+  aggiornamento: fai lo stesso in un tuo `IPresenceStore`.
+- Una sessione con restrizioni risponde 404 sulle route della presenza, anche sotto un
+  gruppo con `AllowRestrictedSession()`. Note di aggiornamento: nessuna modifica.
+- La memoria d'uso torna a `MaximumEntriesPerScope` dopo ogni inserimento. Note di
+  aggiornamento: fai lo stesso nel `TrimAsync` di un tuo `IUsageStore`.
+- Un corpo JSON con mezzo carattere risponde 400 in presenza, notifiche, ricerca e
+  uso. Note di aggiornamento: nessuna modifica da fare.
+- Un segnale più grave del primo della sua ora genera un avviso proprio, e uno che
+  nomina solo un account è raggruppato per account. Note di aggiornamento: aspettati
+  più avvisi.
+- Ogni sink degli avvisi è servito per conto suo, prima gli avvisi più gravi. Note di
+  aggiornamento: nessuna modifica da fare.
+- Un'esercitazione di sicurezza fallisce quando non può creare i suoi decoy o nessun
+  passo è riuscito. Note di aggiornamento: una pipeline che esegue `tasselli-drill`
+  può ora vedere il codice di uscita 1.
 
 ## 0.39.2 (2026-12-24)
 

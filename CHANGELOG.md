@@ -668,6 +668,32 @@
   `EfRepositoryBase.AddAsync` returns a saved entity when a handler fails.
 - A host with a key certificate warns at start, and `AddTasselliKeyRing` is
   `Degraded`, while the current Data Protection key is stored in clear.
+- `RequiredScopes` of an MCP tool is checked when the binder sets
+  `McpCaller.GrantedScopes`. Upgrade notes: without it the check stays yours.
+- The API reference page answers 404 for a document that is not published.
+  Upgrade notes: no change to make.
+- One session holds at most 200 hub connections in a process and one person 1000.
+  Upgrade notes: two options of `TasselliRealtimeOptions` raise them.
+- Mail of mandatory notifications leaves before the rest of a large group;
+  `MandatoryTemplateKey` lets an outbox lane name it. Upgrade notes: no change.
+- A digest leaves out a type turned off since, and asks the new
+  `IInboxAccess.VisibleDigestItemsAsync`. Upgrade notes: no change to make.
+- The erasure of notifications also finds a name in the form that they store, without
+  the characters that nobody sees. Upgrade notes: no change to make.
+- Presence reads at most two entries of each person for one resource.
+  Upgrade notes: do the same in an `IPresenceStore` of your own.
+- A restricted session answers 404 on the presence routes, also under a group with
+  `AllowRestrictedSession()`. Upgrade notes: no change to make.
+- The usage memory returns to `MaximumEntriesPerScope` after every insert.
+  Upgrade notes: do the same in the `TrimAsync` of an `IUsageStore` of your own.
+- A JSON body with half a character answers 400 in presence, notifications, search
+  and usage. Upgrade notes: no change to make.
+- A signal more severe than the first of its hour raises its own alert, and one that
+  names only an account is grouped by it. Upgrade notes: expect more alerts.
+- Each alert sink is served on its own, the most severe alerts first. Upgrade notes:
+  no change to make.
+- A security drill fails when it cannot make its decoys or no step passed. Upgrade
+  notes: a pipeline that runs `tasselli-drill` may now see exit code 1.
 
 ## 0.39.2 (2026-12-24)
 
