@@ -28,3 +28,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Tasselli.Mailing")]
 [assembly: InternalsVisibleTo("Tasselli.Mailing.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Authentication.OpenIdConnect.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Workflows")]

@@ -1,0 +1,691 @@
+using Tasselli.Kernel.Security.Authorization;
+using static Tasselli.Workflows.Tests.WorkflowFixture;
+
+namespace Tasselli.Workflows.Tests;
+
+public sealed class WorkflowRulesTests
+{
+    private const string Mail = """
+        { "mail": { "to": "requester", "title": { "en": "{subject}" }, "text": { "en": "{price}" } } }
+        """;
+
+    [Theory]
+    [InlineData(
+        """{ "permission": "helpdesk.tickets.close" }""",
+        "permission:helpdesk.tickets.close"
+    )]
+    [InlineData("""{ "role": "support" }""", "role:support")]
+    [InlineData("""{ "person": "assignee" }""", "person:assignee")]
+    [InlineData("""{ "everyone": true }""", "everyone")]
+    [InlineData(
+        """{ "permission": "orders.refund" }, { "person": "assignee" }, { "everyone": true }""",
+        "person:assignee"
+    )]
+    public async Task OneMatchIsEnoughAndIsNamed(string who, string authority)
+    {
+        var host = new Host(Go($$""" "who": [{{who}}] """));
+        host.Granted.Add("helpdesk.tickets.close");
+        host.Roles.Held.Add("support");
+
+        WorkflowDecision decision = await host.MoveAsync("a", "go");
+
+        Assert.Equal(authority, decision.Authority);
+        Assert.Equal("a", decision.From!.Key);
+        Assert.Equal("b", decision.To.Key);
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("b")]
+    [InlineData("lost")]
+    public async Task ForbiddenAndUnknownGetTheSameAnswerFromEveryState(
+        string state
+    )
+    {
+        var host = new Host(
+            Definition(
+                """
+                { "key": "go", "from": ["a"], "to": "b", "label": { "en": "Go" },
+                  "who": [{ "permission": "helpdesk.tickets.close" }, { "role": "support" }],
+                  "when": { "all": [{ "field": "subject", "is": "empty" }] } },
+                { "key": "auto", "from": ["a"], "to": "b", "label": { "en": "Auto" }, "trigger": "customer-answered" }
+                """
+            )
+        );
+
+        foreach (string key in new[] { "go", "auto", "nothing" })
+        {
+            WorkflowException exception = await host.RefusedAsync(state, key);
+            Assert.Equal(WorkflowErrors.NotAllowed, exception.Code);
+            Assert.Equal(
+                "The transition is not allowed.",
+                exception.ClientError!.Description
+            );
+        }
+        // Nothing of the entity was read for someone who may not move it.
+        Assert.Empty(host.Read);
+    }
+
+    [Fact]
+    public async Task WithoutARolePortNobodyHasARole()
+    {
+        var host = new Host(Go(""" "who": [{ "role": "support" }] """))
+        {
+            UsesRoles = false,
+        };
+
+        Assert.Equal(
+            WorkflowErrors.NotAllowed,
+            (await host.RefusedAsync("a", "go")).Code
+        );
+    }
+
+    [Fact]
+    public async Task AnActorWithoutAKindMovesNothing()
+    {
+        var host = new Host(Go(""" "who": [{ "everyone": true }] """))
+        {
+            Actor = Human(Anna) with { Kind = PermissionActorKind.None },
+        };
+
+        Assert.Equal(
+            WorkflowErrors.NotAllowed,
+            (await host.RefusedAsync("a", "go")).Code
+        );
+    }
+
+    [Theory]
+    [InlineData(
+        """ "who": [{ "person": "assignee" }] """,
+        WorkflowErrors.NotAllowed
+    )]
+    [InlineData(
+        """ "who": [{ "everyone": true }], "when": { "all": [{ "field": "assignee", "is": "actor" }] } """,
+        WorkflowErrors.ConditionNotMet
+    )]
+    public async Task ARequestCannotMakeItsSenderTheAssignee(
+        string members,
+        string code
+    )
+    {
+        var host = new Host(Go(members))
+        {
+            Loaded = WorkflowValue.People([Person(Bruno)]),
+        };
+        host.Values["assignee"] = WorkflowValue.People([Person(Anna)]);
+
+        Assert.Equal(code, (await host.RefusedAsync("a", "go")).Code);
+    }
+
+    [Fact]
+    public async Task WhetherSomeoneIsAssignedIsReadNow()
+    {
+        var host = new Host(
+            When("""{ "all": [{ "field": "assignee", "is": "not-empty" }] }""")
+        )
+        {
+            Loaded = WorkflowValue.Empty,
+        };
+
+        Assert.Equal("b", (await host.MoveAsync("a", "go")).To.Key);
+    }
+
+    [Theory]
+    [InlineData("b")]
+    [InlineData("c")]
+    [InlineData("lost")]
+    public async Task AnotherStateIsRefused(string state) =>
+        Assert.Equal(
+            WorkflowErrors.OtherState,
+            (
+                await new Host(
+                    Go(""" "who": [{ "everyone": true }] """)
+                ).RefusedAsync(state, "go")
+            ).Code
+        );
+
+    [Fact]
+    public async Task NothingEntersARetiredState() =>
+        Assert.Equal(
+            WorkflowErrors.OtherState,
+            (
+                await new Host(
+                    Definition(
+                        """{ "key": "go", "from": ["a"], "to": "old", "label": { "en": "Go" }, "who": [{ "everyone": true }] }"""
+                    )
+                ).RefusedAsync("a", "go")
+            ).Code
+        );
+
+    [Fact]
+    public async Task ARefusedConditionAnswersWithTheMessage()
+    {
+        const string Rule =
+            """ "who": [{ "everyone": true }], "when": { "all": [{ "field": "subject", "is": "empty" }] } """;
+        var host = new Host(
+            Go(Rule + """, "message": { "en": "Wait", "it": "Aspetta" } """)
+        );
+
+        Assert.Equal(
+            "Aspetta",
+            (await host.RefusedAsync("a", "go", "it")).ClientError!.Description
+        );
+        WorkflowException silent = await new Host(Go(Rule)).RefusedAsync(
+            "a",
+            "go"
+        );
+        Assert.Equal(WorkflowErrors.ConditionNotMet, silent.Code);
+        Assert.DoesNotContain(
+            "Fire",
+            silent.ClientError!.Description,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Theory]
+    [InlineData("""{ "permission": "gone.now" }, { "everyone": true }""", "")]
+    [InlineData(
+        """{ "everyone": true }""",
+        """, "when": { "any": [{ "field": "subject", "is": "not-empty" }, { "field": "custom.gone", "is": "empty" }] }"""
+    )]
+    [InlineData(
+        """{ "everyone": true }""",
+        """, "when": { "any": [{ "field": "subject", "is": "not-empty" }, { "field": "priority", "is": "none-of", "value": ["Urgent"] }] }"""
+    )]
+    [InlineData(
+        """{ "everyone": true }""",
+        """, "when": { "any": [{ "field": "subject", "is": "not-empty" }, { "field": "subject", "is": "more", "value": 1 }] }"""
+    )]
+    [InlineData(
+        """{ "everyone": true }""",
+        """, "then": [{ "action": "gone" }]"""
+    )]
+    [InlineData(
+        """{ "everyone": true }""",
+        """, "then": [{ "webhook": "gone.now" }]"""
+    )]
+    [InlineData(
+        """{ "everyone": true }""",
+        """, "then": [{ "mail": { "to": "requester", "title": { "en": "{gone}" }, "text": { "en": "x" } } }]"""
+    )]
+    public async Task WhatTheApplicationNoLongerHasBreaksTheTransition(
+        string who,
+        string rest
+    )
+    {
+        var host = new Host(Go($$""" "who": [{{who}}] {{rest}} """));
+
+        WorkflowException exception = await host.RefusedAsync("a", "go");
+
+        Assert.Equal(WorkflowErrors.Broken, exception.Code);
+        IReadOnlyList<WorkflowOffer> offers = await host.OffersAsync("a");
+        if (rest.Length == 0)
+        {
+            // Nobody can say who may use it.
+            Assert.Empty(offers);
+            return;
+        }
+        WorkflowOffer offer = Assert.Single(offers);
+        Assert.False(offer.Allowed);
+        Assert.Null(offer.Message);
+    }
+
+    [Fact]
+    public async Task AnUnreadableValueBreaksTheTransitionAlsoWhenAnotherConditionIsMet()
+    {
+        var host = new Host(
+            When(
+                """{ "any": [{ "field": "subject", "is": "not-empty" }, { "field": "priority", "is": "empty" }] }"""
+            )
+        );
+        host.Values["priority"] = WorkflowValue.Unreadable;
+
+        WorkflowException exception = await host.RefusedAsync("a", "go");
+
+        Assert.Equal(WorkflowErrors.Broken, exception.Code);
+        Assert.Contains(
+            "priority",
+            exception.ClientError!.Description,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task TheFloorOfAnActionHoldsWhateverWhoSays()
+    {
+        string json = Definition(
+            """
+            { "key": "go", "from": ["a"], "to": "b", "label": { "en": "Go" }, "who": [{ "everyone": true }],
+              "trigger": "customer-answered", "then": [{ "action": "refund" }] }
+            """,
+            """{ "to": "a", "then": [{ "action": "refund" }] }"""
+        );
+        var host = new Host(json);
+
+        Assert.Equal(
+            WorkflowErrors.NotAllowed,
+            (await host.RefusedAsync("a", "go")).Code
+        );
+        Assert.Empty(await host.OffersAsync("a"));
+        Assert.Equal(
+            WorkflowErrors.NotAllowed,
+            (
+                await Assert.ThrowsAsync<WorkflowException>(() =>
+                    host.TriggerAsync("a")
+                )
+            ).Code
+        );
+        Assert.Equal(
+            WorkflowErrors.NotAllowed,
+            (
+                await Assert.ThrowsAsync<WorkflowException>(() =>
+                    host.Rules().StartAsync(default).AsTask()
+                )
+            ).Code
+        );
+
+        host.Granted.Add("orders.refund");
+        Assert.Equal("everyone", (await host.MoveAsync("a", "go")).Authority);
+        Assert.NotNull(await host.TriggerAsync("a"));
+        WorkflowDecision start = await host.Rules().StartAsync(default);
+        Assert.Null(start.From);
+        Assert.Equal("a", start.To.Key);
+        Assert.Equal("start", start.Authority);
+        Assert.Single(start.Effects);
+    }
+
+    [Fact]
+    public async Task TheStartIsCheckedAndItsTextsAreRead()
+    {
+        var host = new Host(
+            Definition("", $$"""{ "to": "a", "then": [{{Mail}}] }""")
+        );
+        await host.Rules().StartAsync(default);
+        Assert.Equal(["requester", "subject", "price"], host.Read);
+
+        var broken = new Host(
+            Definition("", """{ "to": "a", "then": [{ "action": "gone" }] }""")
+        );
+        Assert.Equal(
+            WorkflowErrors.Broken,
+            (
+                await Assert.ThrowsAsync<WorkflowException>(() =>
+                    broken.Rules().StartAsync(default).AsTask()
+                )
+            ).Code
+        );
+    }
+
+    [Fact]
+    public async Task AFieldThatTheReaderForgetsStopsTheCall()
+    {
+        var values = new WorkflowValues((_, _, _) => default);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            values.LoadAsync(["subject"], default).AsTask()
+        );
+        values.Set("assignee", WorkflowValue.Empty);
+        Assert.Throws<InvalidOperationException>(() =>
+            values.Loaded("assignee")
+        );
+    }
+
+    [Fact]
+    public void EveryFieldWithPersonsKeepsItsLoadedValue()
+    {
+        var values = new WorkflowValues((_, _, _) => default);
+        values.SetPeople(
+            "assignee",
+            WorkflowValue.People([Person(Anna)]),
+            WorkflowValue.Empty
+        );
+        values.SetPeople("watchers", WorkflowValue.Empty, WorkflowValue.Empty);
+
+        Assert.False(values.Loaded("assignee").IsEmpty);
+        Assert.True(values.Current("assignee").IsEmpty);
+    }
+
+    [Fact]
+    public async Task FieldsAreReadOnceAndOnlyWhenTheyAreNamed()
+    {
+        var host = new Host(
+            Definition(
+                $$"""
+                { "key": "go", "from": ["a"], "to": "b", "label": { "en": "Go" }, "who": [{ "everyone": true }],
+                  "when": { "all": [{ "field": "subject", "is": "not-empty" }, { "field": "subject", "is": "contains", "value": "fire" }] },
+                  "then": [{{Mail}}] },
+                { "key": "other", "from": ["a"], "to": "c", "label": { "en": "Other" }, "who": [{ "everyone": true }],
+                  "when": { "all": [{ "field": "due", "is": "empty" }] } }
+                """
+            )
+        );
+
+        await host.MoveAsync("a", "go");
+
+        Assert.Equal(["subject", "requester", "price"], host.Read);
+    }
+
+    [Fact]
+    public async Task RecipientsAreReadBeforeAnythingChanges()
+    {
+        const string Notify = """
+            { "notify": { "to": [{ "person": "assignee" }, { "role": "support" }], "title": { "en": "T" }, "text": { "en": "X" } } }
+            """;
+        var host = new Host(Then(Notify));
+        await host.MoveAsync("a", "go");
+        Assert.Equal(["assignee"], host.Read);
+
+        var unreadable = new Host(Then(Mail));
+        unreadable.Values["requester"] = WorkflowValue.Unreadable;
+        Assert.Equal(
+            WorkflowErrors.Broken,
+            (await unreadable.RefusedAsync("a", "go")).Code
+        );
+    }
+
+    [Theory]
+    [InlineData("price")]
+    [InlineData("requester")]
+    public async Task AFieldThatFailsToBeReadStopsTheMove(string field)
+    {
+        var host = new Host(Then(Mail));
+        host.Values.Remove(field);
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            host.MoveAsync("a", "go")
+        );
+    }
+
+    [Fact]
+    public async Task TheFirstTransitionWhoseConditionsAreMetAnswersToATrigger()
+    {
+        var host = new Host(
+            Definition(
+                """
+                { "key": "never", "from": ["a"], "to": "b", "label": { "en": "1" }, "trigger": "customer-answered",
+                  "when": { "all": [{ "field": "subject", "is": "empty" }] } },
+                { "key": "elsewhere", "from": ["b"], "to": "c", "label": { "en": "2" }, "trigger": "customer-answered" },
+                { "key": "buried", "from": ["a"], "to": "old", "label": { "en": "3" }, "trigger": "customer-answered" },
+                { "key": "first", "from": ["a"], "to": "c", "label": { "en": "4" }, "trigger": "customer-answered" },
+                { "key": "second", "from": ["a"], "to": "b", "label": { "en": "5" }, "trigger": "customer-answered" }
+                """
+            )
+        )
+        {
+            Actor = new("jobs", "mail-reader", PermissionActorKind.Workload),
+        };
+
+        WorkflowDecision? decision = await host.TriggerAsync("a");
+
+        Assert.Equal("first", decision!.Transition!.Key);
+        Assert.Equal("trigger:customer-answered", decision.Authority);
+        Assert.Null(await host.TriggerAsync("c"));
+        Assert.Null(await host.TriggerAsync("lost"));
+    }
+
+    [Fact]
+    public async Task ABrokenTransitionStopsATrigger()
+    {
+        var host = new Host(
+            Definition(
+                """
+                { "key": "broken", "from": ["a"], "to": "b", "label": { "en": "1" }, "trigger": "customer-answered",
+                  "when": { "all": [{ "field": "custom.gone", "is": "empty" }] } },
+                { "key": "next", "from": ["a"], "to": "c", "label": { "en": "2" }, "trigger": "customer-answered" }
+                """
+            )
+        );
+
+        Assert.Equal(
+            WorkflowErrors.Broken,
+            (
+                await Assert.ThrowsAsync<WorkflowException>(() =>
+                    host.TriggerAsync("a")
+                )
+            ).Code
+        );
+    }
+
+    [Fact]
+    public async Task ATriggerThatTheKindDoesNotDeclareIsAMistakeOfTheCode() =>
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new Host(Sample).TriggerAsync("new", "silent")
+        );
+
+    [Fact]
+    public async Task ButtonsAreThoseOfTheActorWithTheirMessage()
+    {
+        var host = new Host(
+            Definition(
+                """
+                { "key": "yes", "from": ["a"], "to": "b", "label": { "en": "1" }, "who": [{ "role": "support" }] },
+                { "key": "later", "from": ["a"], "to": "c", "label": { "en": "2" }, "who": [{ "role": "support" }],
+                  "when": { "all": [{ "field": "subject", "is": "empty" }] }, "message": { "en": "Wait", "it": "Aspetta" } },
+                { "key": "forbidden", "from": ["a"], "to": "b", "label": { "en": "3" }, "who": [{ "role": "boss" }] },
+                { "key": "elsewhere", "from": ["b"], "to": "c", "label": { "en": "4" }, "who": [{ "everyone": true }] },
+                { "key": "auto", "from": ["a"], "to": "b", "label": { "en": "5" }, "trigger": "customer-answered" },
+                { "key": "buried", "from": ["a"], "to": "old", "label": { "en": "6" }, "who": [{ "everyone": true }] }
+                """
+            )
+        );
+        host.Roles.Held.Add("support");
+
+        IReadOnlyList<WorkflowOffer> offers = await host.OffersAsync("a", "it");
+
+        Assert.Equal(
+            [("yes", true, null), ("later", false, "Aspetta")],
+            offers.Select(offer =>
+                (offer.Transition.Key, offer.Allowed, offer.Message)
+            )
+        );
+        Assert.Equal(0, host.PermissionsAsked);
+        // Each role is asked once, whatever the number of buttons.
+        Assert.Equal(["support", "boss"], host.Roles.Asked);
+        Assert.Empty(await host.OffersAsync("lost"));
+    }
+
+    [Fact]
+    public async Task APermissionIsAskedOnceForAllTheButtons()
+    {
+        const string Rest = """
+            "from": ["a"], "to": "b", "label": { "en": "1" }, "who": [{ "permission": "orders.refund" }], "then": [{ "action": "refund" }]
+            """;
+        var host = new Host(
+            Definition(
+                $$"""{ "key": "x", {{Rest}} }, { "key": "y", {{Rest}} }"""
+            )
+        );
+        host.Granted.Add("orders.refund");
+
+        Assert.Equal(2, (await host.OffersAsync("a")).Count);
+        Assert.Equal(1, host.PermissionsAsked);
+    }
+
+    [Fact]
+    public async Task TheHostIsAskedAboutTheEntityInItsScope()
+    {
+        var host = new Host(
+            Go(
+                """ "who": [{ "permission": "orders.refund" }, { "role": "support" }] """
+            )
+        );
+        host.Roles.Held.Add("support");
+
+        await host.MoveAsync("a", "go");
+
+        Assert.Equal(Host.Entity, host.Resource);
+        Assert.Equal(Host.Entity, host.Roles.Entity);
+        Assert.Equal("company:1", host.Roles.Scope);
+    }
+
+    [Fact]
+    public async Task APortThatFailsStopsTheMove()
+    {
+        var host = new Host(Go(""" "who": [{ "role": "support" }] """));
+        host.Roles.Fails = true;
+
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            host.MoveAsync("a", "go")
+        );
+        await Assert.ThrowsAsync<TimeoutException>(() => host.OffersAsync("a"));
+    }
+
+    private sealed class Host(string json) : IPermissionAuthorizer
+    {
+        public static readonly PermissionResource Entity = new(
+            "ticket",
+            "42",
+            "company:1"
+        );
+
+        private readonly WorkflowDefinition _definition =
+            WorkflowDefinition.Load(json);
+
+        public HashSet<string> Granted { get; } = [];
+
+        public FakeRoles Roles { get; } = new();
+
+        public bool UsesRoles { get; init; } = true;
+
+        public PermissionActor Actor { get; init; } = Human(Anna);
+
+        public PermissionResource? Resource { get; private set; }
+
+        public int PermissionsAsked { get; private set; }
+
+        public List<string> Read { get; } = [];
+
+        public WorkflowValue Loaded { get; set; } =
+            WorkflowValue.People([Person(Anna)]);
+
+        public Dictionary<string, WorkflowValue> Values { get; } =
+            new()
+            {
+                ["subject"] = WorkflowValue.Text("Fire"),
+                ["resolution"] = WorkflowValue.Empty,
+                ["price"] = WorkflowValue.Number(10),
+                ["priority"] = WorkflowValue.Choice("High"),
+                ["due"] = WorkflowValue.Empty,
+                ["assignee"] = WorkflowValue.People([Person(Anna)]),
+                ["requester"] = WorkflowValue.Address("anna@example.org"),
+            };
+
+        public Task<bool> IsGrantedAsync(
+            PermissionRequest request,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Resource = request.Resource;
+            PermissionsAsked++;
+            return Task.FromResult(Granted.Contains(request.Permission.Id));
+        }
+
+        public WorkflowRules Rules() =>
+            new(
+                _definition,
+                Catalog,
+                new WorkflowValues(ReadAsync),
+                new WorkflowAdmission(
+                    new WorkflowActor(Actor),
+                    Entity,
+                    "company:1",
+                    new PermissionChecker(
+                        new PermissionCatalog(
+                            Kind.Permissions.Select(
+                                id => new PermissionDefinition(
+                                    id,
+                                    "helpdesk",
+                                    "A permission"
+                                )
+                            )
+                        ),
+                        this
+                    ),
+                    UsesRoles ? Roles : null
+                ),
+                new WorkflowMoment(Now, Rome)
+            );
+
+        public Task<WorkflowDecision> MoveAsync(
+            string state,
+            string key,
+            string? language = null
+        ) => Rules().MoveAsync(state, key, language, default).AsTask();
+
+        public Task<WorkflowException> RefusedAsync(
+            string state,
+            string key,
+            string? language = null
+        ) =>
+            Assert.ThrowsAsync<WorkflowException>(() =>
+                MoveAsync(state, key, language)
+            );
+
+        public Task<WorkflowDecision?> TriggerAsync(
+            string state,
+            string trigger = "customer-answered"
+        ) => Rules().TriggerAsync(state, trigger, default).AsTask();
+
+        public Task<IReadOnlyList<WorkflowOffer>> OffersAsync(
+            string state,
+            string? language = null
+        ) => Rules().OffersAsync(state, language, default).AsTask();
+
+        private ValueTask ReadAsync(
+            IReadOnlyList<string> fields,
+            WorkflowValues values,
+            CancellationToken cancellationToken
+        )
+        {
+            foreach (string field in fields)
+            {
+                Read.Add(field);
+                if (field == "assignee")
+                {
+                    values.SetPeople(field, Loaded, Values[field]);
+                }
+                else
+                {
+                    values.Set(field, Values[field]);
+                }
+            }
+            return default;
+        }
+    }
+
+    private sealed class FakeRoles : IWorkflowRoles
+    {
+        public HashSet<string> Held { get; } = [];
+
+        public List<string> Asked { get; } = [];
+
+        public PermissionResource? Entity { get; private set; }
+
+        public string? Scope { get; private set; }
+
+        public bool Fails { get; set; }
+
+        public Task<IReadOnlyList<WorkflowOption>> ListAsync(
+            string scope,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<IReadOnlyList<WorkflowOption>>([]);
+
+        public Task<bool> HasAsync(
+            string scope,
+            PermissionActor actor,
+            string role,
+            PermissionResource entity,
+            CancellationToken cancellationToken
+        )
+        {
+            if (Fails)
+            {
+                throw new TimeoutException();
+            }
+            Asked.Add(role);
+            Entity = entity;
+            Scope = scope;
+            return Task.FromResult(Held.Contains(role));
+        }
+    }
+}

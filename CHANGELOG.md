@@ -540,6 +540,13 @@
   `GetSignedCallPerson` answers `Impersonation.ActorRefused` with the action
   `tasselli.signed-call`. `SignedCallTestClient` calls a receiver from your tests. See
   the guide `signed-calls`.
+- Add the package `Tasselli.Workflows`, the first part of workflows drawn at run time
+  (RFC 0023): the definition of states and transitions with the check of its problems,
+  the conditions, and the contracts `IWorkflowRoles`, `IWorkflowVariants`,
+  `IWorkflowAccess` and `IWorkflowManagement`. It has no registration and no store yet,
+  so there is nothing to install for a host.
+- `ValidationError` has a constructor with a code and a description, for a 422 with a
+  code other than `Validation.General`.
 
 ## 0.39.2 (2026-12-24)
 

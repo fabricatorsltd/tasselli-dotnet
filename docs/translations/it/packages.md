@@ -38,6 +38,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Webhook in uscita verso i tenant | `Tasselli.Webhooks`, `Tasselli.Webhooks.EntityFrameworkCore`, `Tasselli.Webhooks.AspNetCore` | [Inviare webhook ai tuoi tenant](doc:outbound-webhooks) |
 | Verifica e receipt dei webhook in ingresso | `Tasselli.Webhooks`, `Tasselli.Webhooks.AspNetCore`, `Tasselli.Webhooks.EntityFrameworkCore` | [Ricevere webhook](doc:inbound-webhooks) |
 | Richieste eseguite una volta sola con una `Idempotency-Key` | `Tasselli.Authentication.AspNetCore`, `Tasselli.Infrastructure` | [Eseguire una richiesta una volta sola](doc:idempotency-key) |
+| Definizioni dei workflow disegnati a runtime, ancora senza store e route | `Tasselli.Workflows` | [Riferimento](doc:api.tasselli.workflows) |
 | Rilevamento delle intrusioni | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
 | CLI dell'esercitazione di sicurezza | `Tasselli.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
 | CLI di verifica offline degli export di audit | `Tasselli.Auditing.Tool` | [Verificare un'esportazione](doc:audit-trail#verify-an-export) |

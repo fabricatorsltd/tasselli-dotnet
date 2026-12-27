@@ -26,6 +26,7 @@
     <Project Path="src/Tasselli.Webhooks/Tasselli.Webhooks.csproj" />
     <Project Path="src/Tasselli.Webhooks.AspNetCore/Tasselli.Webhooks.AspNetCore.csproj" />
     <Project Path="src/Tasselli.Webhooks.EntityFrameworkCore/Tasselli.Webhooks.EntityFrameworkCore.csproj" />
+    <Project Path="src/Tasselli.Workflows/Tasselli.Workflows.csproj" />
     <Project Path="src/Tasselli.Authoring/Tasselli.Authoring.csproj" />
     <Project Path="src/Tasselli.Mcp.Contracts/Tasselli.Mcp.Contracts.csproj" />
     <Project Path="src/Tasselli.Caching.FusionCache/Tasselli.Caching.FusionCache.csproj" />
@@ -74,6 +75,7 @@
     <Project Path="tests/Tasselli.Testing.Tests/Tasselli.Testing.Tests.csproj" />
     <Project Path="tests/Tasselli.Tests/Tasselli.Tests.csproj" />
     <Project Path="tests/Tasselli.Webhooks.Tests/Tasselli.Webhooks.Tests.csproj" />
+    <Project Path="tests/Tasselli.Workflows.Tests/Tasselli.Workflows.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/Tasselli.Documentation.Tool/Tasselli.Documentation.Tool.csproj" />

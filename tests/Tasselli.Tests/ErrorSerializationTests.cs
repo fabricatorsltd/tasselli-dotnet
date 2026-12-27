@@ -43,6 +43,21 @@ public sealed class ErrorSerializationTests : IDisposable
     }
 
     [Fact]
+    public void Validation_error_is_still_read_back()
+    {
+        string json = JsonSerializer.Serialize(
+            new ValidationError([Error.Failure("a", "b")])
+        );
+
+        ValidationError read = JsonSerializer.Deserialize<ValidationError>(
+            json
+        )!;
+
+        Assert.Equal("Validation.General", read.Code);
+        Assert.Equal("a", Assert.Single(read.Errors).Code);
+    }
+
+    [Fact]
     public void Product_subtype_serializes_its_derived_members_via_modifier()
     {
         Error error = new RateLimitedError { RetryAfterSeconds = 42 };

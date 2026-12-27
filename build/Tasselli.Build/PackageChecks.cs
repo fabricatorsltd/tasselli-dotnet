@@ -490,6 +490,7 @@ internal static class PackageChecks
                 "Tasselli.Webhooks",
                 "Tasselli.Webhooks.EntityFrameworkCore",
                 "Tasselli.Webhooks.AspNetCore",
+                "Tasselli.Workflows",
                 "Tasselli.Detection",
                 "Tasselli.Detection.EntityFrameworkCore",
                 "Tasselli.Detection.AspNetCore",

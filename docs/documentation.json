@@ -1202,6 +1202,10 @@
       "project": "src/Tasselli.Webhooks.AspNetCore/Tasselli.Webhooks.AspNetCore.csproj"
     },
     {
+      "id": "Tasselli.Workflows",
+      "project": "src/Tasselli.Workflows/Tasselli.Workflows.csproj"
+    },
+    {
       "id": "Tasselli.Testing",
       "project": "src/Tasselli.Testing/Tasselli.Testing.csproj"
     },
