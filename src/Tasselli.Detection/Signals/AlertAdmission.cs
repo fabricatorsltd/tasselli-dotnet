@@ -78,7 +78,38 @@ internal static class AlertKeys
         utcTicks - utcTicks % TimeSpan.TicksPerHour;
 
     // Absent parts are null, which MarkerKey keeps apart from an empty text.
+    // The severity is a part, so a signal more severe than the first of the
+    // hour raises an alert of its own. The subject is one only where nothing
+    // else tells two signals apart.
     public static string Dedup(IDetectionCrypto crypto, SecuritySignal signal)
+    {
+        ArgumentNullException.ThrowIfNull(crypto);
+        ArgumentNullException.ThrowIfNull(signal);
+        bool subjectOnly =
+            signal.PlacementKey is null
+            && signal.SourcePartition is null
+            && signal.DecoyEntryId is null;
+        return crypto.MarkerKey(
+            "dedup",
+            [
+                signal.Rule,
+                signal.PlacementKey!,
+                signal.SourcePartition!,
+                signal.DrillRunId?.ToString("N")!,
+                signal.DecoyEntryId?.ToString("N")!,
+                signal.Severity.ToString(),
+                subjectOnly ? signal.SubjectKey! : null!,
+            ],
+            HourStart(signal.OccurredAt.UtcTicks)
+        );
+    }
+
+    // The key before 0.40.0, for the eraser only: markers written by an
+    // earlier version still lead to their deliveries.
+    public static string FormerDedup(
+        IDetectionCrypto crypto,
+        SecuritySignal signal
+    )
     {
         ArgumentNullException.ThrowIfNull(crypto);
         ArgumentNullException.ThrowIfNull(signal);

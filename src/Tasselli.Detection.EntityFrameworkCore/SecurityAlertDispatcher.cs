@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -37,6 +38,8 @@ internal enum AlertFailureClass
 // sink still works lets another dispatcher send the alert again. Each row's
 // lease is renewed right before its sink call, so a row that waited in a
 // batch is never sent on a lease another node may already have taken over.
+// Every sink has a loop of its own, so one that hangs delays its own rows
+// only, and the more severe alerts of what is due go first.
 // Set HostOptions.ShutdownTimeout to at least the sink timeout (60 seconds)
 // plus 30 seconds for the marks.
 internal sealed class SecurityAlertDispatcher<TContext>(
@@ -78,21 +81,21 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     private readonly AlertDispatchWake _wake = wake ?? new AlertDispatchWake();
 
     /// <summary>
-    /// Claims and delivers one batch and returns the number of rows claimed.
-    /// The hosted loop calls it; tests call it directly.
+    /// Claims and delivers one batch of every lane and returns the number of
+    /// rows claimed. Tests call it; each hosted loop runs its own lane.
     /// </summary>
     internal async Task<int> DispatchOnceAsync(
         CancellationToken stoppingToken = default
     )
     {
-        DetectionOptions settings = options.Value;
-        SecurityAlertDeliveryRecord[] rows = await ClaimAsync(stoppingToken);
-        await Parallel.ForEachAsync(
-            rows,
-            new ParallelOptions { MaxDegreeOfParallelism = Parallelism },
-            async (row, _) => await ProcessAsync(row, settings, stoppingToken)
-        );
-        return rows.Length;
+        int claimed = 0;
+        foreach (
+            Expression<Func<SecurityAlertDeliveryRecord, bool>> lane in Lanes()
+        )
+        {
+            claimed += await DispatchAsync(lane, stoppingToken);
+        }
+        return claimed;
     }
 
     internal static TimeSpan Backoff(int attempts)
@@ -143,7 +146,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
 
     // The earliest pending retry or lease expiry after the given time.
     internal static Task<long?> NextDueAsync(
-        DbSet<SecurityAlertDeliveryRecord> set,
+        IQueryable<SecurityAlertDeliveryRecord> set,
         long after,
         CancellationToken cancellationToken
     ) =>
@@ -163,7 +166,60 @@ internal sealed class SecurityAlertDispatcher<TContext>(
             )
             .MinAsync(cancellationToken);
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(
+            Lanes()
+                .Select(
+                    (lane, index) =>
+                        RunAsync(
+                            lane,
+                            index == 0 ? _wake : _wake.Branch(),
+                            stoppingToken
+                        )
+                )
+        );
+
+    private async Task<int> DispatchAsync(
+        Expression<Func<SecurityAlertDeliveryRecord, bool>> lane,
+        CancellationToken stoppingToken
+    )
+    {
+        DetectionOptions settings = options.Value;
+        SecurityAlertDeliveryRecord[] rows = await ClaimAsync(
+            lane,
+            stoppingToken
+        );
+        await Parallel.ForEachAsync(
+            rows,
+            new ParallelOptions { MaxDegreeOfParallelism = Parallelism },
+            async (row, _) => await ProcessAsync(row, settings, stoppingToken)
+        );
+        return rows.Length;
+    }
+
+    // The rows of each sink. The first lane also has the rows whose sink is
+    // not registered here.
+    private Expression<Func<SecurityAlertDeliveryRecord, bool>>[] Lanes()
+    {
+        string[] others = [.. _sinks.Keys.Skip(1)];
+        return others.Length == 0
+            ? [row => true]
+            :
+            [
+                row => !others.Contains(row.Sink),
+                .. others.Select(name =>
+                    (Expression<Func<SecurityAlertDeliveryRecord, bool>>)(
+                        row => row.Sink == name
+                    )
+                ),
+            ];
+    }
+
+    private async Task RunAsync(
+        Expression<Func<SecurityAlertDeliveryRecord, bool>> lane,
+        AlertDispatchWake wake,
+        CancellationToken stoppingToken
+    )
     {
         TimeSpan idle = PollInterval;
         try
@@ -179,7 +235,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                     do
                     {
                         passed = Now();
-                        pass = await DispatchOnceAsync(stoppingToken);
+                        pass = await DispatchAsync(lane, stoppingToken);
                         claimed += pass;
                     } while (
                         pass == BatchSize
@@ -191,7 +247,12 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                     }
                     else
                     {
-                        wait = await IdleWaitAsync(idle, passed, stoppingToken);
+                        wait = await IdleWaitAsync(
+                            lane,
+                            idle,
+                            passed,
+                            stoppingToken
+                        );
                         idle = TimeSpan.FromTicks(
                             Math.Min(idle.Ticks * 2, IdleCeiling.Ticks)
                         );
@@ -208,7 +269,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                     );
                     idle = PollInterval;
                 }
-                if (await _wake.WaitAsync(wait, clock, stoppingToken))
+                if (await wake.WaitAsync(wait, clock, stoppingToken))
                 {
                     idle = PollInterval;
                 }
@@ -227,6 +288,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     // shorten the wait. The first idle wait is the poll interval and reads
     // nothing.
     private async Task<TimeSpan> IdleWaitAsync(
+        Expression<Func<SecurityAlertDeliveryRecord, bool>> lane,
         TimeSpan idle,
         long passed,
         CancellationToken cancellationToken
@@ -240,7 +302,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
             cancellationToken
         );
         long? next = await NextDueAsync(
-            context.Set<SecurityAlertDeliveryRecord>(),
+            context.Set<SecurityAlertDeliveryRecord>().Where(lane),
             passed,
             cancellationToken
         );
@@ -313,6 +375,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     private long Now() => clock.GetUtcNow().UtcTicks;
 
     private async Task<SecurityAlertDeliveryRecord[]> ClaimAsync(
+        Expression<Func<SecurityAlertDeliveryRecord, bool>> lane,
         CancellationToken cancellationToken
     )
     {
@@ -323,7 +386,8 @@ internal sealed class SecurityAlertDispatcher<TContext>(
         DbSet<SecurityAlertDeliveryRecord> set =
             context.Set<SecurityAlertDeliveryRecord>();
         int take = 3 * BatchSize;
-        Guid[] pending = await set.AsNoTracking()
+        Candidate[] pending = await set.AsNoTracking()
+            .Where(lane)
             .Where(row =>
                 row.State == AlertDeliveryState.Pending
                 && row.DueUtcTicks <= now
@@ -331,9 +395,10 @@ internal sealed class SecurityAlertDispatcher<TContext>(
             .OrderBy(row => row.DueUtcTicks)
             .ThenBy(row => row.Id)
             .Take(take)
-            .Select(row => row.Id)
+            .Select(row => new Candidate(row.Id, row.Sealed))
             .ToArrayAsync(cancellationToken);
-        Guid[] expired = await set.AsNoTracking()
+        Candidate[] expired = await set.AsNoTracking()
+            .Where(lane)
             .Where(row =>
                 row.State == AlertDeliveryState.Leased
                 && row.LeaseExpiresUtcTicks <= now
@@ -341,10 +406,16 @@ internal sealed class SecurityAlertDispatcher<TContext>(
             .OrderBy(row => row.LeaseExpiresUtcTicks)
             .ThenBy(row => row.Id)
             .Take(take)
-            .Select(row => row.Id)
+            .Select(row => new Candidate(row.Id, row.Sealed))
             .ToArrayAsync(cancellationToken);
-        Guid[] candidates = [.. pending.Concat(expired).Distinct()];
-        RandomNumberGenerator.Shuffle(candidates.AsSpan());
+        Candidate[] due = [.. pending, .. expired];
+        RandomNumberGenerator.Shuffle(due.AsSpan());
+        // The severity is sealed, so it orders the rows read here and not the
+        // query; within one severity two nodes still take different rows.
+        List<Guid> candidates =
+        [
+            .. due.OrderByDescending(Severity).Select(row => row.Id).Distinct(),
+        ];
         var token = Guid.NewGuid();
         long until = now + Lease.Ticks;
         int won = 0;
@@ -375,12 +446,38 @@ internal sealed class SecurityAlertDispatcher<TContext>(
         }
         return won == 0
             ? []
-            : await set.AsNoTracking()
-                .Where(row =>
-                    row.LeaseToken == token
-                    && row.State == AlertDeliveryState.Leased
+            :
+            [
+                .. (
+                    await set.AsNoTracking()
+                        .Where(row =>
+                            row.LeaseToken == token
+                            && row.State == AlertDeliveryState.Leased
+                        )
+                        .ToArrayAsync(cancellationToken)
+                ).OrderBy(row => candidates.IndexOf(row.Id)),
+            ];
+    }
+
+    // Lowest for a row that does not open: ProcessAsync fails it.
+    private SecuritySeverity Severity(Candidate row)
+    {
+        try
+        {
+            return codec
+                .Decode(
+                    crypto.Unseal(
+                        DetectionTableNames.Deliveries,
+                        row.Id,
+                        row.Sealed
+                    )
                 )
-                .ToArrayAsync(cancellationToken);
+                .Severity;
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            return SecuritySeverity.Info;
+        }
     }
 
     private async Task ProcessAsync(
@@ -703,4 +800,9 @@ internal sealed class SecurityAlertDispatcher<TContext>(
             new KeyValuePair<string, object?>("sink", sink),
             new KeyValuePair<string, object?>("outcome", outcome)
         );
+
+    private sealed record Candidate(Guid Id, byte[] Sealed)
+    {
+        public override string ToString() => "[delivery candidate]";
+    }
 }

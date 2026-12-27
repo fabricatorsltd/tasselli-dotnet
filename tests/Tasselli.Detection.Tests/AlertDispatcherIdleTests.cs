@@ -135,16 +135,64 @@ public sealed partial class AlertDispatcherTests
         }
     }
 
+    // The first sink holds every call until the end; the wake reaches the
+    // loop of the other one too.
+    [Fact]
+    public async Task ASinkThatHangsDoesNotDelayTheOthers()
+    {
+        await using var fixture = new DispatcherFixture();
+        var release = new TaskCompletionSource();
+        var hung = new ScriptedSink("hung")
+        {
+            BehaviorAsync = _ => release.Task,
+        };
+        var healthy = new ScriptedSink(fixture.SinkName);
+        var wake = new AlertDispatchWake();
+        await fixture.AddAsync(sink: "hung");
+        using SecurityAlertDispatcher<DispatcherContext> dispatcher = Hosted(
+            fixture,
+            hung,
+            new NeverTimers(fixture.Clock),
+            wake,
+            other: healthy
+        );
+        await dispatcher.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(30)
+            );
+            while (hung.Attempts.IsEmpty)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            await fixture.AddAsync();
+            wake.Signal();
+            while (healthy.Delivered.IsEmpty)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+        finally
+        {
+            release.TrySetResult();
+            await dispatcher.StopAsync(default);
+        }
+
+        Assert.Single(hung.Attempts);
+    }
+
     private static SecurityAlertDispatcher<DispatcherContext> Hosted(
         DispatcherFixture fixture,
         ISecurityAlertSink sink,
         TimeProvider clock,
         AlertDispatchWake? wake = null,
-        IDbContextFactory<DispatcherContext>? factory = null
+        IDbContextFactory<DispatcherContext>? factory = null,
+        ISecurityAlertSink? other = null
     ) =>
         new(
             factory ?? fixture,
-            [sink],
+            other is null ? [sink] : [sink, other],
             fixture.Crypto,
             new PlainAlertCodec(),
             Options.Create(

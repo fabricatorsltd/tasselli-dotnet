@@ -178,7 +178,9 @@ ogni `FlushInterval`, li deduplica, applica i limiti e crea una riga di
 consegna per ogni sink di destinazione. Un dispatcher, che non registri
 separatamente, consegna le righe con semantica at-least-once: riprova con un
 backoff che parte da 1 secondo e raddoppia fino a 15 minuti, e marca una
-consegna come fallita dopo `MaxDeliveryAge`.
+consegna come fallita dopo `MaxDeliveryAge`. Ogni sink ha un ciclo proprio, quindi
+una destinazione che non risponde ritarda solo i propri avvisi, e tra gli avvisi in
+scadenza il dispatcher prende prima i più gravi.
 
 I segnali in coda e non ancora scritti si perdono se il processo va in crash. Di
 norma sono meno di un secondo di segnali. Per il percorso della password lo
@@ -622,6 +624,10 @@ caratteri) registra dove l'hai piantata.
   possiede sia il file sia il dump vede una riga coerente. Il suo hash salvato è
   quello di un diverso segreto casuale, quindi un mancato riscontro nel catalogo
   non può mai autenticare il valore piantato.
+- Il nome in quella riga viene da un elenco di dieci in Tasselli, e il proprietario di un token personale è un account decoy dello
+  stesso posizionamento, quando ce n'è uno. Il tuo `CreateCredentialAsync` può
+  salvare entrambi come farebbe il tuo prodotto: imposta `Name` e `Owner` insieme
+  ad `Audience` e `Scopes`. Il rilevamento non legge nessuno dei due.
 - Una credenziale non viene mai riemessa. La sua riga scade come una vera, e il
   rilevamento si basa sul selettore prima di qualsiasi controllo di validità,
   quindi un decoy scaduto scatta comunque quando viene presentato. Per
@@ -998,6 +1004,11 @@ avviso di aggiornamento riporta la fine della finestra come `lastSeenAt`: il
 marcatore non conserva un orario esatto. Il conteggio si ferma a 2.147.483.647,
 il numero più grande che la sua colonna contiene, e i segnali successivi vengono
 salvati come sempre.
+
+La gravità fa parte della chiave, quindi un segnale più grave del primo dell'ora
+genera un avviso proprio. Un segnale senza posizionamento, senza origine e senza
+decoy, come la segnalazione di una chiave del dispositivo, è raggruppato per
+account: ogni account genera il proprio avviso.
 
 Le regole segnate "una volta per partizione di rete del client ogni ora" salvano
 un segnale per ora di orologio su ogni nodo, quindi il conteggio del loro avviso
@@ -1436,6 +1447,9 @@ questi casi:
 - La chiave dell'attore della riga `PasswordSet`, quando il tuo prodotto non ha
   account creati dal sistema.
 - Su `OperatorDomains`, il dominio di login, dentro un tenant aziendale.
+- Il nome e il proprietario della riga di una credenziale piantata, se il tuo
+  [writer degli account](doc:intrusion-detection#provision-decoys-and-plant-credentials) non
+  li sostituisce.
 - Tasselli non offre attività simulata. Falsi login scriverebbero righe
   fuorvianti in una traccia di audit validata.
 

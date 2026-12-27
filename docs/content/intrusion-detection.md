@@ -175,7 +175,9 @@ background job writes the queued signals in one transaction each
 row for each destination sink. A dispatcher, which you do not register
 separately, delivers the rows with at-least-once semantics: it retries with a
 backoff that starts at 1 second and doubles up to 15 minutes, and marks a delivery failed after
-`MaxDeliveryAge`.
+`MaxDeliveryAge`. Each sink has a loop of its own, so a destination that does not
+answer delays its own alerts only, and of the alerts due the dispatcher takes the
+most severe first.
 
 Signals that are queued and not yet written are lost when the process crashes.
 Normally that is less than one second of signals. For the password path the
@@ -591,6 +593,10 @@ where you planted it.
   holds both the file and the dump sees a consistent row. Its stored hash is that
   of a different random secret, so a catalog miss can never authenticate the
   planted value.
+- The name in that row comes from a list of ten in Tasselli, and the owner of a personal token is a decoy account of the same
+  placement when there is one. Your `CreateCredentialAsync` may store both as
+  your product would: set `Name` and `Owner` with the `Audience` and `Scopes`.
+  Detection reads neither.
 - A credential is never reissued. Its row expires like a real one, and detection
   keys on the selector before any validity check, so an expired decoy still
   fires when presented. To refresh the lure, issue a new decoy and plant it.
@@ -944,6 +950,11 @@ of that alert. At the end of the window, Tasselli sends an **update alert**
 with the total count when it grew. An update alert reports the window end as
 `lastSeenAt`: the marker keeps no exact time. The count stops at 2,147,483,647,
 the largest number its column holds, and later signals are stored as usual.
+
+The severity is part of the key, so a signal more severe than the first one of
+the hour raises an alert of its own. A signal that has no placement, no source and
+no decoy, such as a device key report, is grouped by its account: each account
+raises its own alert.
 
 The rules marked "once per client network partition per hour" store one signal
 per clock hour on each node, so the count of their alert does not grow with
@@ -1344,6 +1355,9 @@ in these cases:
 - The actor key of the `PasswordSet` row, when your product has no system-created
   accounts.
 - On `OperatorDomains`, the login domain, inside a business tenant.
+- The name and the owner of a planted credential's row, unless your
+  [account writer](doc:intrusion-detection#provision-decoys-and-plant-credentials) replaces
+  them.
 - Tasselli offers no simulated activity. Fake logins would write misleading
   rows into a validated audit trail.
 

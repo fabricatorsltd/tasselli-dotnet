@@ -237,8 +237,8 @@ environment; never give this tool a production host.
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Every step passed or was skipped |
-| `1` | At least one step failed, even when the report says `passed: true` |
+| `0` | At least one step passed and none failed |
+| `1` | At least one step failed or none passed, even when the report says `passed: true` |
 | `2` | A usage error: nothing was sent |
 | `3` | No answer: a network or TLS failure, or the timeout |
 | `4` | The host refused the token (`401`); the message also covers a proxy that rewrites the path |
@@ -266,8 +266,8 @@ The route and `ISecurityDrill` return the same `DrillReport`:
 | `Failed` | It was not delivered in time, or the step failed; `reason` says why |
 | `Skipped` | The step cannot run on this host; `reason` says why |
 
-`passed` is `true` when no step failed. A skipped step does not fail the run, so
-read the skipped ones. Typical reasons:
+`passed` is `true` when at least one step passed and none failed. A skipped step
+does not fail the run, so read the skipped ones. Typical reasons:
 
 - A step that needs a feature you did not register (password login, email-link
   login, password reset, credentials, interactive sessions) is skipped and the
@@ -279,7 +279,8 @@ read the skipped ones. Typical reasons:
 - The staff steps are skipped when the request leaves them out.
 
 A step fails with a reason such as "no alert was created for the rule" or "a sink
-refused the alert for good". The honeypot step also fails on a host that serves
+refused the alert for good". When the drill decoys cannot be made, every step that
+needs them fails and names the error. The honeypot step also fails on a host that serves
 only HTTPS, because the drill calls the host over loopback and loopback
 validates the certificate. A failed run is reported as `passed: false` with a
 `200` answer. `Detection.DrillFailed` is the error code defined for it and is

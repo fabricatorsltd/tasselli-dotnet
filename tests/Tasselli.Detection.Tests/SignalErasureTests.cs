@@ -7,6 +7,7 @@ using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Detection;
 using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Signals;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -115,6 +116,42 @@ public sealed class SignalErasureTests
 
     // Test 2: an alert shared with another subject loses source and detail;
     // the other subject's signal stays byte-identical.
+    // An earlier version left the severity out of the marker key.
+    [Fact]
+    public async Task AMarkerWithTheFormerKeyStillLeadsToItsDeliveries()
+    {
+        await using var fixture = new SignalFixture();
+        SecuritySignal signal = fixture.Signal(
+            source: "ip:198.51.100.7",
+            subject: Key,
+            detail: "secret detail"
+        );
+        await fixture.WriteAsync(signal);
+        string dedup = AlertKeys.Dedup(fixture.Crypto, signal);
+        string former = AlertKeys.FormerDedup(fixture.Crypto, signal);
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            SecurityAlertMarkerRecord marker = await context
+                .Set<SecurityAlertMarkerRecord>()
+                .AsNoTracking()
+                .SingleAsync(row => row.Key == dedup);
+            context.Remove(marker);
+            await context.SaveChangesAsync();
+            marker.Key = former;
+            context.Add(marker);
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            new SecuritySignalErasure(1, 1, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
+        );
+
+        SecurityAlert alert = Assert.Single(await fixture.AlertsAsync());
+        Assert.Null(alert.SourceAddress);
+        Assert.Null(alert.Detail);
+    }
+
     [Fact]
     public async Task ASharedAlertIsRedactedAndTheOtherSubjectsSignalStays()
     {

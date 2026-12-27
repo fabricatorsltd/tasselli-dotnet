@@ -6,6 +6,7 @@ namespace Tasselli.Detection.EntityFrameworkCore;
 internal sealed class AlertDispatchWake
 {
     private readonly Lock _gate = new();
+    private readonly List<AlertDispatchWake> _branches = [];
     private TaskCompletionSource _signal = Fresh();
 
     public void Signal()
@@ -13,7 +14,23 @@ internal sealed class AlertDispatchWake
         lock (_gate)
         {
             _signal.TrySetResult();
+            foreach (AlertDispatchWake branch in _branches)
+            {
+                branch.Signal();
+            }
         }
+    }
+
+    // A wake of its own for one more waiter: a wait takes the signal, so two
+    // loops never share one.
+    public AlertDispatchWake Branch()
+    {
+        var branch = new AlertDispatchWake();
+        lock (_gate)
+        {
+            _branches.Add(branch);
+        }
+        return branch;
     }
 
     // Waits for a signal or the delay; true when a signal came. A signal that

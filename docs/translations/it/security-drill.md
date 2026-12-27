@@ -249,8 +249,8 @@ environment; never give this tool a production host.
 
 | Codice di uscita | Significato |
 | --- | --- |
-| `0` | Ogni passo è riuscito o è stato saltato |
-| `1` | Almeno un passo è fallito, anche quando il report dice `passed: true` |
+| `0` | Almeno un passo è riuscito e nessuno è fallito |
+| `1` | Almeno un passo è fallito o nessuno è riuscito, anche quando il report dice `passed: true` |
 | `2` | Un errore d'uso: non è stato inviato nulla |
 | `3` | Nessuna risposta: un errore di rete o TLS, oppure il timeout |
 | `4` | L'host ha rifiutato il token (`401`); il messaggio copre anche un proxy che riscrive il percorso |
@@ -278,8 +278,8 @@ La route e `ISecurityDrill` restituiscono lo stesso `DrillReport`:
 | `Failed` | Non è stato consegnato in tempo, o il passo è fallito; `reason` ne spiega il motivo |
 | `Skipped` | Il passo non può girare su questo host; `reason` ne spiega il motivo |
 
-`passed` è `true` quando nessun passo è fallito. Un passo saltato non fa fallire
-l'esecuzione, quindi leggi quelli saltati. Motivi tipici:
+`passed` è `true` quando almeno un passo è riuscito e nessuno è fallito. Un passo
+saltato non fa fallire l'esecuzione, quindi leggi quelli saltati. Motivi tipici:
 
 - Un passo che richiede una funzione che non hai registrato (login con password,
   login con link per email, reset della password, credenziali, sessioni
@@ -292,7 +292,8 @@ l'esecuzione, quindi leggi quelli saltati. Motivi tipici:
 - I passi dello staff vengono saltati quando la richiesta li esclude.
 
 Un passo fallisce con un motivo come "no alert was created for the rule" o "a
-sink refused the alert for good". Il passo honeypot fallisce anche su un host
+sink refused the alert for good". Quando i decoy dell'esercitazione non si possono
+creare, ogni passo che ne ha bisogno fallisce e nomina l'errore. Il passo honeypot fallisce anche su un host
 che serve solo HTTPS, perché l'esercitazione chiama l'host in loopback e il
 loopback convalida il certificato. Un'esecuzione fallita è riportata come
 `passed: false` con una risposta `200`. `Detection.DrillFailed` è il codice di

@@ -462,6 +462,27 @@ public sealed partial class AlertDispatcherTests
     }
 
     [Fact]
+    public async Task TheMostSevereOfTheDueAlertsGoFirst()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName);
+        for (int index = 0; index < 30; index++)
+        {
+            await fixture.AddAsync(severity: SecuritySeverity.Low);
+        }
+        await fixture.AddAsync(severity: SecuritySeverity.Critical);
+
+        Assert.Equal(
+            SecurityAlertDispatcher<DispatcherContext>.BatchSize,
+            await fixture.Node(sink).DispatchOnceAsync()
+        );
+
+        Assert.Contains(sink.Delivered, alert =>
+            alert.Severity == SecuritySeverity.Critical
+        );
+    }
+
+    [Fact]
     public async Task ASinkNobodyRegisteredIsRetriedNotFailed()
     {
         await using var fixture = new DispatcherFixture();
@@ -948,7 +969,9 @@ public sealed partial class AlertDispatcherTests
             long? created = null,
             Guid? sealedFor = null,
             Guid? alertIdInSeal = null,
-            DateTimeOffset? firstSeen = null
+            DateTimeOffset? firstSeen = null,
+            SecuritySeverity severity = SecuritySeverity.High,
+            string? sink = null
         )
         {
             var id = Guid.NewGuid();
@@ -957,7 +980,7 @@ public sealed partial class AlertDispatcherTests
             var alert = new SecurityAlert(
                 alertIdInSeal ?? alertId,
                 "rule.test",
-                SecuritySeverity.High,
+                severity,
                 firstSeen ?? now,
                 now,
                 1
@@ -974,7 +997,7 @@ public sealed partial class AlertDispatcherTests
                     {
                         Id = id,
                         AlertId = alertId,
-                        Sink = SinkName,
+                        Sink = sink ?? SinkName,
                         State = AlertDeliveryState.Pending,
                         DueUtcTicks = due ?? bucket,
                         Sealed = Crypto.Seal(

@@ -843,10 +843,37 @@ da questi servizi pubblica il proprio `SessionEnd`.
   `StoreOnly` legge solo la riga della sessione e il suo token, per una sorgente
   del principal costosa da chiamare. Una connessione a meno di 5 secondi dalla
   scadenza dell'accesso viene lasciata alla chiusura per scadenza.
+- Una sessione tiene al massimo `MaximumConnectionsPerSession` connessioni aperte,
+  200 per impostazione predefinita, e una persona al massimo
+  `MaximumConnectionsPerPerson` in tutte le sessioni, 1000 per impostazione
+  predefinita, in ogni processo con l'hub; un'impersonificazione conta per il membro
+  dello staff. Una in più viene chiusa mentre si connette, senza un nome, quindi il
+  client può riprovare. Un posto torna libero quando la sua connessione si chiude o il
+  suo keep-alive scade.
 - Metriche sul meter `Tasselli.Realtime`: `tasselli.realtime.session_ends`,
-  `connections_aborted`, `tombstone_hits`, `tombstones_dropped`,
+  `connections_aborted`, `connections_refused`, `tombstone_hits`, `tombstones_dropped`,
   `reauthentication_failures`, `reauthentication_errors`. Nessun identificativo
   nei tag.
+
+Lo schema `TasselliSession` controlla l'header `Origin`. Un hub che autorizza un altro
+schema con cookie deve controllarlo da sé, prima dell'hub:
+
+```csharp
+app.Use((http, next) =>
+{
+    string? origin = http.Request.Headers.Origin;
+    if (
+        http.Request.Path.StartsWithSegments("/hubs")
+        && origin is not null
+        && origin != "https://app.example.com"
+    )
+    {
+        http.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Task.CompletedTask;
+    }
+    return next(http);
+});
+```
 
 Cosa vede il client: una connessione già stabilita riceve una chiusura
 dell'hub senza errore e senza `allowReconnect`, quindi né il client JS né

@@ -200,19 +200,24 @@ internal sealed class EfSecuritySignalEraser<TContext>(
             return;
         }
         string dedup = AlertKeys.Dedup(crypto, signal);
-        var marker = await context
+        string former = AlertKeys.FormerDedup(crypto, signal);
+        var markers = await context
             .Set<SecurityAlertMarkerRecord>()
             .AsNoTracking()
-            .Where(item => item.Key == dedup)
+            .Where(item => item.Key == dedup || item.Key == former)
             .Select(item => new
             {
                 item.AlertId,
                 item.WindowEndBucket,
                 item.ExpiresBucket,
             })
-            .FirstOrDefaultAsync(cancellationToken);
-        if (marker?.AlertId is { } found && run.Alerts.Add(found))
+            .ToArrayAsync(cancellationToken);
+        foreach (var marker in markers)
         {
+            if (marker.AlertId is not { } found || !run.Alerts.Add(found))
+            {
+                continue;
+            }
             var window = new AlertWindow(
                 marker.WindowEndBucket - AlertKeys.Window.Ticks,
                 marker.ExpiresBucket

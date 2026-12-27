@@ -425,11 +425,15 @@ internal static class DrillRunner
         }
     }
 
-    // A report that says passed with a failed step is a failure.
+    // A report that says passed with a failed step, or with no step that
+    // passed, is a failure.
     private static bool Passed(Report report) =>
         report.Passed
         && !report.Steps.Any(step =>
             string.Equals(step.Status, "Failed", StringComparison.Ordinal)
+        )
+        && report.Steps.Any(step =>
+            string.Equals(step.Status, "Passed", StringComparison.Ordinal)
         );
 
     private static bool NeedsAttention(Step step) =>

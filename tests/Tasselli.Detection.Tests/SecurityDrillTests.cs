@@ -1141,7 +1141,7 @@ public sealed class SecurityDrillTests
     }
 
     [Fact]
-    public async Task DecoysThatCannotBeMadeSkipTheDecoySteps()
+    public async Task DecoysThatCannotBeMadeFailTheDecoySteps()
     {
         await using DecoyHost decoys = await DecoyHost.StartAsync();
         decoys.Writer.FailCreate = true;
@@ -1151,6 +1151,7 @@ public sealed class SecurityDrillTests
 
         DrillReport report = await harness.RunAsync(Guid.NewGuid());
 
+        Assert.False(report.Passed);
         Assert.All(
             report.Steps.Where(step =>
                 step.Rule.StartsWith("decoy.", StringComparison.Ordinal)
@@ -1158,9 +1159,9 @@ public sealed class SecurityDrillTests
             ),
             step =>
             {
-                Assert.Equal(DrillStepStatus.Skipped, step.Status);
+                Assert.Equal(DrillStepStatus.Failed, step.Status);
                 Assert.Equal(
-                    "the drill decoys could not be made: InvalidOperationException",
+                    "the step failed: the drill decoys could not be made: InvalidOperationException",
                     step.Reason
                 );
             }

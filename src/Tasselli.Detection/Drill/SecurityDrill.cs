@@ -110,7 +110,10 @@ internal sealed class SecurityDrill(
             }
             return new DrillReport(
                 request.RunId,
-                run.Steps.All(step => step.Status != DrillStepStatus.Failed),
+                run.Steps.All(step => step.Status != DrillStepStatus.Failed)
+                    && run.Steps.Any(step =>
+                        step.Status == DrillStepStatus.Passed
+                    ),
                 [.. run.Steps.Select(step => step.Result())]
             );
         }
@@ -152,6 +155,7 @@ internal sealed class SecurityDrill(
         );
         DrillDecoySet? decoys = null;
         string? decoyProblem = null;
+        string? decoyFailure = null;
         if (services.GetService<DecoyProvisioner>() is { } provisioner)
         {
             try
@@ -160,9 +164,7 @@ internal sealed class SecurityDrill(
             }
             catch (Exception exception) when (!ct.IsCancellationRequested)
             {
-                decoyProblem =
-                    "the drill decoys could not be made: "
-                    + Describe(exception);
+                decoyFailure = Describe(exception);
             }
         }
         else
@@ -171,71 +173,52 @@ internal sealed class SecurityDrill(
         }
         context.Set = decoys;
 
-        await Fire(
-            run,
-            SecurityRules.DecoyLoginAttempt,
-            decoyProblem,
-            () => LoginAsync(context, correct: false, ct),
-            ct
+        // Every step that needs the decoys fails with the reason they are
+        // missing.
+        Task Decoy(string rule, string? skip, Func<Task<string?>> action) =>
+            Fire(
+                run,
+                rule,
+                skip,
+                decoyFailure is null
+                    ? action
+                    : () =>
+                        throw Step(
+                            "the drill decoys could not be made: "
+                                + decoyFailure
+                        ),
+                ct
+            );
+
+        await Decoy(SecurityRules.DecoyLoginAttempt, decoyProblem, () =>
+            LoginAsync(context, correct: false, ct)
         );
-        await Fire(
-            run,
-            SecurityRules.DecoyLoginVerified,
-            decoyProblem,
-            () => LoginAsync(context, correct: true, ct),
-            ct
+        await Decoy(SecurityRules.DecoyLoginVerified, decoyProblem, () =>
+            LoginAsync(context, correct: true, ct)
         );
-        await Fire(
-            run,
-            SecurityRules.DecoyEmailLinkRequest,
-            decoyProblem,
-            () => EmailLinkAsync(context, ct),
-            ct
+        await Decoy(SecurityRules.DecoyEmailLinkRequest, decoyProblem, () =>
+            EmailLinkAsync(context, ct)
         );
-        await Fire(
-            run,
-            SecurityRules.DecoyResetRequest,
-            decoyProblem,
-            () => ResetAsync(context, ct),
-            ct
+        await Decoy(SecurityRules.DecoyResetRequest, decoyProblem, () =>
+            ResetAsync(context, ct)
         );
         string? staff = run.Request.IncludeStaffSteps
             ? decoyProblem
             : "staff steps were not requested";
-        await Fire(
-            run,
-            SecurityRules.DecoyStaffReset,
-            staff,
-            () => StaffResetAsync(context, ct),
-            ct
+        await Decoy(SecurityRules.DecoyStaffReset, staff, () =>
+            StaffResetAsync(context, ct)
         );
-        await Fire(
-            run,
-            SecurityRules.DecoyStaffImpersonation,
-            staff,
-            () => ImpersonationAsync(context, ct),
-            ct
+        await Decoy(SecurityRules.DecoyStaffImpersonation, staff, () =>
+            ImpersonationAsync(context, ct)
         );
-        await Fire(
-            run,
-            SecurityRules.DecoyCredentialPresented,
-            decoyProblem,
-            () => CredentialsAsync(context, ct),
-            ct
+        await Decoy(SecurityRules.DecoyCredentialPresented, decoyProblem, () =>
+            CredentialsAsync(context, ct)
         );
-        await Fire(
-            run,
-            SecurityRules.DecoySessionRefused,
-            decoyProblem,
-            () => SessionRefusedAsync(context, ct),
-            ct
+        await Decoy(SecurityRules.DecoySessionRefused, decoyProblem, () =>
+            SessionRefusedAsync(context, ct)
         );
-        await Fire(
-            run,
-            SecurityRules.DecoySessionProbe,
-            decoyProblem,
-            () => SessionProbeAsync(context, ct),
-            ct
+        await Decoy(SecurityRules.DecoySessionProbe, decoyProblem, () =>
+            SessionProbeAsync(context, ct)
         );
         await Fire(
             run,

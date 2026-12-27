@@ -765,10 +765,35 @@ services publishes its own `SessionEnd`.
   source too; `StoreOnly` reads only the session row and its token, for a
   principal source that is expensive to call. A connection within 5 seconds of
   its access expiry is left to the expiry close.
+- One session holds at most `MaximumConnectionsPerSession` open connections, default
+  200, and one person at most `MaximumConnectionsPerPerson` in all sessions, default
+  1000, in each hub process; an impersonation counts for the staff member. One more
+  is closed as it connects, without a name, so the client may retry. A place is free
+  again when its connection closes or its keep-alive times out.
 - Metrics on the `Tasselli.Realtime` meter: `tasselli.realtime.session_ends`,
-  `connections_aborted`, `tombstone_hits`, `tombstones_dropped`,
+  `connections_aborted`, `connections_refused`, `tombstone_hits`, `tombstones_dropped`,
   `reauthentication_failures`, `reauthentication_errors`. No identifiers in
   tags.
+
+The `TasselliSession` scheme checks the `Origin` header. A hub that authorizes
+another cookie scheme must check it itself, before the hub:
+
+```csharp
+app.Use((http, next) =>
+{
+    string? origin = http.Request.Headers.Origin;
+    if (
+        http.Request.Path.StartsWithSegments("/hubs")
+        && origin is not null
+        && origin != "https://app.example.com"
+    )
+    {
+        http.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Task.CompletedTask;
+    }
+    return next(http);
+});
+```
 
 What the client sees: an established connection gets a hub close without an
 error and without `allowReconnect`, so neither the JS nor the .NET client

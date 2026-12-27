@@ -560,6 +560,34 @@ public sealed class DrillToolTests
     }
 
     [Fact]
+    public async Task ARunThatPassedNoStepExitsOne()
+    {
+        // An older host answers passed for it.
+        await using ToolHost host = await ToolHost.StartAsync(
+            report: run => new DrillReport(
+                run,
+                true,
+                [
+                    new DrillStepResult(
+                        "honeypot.hits",
+                        DrillStepStatus.Skipped,
+                        "honeypots are not registered"
+                    ),
+                ]
+            )
+        );
+
+        ToolResult result = await RunToolAsync(
+            ["run", "--url", host.Url],
+            host,
+            key: KeyHex
+        );
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("FAILED", result.Error);
+    }
+
+    [Fact]
     public async Task AWrongKeyExitsFour()
     {
         await using ToolHost host = await ToolHost.StartAsync();

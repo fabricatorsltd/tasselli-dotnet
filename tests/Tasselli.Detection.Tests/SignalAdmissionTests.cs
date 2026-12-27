@@ -226,6 +226,53 @@ public sealed class SignalAdmissionTests
     }
 
     [Fact]
+    public async Task AMoreSevereSignalOfTheSameHourRaisesItsOwnAlert()
+    {
+        await using var fixture = new SignalFixture();
+
+        foreach (
+            SecuritySeverity severity in new[]
+            {
+                SecuritySeverity.High,
+                SecuritySeverity.Critical,
+                SecuritySeverity.High,
+            }
+        )
+        {
+            await fixture.WriteAsync(
+                fixture.Signal(severity: severity, source: "ip:198.51.100.7")
+            );
+        }
+
+        Assert.Equal(
+            [SecuritySeverity.High, SecuritySeverity.Critical],
+            (await fixture.AlertsAsync())
+                .Select(alert => alert.Severity)
+                .Order()
+        );
+    }
+
+    [Fact]
+    public async Task SignalsThatNameOnlyASubjectAreGroupedByIt()
+    {
+        await using var fixture = new SignalFixture();
+
+        await fixture.WriteAsync(
+            fixture.Signal(subject: "one"),
+            fixture.Signal(subject: "two"),
+            fixture.Signal(subject: "two")
+        );
+        Assert.Equal(2, (await fixture.AlertsAsync()).Count);
+
+        // With a source the subject stays out of the key.
+        await fixture.WriteAsync(
+            fixture.Signal(subject: "one", source: "ip:198.51.100.7"),
+            fixture.Signal(subject: "two", source: "ip:198.51.100.7")
+        );
+        Assert.Equal(3, (await fixture.AlertsAsync()).Count);
+    }
+
+    [Fact]
     public async Task DedupSeparatesDrillRunsAndAbsentRunIdsFromEmptyOnes()
     {
         await using var fixture = new SignalFixture();
