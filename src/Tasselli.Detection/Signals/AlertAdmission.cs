@@ -104,8 +104,8 @@ internal static class AlertKeys
         );
     }
 
-    // The key before 0.40.0, for the eraser only: markers written by an
-    // earlier version still lead to their deliveries.
+    // The key without the severity, for the eraser only: a marker that has it
+    // leads to its deliveries too.
     public static string FormerDedup(
         IDetectionCrypto crypto,
         SecuritySignal signal

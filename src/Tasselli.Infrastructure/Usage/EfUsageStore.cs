@@ -358,90 +358,6 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
         }
     }
 
-    private async Task<int> TrimOnceAsync(
-        string subjectKey,
-        string scopeKey,
-        int maximumEntries,
-        CancellationToken cancellationToken
-    )
-    {
-        TContext context = await factory
-            .CreateDbContextAsync(cancellationToken)
-            .ConfigureAwait(false);
-        await using (context.ConfigureAwait(false))
-        {
-            try
-            {
-                IQueryable<UsageEntryRecord> mine = Scope(
-                    context,
-                    subjectKey,
-                    scopeKey
-                );
-                int count = await mine.CountAsync(cancellationToken)
-                    .ConfigureAwait(false);
-                int excess = Math.Min(count - maximumEntries, CapDeletes);
-                if (excess <= 0)
-                {
-                    return 0;
-                }
-                // The lowest rows in the eviction order: rank, last use, kind and
-                // the hex item key, which every collation orders alike. They are
-                // only candidates: the delete keeps any of them with fewer than
-                // maximumEntries rows above it at the time of the statement, so
-                // concurrent trims delete from the same tail and never go below
-                // the cap.
-                List<string> candidates = await mine.OrderBy(row => row.Rank)
-                    .ThenBy(row => row.LastUsedUtcTicks)
-                    .ThenBy(row => row.Kind)
-                    .ThenBy(row => row.ItemKey)
-                    .Select(row => row.ItemKey)
-                    .Take(excess)
-                    .ToListAsync(cancellationToken)
-                    .ConfigureAwait(false);
-                IQueryable<UsageEntryRecord> all =
-                    context.Set<UsageEntryRecord>();
-                return await mine.Where(row =>
-                        candidates.Contains(row.ItemKey)
-                        && all.Count(above =>
-                            above.SubjectKey == subjectKey
-                            && above.ScopeKey == scopeKey
-                            && (
-                                above.Rank > row.Rank
-                                || above.Rank == row.Rank
-                                    && (
-                                        above.LastUsedUtcTicks
-                                            > row.LastUsedUtcTicks
-                                        || above.LastUsedUtcTicks
-                                            == row.LastUsedUtcTicks
-                                            && (
-                                                above.Kind > row.Kind
-                                                || above.Kind == row.Kind
-                                                    && above.ItemKey.CompareTo(
-                                                        row.ItemKey
-                                                    ) > 0
-                                            )
-                                    )
-                            )
-                        ) >= maximumEntries
-                    )
-                    .ExecuteDeleteAsync(cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception error)
-                when (!cancellationToken.IsCancellationRequested
-                    && (
-                        StoreFailure.Is(error)
-                        || error is RetryLimitExceededException
-                    )
-                )
-            {
-                // Two trims of one scope can deadlock on SQL Server. The use
-                // is stored by now, and the next insert trims again.
-                return 0;
-            }
-        }
-    }
-
     public async Task<IReadOnlyList<UsageRow>> ListAsync(
         string subjectKey,
         string scopeKey,
@@ -839,6 +755,90 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
                     .ConfigureAwait(false);
             }
             return updated;
+        }
+    }
+
+    private async Task<int> TrimOnceAsync(
+        string subjectKey,
+        string scopeKey,
+        int maximumEntries,
+        CancellationToken cancellationToken
+    )
+    {
+        TContext context = await factory
+            .CreateDbContextAsync(cancellationToken)
+            .ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            try
+            {
+                IQueryable<UsageEntryRecord> mine = Scope(
+                    context,
+                    subjectKey,
+                    scopeKey
+                );
+                int count = await mine.CountAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                int excess = Math.Min(count - maximumEntries, CapDeletes);
+                if (excess <= 0)
+                {
+                    return 0;
+                }
+                // The lowest rows in the eviction order: rank, last use, kind and
+                // the hex item key, which every collation orders alike. They are
+                // only candidates: the delete keeps any of them with fewer than
+                // maximumEntries rows above it at the time of the statement, so
+                // concurrent trims delete from the same tail and never go below
+                // the cap.
+                List<string> candidates = await mine.OrderBy(row => row.Rank)
+                    .ThenBy(row => row.LastUsedUtcTicks)
+                    .ThenBy(row => row.Kind)
+                    .ThenBy(row => row.ItemKey)
+                    .Select(row => row.ItemKey)
+                    .Take(excess)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                IQueryable<UsageEntryRecord> all =
+                    context.Set<UsageEntryRecord>();
+                return await mine.Where(row =>
+                        candidates.Contains(row.ItemKey)
+                        && all.Count(above =>
+                            above.SubjectKey == subjectKey
+                            && above.ScopeKey == scopeKey
+                            && (
+                                above.Rank > row.Rank
+                                || above.Rank == row.Rank
+                                    && (
+                                        above.LastUsedUtcTicks
+                                            > row.LastUsedUtcTicks
+                                        || above.LastUsedUtcTicks
+                                            == row.LastUsedUtcTicks
+                                            && (
+                                                above.Kind > row.Kind
+                                                || above.Kind == row.Kind
+                                                    && above.ItemKey.CompareTo(
+                                                        row.ItemKey
+                                                    ) > 0
+                                            )
+                                    )
+                            )
+                        ) >= maximumEntries
+                    )
+                    .ExecuteDeleteAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception error)
+                when (!cancellationToken.IsCancellationRequested
+                    && (
+                        StoreFailure.Is(error)
+                        || error is RetryLimitExceededException
+                    )
+                )
+            {
+                // Two trims of one scope can deadlock on SQL Server. The use
+                // is stored by now, and the next insert trims again.
+                return 0;
+            }
         }
     }
 

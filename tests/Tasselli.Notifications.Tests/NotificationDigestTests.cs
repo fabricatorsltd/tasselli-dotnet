@@ -1070,29 +1070,6 @@ public sealed class NotificationDigestTests
         );
     }
 
-    private sealed class AccessBySource : FakeAccess, IInboxAccess
-    {
-        public ValueTask<IReadOnlySet<int>> VisibleDigestItemsAsync(
-            AuthenticationSubject subject,
-            string scope,
-            IReadOnlyList<InboxDigestItem> items,
-            CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<IReadOnlySet<int>>(
-                Enumerable
-                    .Range(0, items.Count)
-                    .Where(index =>
-                        items[index]
-                            is {
-                                SourceKey: "open",
-                                Type: DigestType,
-                                PublisherApp.Length: > 0,
-                            }
-                    )
-                    .ToHashSet()
-            );
-    }
-
     private static NotificationDispatcher Dispatcher(
         NotificationStoreFixture fixture
     ) => fixture.Services.GetRequiredService<NotificationDispatcher>();
@@ -1235,5 +1212,28 @@ public sealed class NotificationDigestTests
             .Set<NotificationDeliveryRecord>()
             .AsNoTracking()
             .ToArrayAsync();
+    }
+
+    private sealed class AccessBySource : FakeAccess, IInboxAccess
+    {
+        public ValueTask<IReadOnlySet<int>> VisibleDigestItemsAsync(
+            AuthenticationSubject subject,
+            string scope,
+            IReadOnlyList<InboxDigestItem> items,
+            CancellationToken cancellationToken
+        ) =>
+            ValueTask.FromResult<IReadOnlySet<int>>(
+                Enumerable
+                    .Range(0, items.Count)
+                    .Where(index =>
+                        items[index]
+                            is {
+                                SourceKey: "open",
+                                Type: DigestType,
+                                PublisherApp.Length: > 0,
+                            }
+                    )
+                    .ToHashSet()
+            );
     }
 }

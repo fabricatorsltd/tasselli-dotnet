@@ -116,7 +116,7 @@ public sealed class SignalErasureTests
 
     // Test 2: an alert shared with another subject loses source and detail;
     // the other subject's signal stays byte-identical.
-    // An earlier version left the severity out of the marker key.
+    // The key of this marker has no severity.
     [Fact]
     public async Task AMarkerWithTheFormerKeyStillLeadsToItsDeliveries()
     {

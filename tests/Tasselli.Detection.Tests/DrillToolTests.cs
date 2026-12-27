@@ -562,7 +562,7 @@ public sealed class DrillToolTests
     [Fact]
     public async Task ARunThatPassedNoStepExitsOne()
     {
-        // An older host answers passed for it.
+        // The tool reads the steps too, not only the answer passed.
         await using ToolHost host = await ToolHost.StartAsync(
             report: run => new DrillReport(
                 run,
