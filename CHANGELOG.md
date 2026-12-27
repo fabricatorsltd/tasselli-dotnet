@@ -648,7 +648,7 @@
 - `Email.Create` refuses control and invisible characters, a final line break and
   `<>,;`. Upgrade note: look for stored addresses with them if you read them with it.
 - Upgrade note: an OAuth 2 driver with `AllowPkceDisabled` stops the start. Remove it
-  and set `UsePkce = true`; this [changes the binding](doc:runtime-external-login).
+  and set `UsePkce = true`. The binding changes: see the guide of runtime providers.
 - A refused sign-in through a runtime provider logs its provider, its tenant and one
   fixed reason, never what the provider sent.
 - The callback of a fixed provider reads at most 32 KiB of a body, also when the

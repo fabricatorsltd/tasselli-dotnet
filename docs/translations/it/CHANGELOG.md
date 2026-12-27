@@ -712,8 +712,8 @@
   `<>,;`. Nota di aggiornamento: cerca indirizzi salvati che li contengono se li leggi
   con `Email`.
 - Nota di aggiornamento: un driver OAuth 2 con `AllowPkceDisabled` ferma l'avvio.
-  Toglilo e imposta `UsePkce = true`; questo
-  [cambia il binding](doc:runtime-external-login).
+  Toglilo e imposta `UsePkce = true`. Il binding cambia: vedi la guida dei provider a
+  runtime.
 - Un accesso rifiutato tramite un provider a runtime scrive nei log il provider, il
   tenant e un motivo fisso, mai ciò che il provider ha inviato.
 - La callback di un provider fisso legge al massimo 32 KiB di un corpo, anche quando
