@@ -112,6 +112,52 @@ public sealed class GraphTokenOutboxTests
         }
     }
 
+    // Also at the last attempt, the one after which nobody looks again.
+    [Theory]
+    [InlineData("authority throws", 1, MailOutboxState.Failed)]
+    [InlineData("throws", 1, MailOutboxState.Failed)]
+    [InlineData("throws", 5, MailOutboxState.Pending)]
+    public async Task TheLogNamesTheErrorOfTheHost(
+        string cause,
+        int maxAttempts,
+        MailOutboxState expected
+    )
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        using var lines = new OutboxLogLines();
+        await using ServiceProvider provider = fixture.Services(
+            new RecordingTransport(),
+            options => options.MaxAttempts = maxAttempts,
+            services =>
+            {
+                services.AddLogging(logging => logging.AddProvider(lines));
+                services.AddSingleton(new Port(cause));
+                services.AddSingleton<IMailConnectionAuthority, Authority>();
+                services.AddTasselliGraphMail();
+                services.AddTasselliGraphConnectionTokens<ScopedPort>();
+            }
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(
+                MailOutboxFixture.Item() with
+                {
+                    Sender = "mailbox",
+                }
+            );
+
+        await provider
+            .GetRequiredService<MailOutboxDispatcher<MailOutboxContext>>()
+            .DispatchOnceAsync();
+
+        string line = Assert.Single(lines.Warnings);
+        Assert.Contains($" ended {expected} ", line);
+        Assert.EndsWith(" after InvalidOperationException.", line);
+        Assert.DoesNotContain("canary", line);
+    }
+
     // Every cause that reaches it is an error of the token endpoint.
     private static async Task<WebApplication> StartServerAsync(string cause)
     {
@@ -175,7 +221,9 @@ public sealed class GraphTokenOutboxTests
         public Task AnswerAsync(CancellationToken cancellationToken) =>
             cause switch
             {
-                "authority throws" => throw new InvalidOperationException(),
+                "authority throws" => throw new InvalidOperationException(
+                    "canary"
+                ),
                 "authority hangs" => Release.Task.WaitAsync(cancellationToken),
                 _ => Task.CompletedTask,
             };
@@ -185,7 +233,7 @@ public sealed class GraphTokenOutboxTests
             switch (cause)
             {
                 case "throws":
-                    throw new InvalidOperationException();
+                    throw new InvalidOperationException("canary");
                 case "throws unknown":
                     throw new MailSubmissionException(
                         MailFailure.UnknownOutcome

@@ -518,6 +518,14 @@
   creazioni senza chiave funzionano come prima. Un host con un proprio
   `IWebhookSubscriptions` compila senza modifiche, e lì l'overload solleva
   `NotSupportedException`.
+- La riga di log di un tentativo fallito della outbox della posta finisce con il tipo
+  dell'errore, anche all'ultimo tentativo. Quando è il codice dell'host a fallire
+  prima di un invio, è il tipo dell'eccezione originale, che la nuova
+  `MailSubmissionException.HostErrorType` porta con sé; un messaggio non viene mai
+  scritto nel log. Una sorgente di token che restituisce null vale ora come
+  `Unavailable` anche per Microsoft Graph e Gmail, come per SMTP: nulla è partito,
+  quindi la outbox ritenta la mail. Note di aggiornamento: adatta un filtro dei log
+  che confronta tutta la riga.
 
 ## 0.39.2 (2026-12-24)
 

@@ -37,6 +37,7 @@ internal static class MailHostCall
                         or TimeoutException
                     ? new(MailTransportCause.Timeout)
                     : null,
+                HostErrorType = error.GetType().Name,
             };
         }
     }

@@ -32,6 +32,9 @@ internal sealed class MailAuthority
     // Called with "resolve", "check 1", "check 2" and so on, or "settings".
     public Action<string>? OnHost { get; set; }
     public Func<MailAccessToken>? Token { get; set; }
+
+    // A source that breaks its contract.
+    public bool NullToken { get; set; }
     public SmtpConnectionSettings Smtp { get; set; } = new(new SmtpOptions());
     public int Rechecks { get; private set; }
     public MailTokenAudience? RequestedAudience { get; private set; }
@@ -82,15 +85,17 @@ internal sealed class MailAuthority
         RequestedAudience = audience;
         OnToken?.Invoke();
         return Task.FromResult(
-            Token?.Invoke()
-                ?? new MailAccessToken(
-                    connection.Id,
-                    connection.DatabaseIndex,
-                    connection.Revision,
-                    audience,
-                    DateTimeOffset.UtcNow.AddMinutes(5),
-                    "runtime-token-canary"
-                )
+            NullToken
+                ? null!
+                : Token?.Invoke()
+                    ?? new MailAccessToken(
+                        connection.Id,
+                        connection.DatabaseIndex,
+                        connection.Revision,
+                        audience,
+                        DateTimeOffset.UtcNow.AddMinutes(5),
+                        "runtime-token-canary"
+                    )
         );
     }
 

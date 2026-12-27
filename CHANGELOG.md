@@ -481,6 +481,13 @@
   `Webhooks.Conflict`. It needs no migration, and creates without a key work as
   before. A host with its own `IWebhookSubscriptions` compiles unchanged, and the
   overload throws `NotSupportedException` there.
+- The log line of a mail outbox attempt that failed ends with the type of the error,
+  also at the last attempt. When the host's own code fails before a send, it is the
+  type of the original exception, which the new
+  `MailSubmissionException.HostErrorType` carries; a message is never logged. A token
+  source that returns null now counts as `Unavailable` for Microsoft Graph and Gmail
+  too, as for SMTP: nothing was sent, so the outbox tries the mail again. Upgrade
+  notes: adapt a log filter that matches the whole line.
 
 ## 0.39.2 (2026-12-24)
 

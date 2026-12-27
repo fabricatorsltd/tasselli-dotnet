@@ -39,7 +39,10 @@ public static class MailTransportAttachments
         catch (MailAttachmentException error)
             when (error.Failure == MailAttachmentFailure.Unavailable)
         {
-            throw new MailSubmissionException(MailFailure.Unavailable);
+            throw new MailSubmissionException(MailFailure.Unavailable)
+            {
+                HostErrorType = error.InnerException?.GetType().Name,
+            };
         }
     }
 }

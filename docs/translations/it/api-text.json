@@ -1938,6 +1938,7 @@
   "This error is used to indicate that something really bad happened. It usually means an unexpected internal error.": "Indica un guasto grave, di solito un errore interno inatteso.",
   "This error is used to indicate that the requested resource was not found.": "Indica che la risorsa richiesta non è stata trovata.",
   "This failure named after an adapter: the same instance when Transport is already set, otherwise a copy with every field and the original stack trace.": "Questo errore con il nome di un adattatore: la stessa istanza se Transport è già impostato, altrimenti una copia con ogni campo e lo stack trace originale.",
+  "The type name of the error of the host's own code that this failure stands for, such as SocketException for a database that did not answer; null for any other failure. Never a message.": "Il nome del tipo dell'errore del codice dell'host di cui questo errore tiene il posto, come SocketException per un database che non ha risposto; null per ogni altro errore. Mai un messaggio.",
   "This request already consumed the ticket; the filter answers 409 Authentication.ActionAlreadyCompleted.": "Questa richiesta ha già consumato il ticket; il filtro risponde 409 Authentication.ActionAlreadyCompleted.",
   "Throttled.": "Throttled.",
   "Thrown by a sink to have the delivery retried, after RetryAfter when given. Any other exception from a sink is permanent.": "Generata da un sink per far ritentare la consegna, dopo RetryAfter quando indicato. Qualsiasi altra eccezione di un sink è permanente.",

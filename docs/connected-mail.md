@@ -700,7 +700,9 @@ network submission. Checking an ID without validating a forged mailbox/sender/gr
 snapshot does not satisfy this contract. Refuse with a `MailSubmissionException`, such as
 `new MailSubmissionException(MailFailure.Unavailable)`. Any other exception during a send,
 also one of the host's database, counts as `Unavailable`: the mail did not leave, and the
-outbox tries it again. The same goes for the SMTP settings source and the token source.
+outbox tries it again. The same goes for the SMTP settings source and the token source,
+and for a token source that returns null. `HostErrorType` of the failure has the type of
+the original exception, and the log line of the outbox ends with it: never its message.
 Neither client input nor the DTO is proof.
 No allow-all authority or credential implementation is shipped.
 

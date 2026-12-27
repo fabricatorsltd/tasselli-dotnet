@@ -1911,6 +1911,7 @@
   "This error is used to indicate that something really bad happened. It usually means an unexpected internal error.",
   "This error is used to indicate that the requested resource was not found.",
   "This failure named after an adapter: the same instance when Transport is already set, otherwise a copy with every field and the original stack trace.",
+  "The type name of the error of the host's own code that this failure stands for, such as SocketException for a database that did not answer; null for any other failure. Never a message.",
   "This request already consumed the ticket; the filter answers 409 Authentication.ActionAlreadyCompleted.",
   "Throttled.",
   "Thrown by a sink to have the delivery retried, after RetryAfter when given. Any other exception from a sink is permanent.",

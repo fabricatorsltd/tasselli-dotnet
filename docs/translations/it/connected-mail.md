@@ -766,7 +766,9 @@ appartenere a un'istantanea contraffatta. Rifiuta con una
 `new MailSubmissionException(MailFailure.Unavailable)`. Ogni altra eccezione
 durante un invio, anche una del database dell'host, vale come `Unavailable`: la
 mail non è partita e la outbox la ritenta. Lo stesso vale per la sorgente delle
-impostazioni SMTP e per quella dei token. L'input del client e il DTO
+impostazioni SMTP e per quella dei token, anche quando quest'ultima restituisce
+null. `HostErrorType` dell'errore contiene il tipo dell'eccezione originale, e la
+riga di log della outbox finisce con esso: mai con il suo messaggio. L'input del client e il DTO
 non costituiscono prove. Il pacchetto non fornisce un'autorità permissiva
 o un'implementazione delle credenziali.
 

@@ -305,7 +305,7 @@ public sealed class MailOutboxHoldTests
 
         public TestClock Clock => _fixture.Clock;
         public Tokens Tokens { get; private set; } = null!;
-        public LogLines Lines { get; } = new();
+        public OutboxLogLines Lines { get; } = new();
         public int Sent => _sent;
         public int Status { get; set; } = 202;
 
@@ -541,38 +541,38 @@ public sealed class MailOutboxHoldTests
             CancellationToken cancellationToken
         ) => Task.CompletedTask;
     }
+}
 
-    private sealed class LogLines : ILoggerProvider, ILogger
-    {
-        private readonly ConcurrentQueue<(LogLevel Level, string Text)> _lines =
-            new();
+internal sealed class OutboxLogLines : ILoggerProvider, ILogger
+{
+    private readonly ConcurrentQueue<(LogLevel Level, string Text)> _lines =
+        new();
 
-        public IEnumerable<string> Warnings =>
-            _lines
-                .Where(line =>
-                    line.Level >= LogLevel.Warning
-                    && line.Text.StartsWith(
-                        "Mail outbox item",
-                        StringComparison.Ordinal
-                    )
+    public IEnumerable<string> Warnings =>
+        _lines
+            .Where(line =>
+                line.Level >= LogLevel.Warning
+                && line.Text.StartsWith(
+                    "Mail outbox item",
+                    StringComparison.Ordinal
                 )
-                .Select(line => line.Text);
+            )
+            .Select(line => line.Text);
 
-        public ILogger CreateLogger(string categoryName) => this;
+    public ILogger CreateLogger(string categoryName) => this;
 
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => null;
+    public IDisposable? BeginScope<TState>(TState state)
+        where TState : notnull => null;
 
-        public bool IsEnabled(LogLevel logLevel) => true;
+    public bool IsEnabled(LogLevel logLevel) => true;
 
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter
-        ) => _lines.Enqueue((logLevel, formatter(state, exception)));
+    public void Log<TState>(
+        LogLevel logLevel,
+        EventId eventId,
+        TState state,
+        Exception? exception,
+        Func<TState, Exception?, string> formatter
+    ) => _lines.Enqueue((logLevel, formatter(state, exception)));
 
-        public void Dispose() { }
-    }
+    public void Dispose() { }
 }

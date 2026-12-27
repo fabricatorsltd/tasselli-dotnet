@@ -228,6 +228,13 @@ public sealed class MailSubmissionException(
     public bool Hold { get; init; }
 
     /// <summary>
+    /// The type name of the error of the host's own code that this failure
+    /// stands for, such as SocketException for a database that did not answer;
+    /// null for any other failure. Never a message.
+    /// </summary>
+    public string? HostErrorType { get; init; }
+
+    /// <summary>
     /// This failure named after an adapter: the same instance when Transport
     /// is already set, otherwise a copy with every field and the original
     /// stack trace.
@@ -252,6 +259,7 @@ public sealed class MailSubmissionException(
             ProviderErrorCode = ProviderErrorCode,
             Transport = transport,
             Hold = Hold,
+            HostErrorType = HostErrorType,
         };
         return StackTrace is { } trace
             ? (MailSubmissionException)

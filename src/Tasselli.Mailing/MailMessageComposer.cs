@@ -174,12 +174,20 @@ public static class MailMessageComposer
     }
 
     public static void RequireToken(
-        MailAccessToken token,
+        MailAccessToken? token,
         MailConnection connection,
         MailTokenAudience audience,
         DateTimeOffset now
     )
     {
+        if (token is null)
+        {
+            // Like a source that throws: nothing was sent.
+            throw new MailSubmissionException(MailFailure.Unavailable)
+            {
+                Diagnostics = new(MailTransportCause.Configuration),
+            };
+        }
         if (token.DatabaseIndex != connection.DatabaseIndex)
         {
             // A token cache keyed by connection id alone would hand one

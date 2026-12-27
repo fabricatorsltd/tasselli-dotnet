@@ -92,6 +92,12 @@ public sealed class MailHostErrorTests
                 slow ? MailTransportCause.Timeout : null,
                 met.Diagnostics?.Cause
             );
+            Assert.Equal(
+                expected == MailFailure.AccessDenied
+                    ? null
+                    : error().GetType().Name,
+                met.HostErrorType
+            );
             Assert.DoesNotContain("canary", met.ToString());
         }
         Assert.Empty(graph.Requests);
@@ -101,6 +107,33 @@ public sealed class MailHostErrorTests
         host.OnToken = null;
         host.OnHost = null;
         await transport.SubmitAsync("fixture", null, Message());
+    }
+
+    [Theory]
+    [InlineData(MailProvider.MicrosoftGraph)]
+    [InlineData(MailProvider.Gmail)]
+    [InlineData(MailProvider.Smtp)]
+    public async Task ANullTokenMeansThatNothingWasSent(MailProvider provider)
+    {
+        await using GraphServer graph = await GraphServer.StartAsync();
+        await using GoogleServer google = await GoogleServer.StartAsync();
+        await using var smtp = new MailTests.SmtpFixture(false);
+        MailAuthority host = Host(provider, smtp.Port);
+        host.NullToken = true;
+        await using ServiceProvider services = Services(host, graph, google);
+
+        MailSubmissionException met =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                services
+                    .GetRequiredService<IConnectedMailTransport>()
+                    .SubmitAsync("fixture", null, Message())
+            );
+
+        Assert.Equal(MailFailure.Unavailable, met.Failure);
+        Assert.Equal(MailTransportCause.Configuration, met.Diagnostics?.Cause);
+        Assert.Empty(graph.Requests);
+        Assert.Empty(google.Uploads);
+        Assert.Empty(smtp.Commands);
     }
 
     // The host answers, but only after the caller stopped waiting.

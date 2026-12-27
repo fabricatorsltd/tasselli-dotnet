@@ -205,10 +205,10 @@ internal sealed class MailboxTokenCache
                 .GetRequiredService<IMailboxGrantStore>()
                 .FindAsync(connection.Id, connection.DatabaseIndex, deadline);
         }
-        catch (Exception)
+        catch (Exception error)
         {
             // Never the store's own error: it could claim an unknown outcome.
-            throw NotRead();
+            throw NotRead(error);
         }
         return
             grant is null
@@ -218,10 +218,11 @@ internal sealed class MailboxTokenCache
             : throw NotRead();
     }
 
-    private static MailSubmissionException NotRead() =>
+    private static MailSubmissionException NotRead(Exception? error = null) =>
         new(MailFailure.Unavailable)
         {
             Diagnostics = new(MailTransportCause.Configuration),
+            HostErrorType = error?.GetType().Name,
         };
 
     // One scope and one deadline for everything, away from the context of the
@@ -256,6 +257,7 @@ internal sealed class MailboxTokenCache
                         ? MailTransportCause.Timeout
                         : MailTransportCause.Configuration
                 ),
+                HostErrorType = error.GetType().Name,
             };
         }
     }

@@ -1301,13 +1301,14 @@ internal sealed class MailOutboxWorker(
             return;
         }
         logger.LogWarning(
-            "Mail outbox item {ItemId} in database {DatabaseIndex} attempt {Attempt} ended {State} with {Failure} {StatusCode}.",
+            "Mail outbox item {ItemId} in database {DatabaseIndex} attempt {Attempt} ended {State} with {Failure} {StatusCode} after {ErrorType}.",
             row.Id,
             DatabaseIndex,
             row.Attempts,
             outcome.Target,
             failure?.Failure,
-            failure?.StatusCode
+            failure?.StatusCode,
+            failure?.HostErrorType ?? error.GetType().Name
         );
     }
 

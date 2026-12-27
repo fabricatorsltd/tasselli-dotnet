@@ -151,7 +151,7 @@ public sealed class GraphConnectionTokenCache : IDisposable
         {
             return await open.WaitAsync(deadline);
         }
-        catch (Exception)
+        catch (Exception error)
         {
             // The port may still answer after the deadline.
             _ = open.ContinueWith(
@@ -178,6 +178,7 @@ public sealed class GraphConnectionTokenCache : IDisposable
                         ? MailTransportCause.Timeout
                         : MailTransportCause.Configuration
                 ),
+                HostErrorType = error.GetType().Name,
             };
         }
     }

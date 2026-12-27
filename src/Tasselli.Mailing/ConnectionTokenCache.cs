@@ -196,7 +196,10 @@ internal sealed class ConnectionTokenCache(
         catch (Exception error) when (error is not MailSubmissionException)
         {
             // Nothing was sent; the outbox reads any other error as unknown.
-            throw new MailSubmissionException(MailFailure.Unavailable);
+            throw new MailSubmissionException(MailFailure.Unavailable)
+            {
+                HostErrorType = error.GetType().Name,
+            };
         }
     }
 

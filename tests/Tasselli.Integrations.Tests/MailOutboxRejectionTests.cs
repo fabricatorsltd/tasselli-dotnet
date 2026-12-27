@@ -124,7 +124,11 @@ public sealed class MailOutboxRejectionTests
         await fixture.SeedTemplatesAsync();
         var host = new Host
         {
-            Before = (_, _) => throw new InvalidOperationException("render"),
+            Before = (_, _) =>
+                throw new InvalidOperationException(
+                    "render",
+                    new TimeoutException("render")
+                ),
         };
         await using ServiceProvider provider = host.Services(fixture);
         await EnqueueAsync(provider);
@@ -135,6 +139,9 @@ public sealed class MailOutboxRejectionTests
             MailFailureStage.Render,
             Assert.Single(host.Classifier.Seen)
         );
+        string line = Assert.Single(host.Logs.Lines);
+        Assert.EndsWith(" after InvalidOperationException.", line);
+        Assert.DoesNotContain("render", line);
         await using MailOutboxContext context = fixture.CreateDbContext();
         Assert.Equal(
             MailOutboxState.Pending,
