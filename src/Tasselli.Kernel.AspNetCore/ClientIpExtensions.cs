@@ -42,7 +42,9 @@ public static class ClientIpExtensions
 
     /// <summary>
     /// Creates proto/host forwarding options without X-Forwarded-For. Add actual trusted proxy addresses/networks
-    /// and allowed hosts in configure; accepting every proxy is rejected.
+    /// and allowed hosts in configure; accepting every proxy is rejected. ASP.NET Core trusts a proxy on
+    /// loopback from the start, so a proxy elsewhere that configure forgets is not reported here: its
+    /// headers are ignored, and the request keeps the scheme and host of the last hop.
     /// </summary>
     public static ForwardedHeadersOptions CreateForwardedHeadersOptions(
         Action<ForwardedHeadersOptions>? configure = null

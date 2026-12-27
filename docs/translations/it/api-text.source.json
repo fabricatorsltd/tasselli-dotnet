@@ -3591,7 +3591,7 @@
   "Removes the secret header and replaces the socket peer only for authenticated valid forwarding.",
   "Binds the Network section and rejects host-level X-Forwarded-For processing. Run before logging, rate limiting, authentication and any IP consumer.",
   "Registers forwarding with explicit options; also rejects host-level automatic forwarded headers.",
-  "Creates proto/host forwarding options without X-Forwarded-For. Add actual trusted proxy addresses/networks and allowed hosts in configure; accepting every proxy is rejected.",
+  "Creates proto/host forwarding options without X-Forwarded-For. Add actual trusted proxy addresses/networks and allowed hosts in configure; accepting every proxy is rejected. ASP.NET Core trusts a proxy on loopback from the start, so a proxy elsewhere that configure forgets is not reported here: its headers are ignored, and the request keeps the scheme and host of the last hop.",
   "Rejects the host switch that would trust X-Forwarded-For ahead of this pipeline.",
   "Returns the resolved socket/BFF address, normalizing IPv4-mapped IPv6.",
   "Partitions IPv4 by address and IPv6 by /64, preventing rotation within a subnet from evading limits.",

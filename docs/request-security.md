@@ -46,6 +46,13 @@ The examples require the usual ASP.NET Core namespaces, `System.Net` and
 Forwarded proto is required when the trusted BFF reports HTTPS over a plain-HTTP connector hop.
 The helper never enables X-Forwarded-For and rejects a configuration that trusts every proxy.
 Configure actual connector addresses or networks, not merely a `BehindCloudflare` flag.
+A forgotten connector is not reported at the start: ASP.NET Core trusts loopback by default,
+which is right for a proxy on the same machine, so the list is never empty by itself. The
+headers of an unlisted proxy are ignored. The application then sees `http` and the internal
+host: secure cookies, origin checks and absolute links fail. To confirm it, set the log level
+of `Microsoft.AspNetCore.HttpOverrides` to `Debug` and look for `Unknown proxy`, which names
+the address to add. When no proxy runs on the machine itself, clear `KnownProxies` and
+`KnownIPNetworks` before you add yours: a list left empty then throws at the start.
 Host-level `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` is rejected because it can rewrite the
 socket IP before this pipeline. Do not add another middleware that processes X-Forwarded-For.
 

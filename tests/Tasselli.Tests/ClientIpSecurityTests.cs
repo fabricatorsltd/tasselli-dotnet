@@ -67,7 +67,10 @@ public sealed class ClientIpSecurityTests
 
         Assert.NotNull(seen);
         Assert.True(seen.ForwardingEnabled);
-        Assert.Equal(IPAddress.Parse("198.51.100.2"), seen.AuthenticatedAddress);
+        Assert.Equal(
+            IPAddress.Parse("198.51.100.2"),
+            seen.AuthenticatedAddress
+        );
         Assert.Equal("198.51.100.2", context.GetClientIp());
         Assert.False(context.Request.Headers.ContainsKey("X-Bff-Secret"));
     }
@@ -331,6 +334,52 @@ public sealed class ClientIpSecurityTests
         );
     }
 
+    // Loopback is trusted from the start, for a proxy on the same machine; a
+    // proxy elsewhere counts only once it is listed, and is logged until then.
+    [Theory]
+    [InlineData("127.0.0.1", false, "https")]
+    [InlineData("10.0.0.10", false, "http")]
+    [InlineData("10.0.0.10", true, "https")]
+    public async Task A_proxy_that_is_not_listed_has_its_headers_ignored(
+        string proxy,
+        bool listed,
+        string scheme
+    )
+    {
+        using var logs = new ProxyLog();
+        using var factory = LoggerFactory.Create(builder =>
+            builder.SetMinimumLevel(LogLevel.Debug).AddProvider(logs)
+        );
+        var middleware = new ForwardedHeadersMiddleware(
+            _ => Task.CompletedTask,
+            factory,
+            Microsoft.Extensions.Options.Options.Create(
+                ClientIpExtensions.CreateForwardedHeadersOptions(options =>
+                {
+                    if (listed)
+                    {
+                        options.KnownProxies.Add(IPAddress.Parse(proxy));
+                    }
+                })
+            )
+        );
+        DefaultHttpContext context = Context();
+        context.Connection.RemoteIpAddress = IPAddress.Parse(proxy);
+        context.Request.Scheme = "http";
+        context.Request.Headers["X-Forwarded-Proto"] = "https";
+
+        await middleware.Invoke(context);
+
+        Assert.Equal(scheme, context.Request.Scheme);
+        Assert.Equal(
+            scheme == "http",
+            logs.Lines.Any(line =>
+                line.StartsWith("Unknown proxy", StringComparison.Ordinal)
+                && line.Contains(proxy, StringComparison.Ordinal)
+            )
+        );
+    }
+
     [Fact]
     public async Task Real_rate_limiter_separates_visitors_and_does_not_allow_spoofed_headers_to_evade_a_limit()
     {
@@ -446,4 +495,26 @@ public sealed class ClientIpSecurityTests
 
     private static BffClientIpOptions Options() =>
         new() { TrustBffClientIpHeader = true, BffClientIpSecret = TestSecret };
+
+    private sealed class ProxyLog : ILoggerProvider, ILogger
+    {
+        public List<string> Lines { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        ) => Lines.Add(formatter(state, exception));
+
+        public void Dispose() { }
+    }
 }
