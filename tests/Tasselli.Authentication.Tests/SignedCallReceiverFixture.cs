@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -70,6 +71,8 @@ internal sealed class SignedCallReceiverFixture : IAsyncDisposable
     public ManualClock Now { get; } = new();
     public TimeProvider? Clock { get; set; }
     public string Environment { get; set; } = "Production";
+    public X509Certificate2 Certificate { get; set; } =
+        OidcTestCertificate.Shared;
     public SignedCallLogs Logs { get; } = new();
     public SignedCallSignals Signals { get; } = new();
     public Action<SignedCallReceiverOptions> Options { get; set; } = _ => { };
@@ -138,7 +141,7 @@ internal sealed class SignedCallReceiverFixture : IAsyncDisposable
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.Listen(IPAddress.Loopback, 0, listen =>
-                listen.UseHttps(OidcTestCertificate.Shared)
+                listen.UseHttps(Certificate)
             );
             kestrel.Listen(IPAddress.Loopback, 0, listen =>
                 listen.Protocols = HttpProtocols.Http1
@@ -193,31 +196,39 @@ internal sealed class SignedCallReceiverFixture : IAsyncDisposable
         );
     }
 
+    public Uri Address(bool plain) =>
+        new(
+            _app!
+                .Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()!
+                .Addresses.Single(address =>
+                    address.StartsWith("http://", StringComparison.Ordinal)
+                    == plain
+                )
+        );
+
     // What an endpoint sees of the call.
-    public static IResult Echo(HttpContext http)
+    public static IResult Echo(HttpContext http) => Results.Text(Text(http));
+
+    public static string Text(HttpContext http)
     {
         SignedCall call = http.GetSignedCall();
-        return Results.Text(
-            string.Join(
-                '|',
-                [
-                    call.Caller,
-                    call.RequestId,
-                    call.Subject.Authority,
-                    call.Subject.UserId.ToString("D"),
-                    call.AccountId,
-                    http.Request.Path.Value,
-                    http.Request.QueryString.Value,
-                    "headers "
-                        + SignedCallFormat.Headers.Count(
-                            http.Request.Headers.ContainsKey
-                        ),
-                    string.Join(
-                        ',',
-                        http.User.Claims.Select(claim => claim.Type)
+        return string.Join(
+            '|',
+            [
+                call.Caller,
+                call.RequestId,
+                call.Subject.Authority,
+                call.Subject.UserId.ToString("D"),
+                call.AccountId,
+                http.Request.Path.Value,
+                http.Request.QueryString.Value,
+                "headers "
+                    + SignedCallFormat.Headers.Count(
+                        http.Request.Headers.ContainsKey
                     ),
-                ]
-            )
+                string.Join(',', http.User.Claims.Select(claim => claim.Type)),
+            ]
         );
     }
 
@@ -446,17 +457,6 @@ internal sealed class SignedCallReceiverFixture : IAsyncDisposable
         options.OpenPaths.Add("/health/live");
         Options(options);
     }
-
-    private Uri Address(bool plain) =>
-        new(
-            _app!
-                .Services.GetRequiredService<IServer>()
-                .Features.Get<IServerAddressesFeature>()!
-                .Addresses.Single(address =>
-                    address.StartsWith("http://", StringComparison.Ordinal)
-                    == plain
-                )
-        );
 }
 
 internal sealed record SignedCallResponse(
