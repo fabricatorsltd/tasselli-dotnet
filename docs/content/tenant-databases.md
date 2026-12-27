@@ -1302,8 +1302,8 @@ rules, and use `accountOnly: true` for a readiness probe with many tenants.
 
 `AddTasselliSingleTenantDatabase`, `AddTasselliTenantDatabases`,
 `AddTasselliTenantDatabaseSource` and `RequireTenantDatabaseAccess(access)` (which
-features call for the roles they use) register a check that runs before any hosted service starts. The host
-refuses to start when:
+features call for the roles they use) register a check that runs before any hosted
+service starts. The host refuses to start when:
 
 - no router is registered;
 - the catalog or your list of tenants cannot be read, or your list breaks a rule;

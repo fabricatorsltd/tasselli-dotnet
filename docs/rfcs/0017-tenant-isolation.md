@@ -1081,8 +1081,8 @@ database per tenant without a router.
   write one that breaks the rules, and every new member would be a breaking
   change. Closing it is cheap now and expensive later. An earlier text of this
   RFC said that no known host has its own router. That was wrong: a host with
-  its own list of tenants, its own pools and a lock on each context had one, and
-  the catalog would have made it keep two lists.
+  its own list of tenants and its own way to open their databases can have one,
+  and the catalog would make it keep two lists.
   `AddTasselliTenantDatabaseSource` gives such a host the router without
   opening the interface.
 - **A scoped service for the tenant.** Safer by nature, but singleton factories
