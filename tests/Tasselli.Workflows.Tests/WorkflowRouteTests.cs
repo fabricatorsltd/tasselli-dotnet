@@ -106,6 +106,18 @@ public sealed class WorkflowRouteTests
                 );
             }
         }
+        // Someone who manages no kind here is refused before the database is opened.
+        fixture.Store.Commands.Clear();
+        foreach ((HttpMethod method, string path, string? body) in Routes(id))
+        {
+            await fixture.TextAsync(
+                method,
+                path + Join(path) + "scope=" + Scope,
+                HttpStatusCode.NotFound,
+                body
+            );
+        }
+        Assert.Empty(fixture.Store.Commands);
         // Nothing was asked of the host for someone who may not see it.
         Assert.Empty(fixture.Variants.Asked);
 

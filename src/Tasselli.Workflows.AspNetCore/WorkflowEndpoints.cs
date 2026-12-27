@@ -334,8 +334,9 @@ public static class WorkflowEndpoints
     internal static Guid? Identifier(string? text) =>
         Guid.TryParseExact(text, "D", out Guid id) ? id : null;
 
-    // A workflow the caller may manage. Only then is the host asked for roles, fields and options. An unknown id, one
-    // of another scope and a refusal are the same.
+    // A workflow the caller may manage. Only then is the host asked for roles, fields and options. The kind is known
+    // after the read, so someone who manages no kind of the scope is refused before its database is opened. An unknown
+    // id, one of another scope and a refusal are the same.
     internal static async Task<WorkflowSummary> RequireAsync(
         IWorkflowManagement management,
         IWorkflowAccess access,
@@ -346,14 +347,17 @@ public static class WorkflowEndpoints
     ) =>
         scope is not null
         && id is { } workflow
-        && await management.FindAsync(scope, workflow, cancellationToken)
-            is { } found
-        && await access.CanManageAsync(
+        && await AllowedAsync(
+            management,
+            access,
             user,
             scope,
-            found.Kind,
             cancellationToken
         )
+            is { Count: > 0 } allowed
+        && await management.FindAsync(scope, workflow, cancellationToken)
+            is { } found
+        && allowed.Contains(found.Kind)
             ? found
             : throw new WorkflowException(WorkflowErrors.NotFound);
 
@@ -510,24 +514,42 @@ public static class WorkflowEndpoints
     {
         string scope = Scope(http)
             ?? throw new WorkflowException(WorkflowErrors.NotFound);
+        IReadOnlyList<string> kinds = await AllowedAsync(
+            management,
+            access,
+            http.User,
+            scope,
+            http.RequestAborted
+        );
+        return kinds.Count == 0
+            ? throw new WorkflowException(WorkflowErrors.NotFound)
+            : (scope, kinds);
+    }
+
+    private static async Task<IReadOnlyList<string>> AllowedAsync(
+        IWorkflowManagement management,
+        IWorkflowAccess access,
+        ClaimsPrincipal user,
+        string scope,
+        CancellationToken cancellationToken
+    )
+    {
         var kinds = new List<string>(management.Kinds.Count);
         foreach (string kind in management.Kinds)
         {
             if (
                 await access.CanManageAsync(
-                    http.User,
+                    user,
                     scope,
                     kind,
-                    http.RequestAborted
+                    cancellationToken
                 )
             )
             {
                 kinds.Add(kind);
             }
         }
-        return kinds.Count == 0
-            ? throw new WorkflowException(WorkflowErrors.NotFound)
-            : (scope, kinds);
+        return kinds;
     }
 
     // With an RFC 0001 action the ticket is spent here, after the checks of the route and before the effect; without
