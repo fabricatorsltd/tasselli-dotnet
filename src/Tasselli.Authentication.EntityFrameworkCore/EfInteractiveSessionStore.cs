@@ -676,6 +676,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     request.AccessLifetime
                 );
                 token.UsedUtcTicks = request.Now.UtcTicks;
+                // Kept as long as the session can last: a used token that
+                // comes back later is still taken for a replay.
+                token.ExpiresUtcTicks = session.AbsoluteExpiresUtcTicks;
                 token.RequestHash = request.RequestHash;
                 token.SuccessorHash = AuthenticationRules.Hash(
                     grant.RefreshToken
@@ -898,7 +901,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 family,
                 // The unconsumed refresh token expires exactly at the
                 // session's idle expiry, so the ExpiresUtcTicks index finds
-                // it without reading every rotated token of the session.
+                // it without reading every rotated token of the session. A
+                // used one shares that instant only once the idle expiry is
+                // the absolute one, and it is older.
                 Refreshed = context
                     .Set<InteractiveSessionTokenRecord>()
                     .Where(token =>

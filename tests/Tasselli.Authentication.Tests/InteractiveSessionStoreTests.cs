@@ -788,7 +788,7 @@ public sealed class InteractiveSessionStoreTests
     }
 
     [Fact]
-    public async Task ARotatedRefreshTokenEndsAtItsExpiryAndItsReplayAtItsRetryWindow()
+    public async Task ARotatedRefreshTokenRevokesAtTheEndOfItsRetryWindow()
     {
         await using var f = new SessionFixture();
         await f.InitializeAsync();
@@ -810,19 +810,6 @@ public sealed class InteractiveSessionStoreTests
         );
         DateTimeOffset retryUntil = refresh.Now + refresh.RetryWindow;
 
-        // The rotated token expired while its session still lives.
-        Assert.Equal(
-            Invalid,
-            await CodeAsync(() =>
-                f.Base.Store.RefreshSessionAsync(
-                    refresh with
-                    {
-                        Now = grant.RefreshExpiresAt,
-                    },
-                    default
-                )
-            )
-        );
         Assert.NotNull(
             await f.Base.Store.RefreshSessionAsync(
                 refresh with

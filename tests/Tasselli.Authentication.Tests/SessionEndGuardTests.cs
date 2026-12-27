@@ -108,6 +108,11 @@ public sealed class SessionEndGuardTests
             [
                 "EfInteractiveSessionStore.cs:RaiseSessionAssuranceAsync:TokenExpiry"
             ] = (1, "Session elevation at factor enrollment"),
+            // Moves the expiry of a used token to the end of its session.
+            ["EfInteractiveSessionStore.cs:RefreshSessionAsync:TokenExpiry"] = (
+                1,
+                "None: a used token kept for replays"
+            ),
             // Revoke all and invalidation also move the account's session
             // version.
             ["EfInteractiveSessionStore.cs:InvalidateAsync:SessionVersion"] = (
@@ -186,13 +191,15 @@ public sealed class SessionEndGuardTests
             )
         );
         // The initializers of new token rows are not session ends, and the
-        // ExpiresUtcTicks writes of other entities are not token expiries.
+        // ExpiresUtcTicks writes of other entities are not token expiries. The
+        // refresh only prolongs a used token.
         Assert.DoesNotContain(found.Keys, key =>
             key.EndsWith(":" + TokenExpiry, StringComparison.Ordinal)
             && !key.Contains(
                 "RaiseSessionAssuranceAsync",
                 StringComparison.Ordinal
             )
+            && !key.Contains("RefreshSessionAsync", StringComparison.Ordinal)
         );
         Assert.Contains(found.Keys, key =>
             key.EndsWith(":" + SessionDelete, StringComparison.Ordinal)

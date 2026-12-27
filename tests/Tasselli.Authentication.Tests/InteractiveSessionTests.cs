@@ -546,6 +546,16 @@ public sealed class InteractiveSessionTests
         );
     }
 
+    // The session goes on past the idle time of its first token, with a prune on
+    // the way: that token is still known when it comes back.
+    [Fact]
+    public Task AReplayAfterTheIdleTimeStillRevokesTheFamily() =>
+        LateReplayAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerAReplayAfterTheIdleTimeStillRevokesTheFamily() =>
+        LateReplayAsync(true);
+
     // A node whose clock runs 2 seconds ahead prunes 29 seconds into the
     // window of 30: a retry is refused, not taken for a replay. After the
     // window the same request is one.
@@ -907,6 +917,66 @@ public sealed class InteractiveSessionTests
                     value.ProtectedResponse ?? ""
                 );
             }
+        );
+    }
+
+    private static async Task LateReplayAsync(bool server)
+    {
+        await using var f = new SessionFixture(server);
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync();
+        SessionClient client = f.Client(first);
+        SessionGrant last = first;
+        for (int week = 0; week < 3; week++)
+        {
+            last = await f.Sessions.RefreshAsync(
+                last.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                client
+            );
+            f.Base.Clock.Advance(TimeSpan.FromDays(7));
+            await f.Base.Store.PruneSessionsAsync(
+                f.Base.Clock.GetUtcNow(),
+                1000,
+                default
+            );
+        }
+        last = await f.Sessions.RefreshAsync(
+            last.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            client
+        );
+        await f.Sessions.AuthenticateAsync(last.AccessToken, client);
+
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.RefreshAsync(
+                first.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                client
+            )
+        );
+
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(last.AccessToken, client)
+        );
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        Assert.Equal(
+            1,
+            await db.Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.SessionReplayRevoked"
+                )
+        );
+        // The rows of a used token go with their session.
+        f.Base.Clock.Advance(TimeSpan.FromDays(30));
+        await f.Base.Store.PruneSessionsAsync(
+            f.Base.Clock.GetUtcNow(),
+            1000,
+            default
+        );
+        Assert.Empty(
+            await db.Set<InteractiveSessionTokenRecord>().ToListAsync()
         );
     }
 
