@@ -135,8 +135,8 @@ public sealed class SessionEndGuardTests
                 "Subject erasure"
             ),
             ["EfInteractiveSessionStore.cs:PruneSessionsAsync:TokenDelete"] = (
-                1,
-                "None: expired tokens"
+                2,
+                "None: expired tokens, used ones of ended sessions"
             ),
             // LegacySubjectEraser runs the same delete for an old key; no
             // live session carries such a key (SubjectKey only hashes the

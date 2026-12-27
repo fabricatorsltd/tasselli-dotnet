@@ -20,6 +20,16 @@ public sealed class SessionPruningTests
     public Task PostgresARunDrainsIdleSessionsInBatchesAndKeepsALiveOne() =>
         DrainAsync(true);
 
+    // Sessions refreshed for a month: their used tokens go one batch at a time
+    // before them, and a session that is alive keeps its own.
+    [Fact]
+    public Task ALongSessionIsPrunedInBatches() =>
+        LongSessionsAsync(false, 2, 2500);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerALongSessionIsPrunedInBatches() =>
+        LongSessionsAsync(true, 4, 8600);
+
     [Fact]
     public async Task ARunStopsAtItsBatchLimitAndTheNextGoesOn()
     {
@@ -188,6 +198,95 @@ public sealed class SessionPruningTests
     {
         Assert.Single(provider.GetServices<IHostedService>());
         return provider.GetRequiredService<SessionPruningWork>();
+    }
+
+    private static async Task LongSessionsAsync(
+        bool server,
+        int sessions,
+        int used
+    )
+    {
+        const int batch = 1000;
+        await using var f = new SessionFixture(server);
+        await f.InitializeAsync();
+        for (int login = 0; login < sessions; login++)
+        {
+            await AddUsedAsync(f, await f.LoginAsync(), used);
+        }
+        f.Base.Clock.Advance(TimeSpan.FromDays(15));
+        f.Base.Authority.Actor = f.Base.Authority.Actor with
+        {
+            AuthenticatedAt = f.Base.Clock.GetUtcNow(),
+        };
+        SessionGrant live = await f.LoginAsync();
+        await AddUsedAsync(f, live, 10);
+        DateTimeOffset now = f.Base.Clock.GetUtcNow();
+        int left = await TokensAsync(f);
+        int passes = 0;
+        int deleted;
+        do
+        {
+            deleted = await f.Base.Store.PruneSessionsAsync(
+                now,
+                batch,
+                default
+            );
+            int rows = await TokensAsync(f);
+            // Used tokens, expired ones, and the few a session still has.
+            Assert.InRange(left - rows, 0, 2 * batch);
+            left = rows;
+            passes++;
+        } while (deleted >= batch);
+
+        Assert.InRange(passes, sessions * used / (2 * batch), 100);
+        Assert.Equal(1, await SessionsAsync(f));
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        Assert.Equal(
+            10,
+            await db.Set<InteractiveSessionTokenRecord>()
+                .CountAsync(row =>
+                    row.SessionId == live.Session.Id && row.UsedUtcTicks != null
+                )
+        );
+        Assert.False(
+            await db.Set<InteractiveSessionTokenRecord>()
+                .AnyAsync(row => row.SessionId != live.Session.Id)
+        );
+    }
+
+    // As a refresh leaves them: kept to the absolute end of the session.
+    private static async Task AddUsedAsync(
+        SessionFixture f,
+        SessionGrant grant,
+        int count
+    )
+    {
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        db.AddRange(
+            Enumerable
+                .Range(0, count)
+                .Select(_ => new InteractiveSessionTokenRecord
+                {
+                    Hash = AuthenticationRules.Hash(
+                        AuthenticationRules.Token()
+                    ),
+                    SessionId = grant.Session.Id,
+                    Kind = 1,
+                    CreatedUtcTicks = grant.Session.CreatedAt.UtcTicks,
+                    UsedUtcTicks = grant.Session.CreatedAt.UtcTicks,
+                    ExpiresUtcTicks = grant.Session.AbsoluteExpiresAt.UtcTicks,
+                })
+        );
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<int> TokensAsync(SessionFixture f)
+    {
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        return await db.Set<InteractiveSessionTokenRecord>().CountAsync();
     }
 
     private static async Task<int> SessionsAsync(SessionFixture f)

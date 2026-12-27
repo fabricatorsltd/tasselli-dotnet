@@ -1000,23 +1000,18 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             .Set<InteractiveSessionTokenRecord>()
             .Where(value => value.ExpiresUtcTicks <= now.UtcTicks)
             .OrderBy(value => value.ExpiresUtcTicks)
-            .Select(value => new { value.Hash, value.SessionId })
+            .Select(value => new
+            {
+                value.Hash,
+                value.SessionId,
+                Used = value.UsedUtcTicks != null,
+            })
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
-        int deleted = 0;
-        if (expired.Length > 0)
-        {
-            string[] hashes = [.. expired.Select(value => value.Hash)];
-            deleted += await context
-                .Set<InteractiveSessionTokenRecord>()
-                .Where(value => hashes.Contains(value.Hash))
-                .ExecuteDeleteAsync(cancellationToken);
-        }
         // The last refresh token of a session expires with its idle window, so
         // the expired tokens name the sessions that may have ended there. An
         // index on RefreshExpiresUtcTicks would find them too, but every
-        // refresh would have to maintain it. A session this misses, after a
-        // failure between the two deletes, goes at its absolute expiry.
+        // refresh would have to maintain it.
         Guid[] families =
         [
             .. expired.Select(value => value.SessionId).Distinct(),
@@ -1032,19 +1027,73 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 .ToArrayAsync(cancellationToken);
             families = [.. families.Union(ended)];
         }
+        // The expiry again: a refresh may have extended a session since the
+        // read.
+        IQueryable<InteractiveSessionRecord> over = context
+            .Set<InteractiveSessionRecord>()
+            .Where(value =>
+                families.Contains(value.Id)
+                && (
+                    value.AbsoluteExpiresUtcTicks <= now.UtcTicks
+                    || value.RefreshExpiresUtcTicks <= now.UtcTicks
+                )
+            );
+        int deleted = 0;
+        Guid[] unfinished = [];
         if (families.Length > 0)
         {
-            deleted += await context
-                .Set<InteractiveSessionRecord>()
-                // The expiry again: a refresh may have extended a session
-                // since the read.
+            // A long session leaves thousands of used tokens. They go first, one
+            // batch at a time, so the delete of the session cascades to few rows.
+            string[] used = await context
+                .Set<InteractiveSessionTokenRecord>()
                 .Where(value =>
-                    families.Contains(value.Id)
-                    && (
-                        value.AbsoluteExpiresUtcTicks <= now.UtcTicks
-                        || value.RefreshExpiresUtcTicks <= now.UtcTicks
-                    )
+                    value.UsedUtcTicks != null
+                    && over.Any(session => session.Id == value.SessionId)
                 )
+                .OrderBy(value => value.SessionId)
+                .Select(value => value.Hash)
+                .Take(batchSize)
+                .ToArrayAsync(cancellationToken);
+            if (used.Length > 0)
+            {
+                deleted += await context
+                    .Set<InteractiveSessionTokenRecord>()
+                    .Where(value => used.Contains(value.Hash))
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
+            if (used.Length == batchSize)
+            {
+                unfinished = await over.Where(session =>
+                        context
+                            .Set<InteractiveSessionTokenRecord>()
+                            .Any(value =>
+                                value.SessionId == session.Id
+                                && value.UsedUtcTicks != null
+                            )
+                    )
+                    .Select(session => session.Id)
+                    .ToArrayAsync(cancellationToken);
+            }
+            deleted += await over.Where(session =>
+                    !unfinished.Contains(session.Id)
+                )
+                .ExecuteDeleteAsync(cancellationToken);
+        }
+        // An unused token of a session that is not finished stays: it names the
+        // session to the next batch.
+        string[] hashes =
+        [
+            .. expired
+                .Where(value =>
+                    value.Used || !unfinished.Contains(value.SessionId)
+                )
+                .Select(value => value.Hash),
+        ];
+        if (hashes.Length > 0)
+        {
+            deleted += await context
+                .Set<InteractiveSessionTokenRecord>()
+                .Where(value => hashes.Contains(value.Hash))
                 .ExecuteDeleteAsync(cancellationToken);
         }
         if (
