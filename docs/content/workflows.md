@@ -1196,9 +1196,18 @@ It checks the same things and, like `IWorkflowManagement`, does no authorization
 - **A lost race is an error**: `Workflows.DraftChanged` for a publication and
   `Workflows.Changed` for a seed. A serializable or snapshot transaction can get
   the error of the database instead. Nothing of the publication is left in the
-  context or in the transaction. Roll back and start again in a new transaction:
-  the call never repeats by itself. With a retrying execution strategy, run your
-  whole transaction inside it.
+  context or in the transaction. Roll back; the call never repeats by itself.
+- **To try again, start from a new context**, or call `ChangeTracker.Clear()` and
+  make your changes again. After the rollback the old context still takes your
+  rows for stored, so a second try would publish the workflow without them. With a
+  retrying execution strategy all of this goes inside its delegate, your changes
+  included.
+- **Your ports are asked inside the transaction**, before the pending changes are
+  saved: `IWorkflowRoles`, `IWorkflowVariants`, `IWorkflowCustomFields` and the
+  options read at run time. One that reads in a context of its own does not see
+  what you have not committed, and a definition that names it gets
+  `Workflows.Invalid`. Save those rows before the call and let the port read
+  through the same context, or commit them earlier.
 - **The row of the workflow stays locked until you commit.** Another publication
   of it waits, and so does one of the first version of a variant, which also locks
   the workflow without variant. Publish near the end of the transaction, call no
@@ -1206,7 +1215,7 @@ It checks the same things and, like `IWorkflowManagement`, does no authorization
   its variants.
 - **Others see the version after the commit**; until then they move by the old
   one. Your context already uses the new one. After a rollback, or a rollback to a
-  savepoint of yours, no node keeps the version that never was, and the next
+  savepoint of yours, no node uses the version that never was, and the next
   publication takes its number.
 - The audit entry is in the same transaction.
 

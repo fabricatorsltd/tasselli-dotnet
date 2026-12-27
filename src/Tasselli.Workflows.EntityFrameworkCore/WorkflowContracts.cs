@@ -123,7 +123,9 @@ public interface IWorkflows
 /// writes, it saves the pending changes of the context, as IWorkflows.SaveAsync
 /// does; they stay in the transaction also when the publication is then
 /// refused. It never commits and never tries again. After a failure nothing of
-/// the publication is left, and the caller rolls back. The row of the workflow
+/// the publication is left, and the caller rolls back. To try again it uses a
+/// new context, or ChangeTracker.Clear() and makes its changes again: the old
+/// one takes the rows that were rolled back for stored. The row of the workflow
 /// stays locked until the transaction ends, and for the first version of a
 /// variant the one of the workflow without variant too. Others see the version
 /// after the commit.
@@ -144,7 +146,7 @@ public interface IWorkflowWriter
     /// a version is already published it writes nothing, and leaves the pending
     /// changes to the caller. Workflows.Changed when another request seeded,
     /// published or changed the draft at the same time: roll back, and call it
-    /// again in a new transaction. Workflows.WrongStore when the context is not
+    /// again in a new transaction and a new context. Workflows.WrongStore when the context is not
     /// the database of the scope.
     /// </summary>
     /// <returns>Whether this call published it.</returns>

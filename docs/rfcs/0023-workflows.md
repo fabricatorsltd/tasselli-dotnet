@@ -599,7 +599,11 @@ scope.
 - The pending changes of the caller are saved first, in a save of their own. Then a savepoint is
   made, and any failure goes back to it and takes the new rows out of the context: a caller that
   catches the failure and commits stores its own changes and no half of a publication.
-- A lost race is an error, `Workflows.DraftChanged` or, for a seed, `Workflows.Changed`.
+- A lost race is an error, `Workflows.DraftChanged` or, for a seed, `Workflows.Changed`. The
+  caller rolls back, and tries again in a new or cleared context, because the old one takes the
+  rows of the caller for stored.
+- The ports of the host are asked inside the transaction. One that reads in a context of its own
+  does not see what the caller has not committed.
 - The row of the workflow stays locked until the caller commits. Others see the old version until
   then. A rolled-back version cannot come out of a cache, because it is found by its random id.
 

@@ -1215,9 +1215,20 @@ Controlla le stesse cose e, come `IWorkflowManagement`, non fa autorizzazione.
 - **Una corsa persa è un errore**: `Workflows.DraftChanged` per una pubblicazione
   e `Workflows.Changed` per un seed. Una transazione serializable o snapshot può
   ricevere invece l'errore del database. Della pubblicazione non resta nulla, né
-  nel contesto né nella transazione. Fai il rollback e ricomincia in una nuova
-  transazione: la chiamata non si ripete mai da sola. Con una execution strategy
-  che ritenta, esegui al suo interno tutta la tua transazione.
+  nel contesto né nella transazione. Fai il rollback; la chiamata non si ripete
+  mai da sola.
+- **Per riprovare, parti da un nuovo contesto**, o chiama `ChangeTracker.Clear()`
+  e rifai le tue modifiche. Dopo il rollback il vecchio contesto crede ancora
+  salvate le tue righe, quindi un secondo tentativo pubblicherebbe il workflow
+  senza di esse. Con una execution strategy che ritenta tutto questo va dentro il
+  suo delegate, comprese le tue modifiche.
+- **Le tue porte sono interrogate dentro la transazione**, prima che le modifiche
+  in sospeso siano salvate: `IWorkflowRoles`, `IWorkflowVariants`,
+  `IWorkflowCustomFields` e le opzioni lette a runtime. Una che legge in un
+  contesto proprio non vede ciò di cui non hai fatto il commit, e una definizione
+  che lo nomina riceve `Workflows.Invalid`. Salva quelle righe prima della
+  chiamata e fai leggere la porta dallo stesso contesto, oppure fanne il commit
+  prima.
 - **La riga del workflow resta bloccata fino al tuo commit.** Un'altra sua
   pubblicazione aspetta, e così quella della prima versione di una variante, che
   blocca anche il workflow senza variante. Pubblica verso la fine della
@@ -1225,7 +1236,7 @@ Controlla le stesse cose e, come `IWorkflowManagement`, non fa autorizzazione.
   variante prima di quelli delle sue varianti.
 - **Gli altri vedono la versione dopo il commit**; fino ad allora si muovono con
   quella vecchia. Il tuo contesto usa già la nuova. Dopo un rollback, o un
-  rollback a un tuo savepoint, nessun nodo tiene la versione mai esistita, e la
+  rollback a un tuo savepoint, nessun nodo usa la versione mai esistita, e la
   pubblicazione successiva prende il suo numero.
 - La voce di audit è nella stessa transazione.
 

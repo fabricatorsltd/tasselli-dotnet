@@ -112,7 +112,7 @@ public sealed class WorkflowWriterServerTests
         }
     }
 
-    // Neither finds a workflow, and the unique key makes the second wait for the first.
+    // Neither finds a workflow, and the first is over between the read and the insert of the second.
     [PostgresFact]
     public async Task Two_open_transactions_seed_one_workflow()
     {
@@ -134,7 +134,6 @@ public sealed class WorkflowWriterServerTests
             await using IDbContextTransaction two =
                 await second.Database.BeginTransactionAsync();
             second.Add(new Note { CompanyId = Company, Text = "second" });
-            // The second found nothing, and the first is over before it writes.
             gate.Between = async () =>
             {
                 Assert.True(await SeedAsync(host, first, Drawing("one")));
