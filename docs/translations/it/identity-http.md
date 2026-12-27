@@ -165,7 +165,9 @@ gruppo chiamano entrambi `RequireAuthorization`, ASP.NET Core unisce le policy i
 - Ogni requisito di ogni policy deve essere soddisfatto.
 - Gli schemi si sommano, e ne basta uno che autentica. Un gruppo con lo schema di
   sessione e un endpoint con uno schema API key accettano l'una o l'altra credenziale,
-  non le chiedono insieme. Quando un endpoint accetta un solo tipo di chiamante, tienilo
+  non le chiedono insieme. Anche `RequireApiScope` e una policy delle credenziali portano
+  il loro schema: dentro un gruppo con la policy della sessione, un endpoint così si apre
+  con la sola API key. Quando un endpoint accetta un solo tipo di chiamante, tienilo
   fuori dal gruppo dell'altro, o richiedi un claim che solo quello schema emette.
 - `RequireAuthorization()` senza una policy aggiunge la policy predefinita dell'host, ma
   solo finché all'endpoint non è collegata una policy costruita nel codice, come quella
@@ -854,6 +856,12 @@ modo, e le loro route di login e di reset sono anonime. `RequireTasselliAssuranc
 Un rate limiter o un endpoint filter sul gruppo viene eseguito anche sulle
 richieste anonime. Aggiungi queste convenzioni alle singole route interessate,
 oppure incapsula solo le route che ne hanno bisogno.
+
+Anche `MapTasselliSessions` restituisce il suo gruppo, e le sue route di login e di
+refresh sono anonime. Dagli un limite di richieste,
+`app.MapTasselliSessions().RequireRateLimiting("sessions")`, con una tua policy
+partizionata per indirizzo del client. Dietro un BFF è
+l'[indirizzo inoltrato](doc:conditional-access#register-it), non quello del BFF.
 
 ### Login con passkey
 

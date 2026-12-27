@@ -204,6 +204,10 @@ app.MapPost("/account/factors/setup", BeginSetup)
   sull'endpoint, si combinano in un solo requisito: il livello più restrittivo,
   l'età più breve e l'elevazione solo se ogni voce la consente. La prova viene
   comunque riscattata una sola volta.
+- Gli schemi non si combinano in uno più severo: un endpoint con `RequireApiScope` o una
+  policy delle credenziali, dentro un gruppo con la policy della sessione, si apre con la
+  sola API key. Tieni i due tipi di chiamante in
+  [gruppi separati](doc:identity-http#a-complete-host-with-password-sign-in).
 
 L'header di verifica rafforzata è `TasselliAssuranceOptions.StepUpHeader`.
 È l'unico nome: una richiesta che porta solo `X-Identity-Step-Up` conta come priva di

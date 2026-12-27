@@ -158,8 +158,10 @@ both call `RequireAuthorization`, ASP.NET Core merges the policies into one:
 - Every requirement of every policy must pass.
 - The schemes add up, and one that signs in is enough. A group with the session
   scheme and an endpoint with an API key scheme accept either credential, not both
-  together. When an endpoint takes one kind of caller, keep it out of the group of
-  the other, or require a claim that only that scheme issues.
+  together. `RequireApiScope` and a credential policy bring their scheme too: inside a
+  group with the policy of the session, such an endpoint opens with the API key alone.
+  When an endpoint takes one kind of caller, keep it out of the group of the other, or
+  require a claim that only that scheme issues.
 - `RequireAuthorization()` without a policy adds the default policy of the host, but
   only while no policy built in code, such as the one of `/api/hello`, is attached to
   the endpoint: that one drops the default policy, also the one the group asked for.
@@ -804,6 +806,11 @@ passkey login answer 401 `Authentication.Unauthorized`, because those requests
 have no session. A rate limiter or endpoint filter on the group runs on
 anonymous requests too. Add such conventions to the individual routes you
 mean, or wrap only the routes that need them.
+
+`MapTasselliSessions` returns its group too, and its login and refresh routes are
+anonymous. Give it a rate limit, `app.MapTasselliSessions().RequireRateLimiting("sessions")`,
+with a policy of yours partitioned by the address of the client. Behind a BFF that is
+the [forwarded address](doc:conditional-access#register-it), not the one of the BFF.
 
 ### Passkey login
 

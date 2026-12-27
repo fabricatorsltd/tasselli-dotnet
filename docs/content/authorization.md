@@ -186,6 +186,10 @@ app.MapPost("/account/factors/setup", BeginSetup)
   endpoint, fold into one requirement: the strictest level, the shortest age,
   and elevation only when every entry allows it. The proof is still redeemed
   once.
+- Schemes do not fold into a stricter one: an endpoint with `RequireApiScope` or a
+  credential policy, inside a group with the policy of the session, opens with the API
+  key alone. Keep the two kinds of caller in
+  [separate groups](doc:identity-http#a-complete-host-with-password-sign-in).
 
 The step-up header is `TasselliAssuranceOptions.StepUpHeader`. It is the only name: a
 request that carries only `X-Identity-Step-Up` counts as carrying no proof, so an
