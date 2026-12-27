@@ -27,20 +27,33 @@ public abstract class EfRepositoryBase<TEntity, TContext>(
     protected void LogDeleteError(Exception ex) =>
         Logger.LogError(ex, "Error deleting {Entity}", typeof(TEntity).Name);
 
+    /// <summary>
+    /// Saves the entity, then dispatches its domain events. Null when it was not
+    /// saved. A handler that fails after the save is logged and the entity is
+    /// returned, so that a caller never adds it twice.
+    /// </summary>
     public async Task<TEntity?> AddAsync(TEntity resource, CancellationToken cancellationToken)
     {
+        bool saved = false;
         try
         {
             await using TContext dbContext = await Factory.CreateDbContextAsync(cancellationToken);
             DbSet<TEntity> set = SetSelector(dbContext);
 
             await set.AddAsync(resource, cancellationToken);
-            await SaveChangesAndDispatchAsync(dbContext, cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
+            saved = true;
+            await DispatchAsync(dbContext, cancellationToken);
 
             return resource;
         }
         catch (Exception ex)
         {
+            if (saved)
+            {
+                Logger.LogError(ex, "Error after adding {Entity}", typeof(TEntity).Name);
+                return resource;
+            }
             Logger.LogError(ex, "Error adding {Entity}", typeof(TEntity).Name);
             return null;
         }
@@ -76,7 +89,13 @@ public abstract class EfRepositoryBase<TEntity, TContext>(
     protected async Task<int> SaveChangesAndDispatchAsync(DbContext dbContext, CancellationToken cancellationToken)
     {
         int changes = await dbContext.SaveChangesAsync(cancellationToken);
+        await DispatchAsync(dbContext, cancellationToken);
 
+        return changes;
+    }
+
+    private async Task DispatchAsync(DbContext dbContext, CancellationToken cancellationToken)
+    {
         List<IDomainEvent> domainEvents = CollectDomainEvents(dbContext);
         foreach (IHasDomainEvents entity in dbContext.ChangeTracker
                      .Entries<IHasDomainEvents>()
@@ -85,8 +104,6 @@ public abstract class EfRepositoryBase<TEntity, TContext>(
             entity.ClearDomainEvents();
         }
         await domainEventsDispatcher.DispatchAsync(domainEvents, cancellationToken);
-
-        return changes;
     }
 
     private List<IDomainEvent> CollectDomainEvents(DbContext dbContext)

@@ -727,6 +727,8 @@
   Nota di aggiornamento: `AuditChainVerifier.VerifyAsync` segnala voci non firmate.
 - Il recupero dopo un ripristino dice quanti eventi ha la history e quanto è recente,
   e avvisa quando finisce molto prima dell'arresto (RFC 0021).
+- `EfUpsertMap.Owner` rifiuta un batch la cui chiave trova una riga di un altro, e
+  `EfRepositoryBase.AddAsync` restituisce un'entità salvata se un handler fallisce.
 
 ## 0.39.2 (2026-12-24)
 

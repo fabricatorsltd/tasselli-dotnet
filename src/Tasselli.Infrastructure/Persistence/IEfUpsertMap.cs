@@ -26,6 +26,13 @@ public interface IEfUpsertMap<TDbContext, TEntity, TKey>
     /// keep a column as it was.
     /// </summary>
     Action<EntityEntry<TEntity>, TEntity>? OnUpdate { get; }
+
+    /// <summary>
+    /// Whose row it is, such as row =&gt; row.TenantId; null, the default, asks
+    /// nothing. With it, a batch whose key also matches a row of another owner is
+    /// refused with InvalidOperationException, and nothing is written.
+    /// </summary>
+    Func<TEntity, object?>? Owner => null;
 }
 
 public sealed class EfUpsertMap<TDbContext, TEntity, TKey>(
@@ -42,4 +49,6 @@ public sealed class EfUpsertMap<TDbContext, TEntity, TKey>(
     public Expression<Func<TEntity, TKey>> KeySelectorExpr { get; } = keySelectorExpr;
 
     public Action<EntityEntry<TEntity>, TEntity>? OnUpdate { get; } = onUpdate;
+
+    public Func<TEntity, object?>? Owner { get; init; }
 }

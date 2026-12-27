@@ -661,6 +661,8 @@
   Upgrade note: `AuditChainVerifier.VerifyAsync` reports unsigned entries.
 - The recovery after a restore says how many events the history has and how recent it
   is, and warns when it ends long before the stop (RFC 0021).
+- `EfUpsertMap.Owner` refuses a batch whose key matches a row of another owner, and
+  `EfRepositoryBase.AddAsync` returns a saved entity when a handler fails.
 
 ## 0.39.2 (2026-12-24)
 

@@ -274,6 +274,91 @@ public sealed class InfrastructurePrimitivesTests
         Assert.All(results, rows => Assert.Equal(["a 1 old", "b 1 new"], rows));
     }
 
+    // The key is the number alone, and the stored rows are of a and of b.
+    [Fact]
+    public async Task Batch_upserter_refuses_a_batch_that_reaches_the_row_of_another_owner()
+    {
+        string[] rows = await UpsertInvoicesAsync(
+            static row => row.Number,
+            Refused,
+            static row => row.TenantId
+        );
+        Assert.Equal(["a 1 old", "b 1 old"], rows);
+
+        rows = await UpsertInvoicesAsync(
+            static row => new InvoiceKey(row.TenantId, row.Number),
+            owner: static row => row.TenantId
+        );
+        Assert.Equal(["a 1 old", "b 1 new"], rows);
+
+        // Two owners in one batch: the last row would replace the first.
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync();
+        DbContextOptions<InvoiceContext> options =
+            new DbContextOptionsBuilder<InvoiceContext>()
+                .UseSqlite(connection)
+                .Options;
+        await using InvoiceContext context = new(options);
+        await context.Database.EnsureCreatedAsync();
+        EfBatchUpserter<InvoiceContext, Invoice, string> upserter = new(
+            new InvoiceFactory(options),
+            new EfUpsertMap<InvoiceContext, Invoice, string>(
+                static db => db.Invoices,
+                static row => row.Number
+            )
+            {
+                Owner = static row => row.TenantId,
+            },
+            NullLogger<
+                EfBatchUpserter<InvoiceContext, Invoice, string>
+            >.Instance
+        );
+        await Refused(() =>
+            upserter.UpsertBatchAsync(
+                [
+                    new() { TenantId = "a", Number = "1" },
+                    new() { TenantId = "b", Number = "1" },
+                ],
+                static _ => true,
+                CancellationToken.None
+            )
+        );
+        Assert.Empty(await context.Invoices.ToArrayAsync());
+
+        static async Task Refused(Func<Task> upsert) =>
+            Assert.Contains(
+                "another owner",
+                (
+                    await Assert.ThrowsAsync<InvalidOperationException>(upsert)
+                ).Message,
+                StringComparison.Ordinal
+            );
+    }
+
+    [Fact]
+    public async Task Repository_returns_a_saved_entity_when_a_handler_fails()
+    {
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync();
+        DbContextOptions<InvoiceContext> options =
+            new DbContextOptionsBuilder<InvoiceContext>()
+                .UseSqlite(connection)
+                .Options;
+        InvoiceRepository repository = new(new InvoiceFactory(options));
+        Invoice invoice = new() { TenantId = "a", Number = "1" };
+
+        // Without its table nothing is saved.
+        Assert.Null(await repository.AddAsync(invoice, CancellationToken.None));
+
+        await using InvoiceContext verify = new(options);
+        await verify.Database.EnsureCreatedAsync();
+        Assert.Same(
+            invoice,
+            await repository.AddAsync(invoice, CancellationToken.None)
+        );
+        Assert.Equal(1, await verify.Invoices.CountAsync());
+    }
+
     [Fact]
     public async Task Batch_upserter_keeps_the_columns_that_an_incoming_row_does_not_carry()
     {
@@ -349,7 +434,8 @@ public sealed class InfrastructurePrimitivesTests
     // One incoming row, for a stored invoice of tenant b.
     private static async Task<string[]> UpsertInvoicesAsync<TKey>(
         Expression<Func<Invoice, TKey>> key,
-        Func<Func<Task>, Task>? check = null
+        Func<Func<Task>, Task>? check = null,
+        Func<Invoice, object?>? owner = null
     )
         where TKey : notnull
     {
@@ -370,7 +456,10 @@ public sealed class InfrastructurePrimitivesTests
             new EfUpsertMap<InvoiceContext, Invoice, TKey>(
                 static context => context.Invoices,
                 key
-            ),
+            )
+            {
+                Owner = owner,
+            },
             NullLogger<EfBatchUpserter<InvoiceContext, Invoice, TKey>>.Instance
         );
         Task Upsert() =>
@@ -395,6 +484,28 @@ public sealed class InfrastructurePrimitivesTests
                 Kind = DayOfWeek.Friday,
                 Day = new(2026, 1, 2),
             };
+    }
+
+    private sealed class InvoiceRepository(InvoiceFactory factory)
+        : EfRepositoryBase<Invoice, InvoiceContext>(
+            factory,
+            new FailingDispatcher(),
+            NullLogger.Instance,
+            static context => context.Invoices
+        )
+    {
+        public override Task<Invoice?> UpdateAsync(
+            Invoice resource,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+
+    private sealed class FailingDispatcher : IDomainEventsDispatcher
+    {
+        public Task DispatchAsync(
+            IEnumerable<IDomainEvent> domainEvents,
+            CancellationToken cancellationToken = default
+        ) => throw new InvalidOperationException("The handler failed.");
     }
 
     private sealed record TestEvent(string Value) : IDomainEvent;

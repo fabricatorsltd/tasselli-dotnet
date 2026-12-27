@@ -53,7 +53,8 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
         // Scope remains a mandatory caller-intent guard even though incoming
         // business keys drive the preload. This prevents accidental full-table
         // operations while allowing a date-drifted row to be found and updated.
-        // It never narrows the rows: what keeps tenants apart is the key.
+        // It never narrows the rows: what keeps tenants apart is the key, and
+        // the owner that the map names.
         if (scope is null)
         {
             throw new InvalidOperationException(
@@ -85,7 +86,19 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
         Dictionary<TKey, TEntity> incomingMap = new(incoming.Count);
         foreach (TEntity entity in incoming)
         {
-            incomingMap[_keySelector(entity)] = entity;
+            TKey key = _keySelector(entity);
+            if (incomingMap.TryGetValue(key, out TEntity? repeated))
+            {
+                RequireSameOwner(repeated, entity);
+            }
+            incomingMap[key] = entity;
+        }
+        foreach (TEntity stored in existing)
+        {
+            if (incomingMap.TryGetValue(_keySelector(stored), out TEntity? entity))
+            {
+                RequireSameOwner(stored, entity);
+            }
         }
 
         foreach ((TKey key, TEntity entity) in incomingMap)
@@ -113,6 +126,16 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
                 incomingMap.Count,
                 typeof(TEntity).Name,
                 changes);
+        }
+    }
+
+    // The key found the row, so a key without the owner reaches the rows of all.
+    private void RequireSameOwner(TEntity row, TEntity incoming)
+    {
+        if (_map.Owner is { } owner && !Equals(owner(row), owner(incoming)))
+        {
+            throw new InvalidOperationException(
+                $"The upsert key of {typeof(TEntity).Name} matches a row of another owner. Put the owner in the key.");
         }
     }
 
