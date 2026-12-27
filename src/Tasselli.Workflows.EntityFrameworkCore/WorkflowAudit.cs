@@ -18,7 +18,7 @@ internal static class WorkflowAudit
         CancellationToken cancellationToken
     )
     {
-        // Without a key there is only the entry that the trail captures after the insert.
+        // Without a key there is nothing to name: an audited record has the captured entry, another entity none.
         if (
             run.Services.GetService<IAuditTrail>() is not { } trail
             || run.Move.EntityKey.Length == 0

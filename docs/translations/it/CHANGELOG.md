@@ -614,13 +614,14 @@
   esaurito, una mossa che notifica viene rifiutata con un 429. Con l'audit trail ogni
   mossa, avvio e collocazione aggiunge una voce con gli stati, la transizione, la
   versione e ciò che l'ha ammessa; il contesto deve mappare le tabelle dell'audit.
-  Un'entità la cui chiave è creata dal database ha solo la voce catturata finché non
-  viene salvata. Le bozze e le route non ci sono ancora: fino ad allora gli altri
-  membri di `IWorkflowManagement` lanciano `NotSupportedException`. Un host che non
-  registra nulla non vede cambiamenti. Note di aggiornamento, per un host che lo usa:
-  mappa le tabelle `workflows` e `workflow_versions` con `ApplyTasselliWorkflows` e
-  ogni stato con `HasWorkflowState`, e genera la migrazione. Lo stato diventa un token
-  di concorrenza, quindi ogni altro salvataggio dell'entità può incontrare
+  Un'entità la cui chiave è creata dal database non riceve questa voce prima del primo
+  salvataggio, ma solo quella catturata se è un record sottoposto ad audit. Le bozze e
+  le route non ci sono ancora: fino ad allora gli altri membri di
+  `IWorkflowManagement` lanciano `NotSupportedException`. Un host che non registra
+  nulla non vede cambiamenti. Note di aggiornamento, per un host che lo usa: mappa le
+  tabelle `workflows` e `workflow_versions` con `ApplyTasselliWorkflows` e ogni stato
+  con `HasWorkflowState`, e genera la migrazione. Lo stato diventa un token di
+  concorrenza, quindi ogni altro salvataggio dell'entità può incontrare
   `DbUpdateConcurrencyException`. Chiama `AddTasselliWorkflowStore` prima di
   `AddTasselliTenantRows`.
 

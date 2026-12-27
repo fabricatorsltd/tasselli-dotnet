@@ -570,14 +570,15 @@
   is used up, a move that notifies is refused with a 429. With the audit trail each
   move, start and placement appends an entry with the states, the transition, the
   version and what admitted it; the context must map the audit tables. An entity whose
-  key the database makes has only its captured entry until it is saved. Drafts and the
-  routes are not there yet: until then the other members of `IWorkflowManagement`
-  throw `NotSupportedException`. A host that registers nothing sees no change. Upgrade
-  notes, for a host that uses it: map the tables `workflows` and `workflow_versions`
-  with `ApplyTasselliWorkflows` and each state with `HasWorkflowState`, and generate
-  the migration. The state becomes a concurrency token, so every other save of the
-  entity can meet `DbUpdateConcurrencyException`. Call `AddTasselliWorkflowStore`
-  before `AddTasselliTenantRows`.
+  key the database makes gets no such entry before its first save, only the captured
+  one if it is an audited record. Drafts and the routes are not there yet: until then
+  the other members of `IWorkflowManagement` throw `NotSupportedException`. A host
+  that registers nothing sees no change. Upgrade notes, for a host that uses it: map
+  the tables `workflows` and `workflow_versions` with `ApplyTasselliWorkflows` and
+  each state with `HasWorkflowState`, and generate the migration. The state becomes a
+  concurrency token, so every other save of the entity can meet
+  `DbUpdateConcurrencyException`. Call `AddTasselliWorkflowStore` before
+  `AddTasselliTenantRows`.
 
 ## 0.39.2 (2026-12-24)
 

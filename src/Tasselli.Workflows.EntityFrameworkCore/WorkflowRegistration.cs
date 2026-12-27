@@ -65,7 +65,10 @@ public static class WorkflowRegistration
     /// still change a state unseen. The host maps the tables with
     /// ApplyTasselliWorkflows and the state with HasWorkflowState; start fails
     /// when either is missing, when no such context maps a kind, and when a
-    /// declared permission is not in the PermissionCatalog. It reads no
+    /// declared permission is not in the PermissionCatalog. Start also fails
+    /// when Notifications, Mail or Webhook of a kind names a feature that is
+    /// registered but whose type or tables are missing, and when the audit
+    /// trail is registered and the context does not map its tables. It reads no
     /// database. A context that cannot be built at the start, such as the one
     /// of a tenant database, is checked when it is first used.
     /// </summary>
