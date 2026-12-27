@@ -257,38 +257,36 @@ public sealed class PasswordResetService
         IReadOnlyDictionary<string, string>? mailContext = Context(context);
         long started = _clock.GetTimestamp();
         string? normalized = PasswordCredentialService.Login(login);
+        // Before the login is judged: a login that cannot exist waits as long.
+        DateTimeOffset now = _clock.GetUtcNow();
+        string? network = PasswordCredentialService.Network(networkPartition);
+        if (network is not null)
+        {
+            Result networkAdmitted = await _limiter.TryAcquireAsync(
+                [
+                    PasswordCredentialService.Key(
+                        "password.reset.network",
+                        AuthenticationRules.Hash(network),
+                        _options.ResetNetworkLimit
+                    ),
+                ],
+                now,
+                cancellationToken
+            );
+            if (networkAdmitted.IsFailure)
+            {
+                throw new StrongAuthenticationException(
+                    "Authentication.AttemptsExceeded"
+                )
+                {
+                    RetryAfterSeconds = PasswordCredentialService.RetryAfter(
+                        networkAdmitted.Error
+                    ),
+                };
+            }
+        }
         if (normalized is not null)
         {
-            DateTimeOffset now = _clock.GetUtcNow();
-            string? network = PasswordCredentialService.Network(
-                networkPartition
-            );
-            if (network is not null)
-            {
-                Result networkAdmitted = await _limiter.TryAcquireAsync(
-                    [
-                        PasswordCredentialService.Key(
-                            "password.reset.network",
-                            AuthenticationRules.Hash(network),
-                            _options.ResetNetworkLimit
-                        ),
-                    ],
-                    now,
-                    cancellationToken
-                );
-                if (networkAdmitted.IsFailure)
-                {
-                    throw new StrongAuthenticationException(
-                        "Authentication.AttemptsExceeded"
-                    )
-                    {
-                        RetryAfterSeconds =
-                            PasswordCredentialService.RetryAfter(
-                                networkAdmitted.Error
-                            ),
-                    };
-                }
-            }
             string partition = AuthenticationRules.Hash(
                 normalized.ToUpperInvariant()
             );
@@ -795,6 +793,13 @@ public sealed class PasswordResetService
                 ReportRequest(subject, entryId, network);
                 return;
             }
+            if (
+                _options.ResetRequiresPassword
+                && !await HasPasswordAsync(subject, cancellationToken)
+            )
+            {
+                return;
+            }
             IssuedOneTimeIntent issued = await _intents.IssueAsync(
                 Purpose,
                 subject,
@@ -815,6 +820,15 @@ public sealed class PasswordResetService
             DeliveryFailures.Add(1);
         }
     }
+
+    private async Task<bool> HasPasswordAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    ) =>
+        _passwords is IPasswordPresence presence
+            ? await presence.HasPasswordAsync(subject, cancellationToken)
+            : await _passwords.ReadAsync(subject, cancellationToken)
+                is not null;
 
     // Queued by the observer, never awaited: no I/O on the match path.
     private void ReportRequest(

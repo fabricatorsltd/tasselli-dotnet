@@ -150,38 +150,36 @@ public sealed class EmailLinkLoginService
         TasselliEmailLinkOptions options = _identity.EmailLink;
         long started = _clock.GetTimestamp();
         string? normalized = PasswordCredentialService.Login(login);
+        // Before the login is judged: a login that cannot exist waits as long.
+        DateTimeOffset now = _clock.GetUtcNow();
+        string? network = PasswordCredentialService.Network(networkPartition);
+        if (network is not null)
+        {
+            Result networkAdmitted = await _limiter.TryAcquireAsync(
+                [
+                    PasswordCredentialService.Key(
+                        "email-link.network",
+                        AuthenticationRules.Hash(network),
+                        options.NetworkLimit
+                    ),
+                ],
+                now,
+                ct
+            );
+            if (networkAdmitted.IsFailure)
+            {
+                throw new StrongAuthenticationException(
+                    "Authentication.AttemptsExceeded"
+                )
+                {
+                    RetryAfterSeconds = PasswordCredentialService.RetryAfter(
+                        networkAdmitted.Error
+                    ),
+                };
+            }
+        }
         if (normalized is not null)
         {
-            DateTimeOffset now = _clock.GetUtcNow();
-            string? network = PasswordCredentialService.Network(
-                networkPartition
-            );
-            if (network is not null)
-            {
-                Result networkAdmitted = await _limiter.TryAcquireAsync(
-                    [
-                        PasswordCredentialService.Key(
-                            "email-link.network",
-                            AuthenticationRules.Hash(network),
-                            options.NetworkLimit
-                        ),
-                    ],
-                    now,
-                    ct
-                );
-                if (networkAdmitted.IsFailure)
-                {
-                    throw new StrongAuthenticationException(
-                        "Authentication.AttemptsExceeded"
-                    )
-                    {
-                        RetryAfterSeconds =
-                            PasswordCredentialService.RetryAfter(
-                                networkAdmitted.Error
-                            ),
-                    };
-                }
-            }
             string partition = AuthenticationRules.Hash(
                 normalized.ToUpperInvariant()
             );

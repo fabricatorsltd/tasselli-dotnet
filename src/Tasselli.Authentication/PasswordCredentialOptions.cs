@@ -106,6 +106,14 @@ public sealed class PasswordCredentialOptions
     /// <summary>Enables PasswordResetService; it then needs its dependencies at start.</summary>
     public bool ResetEnabled { get; set; }
 
+    /// <summary>
+    /// Sends no reset link to an account without a password, such as one that
+    /// signs in only through a company's provider or with a passkey: the
+    /// request ends silently, like an unknown login. False (default) lets a
+    /// reset set the first password. Staff-issued links are not affected.
+    /// </summary>
+    public bool ResetRequiresPassword { get; set; }
+
     /// <summary>Reset link lifetime, 5 minutes to 24 hours.</summary>
     public TimeSpan ResetLifetime { get; set; } = TimeSpan.FromMinutes(30);
 

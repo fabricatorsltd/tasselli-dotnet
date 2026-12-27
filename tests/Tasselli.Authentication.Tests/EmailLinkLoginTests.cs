@@ -764,7 +764,8 @@ public sealed partial class EmailLinkLoginTests
         using (
             HttpResponseMessage third = await client.PostAsync(
                 client.Path("/email-link"),
-                new { login = "nobody@example.com" }
+                // Too long to exist, and counted all the same.
+                new { login = new string('a', 300) }
             )
         )
         {

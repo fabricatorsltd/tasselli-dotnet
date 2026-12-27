@@ -238,6 +238,64 @@ public sealed class PasswordResetTests
     }
 
     [Fact]
+    public async Task ALoginThatCannotExistSpendsTheNetworkLimit()
+    {
+        await using var r = new ResetFixture(options =>
+            options.ResetNetworkLimit = new(TimeSpan.FromHours(1), 2)
+        );
+        await r.InitializeAsync();
+
+        await r.Reset.RequestAsync("", PasswordFixture.Network);
+        await r.Reset.RequestAsync(
+            new string('a', 300),
+            PasswordFixture.Network
+        );
+
+        StrongAuthenticationException full =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                r.Reset.RequestAsync("", PasswordFixture.Network)
+            );
+        Assert.Equal("Authentication.AttemptsExceeded", full.Code);
+        Assert.True(full.RetryAfterSeconds > 0);
+        await r.Reset.RequestAsync("", "203.0.113.2");
+        await r.Reset.RequestAsync("", null);
+    }
+
+    [Theory]
+    [InlineData(false, false, 1)]
+    [InlineData(true, false, 0)]
+    [InlineData(true, true, 1)]
+    public async Task AHostCanSendResetLinksOnlyToAccountsWithAPassword(
+        bool required,
+        bool seeded,
+        int links
+    )
+    {
+        await using var r = new ResetFixture(options =>
+            options.ResetRequiresPassword = required
+        );
+        await r.InitializeAsync();
+        if (seeded)
+        {
+            await r.F.SeedAsync();
+        }
+
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            PasswordFixture.Network
+        );
+        Assert.Equal(links, r.Mailer.Links.Count);
+
+        // Staff decides for itself.
+        await r.Reset.IssueForSubjectAsync(
+            r.F.Subject,
+            "staff:42",
+            revokeSessions: false
+        );
+        Assert.Equal(links + 1, r.Mailer.Links.Count);
+    }
+
+    [Fact]
     public async Task KnownAndUnknownRequestsTakeTheSameTime()
     {
         await using var r = new ResetFixture(options =>
