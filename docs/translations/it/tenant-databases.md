@@ -860,6 +860,14 @@ builder.Services.AddTasselliTenantDatabaseSource<AccountDb, TenantSource>();
   rifiutare, per esempio mentre cambi le tabelle: si ferma solo quel database, per
   `FailureDelay`, e la passata successiva chiede di nuovo. Rilascia ciò che hai preso
   prima di lanciarla.
+
+  Si apre anche un tenant sospeso, per una cancellazione, il sealer e la conservazione.
+  Il tuo codice che contava su un database mancante per escludere un tenant disattivato
+  fa il controllo da sé. Una sospensione ferma gli invii quando l'elenco viene riletto,
+  al più tardi dopo `RefreshInterval` finché l'elenco si può leggere. Per fermarli
+  subito, rileggi la riga in `OpenAsync` e lancia un'eccezione quando è sospesa e
+  `tenant.Suspended` è false. Con `tenant.Suspended` true aprilo, o nessuna
+  cancellazione lo raggiunge.
 - `TenantOf` dice il tenant di un contesto che hai aperto tu, come quello di una
   richiesta, così una notifica, una mail o una voce di audit entra nella sua
   transazione. Leggilo dal contesto, senza una query. Il contesto può avere un tipo
@@ -878,13 +886,20 @@ l'elenco intero:
 - un id ha da 1 a 128 caratteri, non è vuoto e non ha caratteri di controllo;
 - un indice non passa mai a un secondo tenant, nemmeno quando il primo non c'è più.
   Tasselli lo ricorda fino alla fine del processo; la tua tabella deve ricordarlo per
-  sempre, perché i token di disiscrizione e le partizioni dell'audit nominano l'indice.
+  sempre, perché i token di disiscrizione e le partizioni dell'audit nominano l'indice;
+- un tenant non riceve mai un altro indice, nemmeno quando torna dopo essere sparito.
 
 Un elenco rifiutato vale come uno che non si può leggere: l'host non si avvia, e uno
 già avviato tiene l'ultimo elenco, come nelle
 [interruzioni del catalogo](doc:tenant-databases#catalog-outages). Il log dice la
 regola e l'indice, mai il tenant. `RefreshInterval` e `MaximumStaleness` hanno i valori
 predefiniti e gli intervalli del catalogo.
+
+L'elenco si legge prima dell'avvio dell'host, quindi in quel momento il database degli
+account deve rispondere, anche in un processo a cui prima non serviva. Un tenant che
+manca dall'elenco provoca una nuova lettura, al massimo una al secondo in un processo.
+Finché quel secondo non è passato un altro tenant mancante, anche uno appena aggiunto,
+può ricevere `TenantUnavailableException`: riprova.
 
 Un contesto restituito da `OpenAsync` è rifiutato quando è null, ha il tipo del
 contesto degli account, era già stato dato, o secondo `TenantOf` è di un altro tenant.

@@ -659,7 +659,7 @@ these points:
 
 Every read checks the list: no index 0 or below, no index or id twice, no ids that
 differ only in case or trailing spaces, no index that belonged to another tenant
-earlier in the process. One fault refuses the whole list, because using the rest
+earlier in the process and no tenant that had another index. One fault refuses the whole list, because using the rest
 would leave a tenant out of an erasure in silence. For the same reason a suspended
 tenant stays in the list. Tasselli does not check the identity of these databases,
 does not add interceptors to these contexts and cannot see which login the host used.

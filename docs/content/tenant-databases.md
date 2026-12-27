@@ -829,6 +829,13 @@ singleton; register it yourself first when it needs a factory of its own.
   context, and its `DisposeAsync` gives them back. Throw to refuse, for example while
   you change the tables: that database alone stops, for `FailureDelay`, and the next
   pass asks again. Release what you took before you throw.
+
+  A suspended tenant is opened too, for an erasure, the sealer and the retention. Code
+  of yours that relied on a missing database to leave out a disabled tenant checks for
+  itself. A suspension stops dispatch when the list is read again, after
+  `RefreshInterval` at the latest while the list can be read. To stop it at once, read
+  the row again in `OpenAsync` and throw when it is suspended and `tenant.Suspended` is
+  false. With `tenant.Suspended` true open it, or no erasure reaches it.
 - `TenantOf` names the tenant of a context that you opened yourself, such as the one
   of a request, so that a notification, a mail or an audit entry goes in its
   transaction. Read it from the context, without a query. The context may have
@@ -847,12 +854,18 @@ list:
 - an id has 1 to 128 characters, is not blank and has no control characters;
 - an index never goes to a second tenant, also after the first one is gone. Tasselli
   remembers this until the process ends; your table must remember it for ever, because
-  unsubscribe tokens and audit partitions name the index.
+  unsubscribe tokens and audit partitions name the index;
+- a tenant never gets another index, also when it comes back after it was gone.
 
 A refused list counts as one that cannot be read: the host does not start, and a
 running one keeps the last list, as in [catalog outages](doc:tenant-databases#catalog-outages).
 The log names the rule and the index, never the tenant. `RefreshInterval` and
 `MaximumStaleness` have the defaults and the ranges of the catalog.
+
+The list is read before the host starts, so the account database must answer then, also
+in a process that did not need it before. A tenant that is missing from the list causes
+one new read, at most one each second in a process. Until that second is over another
+missing tenant, also one you just added, can get `TenantUnavailableException`: try again.
 
 A context that `OpenAsync` answers is refused when it is null, has the type of the
 account context, was given before, or belongs to another tenant according to
