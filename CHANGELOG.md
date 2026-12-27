@@ -475,6 +475,12 @@
   has no concurrency token under `DisconnectedUpdates.Reload`. Its old values are read
   from the database as before, and a concurrent change is not noticed. Every other record
   still needs a token. See the guide `audit-trail`.
+- Webhooks: `IWebhookSubscriptions.CreateAsync` has an overload with a request key,
+  for a caller that may ask twice. The same key and content return the subscription
+  that exists, without a new secret; the same key with other content answers
+  `Webhooks.Conflict`. It needs no migration, and creates without a key work as
+  before. A host with its own `IWebhookSubscriptions` compiles unchanged, and the
+  overload throws `NotSupportedException` there.
 
 ## 0.39.2 (2026-12-24)
 

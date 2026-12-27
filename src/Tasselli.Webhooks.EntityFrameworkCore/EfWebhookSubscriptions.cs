@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Data;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Tasselli.Application.Auditing;
@@ -82,85 +83,34 @@ internal sealed partial class EfWebhookSubscriptions(
         CancellationToken cancellationToken
     )
     {
-        ArgumentNullException.ThrowIfNull(request);
-        (DbContext context, TenantDatabase database) = await OpenAsync(
+        WebhookSubscriptionCreated created = await CreateCoreAsync(
             scope,
+            request,
+            Guid.NewGuid(),
+            false,
             cancellationToken
         );
-        await using (context)
+        return (created.Subscription, created.Secret!);
+    }
+
+    public async Task<WebhookSubscriptionCreated> CreateAsync(
+        string scope,
+        WebhookSubscriptionRequest request,
+        string requestKey,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!WebhookKeys.IsSourceKey(requestKey))
         {
-            Checked checkedRequest = await CheckAsync(
-                scope,
-                null,
-                request,
-                cancellationToken
-            );
-            long now = Now();
-            var id = Guid.NewGuid();
-            string? actor = await ActorAsync(cancellationToken);
-            WebhookSecretIssued issued;
-            for (int attempt = 1; ; attempt++)
-            {
-                // The count and the insert run in one serializable
-                // transaction, so concurrent creates of a scope never pass
-                // the limit together: the provider fails all but one of them,
-                // which count again. A failed attempt rolls back on dispose.
-                // A retrying execution strategy runs one attempt again, from
-                // a cleared tracker; the attempts keep their count and their
-                // Conflict.
-                WebhookSecretIssued? inserted = await WebhookStrategy.RunAsync(
-                    context,
-                    async () =>
-                    {
-                        context.ChangeTracker.Clear();
-                        await using IDbContextTransaction transaction =
-                            await context.Database.BeginTransactionAsync(
-                                IsolationLevel.Serializable,
-                                cancellationToken
-                            );
-                        try
-                        {
-                            WebhookSecretIssued created = await InsertAsync(
-                                context,
-                                database,
-                                scope,
-                                id,
-                                actor,
-                                now,
-                                request,
-                                checkedRequest,
-                                cancellationToken
-                            );
-                            await transaction.CommitAsync(cancellationToken);
-                            return created;
-                        }
-                        catch (Exception error) when (LostCreate(error))
-                        {
-                            context.ChangeTracker.Clear();
-                            if (attempt >= CreateAttempts)
-                            {
-                                throw new WebhookException(
-                                    WebhookErrors.Conflict
-                                );
-                            }
-                            return null;
-                        }
-                    }
-                );
-                if (inserted is not null)
-                {
-                    issued = inserted;
-                    break;
-                }
-            }
-            WebhookSubscription subscription = await ReadAsync(
-                context,
-                scope,
-                id,
-                cancellationToken
-            ) ?? throw new WebhookException(WebhookErrors.NotFound);
-            return (subscription, issued);
+            throw new WebhookException(WebhookErrors.Invalid);
         }
+        return await CreateCoreAsync(
+            scope,
+            request,
+            KeyedId(scope, requestKey),
+            true,
+            cancellationToken
+        );
     }
 
     public async Task<WebhookSubscription> UpdateAsync(
@@ -880,6 +830,180 @@ internal sealed partial class EfWebhookSubscriptions(
         WebhookWorker.IsStoreFailure(error)
         || error
             is InvalidOperationException { InnerException: DbUpdateException };
+
+    // A scope has no line break, so two pairs never give one text.
+    private static Guid KeyedId(string scope, string requestKey)
+    {
+        byte[] hash = SHA256.HashData(
+            Encoding.UTF8.GetBytes(
+                "webhook subscription\n" + scope + "\n" + requestKey
+            )
+        );
+        // Version 8, the one for ids of an application's own making.
+        hash[6] = (byte)(hash[6] & 0x0F | 0x80);
+        hash[8] = (byte)(hash[8] & 0x3F | 0x80);
+        return new Guid(hash.AsSpan(0, 16), bigEndian: true);
+    }
+
+    // With a request key the id comes from the key, so the primary key keeps
+    // one subscription for each key and no column is needed.
+    private async Task<WebhookSubscriptionCreated> CreateCoreAsync(
+        string scope,
+        WebhookSubscriptionRequest request,
+        Guid id,
+        bool keyed,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        (DbContext context, TenantDatabase database) = await OpenAsync(
+            scope,
+            cancellationToken
+        );
+        await using (context)
+        {
+            // Before the checks: a repeat needs no DNS and no room.
+            if (
+                keyed
+                && await RepeatedAsync(
+                    context,
+                    scope,
+                    id,
+                    request,
+                    null,
+                    cancellationToken
+                )
+                    is { } earlier
+            )
+            {
+                return earlier;
+            }
+            Checked checkedRequest = await CheckAsync(
+                scope,
+                null,
+                request,
+                cancellationToken
+            );
+            long now = Now();
+            string? actor = await ActorAsync(cancellationToken);
+            WebhookSecretIssued? issued = null;
+            WebhookSubscriptionCreated? repeated = null;
+            for (int attempt = 1; ; attempt++)
+            {
+                // The count and the insert run in one serializable
+                // transaction, so concurrent creates of a scope never pass
+                // the limit together: the provider fails all but one of them,
+                // which count again. A failed attempt rolls back on dispose.
+                // A retrying execution strategy runs one attempt again, from
+                // a cleared tracker; the attempts keep their count and their
+                // Conflict.
+                bool stored = await WebhookStrategy.RunAsync(
+                    context,
+                    async () =>
+                    {
+                        context.ChangeTracker.Clear();
+                        await using IDbContextTransaction transaction =
+                            await context.Database.BeginTransactionAsync(
+                                IsolationLevel.Serializable,
+                                cancellationToken
+                            );
+                        try
+                        {
+                            repeated = keyed
+                                ? await RepeatedAsync(
+                                    context,
+                                    scope,
+                                    id,
+                                    request,
+                                    issued,
+                                    cancellationToken
+                                )
+                                : null;
+                            if (repeated is not null)
+                            {
+                                return true;
+                            }
+                            issued = await InsertAsync(
+                                context,
+                                database,
+                                scope,
+                                id,
+                                actor,
+                                now,
+                                request,
+                                checkedRequest,
+                                cancellationToken
+                            );
+                            await transaction.CommitAsync(cancellationToken);
+                            return true;
+                        }
+                        catch (Exception error) when (LostCreate(error))
+                        {
+                            context.ChangeTracker.Clear();
+                            if (attempt >= CreateAttempts)
+                            {
+                                throw new WebhookException(
+                                    WebhookErrors.Conflict
+                                );
+                            }
+                            return false;
+                        }
+                    }
+                );
+                if (stored)
+                {
+                    break;
+                }
+            }
+            if (repeated is not null)
+            {
+                return repeated;
+            }
+            WebhookSubscription subscription = await ReadAsync(
+                context,
+                scope,
+                id,
+                cancellationToken
+            ) ?? throw new WebhookException(WebhookErrors.NotFound);
+            return new(subscription, issued);
+        }
+    }
+
+    // The subscription of a request key, or null when there is none. The
+    // secret only when this call issued it: a commit whose acknowledgement was
+    // lost runs again and finds its own row.
+    private async Task<WebhookSubscriptionCreated?> RepeatedAsync(
+        DbContext context,
+        string scope,
+        Guid id,
+        WebhookSubscriptionRequest request,
+        WebhookSecretIssued? issued,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            await ReadAsync(context, scope, id, cancellationToken)
+            is not { } found
+        )
+        {
+            return null;
+        }
+        bool same =
+            request.Url is { IsAbsoluteUri: true } url
+            && !request.Types.IsDefault
+            && url.AbsoluteUri == found.Url.AbsoluteUri
+            && request.AllTypes == found.AllTypes
+            && request.Description == found.Description
+            && found.Types.ToHashSet().SetEquals(request.Types);
+        return same
+            ? new WebhookSubscriptionCreated(
+                found,
+                found.Secrets.Any(secret => secret.Id == issued?.SecretId)
+                    ? issued
+                    : null
+            )
+            : throw new WebhookException(WebhookErrors.Conflict);
+    }
 
     // The limit check, the subscription, its first secret and the audit
     // entry, in the caller's transaction.

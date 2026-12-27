@@ -511,6 +511,13 @@
   sottoposto ad audit che non ha un concurrency token con `DisconnectedUpdates.Reload`. I
   suoi vecchi valori si leggono dal database come prima, e una modifica concorrente non
   si nota. Ogni altro record ha ancora bisogno di un token. Vedi la guida `audit-trail`.
+- Webhook: `IWebhookSubscriptions.CreateAsync` ha un overload con una chiave di
+  richiesta, per chi può chiedere due volte. La stessa chiave con lo stesso contenuto
+  restituisce la sottoscrizione esistente, senza un nuovo segreto; la stessa chiave
+  con un altro contenuto risponde `Webhooks.Conflict`. Non serve una migrazione, e le
+  creazioni senza chiave funzionano come prima. Un host con un proprio
+  `IWebhookSubscriptions` compila senza modifiche, e lì l'overload solleva
+  `NotSupportedException`.
 
 ## 0.39.2 (2026-12-24)
 

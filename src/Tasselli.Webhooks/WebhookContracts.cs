@@ -189,6 +189,18 @@ public sealed record WebhookSubscription(
     public override string ToString() => "[webhook subscription]";
 }
 
+/// <summary>What a create with a request key answered.</summary>
+/// <param name="Subscription">The subscription of the key.</param>
+/// <param name="Secret">The first secret, shown once; null when the subscription was there already.</param>
+public sealed record WebhookSubscriptionCreated(
+    WebhookSubscription Subscription,
+    WebhookSecretIssued? Secret
+)
+{
+    /// <summary>Redacted.</summary>
+    public override string ToString() => "[webhook subscription created]";
+}
+
 /// <summary>Filters the delivery log.</summary>
 /// <param name="State">Only this state, or null.</param>
 /// <param name="Type">Only this event type, or null.</param>
@@ -288,6 +300,22 @@ public interface IWebhookSubscriptions
         WebhookSubscriptionRequest request,
         CancellationToken cancellationToken
     );
+
+    /// <summary>
+    /// Creates a subscription once for each request key of the scope, so a
+    /// caller that got no answer can ask again. While the subscription exists,
+    /// the same key and content return it as it is now, without a secret; other
+    /// content, also after an UpdateAsync, answers Webhooks.Conflict. The key
+    /// has the grammar of a source key and names no person or secret. An
+    /// implementation of the host's own that lacks it throws
+    /// NotSupportedException.
+    /// </summary>
+    Task<WebhookSubscriptionCreated> CreateAsync(
+        string scope,
+        WebhookSubscriptionRequest request,
+        string requestKey,
+        CancellationToken cancellationToken
+    ) => throw new NotSupportedException();
 
     /// <summary>Changes the URL, types or description; a stale version answers Webhooks.Conflict. A new URL clears VerifiedAt and, with VerifyEndpoints on, makes an enabled subscription Unverified.</summary>
     Task<WebhookSubscription> UpdateAsync(
@@ -595,7 +623,7 @@ public static class WebhookErrors
     /// <summary>Subscriptions, types or secrets over their limit.</summary>
     public const string LimitReached = "Webhooks.LimitReached";
 
-    /// <summary>A stale version, or a challenge that is not needed: VerifyEndpoints is off or the URL is already verified.</summary>
+    /// <summary>A stale version, a request key used with other content, or a challenge that is not needed: VerifyEndpoints is off or the URL is already verified.</summary>
     public const string Conflict = "Webhooks.Conflict";
 
     /// <summary>A test message or a challenge of the subscription is pending.</summary>

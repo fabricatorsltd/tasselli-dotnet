@@ -1004,6 +1004,15 @@ routes (or your own code) ask `IWebhookAccess` first.
   creates never pass the limit; one that keeps losing to others answers
   `Webhooks.Conflict`. A description has at most 200 characters, with no
   control or format character (such as a bidirectional override).
+- **Create once.** `CreateAsync(scope, request, requestKey, ct)` is for a caller
+  that may ask twice, such as a job that got no answer. The key is a text of
+  yours with the grammar of a source key, the same at every try, and names no
+  person or secret. While the subscription exists, the same key and content return
+  it as it is now, with a null `Secret`: if the first answer was lost, its secret
+  is lost too, and `RotateSecretAsync` gives a new one. Other content is refused
+  with `Webhooks.Conflict`, and so is the first content once the subscription was
+  changed. After a delete the key creates again, with the same id. The id of the
+  subscription comes from the scope and the key, so it needs no migration.
 - **Concurrency.** `UpdateAsync` and `SetEnabledAsync` take the `Version` the
   caller read; a stale one answers `Webhooks.Conflict`.
 - **Secrets.** Tasselli generates them with the signer, stores them sealed per
@@ -1293,7 +1302,7 @@ refused on these routes.
 | `Webhooks.UnknownType` | 400 | A type not registered or not visible |
 | `Webhooks.Invalid` | 400 | A malformed body, cursor or filter |
 | `Webhooks.LimitReached` | 409 | Subscriptions, types or secrets |
-| `Webhooks.Conflict` | 409 | A stale `version`, recovery on a subscription that is not enabled, a create that lost to concurrent ones, or a challenge for a verified URL |
+| `Webhooks.Conflict` | 409 | A stale `version`, recovery on a subscription that is not enabled, a create that lost to concurrent ones, a request key used with other content, or a challenge for a verified URL |
 | `Webhooks.TestPending` | 409 | A test message or a challenge of the subscription is pending or was sent less than a minute ago |
 | `Webhooks.NotVerified` | 409 | A test message for a URL that is not verified, with `VerifyEndpoints` on |
 | `Webhooks.NotRedeliverable` | 409 | See redelivery above |

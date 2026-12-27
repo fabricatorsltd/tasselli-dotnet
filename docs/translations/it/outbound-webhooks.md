@@ -1043,6 +1043,17 @@ route (o il tuo codice) chiedono prima a `IWebhookAccess`.
   contro le altre risponde `Webhooks.Conflict`. Una descrizione ha al massimo
   200 caratteri, senza caratteri di controllo o di formato (come un override
   bidirezionale).
+- **Creare una volta sola.** `CreateAsync(scope, request, requestKey, ct)` serve a
+  chi può chiedere due volte, come un job che non ha avuto risposta. La chiave è
+  un tuo testo con la grammatica di una chiave di origine, uguale a ogni
+  tentativo, e non nomina persone né segreti. Finché la sottoscrizione esiste, la
+  stessa chiave con lo stesso contenuto la restituisce com'è ora, con `Secret`
+  null: se la prima risposta è andata persa, è perso anche il suo segreto, e
+  `RotateSecretAsync` ne dà uno nuovo. Un contenuto diverso è rifiutato con
+  `Webhooks.Conflict`, e così il primo contenuto dopo una modifica della
+  sottoscrizione. Dopo un'eliminazione la chiave crea di nuovo, con lo stesso id.
+  L'id della sottoscrizione deriva dallo scope e dalla chiave, quindi non serve
+  una migrazione.
 - **Concorrenza.** `UpdateAsync` e `SetEnabledAsync` prendono la `Version` letta
   dal chiamante; una versione vecchia risponde `Webhooks.Conflict`.
 - **Segreti.** Tasselli li genera con il firmatario, li conserva sigillati per
@@ -1351,7 +1362,7 @@ sessione Tasselli: chi chiama con una API key viene rifiutato su queste route.
 | `Webhooks.UnknownType` | 400 | Un tipo non registrato o non visibile |
 | `Webhooks.Invalid` | 400 | Un corpo, un cursore o un filtro malformato |
 | `Webhooks.LimitReached` | 409 | Sottoscrizioni, tipi o segreti |
-| `Webhooks.Conflict` | 409 | Una `version` vecchia, un recupero su una sottoscrizione non abilitata, una creazione che ha perso contro altre concorrenti, o una challenge per un URL verificato |
+| `Webhooks.Conflict` | 409 | Una `version` vecchia, un recupero su una sottoscrizione non abilitata, una creazione che ha perso contro altre concorrenti, una chiave di richiesta usata con un altro contenuto, o una challenge per un URL verificato |
 | `Webhooks.TestPending` | 409 | Un messaggio di test o una challenge della sottoscrizione è in attesa o è stato inviato meno di un minuto fa |
 | `Webhooks.NotVerified` | 409 | Un messaggio di test per un URL non verificato, con `VerifyEndpoints` attivo |
 | `Webhooks.NotRedeliverable` | 409 | Vedi la riconsegna sopra |

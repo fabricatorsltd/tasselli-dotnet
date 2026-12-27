@@ -121,6 +121,22 @@ public sealed class WebhookManagementTests
         CreateRaceAsync(true);
 
     [Fact]
+    public Task ConcurrentCreatesWithOneRequestKeyMakeOneSubscription() =>
+        RequestKeyRaceAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerConcurrentCreatesWithOneRequestKeyMakeOneSubscription() =>
+        RequestKeyRaceAsync(true);
+
+    [Fact]
+    public Task ARequestKeyGivesTheSameSubscriptionWithoutASecret() =>
+        RequestKeyAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerARequestKeyGivesTheSameSubscriptionWithoutASecret() =>
+        RequestKeyAsync(true);
+
+    [Fact]
     public Task ConcurrentTestsQueueOnePing() => TestRaceAsync(false);
 
     [PostgresFact, Trait("Category", "Postgres")]
@@ -201,6 +217,34 @@ public sealed class WebhookManagementTests
             trail.Committed.Count(code =>
                 code == "webhooks.subscription-deleted"
             )
+        );
+    }
+
+    // The first commit landed: the second run of the same call finds its own
+    // row and still gives the secret.
+    [Fact]
+    public async Task ALostCommitAcknowledgementOfAKeyedCreateKeepsTheSecret()
+    {
+        var commit = new FailingCommit();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                interceptors: [commit],
+                retry: true
+            );
+        IWebhookSubscriptions service = Service(fixture);
+
+        commit.Arm(afterCommit: true);
+        WebhookSubscriptionCreated created = await service.CreateAsync(
+            "tenant",
+            Request(),
+            "request-1",
+            default
+        );
+
+        Assert.False(commit.Armed);
+        Assert.Equal(
+            Assert.Single(created.Subscription.Secrets).Id,
+            created.Secret?.SecretId
         );
     }
 
@@ -2734,6 +2778,133 @@ public sealed class WebhookManagementTests
                 .Single(row => row.Id == ofSelected)
                 .State
         );
+    }
+
+    private static async Task RequestKeyAsync(bool server)
+    {
+        var trail = new CommittedTrail();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                server,
+                configure: options => options.MaximumSubscriptionsPerScope = 2,
+                extra: services => services.AddSingleton<IAuditTrail>(trail),
+                interceptors: [trail]
+            );
+        IWebhookSubscriptions service = Service(fixture);
+        WebhookSubscriptionRequest request = Request(
+            Url,
+            false,
+            WebhookStoreFixture.Type
+        ) with
+        {
+            Description = "billing",
+        };
+        Task<WebhookSubscriptionCreated> Create(
+            string scope,
+            WebhookSubscriptionRequest content,
+            string key = "request-1"
+        ) => service.CreateAsync(scope, content, key, default);
+
+        WebhookSubscriptionCreated first = await Create("tenant", request);
+        (WebhookSubscription other, _) = await service.CreateAsync(
+            "tenant",
+            request,
+            default
+        );
+        // The scope is full and the name no longer resolves.
+        fixture.Network.Names.Clear();
+        WebhookSubscriptionCreated again = await Create("tenant", request);
+
+        Assert.NotNull(first.Secret);
+        Assert.NotEqual(other.Id, first.Subscription.Id);
+        Assert.Equal(first.Subscription.Id, again.Subscription.Id);
+        Assert.Null(again.Secret);
+        Assert.Single(again.Subscription.Secrets);
+        Assert.Equal(
+            2,
+            trail.Committed.Count(code =>
+                code == "webhooks.subscription-created"
+            )
+        );
+        WebhookSubscriptionRequest[] others =
+        [
+            request with
+            {
+                Url = new Uri("http://hooks.example.com:8080/other"),
+            },
+            request with
+            {
+                Types = [WebhookStoreFixture.OtherType],
+            },
+            request with
+            {
+                Types = [],
+                AllTypes = true,
+            },
+            request with
+            {
+                Description = null,
+            },
+        ];
+        foreach (WebhookSubscriptionRequest content in others)
+        {
+            Assert.Equal(
+                WebhookErrors.Conflict,
+                await CodeAsync(Create("tenant", content))
+            );
+        }
+        foreach (string key in new[] { "", "tasselli:x", "a\nb" })
+        {
+            Assert.Equal(
+                WebhookErrors.Invalid,
+                await CodeAsync(Create("tenant", request, key))
+            );
+        }
+
+        // A key belongs to its scope, and is free again after a delete.
+        fixture.Network.Names["hooks.example.com"] =
+        [
+            WebhookTestNetwork.PublicAddress,
+        ];
+        WebhookSubscriptionCreated elsewhere = await Create("other", request);
+        Assert.NotNull(elsewhere.Secret);
+        Assert.NotEqual(first.Subscription.Id, elsewhere.Subscription.Id);
+        await service.DeleteAsync("tenant", first.Subscription.Id, default);
+        WebhookSubscriptionCreated later = await Create("tenant", request);
+        Assert.NotNull(later.Secret);
+        Assert.NotEqual(first.Secret.Secret, later.Secret.Secret);
+    }
+
+    private static async Task RequestKeyRaceAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        IWebhookSubscriptions service = Service(fixture);
+        using var start = new ManualResetEventSlim();
+        Task<WebhookSubscriptionCreated>[] creates =
+        [
+            .. Enumerable
+                .Range(0, 3)
+                .Select(_ =>
+                    Task.Run(() =>
+                    {
+                        start.Wait();
+                        return service.CreateAsync(
+                            "tenant",
+                            Request(),
+                            "request-1",
+                            default
+                        );
+                    })
+                ),
+        ];
+        start.Set();
+
+        WebhookSubscriptionCreated[] created = await Task.WhenAll(creates);
+
+        Assert.Single(created.DistinctBy(item => item.Subscription.Id));
+        Assert.Single(created, item => item.Secret is not null);
+        Assert.Single(await service.ListAsync("tenant", default));
     }
 
     private static async Task CreateRaceAsync(bool server)
