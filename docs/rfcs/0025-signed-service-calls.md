@@ -221,7 +221,7 @@ must read it before a caller relies on it.
 
 ## Reference-level explanation
 
-Not implemented. Line references are to `main` at `0e540dbc`.
+Implemented, but not released. Line references are to `main` at `0e540dbc`.
 
 ### The signature
 
