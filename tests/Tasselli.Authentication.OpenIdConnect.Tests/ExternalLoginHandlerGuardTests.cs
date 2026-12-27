@@ -312,6 +312,34 @@ public sealed class ExternalLoginHandlerGuardTests
         Assert.Equal(DuplicateDrivers, error.Message);
     }
 
+    // An OpenID Connect driver may still allow it.
+    [Fact]
+    public void RegistrationRefusesAnOAuthDriverWithoutPkce()
+    {
+        ArgumentException error = Assert.Throws<ArgumentException>(() =>
+            new ServiceCollection().AddTasselliExternalProviders(
+                new(new Uri("https://login.example.test")),
+                new ExternalProviderDriver(
+                    "oauth",
+                    ExternalLoginProtocol.OAuth2
+                )
+                {
+                    AllowPkceDisabled = true,
+                }
+            )
+        );
+
+        Assert.Contains("AllowPkceDisabled", error.Message);
+        Assert.Contains("UsePkce", error.Message);
+        new ServiceCollection().AddTasselliExternalProviders(
+            new(new Uri("https://login.example.test")),
+            Driver() with
+            {
+                AllowPkceDisabled = true,
+            }
+        );
+    }
+
     [Fact]
     public void RegistrationRefusesTwoDriversWithOneId()
     {

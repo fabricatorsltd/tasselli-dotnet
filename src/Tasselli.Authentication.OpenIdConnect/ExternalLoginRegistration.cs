@@ -40,6 +40,17 @@ public static class ExternalLoginRegistration
 
         foreach (ExternalProviderDriver driver in drivers)
         {
+            // An OAuth answer has no nonce: without PKCE nothing ties the code
+            // to the browser that asked for it.
+            if (
+                driver.Protocol == ExternalLoginProtocol.OAuth2
+                && driver.AllowPkceDisabled
+            )
+            {
+                throw new ArgumentException(
+                    "An OAuth 2 external login driver always uses PKCE: remove AllowPkceDisabled from the driver, and UsePkce = false from the definitions that select it."
+                );
+            }
             ImmutableArray<Uri>[] lists =
             [
                 driver.AuthorizationOrigins,

@@ -23,7 +23,14 @@ public sealed record ExternalProviderDriver(
             ? ["openid", "email"]
             : [];
     public ExternalClientAuthentication ClientAuthentication { get; init; }
+
+    /// <summary>
+    /// Lets a definition of this driver turn PKCE off, for an OpenID Connect provider that
+    /// refuses it; the nonce of the ID token then ties the code to the browser. OAuth 2 has
+    /// no nonce: AddTasselliExternalProviders refuses it there.
+    /// </summary>
     public bool AllowPkceDisabled { get; init; }
+
     public bool SupportsReauthentication { get; init; }
 
     /// <summary>Exact OAuth endpoints trusted to establish the signing-in user's identity.</summary>
