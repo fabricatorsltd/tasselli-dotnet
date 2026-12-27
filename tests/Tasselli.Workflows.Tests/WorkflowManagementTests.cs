@@ -45,6 +45,12 @@ public sealed class WorkflowManagementTests
         );
 
     [Fact]
+    public Task A_state_published_beside_a_seed() =>
+        WorkflowManagementScenarios.A_state_published_beside_a_seed(
+            server: false
+        );
+
+    [Fact]
     public Task A_variant_created_twice_at_once() =>
         WorkflowManagementScenarios.A_variant_created_twice_at_once(
             server: false

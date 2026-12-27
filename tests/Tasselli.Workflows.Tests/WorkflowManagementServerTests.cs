@@ -1,4 +1,10 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Integrations.Tests;
+using Tasselli.Workflows.EntityFrameworkCore;
 
 namespace Tasselli.Workflows.Tests;
 
@@ -47,6 +53,12 @@ public sealed class WorkflowManagementServerTests
         );
 
     [PostgresFact]
+    public Task A_state_published_beside_a_seed() =>
+        WorkflowManagementScenarios.A_state_published_beside_a_seed(
+            server: true
+        );
+
+    [PostgresFact]
     public Task A_variant_created_twice_at_once() =>
         WorkflowManagementScenarios.A_variant_created_twice_at_once(
             server: true
@@ -91,4 +103,57 @@ public sealed class WorkflowManagementServerTests
     [PostgresFact]
     public Task The_audit_of_a_workflow() =>
         WorkflowManagementScenarios.The_audit_of_a_workflow(server: true);
+
+    // The publication is not committed when the removal starts, which waits for it and names its version.
+    [PostgresFact]
+    public async Task A_removal_during_a_publication()
+    {
+        var update = new SentUpdate();
+        await using HelpdeskHost<MainDb> host =
+            await WorkflowManagementScenarios.StartAsync(
+                server: true,
+                after: services =>
+                    services
+                        .AddTasselliAuditTrail<MainDb>()
+                        .ConfigureDbContext<MainDb>(options =>
+                            options.AddInterceptors(update)
+                        ),
+                seed: false
+            );
+        using IDisposable actor = host
+            .Services.GetRequiredService<IAuditScope>()
+            .RunAs(new AuditActor("anna", AuditActorKind.User));
+        await host.SeedAsync(WorkflowManagementScenarios.Drawing("new"));
+        await using MainDb db = host.Context();
+        await using (
+            IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync()
+        )
+        {
+            await db.Set<WorkflowRecord>()
+                .ExecuteUpdateAsync(set =>
+                    set.SetProperty(row => row.Version, 2)
+                );
+            update.Any = true;
+
+            Task<bool> removal = host.WithManagementAsync(async management =>
+            {
+                await management.RemoveScopeAsync(Helpdesk.Scope, default);
+                return true;
+            });
+            await update.Sent.WaitAsync(TimeSpan.FromMinutes(1));
+            Assert.False(removal.IsCompleted);
+            await transaction.CommitAsync();
+            await removal;
+        }
+
+        AuditEntryRecord entry = await db.Set<AuditEntryRecord>()
+            .SingleAsync(row => row.ReasonCode == "workflows.removed");
+        Assert.Contains(
+            "\"name\":\"version\",\"old\":2",
+            entry.Payload,
+            StringComparison.Ordinal
+        );
+        Assert.Empty(await db.Set<WorkflowRecord>().ToListAsync());
+    }
 }

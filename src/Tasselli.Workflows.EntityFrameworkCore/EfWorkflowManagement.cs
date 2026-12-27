@@ -44,7 +44,8 @@ internal sealed partial class EfWorkflowManagement(
         bool? published;
         do
         {
-            // Again when somebody created or threw away the draft of the variant in the meantime.
+            // Again when somebody created or threw away the draft of the variant in the meantime, or published the
+            // workflow without variant.
             published = await TrySeedAsync(
                     scope,
                     kind,
@@ -75,6 +76,19 @@ internal sealed partial class EfWorkflowManagement(
                 context.ChangeTracker.Clear();
                 await using IDbContextTransaction transaction = await context
                     .Database.BeginTransactionAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                // Held first, so that a publication is over or waits, and the entry names the last version.
+                await context
+                    .Set<WorkflowRecord>()
+                    .Where(row => row.Scope == scope)
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                row => row.Version,
+                                row => row.Version
+                            ),
+                        cancellationToken
+                    )
                     .ConfigureAwait(false);
                 List<WorkflowRecord> found = await context
                     .Set<WorkflowRecord>()
@@ -195,44 +209,29 @@ internal sealed partial class EfWorkflowManagement(
             }
             await RequireRoomAsync(context, scope, kind, cancellationToken)
                 .ConfigureAwait(false);
-            var workflow = new WorkflowRecord
-            {
-                Id = id,
-                KeyHash = hash,
-                Scope = scope,
-                Kind = kind,
-                Variant = variant,
-                Version = version.Number,
-            };
-            context.Add(workflow);
-            context.Add(
-                new WorkflowVersionRecord
-                {
-                    Id = Guid.NewGuid(),
-                    WorkflowId = id,
-                    Number = version.Number,
-                    Definition = json,
-                    PublishedUtcTicks = version.At.UtcTicks,
-                }
-            );
-            await WorkflowChangeAudit
-                .AppendAsync(
-                    _audit,
-                    context,
-                    "workflows.seeded",
-                    AuditAction.Created,
-                    workflow,
-                    0,
-                    version.Number,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
             try
             {
-                await context
-                    .SaveChangesAsync(cancellationToken)
-                    .ConfigureAwait(false);
-                return true;
+                return await InsertAsync(
+                        context,
+                        new Stored(
+                            id,
+                            scope,
+                            kind,
+                            variant,
+                            Version: 0,
+                            PublishedUtcTicks: null,
+                            Revision: 0,
+                            HasDraft: false,
+                            Draft: null
+                        ),
+                        inForce,
+                        version,
+                        json,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+                    ? true
+                    : null;
             }
             catch (DbUpdateException exception)
             {
@@ -254,6 +253,103 @@ internal sealed partial class EfWorkflowManagement(
         }
         // Ours when the answer of the commit was lost and a retry met its own row.
         return stored!.Version == 0 ? null : stored.Id == id;
+    }
+
+    // The first version of a workflow that has no row yet. False when what it was compared with is no longer in force.
+    private async Task<bool> InsertAsync(
+        DbContext context,
+        Stored seeded,
+        WorkflowInForce? inForce,
+        WorkflowVersion version,
+        string json,
+        CancellationToken cancellationToken
+    )
+    {
+        bool again = false;
+        return await context
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(async () =>
+            {
+                context.ChangeTracker.Clear();
+                // Ours when the answer of the commit was lost.
+                if (
+                    again
+                    && await context
+                        .Set<WorkflowRecord>()
+                        .AnyAsync(row => row.Id == seeded.Id, cancellationToken)
+                        .ConfigureAwait(false)
+                )
+                {
+                    return true;
+                }
+                again = true;
+                // With nothing to hold, the save has a transaction of its own.
+                await using IDbContextTransaction? transaction = inForce is null
+                    ? null
+                    : await context
+                        .Database.BeginTransactionAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                if (
+                    inForce is not null
+                    && !await HoldAsync(
+                            context,
+                            seeded,
+                            inForce,
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false)
+                )
+                {
+                    return false;
+                }
+                var workflow = new WorkflowRecord
+                {
+                    Id = seeded.Id,
+                    KeyHash = WorkflowRecord.Hash(
+                        seeded.Scope,
+                        seeded.Kind,
+                        seeded.Variant
+                    ),
+                    Scope = seeded.Scope,
+                    Kind = seeded.Kind,
+                    Variant = seeded.Variant,
+                    Version = version.Number,
+                };
+                context.Add(workflow);
+                context.Add(
+                    new WorkflowVersionRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        WorkflowId = seeded.Id,
+                        Number = version.Number,
+                        Definition = json,
+                        PublishedUtcTicks = version.At.UtcTicks,
+                    }
+                );
+                await WorkflowChangeAudit
+                    .AppendAsync(
+                        _audit,
+                        context,
+                        "workflows.seeded",
+                        AuditAction.Created,
+                        workflow,
+                        0,
+                        version.Number,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                await context
+                    .SaveChangesAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                if (transaction is not null)
+                {
+                    await transaction
+                        .CommitAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                return true;
+            })
+            .ConfigureAwait(false);
     }
 
     // The database of the scope. A scope without one is as unknown as a workflow that does not exist.

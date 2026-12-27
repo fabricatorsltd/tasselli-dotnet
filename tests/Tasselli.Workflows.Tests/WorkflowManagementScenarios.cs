@@ -310,6 +310,36 @@ internal static class WorkflowManagementScenarios
         );
     }
 
+    // The same for a seed of a variant that nobody is drawing: it is checked again.
+    public static async Task A_state_published_beside_a_seed(bool server)
+    {
+        var gate = new GateRoles();
+        await using HelpdeskHost<MainDb> host = await StartAsync(server, gate);
+        Guid shared = await OnlyAsync(host);
+        await SaveAsync(host, shared, 0, Drawing("new", "closed", "extra"));
+        gate.Between = () => PublishAsync(host, shared, 1);
+
+        WorkflowException refused = await Assert.ThrowsAsync<WorkflowException>(
+            () =>
+                host.SeedAsync(Drawing("new", "closed"), "bug")
+        );
+
+        Assert.Equal(
+            [WorkflowProblems.RemovedState],
+            refused.Problems.Select(problem => problem.Code)
+        );
+        Assert.Single(await ListAsync(host, Scope));
+
+        // One that has the new state is published at the second attempt.
+        string[] states = ["new", "closed", "extra", "more"];
+        await SaveAsync(host, shared, 2, Drawing(states));
+        gate.Between = () => PublishAsync(host, shared, 3);
+        Assert.True(await host.SeedAsync(Drawing(["mine", .. states]), "bug"));
+        Assert.Null(gate.Between);
+        Assert.Equal(("mine", 1), await StartedAsync(host, "bug"));
+        Assert.Equal(("new", 3), await StartedAsync(host));
+    }
+
     public static async Task A_variant_created_twice_at_once(bool server)
     {
         var gate = new SeedGate();

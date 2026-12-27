@@ -523,20 +523,17 @@ internal sealed partial class EfWorkflowManagement
             .ConfigureAwait(false);
     }
 
-    // Of two publications one changes the row. The states of the first version of a variant come from the workflow
-    // without variant, which must not publish another one before the commit. A seed leaves the draft as it is.
-    private static async Task<bool> TakeAsync(
+    // The states of the first version of a variant come from the workflow without variant, which must not publish another
+    // one before the commit. False when it did before this.
+    private static async Task<bool> HoldAsync(
         DbContext context,
         Stored stored,
-        WorkflowInForce? inForce,
-        bool seed,
+        WorkflowInForce inForce,
         CancellationToken cancellationToken
     )
     {
-        if (stored.Version == 0 && inForce is not null)
-        {
-            string shared = WorkflowRecord.Hash(stored.Scope, stored.Kind, "");
-            int held = await context
+        string shared = WorkflowRecord.Hash(stored.Scope, stored.Kind, "");
+        return await context
                 .Set<WorkflowRecord>()
                 .Where(row =>
                     row.KeyHash == shared && row.Version == inForce.Number
@@ -546,11 +543,26 @@ internal sealed partial class EfWorkflowManagement
                         update.SetProperty(row => row.Version, inForce.Number),
                     cancellationToken
                 )
-                .ConfigureAwait(false);
-            if (held != 1)
-            {
-                return false;
-            }
+                .ConfigureAwait(false) == 1;
+    }
+
+    // Of two publications one changes the row. A seed leaves the draft as it is.
+    private static async Task<bool> TakeAsync(
+        DbContext context,
+        Stored stored,
+        WorkflowInForce? inForce,
+        bool seed,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            stored.Version == 0
+            && inForce is not null
+            && !await HoldAsync(context, stored, inForce, cancellationToken)
+                .ConfigureAwait(false)
+        )
+        {
+            return false;
         }
         int taken = await context
             .Set<WorkflowRecord>()

@@ -546,8 +546,11 @@ message to follow a publication, because each move reads the number.
 A new tenant has no workflow, and a move without one gets `Workflows.NotConfigured`.
 `IWorkflowManagement.SeedAsync(scope, kind, variant, definition)` publishes version 1 when
 there is none and otherwise does nothing, also when two nodes call it at once. It passes the
-same validator as the editor, and the host calls it when it creates the tenant.
-`RemoveScopeAsync(scope)` deletes the workflows of a tenant that leaves.
+same validator as the editor, and the host calls it when it creates the tenant. The first
+version of a variant, seeded or drawn, holds the workflow without variant until it is stored:
+when that one got another version in the meantime, a seed is checked again and a draft gets
+`Workflows.DraftChanged`. `RemoveScopeAsync(scope)` deletes the workflows of a tenant that
+leaves.
 
 ### Management
 

@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Tasselli.Workflows.Tests;
 
-// Tells when a context sends its first update, which then waits for the lock of another transaction.
+// Tells when a context sends its first change of stored rows, which then waits for the lock of another transaction.
 internal sealed class SentUpdate : DbCommandInterceptor
 {
     private readonly TaskCompletionSource _sent = new(
@@ -12,6 +12,9 @@ internal sealed class SentUpdate : DbCommandInterceptor
     );
 
     public DbContext? Context { get; set; }
+
+    // Whichever context it is.
+    public bool Any { get; set; }
 
     public Task Sent => _sent.Task;
 
@@ -42,9 +45,14 @@ internal sealed class SentUpdate : DbCommandInterceptor
     private void See(DbCommand command, CommandEventData eventData)
     {
         if (
-            Context is not null
-            && eventData.Context == Context
-            && command.CommandText.Contains("UPDATE", StringComparison.Ordinal)
+            (Any || Context is not null && eventData.Context == Context)
+            && (
+                command.CommandText.Contains("UPDATE", StringComparison.Ordinal)
+                || command.CommandText.Contains(
+                    "DELETE",
+                    StringComparison.Ordinal
+                )
+            )
         )
         {
             _sent.TrySetResult();
