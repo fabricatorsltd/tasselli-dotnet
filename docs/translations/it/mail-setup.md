@@ -45,6 +45,57 @@ per controllare un profilo salvato o proposto prima di usarlo
 nell'applicazione. La verifica non produce una ricevuta di recapito e
 non autorizza a esporre la password in una risposta.
 
+Quando sono i tuoi clienti a scrivere il server, fai due cose:
+
+- **Decidi dove possono andare le connessioni.** Imposta
+  `ConnectedSmtpOptions.AllowAddress`. Lo consigliamo a ogni host i cui clienti
+  indicano un server: senza, ogni indirizzo è permesso, anche quelli della tua rete.
+  Vedi [server SMTP indicati dai clienti](doc:connected-mail#smtp-servers-that-customers-name).
+  Il lettore IMAP permette solo indirizzi pubblici, a meno che tu sostituisca la
+  [sua regola](doc:reading-mailboxes#addresses-the-reader-may-connect-to).
+- **Lega la password al suo server.** Salvala come mostra la prossima sezione.
+
+### Salvare la password di una connessione
+
+`SealMailPassword` protegge una password insieme all'host, alla porta e al nome
+utente per cui è stata scritta, e `OpenMailPassword` la restituisce solo per quelli.
+Entrambi estendono `ISecretProtector`, non richiedono una nuova colonna e valgono sia
+per SMTP sia per IMAP.
+
+```csharp
+using Tasselli.Mailing.MailKit;
+
+// When a person saves the connection.
+if (!string.IsNullOrEmpty(form.Password))
+{
+    row.Password = protector.SealMailPassword(
+        scope, form.Host, form.Port, form.UserName, form.Password);
+}
+else if (!SameServer(row, form))
+{
+    return AskForThePasswordAgain();
+}
+
+// In your ISmtpConnectionSettingsSource or IImapConnectionSettingsSource.
+string password = protector.OpenMailPassword(
+    scope, row.Host, row.Port, row.UserName, row.Password);
+```
+
+`scope` è l'[ambito del segreto](doc:secret-protection#protect-records-with-explicit-scope)
+e `SameServer` il tuo confronto dei tre valori. Se la riga indica un server diverso da
+quello della password, `OpenMailPassword` fallisce con `InvalidConfiguration` e non si
+apre nessuna connessione: chiedi di nuovo la password. Due regole lo mantengono vero:
+
+- Quando il campo della password è rimasto vuoto, non aprire mai il valore salvato per
+  sigillarlo di nuovo per il nuovo server.
+- Un valore salvato con `Protect` non indica un server e si apre ancora per tutti.
+  Sigilla questi valori una volta, ognuno per il server che la sua riga ha ora, prima
+  di farci affidamento. Il valore sigillato è più lungo di circa 120 caratteri, quindi
+  controlla la lunghezza della colonna.
+
+Con OAuth non c'è una password salvata, ma il server riceve il token di accesso. Prendi
+l'host di una connessione OAuth dalla tua configurazione, non dalla persona.
+
 ## Registrare autorità e invio
 
 Registra solo gli adattatori necessari all'host. Il prodotto fornisce

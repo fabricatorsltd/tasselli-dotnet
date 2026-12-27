@@ -103,7 +103,8 @@ Run it in a service scope, because the settings source is scoped. Create one
 `ImportedFolder` for each folder to import, with the `ReceivedSince` your user
 chose. `RunAsync` returns the wait before the next run, or null for your usual
 schedule. The sample reads the password from configuration; keep the passwords
-of your customers [protected](doc:secret-protection).
+of your customers protected and
+[tied to their server](doc:mail-setup#store-the-password-of-a-connection).
 
 ### Why it is written this way
 

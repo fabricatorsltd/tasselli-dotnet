@@ -98,6 +98,10 @@ string protectedValue = protector.Protect(scope, runtimePassword);
 string runtimeValue = protector.Unprotect(scope, protectedValue);
 ```
 
+Per la password di una connessione SMTP o IMAP usa negli stessi punti
+`SealMailPassword` e `OpenMailPassword`, che la
+[legano anche al suo server](doc:mail-setup#store-the-password-of-a-connection).
+
 Ogni segmento viene passato separatamente a Data Protection. Autorità
 e scopi sono stabili e distinguono maiuscole da minuscole, senza
 normalizzazione o concatenazione in un unico valore. Usa 1-16 segmenti

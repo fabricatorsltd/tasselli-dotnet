@@ -803,7 +803,8 @@ public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection
         Port = saved.Port,
         Security = saved.Port == 465 ? SmtpSecurity.Tls : SmtpSecurity.StartTls,
         Username = saved.Username,
-        Password = saved.Password,
+        Password = protector.OpenMailPassword(
+            scope, saved.Host, saved.Port, saved.Username, saved.Password),
     });
 }
 ```
@@ -814,6 +815,9 @@ public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection
 - **Limit the network as well.** Let the nodes that send connected mail open
   connections to public addresses only, with a firewall or a network policy, and
   name each internal server they need as an exception.
+- **Tie the password to its server.** `OpenMailPassword` refuses a server the
+  password was not [sealed for](doc:mail-setup#store-the-password-of-a-connection),
+  so a changed host never receives the old password.
 - **Choose the ports and the security yourself.** Do not take
   `UnencryptedTrustedRelay`, `UnencryptedLoopback` or a relaxed certificate
   policy from the customer's settings.

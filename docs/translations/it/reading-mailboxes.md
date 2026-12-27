@@ -515,8 +515,8 @@ Eseguilo in uno scope di servizi, perché la sorgente delle impostazioni è scop
 Crea un `ImportedFolder` per ogni cartella da importare, con il `ReceivedSince`
 scelto dall'utente. `RunAsync` restituisce l'attesa prima della prossima
 esecuzione, o null per la tua pianificazione abituale. L'esempio legge la
-password dalla configurazione; le password dei tuoi clienti vanno
-[protette](doc:secret-protection).
+password dalla configurazione; le password dei tuoi clienti vanno protette e
+[legate al loro server](doc:mail-setup#store-the-password-of-a-connection).
 
 ### Perché è scritto così
 

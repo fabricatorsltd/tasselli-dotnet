@@ -880,7 +880,8 @@ public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection
         Port = saved.Port,
         Security = saved.Port == 465 ? SmtpSecurity.Tls : SmtpSecurity.StartTls,
         Username = saved.Username,
-        Password = saved.Password,
+        Password = protector.OpenMailPassword(
+            scope, saved.Host, saved.Port, saved.Username, saved.Password),
     });
 }
 ```
@@ -889,6 +890,10 @@ public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection
   apre la connessione, quindi un controllo dell'indirizzo fatto qui non decide
   dove va.
 - **Limita anche la rete.** Lascia che i nodi che inviano la posta collegata
+- **Lega la password al suo server.** `OpenMailPassword` rifiuta un server per cui
+  la password non è stata
+  [sigillata](doc:mail-setup#store-the-password-of-a-connection), quindi un host
+  cambiato non riceve mai la vecchia password.
   aprano connessioni solo verso indirizzi pubblici, con un firewall o una policy
   di rete, e indica come eccezione ogni server interno che serve.
 - **Scegli tu le porte e la sicurezza.** Non prendere dalle impostazioni del

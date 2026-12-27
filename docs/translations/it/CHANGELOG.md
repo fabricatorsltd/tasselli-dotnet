@@ -689,6 +689,9 @@
 - L'oggetto generato di una mail più lungo di 500 caratteri viene tagliato invece di
   far fallire l'invio. `LocalizedMailTemplates.MaximumSubjectLength` è 500, il limite
   di ogni trasporto.
+- Aggiunti `SealMailPassword` e `OpenMailPassword`, a scelta: una password SMTP o IMAP
+  salvata si usa solo per il server per cui è stata salvata. Sigilla una volta ognuna
+  di quelle già salvate (vedi la guida alla posta in uscita).
 
 ## 0.39.2 (2026-12-24)
 

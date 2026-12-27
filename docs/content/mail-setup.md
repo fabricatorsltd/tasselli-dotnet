@@ -40,6 +40,55 @@ Use the [runtime SMTP verification](doc:secret-protection) service to check a sa
 or proposed profile before application use. Verification is not an email delivery
 receipt or permission to expose the password in a response.
 
+When your customers type the server themselves, do two things:
+
+- **Say where connections may go.** Set `ConnectedSmtpOptions.AllowAddress`. We
+  advise it for every host whose customers name a server; without it every address
+  is allowed, those of your own network included. See
+  [SMTP servers that customers name](doc:connected-mail#smtp-servers-that-customers-name).
+  The IMAP reader allows public addresses only, unless you replace
+  [its rule](doc:reading-mailboxes#addresses-the-reader-may-connect-to).
+- **Tie the password to its server.** Store it as the next section shows.
+
+### Store the password of a connection
+
+`SealMailPassword` protects a password together with the host, port and user name it
+was typed for, and `OpenMailPassword` gives it back for those only. Both extend
+`ISecretProtector`, need no new column and serve SMTP and IMAP alike.
+
+```csharp
+using Tasselli.Mailing.MailKit;
+
+// When a person saves the connection.
+if (!string.IsNullOrEmpty(form.Password))
+{
+    row.Password = protector.SealMailPassword(
+        scope, form.Host, form.Port, form.UserName, form.Password);
+}
+else if (!SameServer(row, form))
+{
+    return AskForThePasswordAgain();
+}
+
+// In your ISmtpConnectionSettingsSource or IImapConnectionSettingsSource.
+string password = protector.OpenMailPassword(
+    scope, row.Host, row.Port, row.UserName, row.Password);
+```
+
+`scope` is the [scope of the secret](doc:secret-protection#protect-records-with-explicit-scope)
+and `SameServer` your comparison of the three values. If the row names another server
+than the password, `OpenMailPassword` fails with `InvalidConfiguration` and no
+connection is opened: ask for the password again. Two rules keep this true:
+
+- When the password field was left empty, never open the stored value to seal it
+  again for the new server.
+- A value stored with `Protect` names no server and still opens for any. Seal these
+  once, each for the server its row has now, before you rely on it. The sealed value
+  is about 120 characters longer, so check the length of the column.
+
+With OAuth there is no stored password, but the server receives the access token.
+Take the host of an OAuth connection from your own configuration, not from the person.
+
 ## Register authority and sending
 
 Register only the adapters needed by the host. The product supplies

@@ -23,6 +23,12 @@ internal sealed class ImapFixture : IAsyncDisposable
     public StepClock Clock { get; } = new();
     public MailboxTestAuthority Authority { get; }
     public ImapConnectionSettings Settings { get; set; }
+
+    // What the source of the host does with the settings before it returns them.
+    public Func<
+        ImapConnectionSettings,
+        ImapConnectionSettings
+    >? Open { get; set; }
     public Action<ImapMailboxReaderOptions> Configure { get; set; }
 
     public ImapConnectionPlaces Places =>
@@ -248,7 +254,9 @@ internal sealed class ImapFixture : IAsyncDisposable
         )
         {
             fixture.Authority.TakeCredential();
-            return Task.FromResult(fixture.Settings);
+            return Task.FromResult(
+                fixture.Open?.Invoke(fixture.Settings) ?? fixture.Settings
+            );
         }
     }
 }
