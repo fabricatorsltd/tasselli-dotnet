@@ -229,7 +229,7 @@ internal sealed class WorkflowVersions(
             .. definition.States.Select(state =>
                 state.ToState(null) with
                 {
-                    Marks = state.Marks.Select(Shared).ToArray(),
+                    Marks = [.. state.Marks.Select(Shared)],
                 }
             ),
         ];
