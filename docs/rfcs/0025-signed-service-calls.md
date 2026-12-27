@@ -4,7 +4,7 @@
 - Target version: Not scheduled
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/54
-- Tracking issue: None
+- Tracking issue: [#73](https://github.com/fabricatorsltd/tasselli-dotnet/issues/73)
 - Supersedes: None
 - Superseded by: None
 
