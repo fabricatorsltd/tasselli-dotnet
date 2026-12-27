@@ -26,11 +26,67 @@ strumenti. Ricontrolla i diritti al momento del dispatch, compresi attivazione
 dell'app, licenze, ambito tenant o azienda, quote, assurance richiesta e
 approvazioni. La discovery non è una concessione di autorizzazione.
 
+### Scope di uno strumento
+
+`RequiredScopes` fa parte del contratto che un client legge. Tasselli lo controlla
+solo quando il tuo `IMcpCallerBinder` dice quali scope ha il chiamante. Con una
+credenziale API ogni scope è un claim a sé:
+
+```csharp
+public Task<McpCaller> BindAsync(ClaimsPrincipal principal, CancellationToken ct) =>
+    Task.FromResult(new McpCaller(principal, ScopeKeyOf(principal))
+    {
+        GrantedScopes = principal.HasClaim(claim =>
+            claim.Type == CredentialHttpDefaults.IdClaim
+        )
+            ? [.. principal.FindAll("scope").Select(claim => claim.Value)]
+            : null,
+    });
+```
+
+Uno strumento i cui `RequiredScopes` non sono tutti in `GrantedScopes` resta allora
+fuori dalla ricerca e risponde `Mcp.ToolUnavailable` a una chiamata; sugli altri
+decide ancora `IMcpToolAuthorization`. Senza `GrantedScopes` il controllo è tuo. Per
+un chiamante che non ha scope, come una sessione, lascialo null, come qui: un elenco
+vuoto significa nessuno scope.
+
+### Costo di una ricerca
+
+Una ricerca interroga `IMcpToolAuthorization` una volta per ogni strumento trovato,
+qualunque sia la dimensione della pagina, perché la revisione copre tutti gli
+strumenti che il chiamante può vedere. Registra la porta con `AddScoped`, leggi i
+diritti del chiamante una volta e rispondi dalla memoria. Non conservarli per la
+richiesta successiva, che deve vedere un diritto revocato. Limita anche la frequenza
+dell'endpoint, come sotto.
+
 ## Trasporto
 
 Tasselli.Mcp.AspNetCore mappa un HTTP Streamable autenticato e senza stato.
 Configura l'autenticazione e le policy dell'host prima di mapparlo. Un
 connettore non è un'app nativa fidata solo perché può ottenere un token OAuth.
+
+La specifica MCP chiede a un server di controllare l'header `Origin`, che un browser
+invia e gli altri client no. Tasselli non conosce le tue origini, quindi rifiuta le
+altre prima dell'endpoint, soprattutto quando la policy accetta un cookie:
+
+```csharp
+string[] origins = ["https://assistant.example.com"];
+app.Use((http, next) =>
+{
+    string? origin = http.Request.Headers.Origin;
+    if (
+        http.Request.Path.StartsWithSegments("/mcp")
+        && origin is not null
+        && !origins.Contains(origin)
+    )
+    {
+        http.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Task.CompletedTask;
+    }
+    return next(http);
+});
+app.MapTasselliMcp("/mcp", "mcp").RequireRateLimiting("mcp");
+```
 
 ## Telemetria
 

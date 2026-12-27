@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -50,6 +51,57 @@ public sealed class McpTests
         );
         await Assert.ThrowsAsync<McpDispatchException>(() =>
             dispatcher.SearchAsync(new(), offset: 3, catalogRevision: "stale")
+        );
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", false)]
+    [InlineData("invoices:read", false)]
+    [InlineData("INVOICES:DELETE", false)]
+    [InlineData("invoices:read invoices:delete", true)]
+    public async Task GrantedScopesLimitTheToolsWhenTheBinderSetsThem(
+        string? granted,
+        bool available
+    )
+    {
+        var policy = new Authority
+        {
+            Scopes = granted is null
+                ? null
+                :
+                [
+                    .. granted.Split(
+                        ' ',
+                        StringSplitOptions.RemoveEmptyEntries
+                    ),
+                ],
+        };
+        McpToolCatalog catalog = Catalog(1, "invoices:delete");
+        using ServiceProvider services =
+            new ServiceCollection().BuildServiceProvider();
+        McpDispatcher dispatcher = Dispatcher(catalog, policy, services);
+        ToolDescriptor tool = catalog.Tools[0].Descriptor;
+
+        Assert.Equal(
+            available ? 1 : 0,
+            (await dispatcher.SearchAsync(new())).Tools.Length
+        );
+        Task<JsonElement> call = dispatcher.CallAsync(
+            new(),
+            tool.Id,
+            tool.Version,
+            tool.ContractHash,
+            JsonSerializer.SerializeToElement(new { name = "x" })
+        );
+        if (available)
+        {
+            await call;
+            return;
+        }
+        Assert.Equal(
+            "Mcp.ToolUnavailable",
+            (await Assert.ThrowsAsync<McpDispatchException>(() => call)).Code
         );
     }
 
@@ -429,7 +481,7 @@ public sealed class McpTests
         }
     }
 
-    private static McpToolCatalog Catalog(int count) =>
+    private static McpToolCatalog Catalog(int count, string scope = "read") =>
         new(
             Enumerable
                 .Range(0, count)
@@ -440,7 +492,7 @@ public sealed class McpTests
                     "operation-" + i,
                     true,
                     false,
-                    ["read"],
+                    [scope],
                     (_, input, _, _) => Task.FromResult(input.Name)
                 ))
         );
@@ -495,6 +547,8 @@ public sealed class McpTests
     {
         public bool Deny { get; set; }
 
+        public ImmutableArray<string>? Scopes { get; init; }
+
         public int Asked { get; private set; }
 
         public Task<McpCaller> BindAsync(
@@ -503,6 +557,9 @@ public sealed class McpTests
         ) =>
             Task.FromResult(
                 new McpCaller(new ClaimsPrincipal(principal), "tenant/company")
+                {
+                    GrantedScopes = Scopes,
+                }
             );
 
         public Task<bool> AllowsAsync(

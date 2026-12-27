@@ -22,11 +22,65 @@ The product must supply caller binding and tool authorization. Recheck rights at
 dispatch time, including app activation, licenses, tenant/company scope, quotas,
 required assurance and approvals. Discovery is not an authorization grant.
 
+### Scopes of a tool
+
+`RequiredScopes` is part of the contract that a client reads. Tasselli checks it only
+when your `IMcpCallerBinder` says which scopes the caller holds. With an API
+credential each scope is a claim of its own:
+
+```csharp
+public Task<McpCaller> BindAsync(ClaimsPrincipal principal, CancellationToken ct) =>
+    Task.FromResult(new McpCaller(principal, ScopeKeyOf(principal))
+    {
+        GrantedScopes = principal.HasClaim(claim =>
+            claim.Type == CredentialHttpDefaults.IdClaim
+        )
+            ? [.. principal.FindAll("scope").Select(claim => claim.Value)]
+            : null,
+    });
+```
+
+A tool whose `RequiredScopes` are not all in `GrantedScopes` is then left out of the
+search and answers `Mcp.ToolUnavailable` to a call; `IMcpToolAuthorization` still
+decides on the others. Without `GrantedScopes` the check is yours. For a caller that
+has no scopes, such as a session, leave it null, as here: an empty list means no scope at all.
+
+### Cost of a search
+
+A search asks `IMcpToolAuthorization` once for each tool that matches, whatever the
+page size, because the revision covers all the tools that the caller may see. Register
+the port with `AddScoped`, read the rights of the caller once and answer from memory.
+Do not keep them for the next request, which must see a revoked right. Limit the rate
+of the endpoint too, as below.
+
 ## Transport
 
 Tasselli.Mcp.AspNetCore maps authenticated stateless Streamable HTTP. Configure
 the host's authentication and policy before mapping it. A connector is not a
 trusted native app simply because it can obtain an OAuth token.
+
+The MCP specification asks a server to check the `Origin` header, which a browser
+sends and other clients do not. Tasselli does not know your origins, so refuse the
+others before the endpoint, above all when the policy accepts a cookie:
+
+```csharp
+string[] origins = ["https://assistant.example.com"];
+app.Use((http, next) =>
+{
+    string? origin = http.Request.Headers.Origin;
+    if (
+        http.Request.Path.StartsWithSegments("/mcp")
+        && origin is not null
+        && !origins.Contains(origin)
+    )
+    {
+        http.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Task.CompletedTask;
+    }
+    return next(http);
+});
+app.MapTasselliMcp("/mcp", "mcp").RequireRateLimiting("mcp");
+```
 
 ## Telemetry
 

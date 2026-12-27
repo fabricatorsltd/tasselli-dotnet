@@ -66,6 +66,7 @@ public sealed class McpDispatcher(
                 if (
                     (owner is null || descriptor.Owner == owner)
                     && Matches(entry.Searchable, terms)
+                    && HoldsScopes(caller, descriptor)
                     && await authorization.AllowsAsync(
                         caller,
                         descriptor,
@@ -213,6 +214,7 @@ public sealed class McpDispatcher(
             McpCaller caller = await binder.BindAsync(user, cancellationToken);
             if (
                 tool is null
+                || !HoldsScopes(caller, tool.Descriptor)
                 || !await authorization.AllowsAsync(
                     caller,
                     tool.Descriptor,
@@ -325,6 +327,13 @@ public sealed class McpDispatcher(
             );
         }
     }
+
+    private static bool HoldsScopes(McpCaller caller, ToolDescriptor tool) =>
+        caller.GrantedScopes is not { } granted
+        || !granted.IsDefault
+            && tool.RequiredScopes.All(scope =>
+                granted.Contains(scope, StringComparer.Ordinal)
+            );
 
     private static bool Matches(string searchable, string[] terms)
     {

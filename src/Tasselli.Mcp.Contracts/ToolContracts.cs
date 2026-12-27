@@ -8,7 +8,15 @@ public sealed record McpCaller(
     ClaimsPrincipal User,
     string ScopeKey,
     string? OperationKey = null
-);
+)
+{
+    /// <summary>
+    /// The scopes the caller was granted. When the binder sets them, a tool
+    /// whose RequiredScopes are not all among them is neither found nor
+    /// called; null, the default, leaves the scopes to IMcpToolAuthorization.
+    /// </summary>
+    public ImmutableArray<string>? GrantedScopes { get; init; }
+}
 
 public sealed record ToolDescriptor(
     string Id,
