@@ -121,7 +121,21 @@ internal sealed class IdempotencyRecorder
         );
         var captured = new StreamResponseBodyFeature(stream);
         StringValues cookies = http.Response.Headers.SetCookie;
-        bool noStore = IsNoStore(http.Response);
+        // Copies, so that the same text written by the endpoint is another
+        // string.
+        string?[] cacheControl =
+        [
+            .. http.Response.Headers.CacheControl.Select(value =>
+                value is null
+                || ReferenceEquals(value, SessionHttpTransport.NoStore)
+                    ? value
+                    : new string(value.AsSpan())
+            ),
+        ];
+        if (cacheControl.Length > 0)
+        {
+            http.Response.Headers.CacheControl = cacheControl;
+        }
         var recorder = new IdempotencyRecorder(bodyHash);
         http.RequestAborted = ends.Token;
         http.Features.Set(recorder);
@@ -175,7 +189,7 @@ internal sealed class IdempotencyRecorder
                 && !cut
                 && !stream.Passed
                 && http.Response.Headers.SetCookie == cookies
-                && (noStore || !IsNoStore(http.Response));
+                && !IsNoStore(http.Response, cacheControl);
             await recorder.CompleteAsync(
                 http,
                 metadata,
@@ -323,12 +337,17 @@ internal sealed class IdempotencyRecorder
         return hash.GetHashAndReset();
     }
 
-    private static bool IsNoStore(HttpResponse response) =>
+    // Whether the endpoint asks not to store its response. The session puts
+    // no-store on every response, and a middleware may do it before: neither
+    // says anything about this one.
+    private static bool IsNoStore(HttpResponse response, string?[] before) =>
         response.Headers.CacheControl.Any(value =>
             value?.Contains(
                 CacheControlHeaderValue.NoStoreString,
                 StringComparison.OrdinalIgnoreCase
             ) == true
+            && !ReferenceEquals(value, SessionHttpTransport.NoStore)
+            && !before.Any(item => ReferenceEquals(item, value))
         );
 
     private async Task CompleteAsync(

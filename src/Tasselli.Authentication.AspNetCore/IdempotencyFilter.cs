@@ -230,6 +230,16 @@ internal static class IdempotencyFilter
                     StatusCodes.Status422UnprocessableEntity
                 );
             default:
+                // The operation does not run, so nobody else spends the ticket
+                // that confirmed this repeat. A refusal goes to the
+                // confirmation, which answers it.
+                if (
+                    http.Features.Get<ITasselliActionTicketFeature>() is
+                    { } ticket
+                )
+                {
+                    await ticket.ConsumeAsync(http.RequestAborted);
+                }
                 return IdempotencyResponse.Read(claim.Response) is { } recorded
                     ? recorded
                     : NotRecorded();

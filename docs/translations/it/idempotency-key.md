@@ -188,9 +188,10 @@ richiesta è riuscita, e una ripetizione risponde 409
 
 > [!IMPORTANT]
 > Usa `RecordResponse = false` su un endpoint che restituisce un segreto, come
-> una nuova API key. Lì non contare su `no-store`: quando un middleware lo
+> una nuova API key. Lì non contare su `no-store`: quando un tuo middleware lo
 > imposta su tutte le risposte prima che l'endpoint venga eseguito, Tasselli non
-> può vedere che questa è diversa.
+> può vedere che questa è diversa. Il `no-store` che una sessione Tasselli mette
+> sulle sue risposte viene distinto da quello dell'endpoint.
 
 La risposta salvata è cifrata, e si apre solo nella sua riga. La tabella non
 contiene la chiave, il corpo della richiesta né indirizzi: contiene hash, il nome
@@ -274,8 +275,8 @@ nelle ripetizioni:
 - una richiesta che riceve una challenge non viene registrata;
 - una ripetizione con un ticket già speso risponde 409
   `Authentication.ActionAlreadyCompleted`, che dice che l'operazione è fatta;
-- una ripetizione confermata di nuovo riceve la risposta registrata, e
-  l'operazione non viene eseguita di nuovo.
+- una ripetizione confermata di nuovo spende il suo nuovo ticket e riceve la
+  risposta registrata, e l'operazione non viene eseguita di nuovo.
 
 ## Opzioni
 
@@ -304,7 +305,9 @@ non ce n'è uno. Mappa la tabella in entrambi i contesti. Un handler che entra d
 solo in un tenant ha la sua registrazione nel database degli account.
 
 Una pulizia ogni ora elimina le registrazioni oltre `Window` in ogni database, fino
-a 100.000 per volta in ciascuno.
+a 100.000 per volta in ciascuno, e prosegue subito finché ne restano. Ogni nuova
+chiave aggiunge una registrazione che resta per `Window`, quindi dai a un endpoint
+marcato un limite di richieste per ogni chiamante con `RequireRateLimiting`.
 
 La [cancellazione del soggetto](doc:subject-erasure) elimina le registrazioni
 della persona, anche quelle fatte mentre qualcuno la impersonava. Le

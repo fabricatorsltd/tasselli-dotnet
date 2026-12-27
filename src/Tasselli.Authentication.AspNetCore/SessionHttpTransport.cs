@@ -126,6 +126,11 @@ public sealed class SessionHttpTransport(
 
     /// <summary>RFC 0002: the header that presents the remembered factor secret on a primary login on any profile; a native client keeps the secret next to its refresh token and the Kit BFF keeps it in a cookie of its own and never gives it to the browser script.</summary>
     public const string RememberedFactorHeader = "X-Tasselli-Remembered-Factor";
+
+    // The no-store of a session, a string of its own: the recorder of
+    // Idempotency-Key tells it from one that the endpoint sets.
+    internal static readonly string NoStore = new("no-store".AsSpan());
+
     private readonly SessionHttpOptions _options = settings.Value.IsValid()
         ? settings.Value
         : throw new InvalidOperationException(
@@ -730,7 +735,7 @@ public sealed class SessionHttpTransport(
         {
             throw Denied();
         }
-        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.CacheControl = NoStore;
         context.Response.Headers.Pragma = "no-cache";
     }
 

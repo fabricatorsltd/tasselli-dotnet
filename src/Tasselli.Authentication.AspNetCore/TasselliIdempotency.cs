@@ -46,7 +46,7 @@ public static class TasselliIdempotency
     /// after any other status or an exception the same key runs the operation
     /// again. A response to which the endpoint adds a cookie or Cache-Control:
     /// no-store is not recorded; one that already had no-store before the
-    /// endpoint is, so set RecordResponse to false for a secret. When the process dies between your change and the record, a repeat runs
+    /// endpoint is, as with the no-store of a Tasselli session, so set RecordResponse to false for a secret. When the process dies between your change and the record, a repeat runs
     /// the operation again once Lease has ended: save IIdempotencyFeature.Id
     /// with the change to exclude it. The caller is the person of the Tasselli
     /// session, with the staff member who impersonates it, or the API key

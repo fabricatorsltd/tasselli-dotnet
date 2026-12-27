@@ -183,9 +183,10 @@ request succeeded, and a repeat answers 409 `Idempotency.ResponseNotRecorded`:
 
 > [!IMPORTANT]
 > Use `RecordResponse = false` on an endpoint that returns a secret, such as a
-> new API key. Do not rely on `no-store` there: when a middleware sets it on all
-> responses before the endpoint runs, Tasselli cannot see that this one is
-> different.
+> new API key. Do not rely on `no-store` there: when a middleware of yours sets it
+> on all responses before the endpoint runs, Tasselli cannot see that this one is
+> different. The `no-store` that a Tasselli session puts on its responses is told
+> apart from the one of the endpoint.
 
 The stored response is encrypted, and it opens only in its own row. The table
 holds no key, no request body and no address: hashes, the operation name, the
@@ -266,8 +267,8 @@ An endpoint can have both, in any order, and one header serves both. The
 - a request that gets a challenge is not recorded;
 - a repeat with a ticket that was already spent answers 409
   `Authentication.ActionAlreadyCompleted`, which says that the operation is done;
-- a repeat that is confirmed again gets the recorded response, and the operation
-  does not run again.
+- a repeat that is confirmed again spends its new ticket and gets the recorded
+  response, and the operation does not run again.
 
 ## Options
 
@@ -296,7 +297,9 @@ one. Map the table in both contexts. A handler that enters a tenant by itself ha
 its record in the account database.
 
 An hourly purge deletes the records past `Window` in every database, up to 100,000
-in each at a time.
+in each at a time, and goes on at once while more wait. Every new key adds a record
+that stays for `Window`, so give a marked endpoint a rate limit for each caller with
+`RequireRateLimiting`.
 
 The [subject erasure](doc:subject-erasure) deletes the records of the person,
 also those made while somebody impersonated it. Records of API keys and of

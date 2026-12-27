@@ -236,21 +236,28 @@ public sealed partial class SessionHttpTests
         await using var keyed = new KeyedRequests();
         await using var host = new HttpFixture();
         var projects = new Projects();
-        await StartProjectsAsync(host, projects, more: keyed.Add, map: app =>
-            app.MapPost(
-                    "/keyed/{id:guid}/close",
-                    async (Guid id, HttpContext http) =>
-                    {
-                        await http.ConsumeTasselliActionTicketAsync();
-                        projects.Effect();
-                        return Results.Ok(projects.Effects);
-                    }
-                )
-                // The order of the two calls does not matter.
-                .AcceptTasselliIdempotencyKey("project.close")
-                .RequireTasselliActionConfirmation("project.close", action =>
-                    Acknowledge(action, projects)
-                )
+        var signals = new RecordingSignalWriter();
+        await StartProjectsAsync(
+            host,
+            projects,
+            signals,
+            more: keyed.Add,
+            map: app =>
+                app.MapPost(
+                        "/keyed/{id:guid}/close",
+                        async (Guid id, HttpContext http) =>
+                        {
+                            await http.ConsumeTasselliActionTicketAsync();
+                            projects.Effect();
+                            return Results.Ok(projects.Effects);
+                        }
+                    )
+                    // The order of the two calls does not matter.
+                    .AcceptTasselliIdempotencyKey("project.close")
+                    .RequireTasselliActionConfirmation(
+                        "project.close",
+                        action => Acknowledge(action, projects)
+                    )
         );
         Guid id = projects.Add("Billing API");
         string path = "/keyed/" + id + "/close";
@@ -307,6 +314,68 @@ public sealed partial class SessionHttpTests
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.True(replay.Headers.Contains(ReplayedHeader));
         Assert.Equal(1, projects.Effects);
+        // The repeat spent its ticket, and nobody forgot to.
+        Assert.Empty(signals.Signals);
+        Assert.Equal(
+            "Authentication.ActionAlreadyCompleted",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    path,
+                    new { },
+                    (KeyHeader, OperationKey),
+                    (TicketHeader, ticket)
+                ),
+                HttpStatusCode.Conflict
+            )
+        );
+    }
+
+    // The session puts no-store on every response; only the one that the
+    // endpoint sets keeps a response out of the record.
+    [Fact]
+    public async Task AnEndpointsOwnNoStoreIsNotRecordedInASession()
+    {
+        await using var keyed = new KeyedRequests();
+        await using var host = new HttpFixture();
+        int runs = 0;
+        await host.StartAsync(services: keyed.Add, map: app =>
+        {
+            keyed.Map(app);
+            app.MapPost("/keyed-secret", (HttpContext http) =>
+                {
+                    http.Response.Headers.CacheControl = "no-store";
+                    return Results.Ok(++runs);
+                })
+                .RequireAuthorization()
+                .AcceptTasselliIdempotencyKey("keyed.secret");
+        });
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        using (
+            HttpResponseMessage first = await caller.SendAsync(
+                "/keyed-secret",
+                new { },
+                (KeyHeader, OperationKey)
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            Assert.True(first.Headers.CacheControl!.NoStore);
+        }
+        Assert.Equal(
+            IdempotencyErrors.ResponseNotRecorded,
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    "/keyed-secret",
+                    new { },
+                    (KeyHeader, OperationKey)
+                ),
+                HttpStatusCode.Conflict
+            )
+        );
+        Assert.Equal(1, runs);
+        Assert.Equal((1, false), await keyed.SendAsync(caller));
+        Assert.Equal((1, true), await keyed.SendAsync(caller));
     }
 
     // The handler answers 200 to a refused ticket; the confirmation does not,
