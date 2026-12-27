@@ -5,6 +5,7 @@ using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Infrastructure;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
@@ -214,6 +215,28 @@ public sealed class RequestSecurityIntegrationTests
     }
 
     [Fact]
+    public async Task An_authorization_requirement_alone_needs_a_token_too()
+    {
+        await using SecurityHost host = await SecurityHost.StartAsync();
+        using HttpResponseMessage refused = await host.SendAsync(
+            "/requirement",
+            "POST",
+            "alice"
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(0, host.Writes);
+        (string token, string cookie) = await host.MintAsync("alice");
+        using HttpResponseMessage accepted = await host.SendAsync(
+            "/requirement",
+            "POST",
+            "alice",
+            token,
+            cookie
+        );
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+    }
+
+    [Fact]
     public async Task A_positive_validation_feature_is_not_a_substitute_for_token_validation()
     {
         await using SecurityHost host = await SecurityHost.StartAsync();
@@ -358,6 +381,8 @@ public sealed class RequestSecurityIntegrationTests
                         .Build()
                 );
             app.MapPost("/positive-feature", Write).RequireAuthorization();
+            app.MapPost("/requirement", Write)
+                .WithMetadata(new SignedInAttribute());
             await app.StartAsync();
             HttpClient client = app.GetTestClient();
             client.BaseAddress = new Uri("https://localhost");
@@ -416,6 +441,16 @@ public sealed class RequestSecurityIntegrationTests
             Client.Dispose();
             await app.DisposeAsync();
         }
+    }
+
+    // Authorizes by a requirement alone, without an IAuthorizeData.
+    [AttributeUsage(AttributeTargets.Method)]
+    private sealed class SignedInAttribute
+        : Attribute,
+            IAuthorizationRequirementData
+    {
+        public IEnumerable<IAuthorizationRequirement> GetRequirements() =>
+            [new DenyAnonymousAuthorizationRequirement()];
     }
 
     internal sealed class Counter

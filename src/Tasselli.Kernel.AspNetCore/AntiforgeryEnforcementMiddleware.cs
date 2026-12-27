@@ -73,6 +73,7 @@ public sealed partial class AntiforgeryEnforcementMiddleware(
 
         return endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Count > 0
             || endpoint.Metadata.GetOrderedMetadata<AuthorizationPolicy>().Count > 0
+            || endpoint.Metadata.GetOrderedMetadata<IAuthorizationRequirementData>().Count > 0
             || await authorizationPolicies.GetFallbackPolicyAsync() is not null;
     }
 
