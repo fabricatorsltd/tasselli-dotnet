@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -454,6 +455,67 @@ public sealed class NotificationDispatcherTests
             [expected, "tasselli.notification"],
             fixture.Outbox.Items.Select(item => item.TemplateKey)
         );
+    }
+
+    [Fact]
+    public async Task MandatoryMailWithoutItsTemplateIsRetriedThenFailed()
+    {
+        var transport = new Transport();
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            dispatch: options => options.MandatoryTemplateKey = "app.urgent",
+            realOutbox: true,
+            extra: services =>
+            {
+                services.AddSingleton(
+                    new LocalizedMailTemplates(
+                        new PackagedMailTemplateStore(
+                            NotificationMailTemplates.Packaged
+                        ),
+                        new PlainRenderer(),
+                        new(["en"], "en")
+                    )
+                );
+                services.AddSingleton<IMailTransport>(transport);
+                services.AddTasselliMailOutboxDispatcher<TenantStoreContext>();
+            }
+        );
+        fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
+        await fixture.PublishAsync(Publication("a/1", "s-1"));
+        await fixture.PublishAsync(
+            Publication("a/1", "s-2", type: MandatoryType)
+        );
+        await DrainAsync(Dispatcher(fixture));
+        MailOutboxDispatcher<TenantStoreContext> outbox =
+            fixture.Services.GetRequiredService<
+                MailOutboxDispatcher<TenantStoreContext>
+            >();
+
+        await outbox.DispatchOnceAsync();
+
+        Assert.Equal(1, transport.Sent);
+        MailOutboxRecord urgent = await UrgentAsync();
+        Assert.Equal(MailOutboxState.Pending, urgent.State);
+        Assert.Equal("TemplateNotFound", urgent.LastError);
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            fixture.Clock.Advance(TimeSpan.FromHours(2));
+            await outbox.DispatchOnceAsync();
+        }
+
+        Assert.Equal(1, transport.Sent);
+        urgent = await UrgentAsync();
+        Assert.Equal(MailOutboxState.Failed, urgent.State);
+        Assert.Equal("TemplateNotFound", urgent.LastError);
+
+        async Task<MailOutboxRecord> UrgentAsync()
+        {
+            await using DbContext context = fixture.Open(0);
+            return await context
+                .Set<MailOutboxRecord>()
+                .AsNoTracking()
+                .SingleAsync(row => row.TemplateKey == "app.urgent");
+        }
     }
 
     [Fact]
@@ -1042,5 +1104,31 @@ public sealed class NotificationDispatcherTests
             .Set<NotificationRecipientRecord>()
             .AsNoTracking()
             .ToArrayAsync();
+    }
+
+    private sealed class PlainRenderer : ITemplateRenderer
+    {
+        public Task<string> RenderAsync(
+            string source,
+            JsonElement data,
+            TemplateOutputKind kind,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult("text");
+    }
+
+    private sealed class Transport : IMailTransport
+    {
+        public int Sent { get; private set; }
+
+        public Task<MailSubmission> SubmitAsync(
+            OutgoingMail message,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Sent++;
+            return Task.FromResult(
+                new MailSubmission(message.MessageId, DateTimeOffset.UnixEpoch)
+            );
+        }
     }
 }

@@ -579,7 +579,9 @@ again at once while the fan-out has pages left. A page of a mandatory
 notification goes first in every pass, also while a large group is under way. The
 mail then waits in the outbox with all the other mail: set
 `MandatoryTemplateKey`, store a template with that key for app `tasselli`, and give
-it a [lane](doc:background-work#keep-places-for-urgent-mail). A page:
+it a [lane](doc:background-work#keep-places-for-urgent-mail). While the store does not
+hold it, the mail is not sent: the outbox tries again with a warning, and after
+`MaxAttempts` the item ends Failed. A page:
 
 1. Expands the audience outside any transaction: `IInboxAccess.ExpandAsync`
    with pages of 200 for a group, or the publication's subject, which the

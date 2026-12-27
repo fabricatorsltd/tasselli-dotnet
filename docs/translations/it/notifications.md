@@ -611,7 +611,9 @@ database viene ripassato subito finché l'espansione ha pagine. Una pagina di un
 notifica obbligatoria va per prima in ogni passaggio, anche mentre è in corso un
 gruppo numeroso. La mail attende poi nell'outbox con tutta l'altra posta: imposta
 `MandatoryTemplateKey`, salva un template con quella chiave per l'app `tasselli` e
-assegnale una [corsia](doc:background-work#keep-places-for-urgent-mail). Una pagina:
+assegnale una [corsia](doc:background-work#keep-places-for-urgent-mail). Finché lo
+store non ce l'ha, la mail non parte: l'outbox riprova con un avviso nel log e, dopo
+`MaxAttempts`, l'elemento finisce Failed. Una pagina:
 
 1. Espande i destinatari fuori da ogni transazione: `IInboxAccess.ExpandAsync`
    a pagine di 200 per un gruppo, oppure il soggetto della pubblicazione, che
