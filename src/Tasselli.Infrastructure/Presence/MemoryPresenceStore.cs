@@ -187,6 +187,14 @@ public sealed class MemoryPresenceStore : IPresenceStore
                         )
                     )
                     .Select(row => row.Value)
+                    .GroupBy(row => row.Subject)
+                    .SelectMany(person =>
+                        person
+                            .OrderByDescending(row => row.State)
+                            .ThenBy(row => row.SessionId)
+                            .ThenBy(row => row.ClientId, StringComparer.Ordinal)
+                            .Take(PresenceKeys.EntriesPerSubject)
+                    )
                     .OrderBy(
                         row => row.Subject.Authority,
                         StringComparer.Ordinal

@@ -393,9 +393,26 @@ public sealed class EfPresenceStore<TContext>(
                         && row.SubjectAuthority == authority
                 );
             }
-            List<PresenceEntryRecord> rows = await live.OrderBy(row =>
-                    row.SubjectAuthority
-                )
+            // The first entries of each person, Editing first, so one with many
+            // tabs or sessions takes no more of the limit than anyone else.
+            IQueryable<PresenceEntryRecord> first = live.Select(row => new
+                {
+                    row.SubjectAuthority,
+                    row.SubjectUserId,
+                })
+                .Distinct()
+                .SelectMany(person =>
+                    live.Where(row =>
+                            row.SubjectAuthority == person.SubjectAuthority
+                            && row.SubjectUserId == person.SubjectUserId
+                        )
+                        .OrderByDescending(row => row.State)
+                        .ThenBy(row => row.SessionId)
+                        .ThenBy(row => row.ClientId)
+                        .Take(PresenceKeys.EntriesPerSubject)
+                );
+            List<PresenceEntryRecord> rows = await first
+                .OrderBy(row => row.SubjectAuthority)
                 .ThenBy(row => row.SubjectUserId)
                 .ThenBy(row => row.SessionId)
                 .ThenBy(row => row.ClientId)

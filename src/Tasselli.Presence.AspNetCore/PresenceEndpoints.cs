@@ -277,10 +277,37 @@ public static partial class PresenceEndpoints
         {
             throw new BadHttpRequestException("Input too large.");
         }
+        CheckText(buffer.AsSpan(0, length));
         using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
         return document.RootElement.ValueKind == JsonValueKind.Object
             ? document.RootElement.Clone()
             : throw new BadHttpRequestException("JSON object required.");
+    }
+
+    // An escape that is half a character parses, and throws
+    // InvalidOperationException only when a name or value is read: that is
+    // invalid input too.
+    private static void CheckText(ReadOnlySpan<byte> json)
+    {
+        var reader = new Utf8JsonReader(json);
+        try
+        {
+            while (reader.Read())
+            {
+                if (
+                    reader.TokenType
+                    is JsonTokenType.String
+                        or JsonTokenType.PropertyName
+                )
+                {
+                    _ = reader.GetString();
+                }
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            throw new BadHttpRequestException("Invalid text.");
+        }
     }
 
     [LoggerMessage(

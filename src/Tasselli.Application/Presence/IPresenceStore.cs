@@ -91,7 +91,8 @@ public interface IPresenceStore
     /// <summary>
     /// At most limit live entries of the resource whose group is visible, or
     /// whose subject is self when self is not null, ordered by authority, user
-    /// id, session id and client id.
+    /// id, session id and client id. Of one subject at most two entries,
+    /// Editing first, so nobody fills the limit alone.
     /// </summary>
     Task<IReadOnlyList<PresenceEntry>> ReadAsync(
         string resourceKey,

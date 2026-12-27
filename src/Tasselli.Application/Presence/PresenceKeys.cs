@@ -19,6 +19,10 @@ public static partial class PresenceKeys
     public const int MaximumGroupLength = 32;
     public const int MaximumVisibleGroups = 16;
 
+    // The entries of one subject a store reads for one resource. Two: when one
+    // is the caller's own client, the other still says what the subject does.
+    internal const int EntriesPerSubject = 2;
+
     /// <summary>The length of a resource key: 64 lowercase hex characters.</summary>
     public const int ResourceKeyLength = 64;
 

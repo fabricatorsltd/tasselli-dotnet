@@ -206,7 +206,8 @@ app.MapTasselliPresence("/presence", "app-user", "presence");
 Tasselli session: the routes read `tasselli:authority`, `tasselli:user_id`,
 `tasselli:session_id` and, in impersonation, `tasselli:actor_key` from the
 identity of the `TasselliSession` scheme. A principal without that identity,
-such as an API key, answers 404. A restricted session never reaches the routes.
+such as an API key, answers 404. So does a restricted session, even under a
+group with `AllowRestrictedSession()`.
 Every write passes the session handler's browser write check
 (`X-Session-CSRF`) before the route runs.
 

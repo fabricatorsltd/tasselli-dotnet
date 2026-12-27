@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -91,6 +92,15 @@ public sealed class PresenceHttpTests
                     ),
                     ("""["0123456789abcdef"]""", "application/json"),
                     ("""{"clientId":""", "application/json"),
+                    // Half a character, in a value and in a name.
+                    (
+                        """{"clientId":"0123456789\ud800abcdef","state":"viewing"}""",
+                        "application/json"
+                    ),
+                    (
+                        """{"clientId":"0123456789abcdef","\ud800tate":"viewing"}""",
+                        "application/json"
+                    ),
                     (
                         "clientId=0123456789abcdef&state=viewing",
                         "application/x-www-form-urlencoded"
@@ -379,7 +389,46 @@ public sealed class PresenceHttpTests
             InteractiveSessionDefaults.ActorKeyClaim,
             PresenceCallers.ActorKeyClaim
         );
+        Assert.Equal(
+            InteractiveSessionDefaults.RestrictionClaim,
+            PresenceCallers.RestrictionClaim
+        );
         Assert.Equal("tasselli:user_id", TasselliClaimTypes.UserId);
+    }
+
+    [Fact]
+    public void ARestrictedSessionIsNoCallerWhereverTheHostAdmitsIt()
+    {
+        Assert.NotNull(PresenceCallers.From(Session()));
+        Assert.Null(
+            PresenceCallers.From(
+                Session(
+                    new Claim(
+                        InteractiveSessionDefaults.RestrictionClaim,
+                        "SetupRequired"
+                    )
+                )
+            )
+        );
+
+        static ClaimsPrincipal Session(params Claim[] more) =>
+            new(
+                new ClaimsIdentity(
+                    [
+                        new(InteractiveSessionDefaults.AuthorityClaim, "tests"),
+                        new(
+                            TasselliClaimTypes.UserId,
+                            Guid.NewGuid().ToString("D")
+                        ),
+                        new(
+                            InteractiveSessionDefaults.SessionIdClaim,
+                            Guid.NewGuid().ToString("N")
+                        ),
+                        .. more,
+                    ],
+                    InteractiveSessionDefaults.Scheme
+                )
+            );
     }
 
     private static Task<HttpResponseMessage> BeatAsync(

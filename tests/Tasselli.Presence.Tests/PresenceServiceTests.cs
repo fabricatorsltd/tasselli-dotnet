@@ -677,7 +677,7 @@ public sealed class PresenceServiceTests
     }
 
     [Fact]
-    public async Task ManyTabsOfOneSubjectAreOneViewerUntilTheRowCap()
+    public async Task ManyTabsOfOneSubjectAreOneViewer()
     {
         await using PresenceHarness presence = new(options =>
             options.MaximumViewers = 2
@@ -694,10 +694,12 @@ public sealed class PresenceServiceTests
         Assert.Single(read.Viewers);
         Assert.False(read.Truncated);
 
+        // More tabs than the rows of a read: everyone is still listed.
         await presence.BeatAsync(Caller(1, session: 9), Order, Client(9));
+        await presence.BeatAsync(Caller(3), Order, Client(10));
         read = await presence.ReadAsync(Caller(2), Order);
-        Assert.Single(read.Viewers);
-        Assert.True(read.Truncated);
+        Assert.Equal(2, read.Viewers.Length);
+        Assert.False(read.Truncated);
     }
 
     [Fact]

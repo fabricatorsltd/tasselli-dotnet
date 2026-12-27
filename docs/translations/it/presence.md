@@ -207,8 +207,8 @@ app.MapTasselliPresence("/presence", "app-user", "presence");
 sessione Tasselli: le route leggono `tasselli:authority`, `tasselli:user_id`,
 `tasselli:session_id` e, in impersonificazione, `tasselli:actor_key` dall'identità
 dello schema `TasselliSession`. Un principal senza quell'identità, come una chiave
-API, risponde 404. Una sessione limitata non raggiunge mai le route. Ogni scrittura
-passa il controllo di scrittura del browser dell'handler di sessione
+API, risponde 404. Lo stesso vale per una sessione con restrizioni, anche sotto un
+gruppo con `AllowRestrictedSession()`. Ogni scrittura passa il controllo di scrittura del browser dell'handler di sessione
 (`X-Session-CSRF`) prima che la route venga eseguita.
 
 | Route | Corpo | Risposta |

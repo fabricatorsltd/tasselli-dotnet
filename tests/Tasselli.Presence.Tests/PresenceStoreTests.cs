@@ -39,6 +39,18 @@ public sealed class PresenceStoreTests
         OnDatabaseAsync(true, ContractAsync);
 
     [Fact]
+    public Task OnePersonWithManySessionsHidesNobodyInMemory() =>
+        CrowdAsync(new MemoryPresenceStore());
+
+    [Fact]
+    public Task OnePersonWithManySessionsHidesNobodyOnSqlite() =>
+        OnDatabaseAsync(false, CrowdAsync);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task OnePersonWithManySessionsHidesNobodyOnTheTestServer() =>
+        OnDatabaseAsync(true, CrowdAsync);
+
+    [Fact]
     public async Task AFirstJoinReadsTheSessionOnceAndDeletesNothing()
     {
         await using PresenceDatabase database =
@@ -227,6 +239,44 @@ public sealed class PresenceStoreTests
             Now,
             Now + (lifetime ?? TimeSpan.FromSeconds(60))
         );
+
+    // Subject 1 has six sessions, the last one Editing; the others have one.
+    private static async Task CrowdAsync(IPresenceStore store)
+    {
+        for (int session = 1; session <= 6; session++)
+        {
+            await store.JoinAsync(
+                KeyA,
+                Entry(1, session, session) with
+                {
+                    State =
+                        session == 6
+                            ? PresenceState.Editing
+                            : PresenceState.Viewing,
+                },
+                20,
+                Now
+            );
+        }
+        await store.JoinAsync(KeyA, Entry(2, 11, 11), 20, Now);
+        await store.JoinAsync(KeyA, Entry(3, 12, 12), 20, Now);
+
+        IReadOnlyList<PresenceEntry> read = await store.ReadAsync(
+            KeyA,
+            Shared,
+            Subject(1),
+            Now,
+            4
+        );
+
+        Assert.Equal(
+            [Subject(1), Subject(1), Subject(2), Subject(3)],
+            read.Select(entry => entry.Subject)
+        );
+        Assert.Contains(read, entry =>
+            entry.Subject == Subject(1) && entry.State == PresenceState.Editing
+        );
+    }
 
     private static async Task ContractAsync(IPresenceStore store)
     {
