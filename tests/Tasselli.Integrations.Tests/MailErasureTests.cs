@@ -269,6 +269,34 @@ public sealed class MailErasureTests
         );
     }
 
+    // A notification stores a name without the characters nobody sees, and its
+    // mail shows that form.
+    [Fact]
+    public async Task ANameIsRedactedInTheFormANotificationMailShows()
+    {
+        await using var mail = new MailHarness(false);
+        await mail.InitializeAsync();
+        Guid id = await mail.EnqueueAsync(AddressA);
+        await mail.SetStateAsync(id, MailOutboxState.Accepted);
+        await mail.AddPreviewAsync(
+            id,
+            new("en", null, "News", "Dear Ada Lovelace", null)
+        );
+
+        await mail.EraseAsync(
+            mail.Scope(AddressA) with
+            {
+                PreviewTexts = ["Ada\u202E Lovelace"],
+            }
+        );
+
+        Assert.DoesNotContain(
+            "Lovelace",
+            (await mail.PreviewAsync(id))!.TextBody,
+            StringComparison.Ordinal
+        );
+    }
+
     // Test 15: mail a product step enqueues during the run is removed by the
     // second mail pass after the identity stage.
     [Fact]

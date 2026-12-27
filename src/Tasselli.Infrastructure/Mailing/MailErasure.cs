@@ -15,6 +15,7 @@ using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.Secrets;
+using Tasselli.Infrastructure.Notifications;
 using Tasselli.Tenancy;
 
 namespace Tasselli.Infrastructure.Mailing;
@@ -854,7 +855,9 @@ internal sealed partial class MailErasureCore(
                 );
             }
         }
-        foreach (string text in scope.PreviewTexts)
+        foreach (
+            string text in EfNotificationErasure.Stored(scope.PreviewTexts)
+        )
         {
             result = Word(text)
                 .Replace(result, MailPreviewOptions.DefaultMaskedText);
