@@ -721,6 +721,8 @@
 - La guida delle app native lega l'attestazione di una chiave del dispositivo alla sua
   chiave pubblica. Se il tuo verificatore segue la guida, cambia lui e l'app: nel
   frattempo può accettare entrambe le forme.
+- L'audit trail confronta le chiavi dei proprietari come fa EF Core, e conserva la
+  voce di un inserimento quando un altro interceptor salva di nuovo.
 
 ## 0.39.2 (2026-12-24)
 

@@ -3202,7 +3202,7 @@ fallisce non scrive nulla:
 | --- | --- |
 | `Audit.ActorMissing` | Nessun attore: registra una sorgente di attore o usa `RunAs` |
 | `Audit.ReasonRequired` | Il record richiede un motivo e nessuno scope lo ha fornito |
-| `Audit.DisconnectedUpdate` | Un aggiornamento scollegato con `DisconnectedUpdates.Refuse` |
+| `Audit.DisconnectedUpdate` | Un aggiornamento scollegato con `DisconnectedUpdates.Refuse`, o un valore owned modificato il cui proprietario non è tracciato dal contesto |
 | `Audit.TransactionRequired` | Una chiave generata dal database senza transazione esplicita |
 | `Audit.PayloadTooLarge` | Le modifiche serializzate superano i 262.144 caratteri |
 | `Audit.InvalidPartition` | Una partizione fuori da `[a-z0-9._-]{1,128}`, un contesto non corrispondente, una risposta del resolver fuori dalla partizione dello scope, o una partizione che non nomina il database del contesto |

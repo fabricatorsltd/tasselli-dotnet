@@ -3032,7 +3032,7 @@ nothing:
 | --- | --- |
 | `Audit.ActorMissing` | No actor: register an actor source or use `RunAs` |
 | `Audit.ReasonRequired` | The record needs a reason and no scope supplied one |
-| `Audit.DisconnectedUpdate` | A detached update with `DisconnectedUpdates.Refuse` |
+| `Audit.DisconnectedUpdate` | A detached update with `DisconnectedUpdates.Refuse`, or a changed owned value whose owner the context does not track |
 | `Audit.TransactionRequired` | A database-generated key without an explicit transaction |
 | `Audit.PayloadTooLarge` | The serialized changes exceed 262,144 characters |
 | `Audit.InvalidPartition` | A partition outside `[a-z0-9._-]{1,128}`, a context mismatch, a resolver answer outside the scope partition, or a partition that does not name the context's database |

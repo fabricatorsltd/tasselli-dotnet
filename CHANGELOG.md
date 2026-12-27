@@ -655,6 +655,8 @@
   request does not name its length.
 - The guide of native apps ties the attestation of a device key to its public key. If
   your verifier follows it, change it and the app; it can accept both for a while.
+- The audit trail compares the keys of owners as EF Core does, and keeps the entry of
+  an insert when another interceptor saves again.
 
 ## 0.39.2 (2026-12-24)
 

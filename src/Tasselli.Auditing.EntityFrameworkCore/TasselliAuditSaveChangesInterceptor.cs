@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -177,12 +176,8 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
     )
     {
         SaveState state = _states.GetOrCreateValue(context);
-        if (state.Nested)
-        {
-            return;
-        }
         Detach(context, state);
-        state.Deferred.Clear();
+        CarryDeferred(context, state);
         state.Candidates.Clear();
         var model = AuditModel.For(context.Model, _writer.Options);
         if (!model.HasAuditedTypes)
@@ -390,7 +385,15 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                     );
                 }
                 deferred.Add(
-                    new Deferred(root, partition, actor, reason, authority)
+                    new Deferred(
+                        root,
+                        partition,
+                        actor,
+                        reason,
+                        authority,
+                        transaction,
+                        now
+                    )
                 );
                 continue;
             }
@@ -415,9 +418,8 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             context.Add(row);
         }
         state.Added.AddRange(rows);
+        state.Uncounted += rows.Count / 2;
         state.Deferred.AddRange(deferred);
-        state.TransactionId = transaction;
-        state.RecordedUtcTicks = now;
     }
 
     private async Task CompleteAsync(
@@ -426,13 +428,15 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         CancellationToken cancellationToken
     )
     {
-        if (!_states.TryGetValue(context, out SaveState? state) || state.Nested)
+        if (!_states.TryGetValue(context, out SaveState? state))
         {
             return;
         }
+        state.Carried.Clear();
         // The rows stay listed: under SaveChanges(false) they are still
         // Added, and a retry after a failed commit must drop them first.
-        AuditMetrics.Entries.Add(state.Added.Count / 2);
+        AuditMetrics.Entries.Add(state.Uncounted);
+        state.Uncounted = 0;
         if (state.Deferred.Count == 0)
         {
             return;
@@ -448,31 +452,12 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                 "Audited records with store-generated keys need SaveChanges with acceptAllChangesOnSuccess; the entry save would insert them again."
             );
         }
-        var rows = new List<object>();
-        foreach (Deferred item in state.Deferred)
-        {
-            (AuditEntryRecord row, AuditPendingRecord pending) = _writer.Create(
-                state.TransactionId,
-                state.RecordedUtcTicks,
-                item.Partition,
-                item.Actor,
-                AuditAction.Created,
-                item.Root.Settings.EntityType,
-                Key(item.Root.Entry),
-                item.Reason,
-                item.Authority,
-                null,
-                Fields(item.Root, true)
-            );
-            rows.Add(row);
-            rows.Add(pending);
-        }
+        List<object> rows = DeferredRows(state);
         state.Deferred.Clear();
         foreach (object row in rows)
         {
             context.Add(row);
         }
-        state.Nested = true;
         try
         {
             if (sync)
@@ -495,10 +480,52 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             }
             throw;
         }
-        finally
+    }
+
+    // Another interceptor can save again before this one completed the save
+    // that inserted the records: their entries then go with that save.
+    private void CarryDeferred(DbContext context, SaveState state)
+    {
+        // Still to insert when that interceptor saves before the first save
+        // does: the records are then captured again.
+        state.Deferred.RemoveAll(item =>
+            item.Root.Entry.State == EntityState.Added
+        );
+        if (state.Deferred.Count == 0)
         {
-            state.Nested = false;
+            return;
         }
+        MarkSaved(context);
+        List<object> rows = DeferredRows(state);
+        context.AddRange(rows);
+        state.Added.AddRange(rows);
+        state.Uncounted += rows.Count / 2;
+        state.Carried.AddRange(state.Deferred);
+        state.Deferred.Clear();
+    }
+
+    private List<object> DeferredRows(SaveState state)
+    {
+        var rows = new List<object>();
+        foreach (Deferred item in state.Deferred)
+        {
+            (AuditEntryRecord row, AuditPendingRecord pending) = _writer.Create(
+                item.TransactionId,
+                item.RecordedUtcTicks,
+                item.Partition,
+                item.Actor,
+                AuditAction.Created,
+                item.Root.Settings.EntityType,
+                Key(item.Root.Entry),
+                item.Reason,
+                item.Authority,
+                null,
+                Fields(item.Root, true)
+            );
+            rows.Add(row);
+            rows.Add(pending);
+        }
+        return rows;
     }
 
     // Failed or canceled saves drop the rows this save added, so a retry on
@@ -508,11 +535,15 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         if (
             context is not null
             && _states.TryGetValue(context, out SaveState? state)
-            && !state.Nested
         )
         {
             Detach(context, state);
+            // The save that inserted these records succeeded, and still
+            // completes when the caller of this one goes on.
             state.Deferred.Clear();
+            state.Deferred.AddRange(state.Carried);
+            state.Carried.Clear();
+            state.Uncounted = 0;
             state.Candidates.Clear();
         }
     }
@@ -641,7 +672,7 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
     // once the transaction around the save commits (AuditLoadTracker).
     private void MarkSaved(DbContext context)
     {
-        if (!_states.TryGetValue(context, out SaveState? state) || state.Nested)
+        if (!_states.TryGetValue(context, out SaveState? state))
         {
             return;
         }
@@ -702,25 +733,24 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         {
             return [];
         }
-        // The key map serves the owned entries only.
-        var byKey = new Dictionary<(IEntityType, string), EntityEntry>();
+        // Serves the owned entries only.
+        var principals = new Dictionary<PrincipalKey, EntityEntry>();
         if (all.Exists(entry => entry.Metadata.IsOwned()))
         {
             foreach (EntityEntry entry in all)
             {
-                if (entry.Metadata.FindPrimaryKey() is { } primary)
+                foreach (IKey key in entry.Metadata.GetKeys())
                 {
-                    byKey.TryAdd(
-                        (
-                            entry.Metadata.GetRootType(),
-                            Index(
-                                primary.Properties.Select(key =>
-                                    entry.Property(key).CurrentValue
-                                )
-                            )
-                        ),
-                        entry
-                    );
+                    if (
+                        key.GetReferencingForeignKeys()
+                            .Any(foreign => foreign.IsOwnership)
+                    )
+                    {
+                        principals.TryAdd(
+                            new(key, Current(entry, key.Properties)),
+                            entry
+                        );
+                    }
                 }
             }
         }
@@ -758,16 +788,11 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                         + "]";
                 }
                 prefix = segment + "." + prefix;
-                string principal = Index(
-                    ownership.Properties.Select(key =>
-                        owner.Property(key).CurrentValue
-                    )
-                );
                 if (
-                    !byKey.TryGetValue(
-                        (
-                            ownership.PrincipalEntityType.GetRootType(),
-                            principal
+                    !principals.TryGetValue(
+                        new(
+                            ownership.PrincipalKey,
+                            Current(owner, ownership.Properties)
                         ),
                         out EntityEntry? next
                     )
@@ -777,10 +802,24 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                 }
                 owner = next;
             }
-            if (
-                owner.Metadata.IsOwned()
-                || model.Settings(owner.Metadata) is not { } settings
-            )
+            if (owner.Metadata.IsOwned())
+            {
+                // Without its owner the change would have no entry.
+                if (
+                    entry.State
+                        is EntityState.Added
+                            or EntityState.Modified
+                            or EntityState.Deleted
+                    && Audited(model, owner.Metadata)
+                )
+                {
+                    throw new AuditException(
+                        AuditErrorCodes.DisconnectedUpdate
+                    );
+                }
+                continue;
+            }
+            if (model.Settings(owner.Metadata) is not { } settings)
             {
                 continue;
             }
@@ -797,6 +836,29 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         }
         return order;
     }
+
+    // Whether an owned type belongs to a record that is audited.
+    private static bool Audited(AuditModel model, IEntityType owned)
+    {
+        IEntityType owner = owned;
+        while (owner.FindOwnership() is { } ownership)
+        {
+            owner = ownership.PrincipalEntityType;
+        }
+        return owner
+            .GetDerivedTypesInclusive()
+            .Any(type => model.Settings(type) is not null);
+    }
+
+    private static object?[] Current(
+        EntityEntry entry,
+        IReadOnlyList<IProperty> properties
+    ) =>
+        [
+            .. properties.Select(property =>
+                entry.Property(property).CurrentValue
+            ),
+        ];
 
     private static List<AuditPayloadField> Fields(Root root, bool created)
     {
@@ -907,19 +969,22 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                 );
                 break;
             case EntityState.Added:
+                // An inserted record can have changed again since.
+                object? value =
+                    created && property.IsModified
+                        ? property.OriginalValue
+                        : property.CurrentValue;
                 fields.Add(
                     Hinted(
                         new(
                             name,
                             capture,
                             null,
-                            excluded
-                                ? null
-                                : Provider(metadata, property.CurrentValue)
+                            excluded ? null : Provider(metadata, value)
                         ),
                         declared,
                         null,
-                        property.CurrentValue
+                        value
                     )
                 );
                 break;
@@ -1058,15 +1123,6 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         }
     }
 
-    // Lookup only: the owner's key values as the owned row's FK holds them.
-    private static string Index(IEnumerable<object?> values) =>
-        string.Join(
-            '\u001f',
-            values.Select(value =>
-                Convert.ToString(value, CultureInfo.InvariantCulture)
-            )
-        );
-
     private static string Array(IEnumerable<JsonElement> values) =>
         "["
         + string.Join(",", values.Select(value => value.GetRawText()))
@@ -1094,14 +1150,55 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             Values = values,
         };
 
+    // The key of an owner, with the values compared as EF Core does: as text,
+    // two values of a type without a text of its own would be one.
+    private sealed class PrincipalKey(IKey key, object?[] values)
+        : IEquatable<PrincipalKey>
+    {
+        private readonly IKey _key = key;
+        private readonly object?[] _values = values;
+
+        public bool Equals(PrincipalKey? other) =>
+            other is not null
+            && _key == other._key
+            && _key.Properties.Select(
+                    (property, index) =>
+                        property
+                            .GetKeyValueComparer()
+                            .Equals(_values[index], other._values[index])
+                )
+                .All(equal => equal);
+
+        public override bool Equals(object? obj) => Equals(obj as PrincipalKey);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            for (int index = 0; index < _values.Length; index++)
+            {
+                hash.Add(
+                    _values[index] is { } value
+                        ? _key.Properties[index]
+                            .GetKeyValueComparer()
+                            .GetHashCode(value)
+                        : 0
+                );
+            }
+            return hash.ToHashCode();
+        }
+    }
+
     private sealed class SaveState
     {
         public List<object> Candidates { get; } = [];
         public List<object> Added { get; } = [];
+
+        // Entries that the metric does not have yet.
+        public int Uncounted { get; set; }
         public List<Deferred> Deferred { get; } = [];
-        public Guid TransactionId { get; set; }
-        public long RecordedUtcTicks { get; set; }
-        public bool Nested { get; set; }
+
+        // The deferred records whose entries the save in progress writes.
+        public List<Deferred> Carried { get; } = [];
     }
 
     private sealed class Root(EntityEntry entry, AuditedRecordSettings settings)
@@ -1118,6 +1215,8 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         string Partition,
         AuditActor Actor,
         AuditReason? Reason,
-        string? Authority
+        string? Authority,
+        Guid TransactionId,
+        long RecordedUtcTicks
     );
 }
