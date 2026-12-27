@@ -1128,8 +1128,10 @@ operations. The service does no authorization: the routes ask
   a person looked at is what gets published. Each problem has a code and the
   JSON path of the place. Every node follows the new version at its next move:
   each move reads the number with one query, and no message is needed. A process
-  keeps the definitions it read, up to 4 MiB of JSON for all scopes and for an
-  hour without use; one that it left is read again at the next move.
+  keeps the definitions it read, up to 4 MiB of JSON for all scopes, and reads
+  one that it left again at the next move. One without use for an hour leaves
+  when another is added. `WhereAsync` needs only the states, which are kept apart,
+  up to 40 MiB of memory.
 - **Versions** never change. To go back, load an old version into the draft, add
   the states published since as retired, and publish a new number.
 

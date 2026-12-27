@@ -563,7 +563,10 @@ do: it comes back after a restore. A process keeps the last version of each work
 up to 4 MiB of JSON in all, with at least 4 KiB counted for each one, because a parsed
 definition takes up to 50 times its JSON. One without use for an hour leaves at the next read
 that adds another. When the cache is full, a scope with more than an eighth of it gives way
-first. Nodes need no message to follow a publication, because each move reads the number.
+first. `WhereAsync` needs only the states of each workflow, so they are kept apart by the same
+rules, up to 40 MiB of memory: a list of entities reads no definition again when those of its
+scope are larger than their cache. Nodes need no message to follow a publication, because each
+move reads the number.
 
 A new tenant has no workflow, and a move without one gets `Workflows.NotConfigured`.
 `IWorkflowManagement.SeedAsync(scope, kind, variant, definition)` publishes version 1 when

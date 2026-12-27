@@ -1144,8 +1144,10 @@ operazioni. Il servizio non fa autorizzazione: le route chiedono a
   ha un codice e il percorso JSON del punto. Ogni nodo segue la nuova versione
   alla mossa successiva: ogni mossa legge il numero con una query, e non serve
   nessun messaggio. Un processo tiene le definizioni che ha letto, fino a 4 MiB
-  di JSON per tutti gli scope e per un'ora senza uso; una che ha lasciato viene
-  riletta alla mossa successiva.
+  di JSON per tutti gli scope, e rilegge alla mossa successiva una che ha
+  lasciato. Una senza uso da un'ora esce quando se ne aggiunge un'altra.
+  `WhereAsync` ha bisogno solo degli stati, tenuti a parte, fino a 40 MiB di
+  memoria.
 - **Le versioni** non cambiano mai. Per tornare indietro, carica una vecchia
   versione nella bozza, aggiungi come ritirati gli stati pubblicati da allora e
   pubblica un nuovo numero.
