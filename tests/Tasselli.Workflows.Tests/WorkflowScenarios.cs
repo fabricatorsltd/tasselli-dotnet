@@ -466,6 +466,27 @@ internal static class WorkflowScenarios
         Assert.Equal("new", await StartedAsync(host, Company, "bug"));
         Assert.Equal("waiting", await StartedAsync(host, Company, "BUG"));
 
+        // The scope of each list is compared again after the read.
+        foreach (
+            (string scope, int count) in new[]
+            {
+                (Scope, 3),
+                ("company:ACME", 1),
+            }
+        )
+        {
+            IReadOnlyList<WorkflowSummary> listed =
+                await host.WithManagementAsync(management =>
+                    management.ListAsync(scope, default)
+                );
+            Assert.Equal(count, listed.Count);
+            await using MainDb read = host.Context();
+            IReadOnlyList<WorkflowChoice> chosen = await host
+                .Services.GetRequiredService<WorkflowVersions>()
+                .ChooseAsync(read, scope, "ticket", _ => true, default);
+            Assert.Equal(count, chosen.Count);
+        }
+
         await host.WithManagementAsync(async management =>
         {
             await management.RemoveScopeAsync("company:ACME", default);
