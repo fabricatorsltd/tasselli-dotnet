@@ -1,11 +1,12 @@
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using MimeKit;
 using Tasselli.Application.Mailing;
 
 namespace Tasselli.Mailing;
 
-public static class MailMessageComposer
+public static partial class MailMessageComposer
 {
     public static MimeMessage Create(OutgoingMail message) =>
         Create(message, MailAttachmentPolicy.Default);
@@ -86,8 +87,10 @@ public static class MailMessageComposer
             MimeEntity body = message.InlineImages.IsEmpty
                 ? new BodyBuilder
                 {
-                    TextBody = message.TextBody,
-                    HtmlBody = message.HtmlBody,
+                    TextBody = Lines(message.TextBody),
+                    HtmlBody = message.HtmlBody is { } html
+                        ? Lines(html)
+                        : null,
                 }.ToMessageBody()
                 : Related(message);
             mime.Body = message.Attachments.IsEmpty
@@ -304,7 +307,7 @@ public static class MailMessageComposer
         }
         var related = new MultipartRelated
         {
-            Root = new TextPart("html") { Text = html },
+            Root = new TextPart("html") { Text = Lines(html) },
         };
         try
         {
@@ -315,7 +318,11 @@ public static class MailMessageComposer
             related.Dispose();
             throw new ArgumentException("Invalid inline image.");
         }
-        return [new TextPart("plain") { Text = message.TextBody }, related];
+        return
+        [
+            new TextPart("plain") { Text = Lines(message.TextBody) },
+            related,
+        ];
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
@@ -483,13 +490,6 @@ public static class MailMessageComposer
             || character is '.' or '-' or '_'
         );
 
-    private static MailboxAddress Address(string value)
-    {
-        Check(value, 320);
-        if (
-            !MailboxAddress.TryParse(value, out MailboxAddress? address)
-            || address.Route.Count > 0
-        )
     // Every line of a body ends with CR LF: servers do not agree on what a CR
     // or an LF alone means. Attachments and images keep their bytes.
     private static string Lines(string text) =>
@@ -511,6 +511,13 @@ public static class MailMessageComposer
         }
     }
 
+    private static MailboxAddress Address(string value)
+    {
+        Check(value, 320);
+        if (
+            !MailboxAddress.TryParse(value, out MailboxAddress? address)
+            || address.Route.Count > 0
+        )
         {
             throw new ArgumentException("Invalid mailbox address.");
         }

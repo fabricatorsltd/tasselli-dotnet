@@ -695,6 +695,7 @@
 - Una mail che non rispetta le regole di una mail è `Rejected`, e il suo elemento
   dell'outbox `Failed`. Note di aggiornamento: `SubmitAsync` dei nostri trasporti
   lanciava `ArgumentException`.
+- Ogni a capo nel testo e nell'HTML di una mail viene inviato come CR LF.
 
 ## 0.39.2 (2026-12-24)
 

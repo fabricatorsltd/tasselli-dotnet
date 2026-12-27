@@ -634,6 +634,7 @@
   used only for the server it was saved for. Seal each stored one once (mail setup).
 - A mail that breaks the rules of a mail is `Rejected`, and its outbox item `Failed`.
   Upgrade notes: `SubmitAsync` of our transports threw `ArgumentException` for it.
+- Every line break in the text and the HTML of a mail is sent as CR LF.
 
 ## 0.39.2 (2026-12-24)
 
