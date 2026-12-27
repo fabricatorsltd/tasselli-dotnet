@@ -3122,7 +3122,6 @@
   "One event type as the catalog shows it.",
   "Declares the event types of a host.",
   "Maps the routes through which a tenant manages its webhook subscriptions.",
-  "The route groups MapTasselliWebhooks maps.",
   "Saves in a context of its own; a source key race returns Duplicate.",
   "Validates the shape and writes the payload; reads nothing from the database.",
   "The event.",
