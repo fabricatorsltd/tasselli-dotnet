@@ -154,11 +154,68 @@ app.MapTasselliOpenApi(options =>
 
 Scalar uses the same configured document route. The document and UI entry points
 both require a configured policy, including in Development when supplied.
-Without a policy, production mapping remains disabled. Defaults remain
+Without a policy, production mapping remains disabled, unless the host sets
+`AllowAnonymous`. Defaults remain
 `/openapi/{documentName}.json` and `/scalar` for existing consumers.
 Pass filter registration through the SwaggerGen callback; the product owns its
 endpoint security metadata and filter implementations. A host must adapt its filters
 to the selected Swashbuckle 11 API. Tasselli does not import them.
+
+### Publish a written contract
+
+A host that writes its OpenAPI document by hand gives it to `MapTasselliOpenApi`:
+
+```csharp
+string contract = Path.Combine(app.Environment.ContentRootPath, "contract.yaml");
+app.MapTasselliOpenApi(options =>
+{
+    options.Documents.Add(
+        WrittenOpenApiDocument.FromYaml("v1", File.ReadAllBytes(contract), "Orders API"));
+    options.AllowAnonymous = true;
+    options.IsolatedPage = true;
+    options.TestRequests = !app.Environment.IsProduction();
+});
+```
+
+- **Served as it is.** Tasselli does not parse, check or convert the document, so OpenAPI
+  3.1 stays 3.1. `FromJson` takes JSON. The bytes are read once: a changed file needs a
+  restart. `dotnet publish` leaves a YAML file out: include it in the project with
+  `CopyToPublishDirectory`.
+- **Instead of the generated one.** With one or more written documents the generated
+  document is not published, and the host does not need `AddTasselliOpenApi`. The page
+  lists every written document.
+- **Address.** The name takes the place of `{documentName}` in `DocumentRoutePattern`. When
+  the pattern ends in `.json`, a YAML document ends in `.yaml`: here `/openapi/v1.yaml`.
+- **Who can read it.** Written documents follow the same rule as the generated one: outside
+  Development they need `AuthorizationPolicy` or `AllowAnonymous`.
+
+Each of these options also works alone, and with the generated document:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `AllowAnonymous` | `false` | Everybody can read the documents and the page, in every environment and under a fallback policy. Not together with `AuthorizationPolicy` |
+| `IsolatedPage` | `false` | The page loads nothing from another origin: no remote fonts, telemetry, assistant or link to the hosted client |
+| `TestRequests` | `true` | `false` hides the test requests on the page |
+
+Before you open a publication, read the document as a stranger would: a generated one lists
+every route of the host, internal ones included. An empty `Documents` means the generated
+one, so a host that loads its files from a folder should stop when it finds none. The endpoints carry `IAllowAnonymous`, so a
+middleware of yours that asks for a key has to look at the endpoint metadata. Rate limits
+stay with the host.
+
+`IsolatedPage` sends a `Content-Security-Policy` with a new nonce on each response. Know its
+limits:
+
+- Test requests reach only the origin of the page. When `servers` in the document names
+  another origin, the browser blocks them, and the token request of an OAuth flow too.
+- Images and references at other origins do not load.
+- Styles need `'unsafe-inline'`, because the page writes them while it runs.
+- It replaces a policy that your middleware set before the page ran. One that your host or a
+  proxy sets or adds afterwards does not know the nonce and stops the page: leave this
+  address out there.
+
+Hiding the test requests changes the page only. The API accepts the same calls from any
+other client, so its own checks stay the protection.
 
 ## Logging in APIs and classic workers
 

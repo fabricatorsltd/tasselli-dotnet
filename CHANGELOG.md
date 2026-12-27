@@ -437,6 +437,14 @@
   unlink route counts a password or a passkey only while its login is on. A client
   shows a text for the 409: add another way to sign in first. See the guide
   `identity-http`.
+- `MapTasselliOpenApi` can publish OpenAPI documents written by hand.
+  `OpenApiEndpointOptions.Documents` takes them as JSON or YAML, and they are served byte
+  for byte in place of the generated document. `AllowAnonymous` publishes documents and
+  page to everybody, in production too. `IsolatedPage` keeps the page to its own origin,
+  with a `Content-Security-Policy` and a nonce, and without remote fonts, telemetry or
+  assistant. `TestRequests = false` hides the test requests. Everything is off by default:
+  a host that changes nothing publishes the same document and page. See
+  `host-compatibility`.
 
 ## 0.39.2 (2026-12-24)
 

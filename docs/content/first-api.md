@@ -50,9 +50,10 @@ It is a public demonstration endpoint, not an authentication or tenant model.
 ## Understand the production difference
 
 Stop the process and run with `--environment Production`. `/hello` still works;
-OpenAPI and Scalar are not exposed without an explicit authorization policy. This
-is the default disclosure boundary, not a missing deployment asset. Protect the
-schema and UI with the same product policy when enabling them in production.
+OpenAPI and Scalar are not exposed without an explicit choice. This is the default
+disclosure boundary, not a missing deployment asset. Protect the schema and UI with the
+same product policy when enabling them in production, or
+[publish them to everybody](doc:host-compatibility#publish-a-written-contract).
 
 The example sends no telemetry to an external collector. Configure a trusted OTLP
 endpoint when ready; see [observability](doc:observability). Do not enable response

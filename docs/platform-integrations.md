@@ -21,7 +21,7 @@ and [cache behavior](content/caching.md). Consumers select the release explicitl
 | EF-free FusionCache adapter and compatibility facade | Implemented | Cache behavior and independently restored cache-only package consumer |
 | Serilog JSON, W3C correlation and configurable OpenTelemetry | Implemented | Host composition and log canary tests; real remote collector deployment remains product-owned |
 | HTTP response-start and EF/cache child measurements | Implemented | HTTP/SQLite integration, parallel isolation and production disclosure-policy tests |
-| Swashbuckle and Scalar | Implemented | Real document/UI responses; production routes absent without an explicit policy |
+| Swashbuckle and Scalar | Implemented | Real document/UI responses; production routes absent without an explicit policy or anonymous publication |
 | SignalR notification port/transport | Implemented | Real protocol clients and company-scoped groups; real product subscription policy remains required |
 | Cronos next occurrence | Implemented | UTC, explicit timezone and DST checks; durable scheduling is not implemented |
 | MailKit SMTP and Scriban rendering | Implemented | Loopback SMTP acceptance/rejection, strict inputs, HTML escaping, cancellation and output limits |
@@ -83,7 +83,7 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseTasselliRequestDiagnosticsWithPolicy();
-app.MapTasselliOpenApi(); // Development only unless a policy is supplied.
+app.MapTasselliOpenApi(); // Development only without a policy or AllowAnonymous.
 ```
 
 Register authentication/authorization and their policies in the product before

@@ -471,6 +471,14 @@
   da quel momento la route di scollegamento conta una password o una passkey solo
   mentre il suo login è attivo. Un client mostra un testo per il 409: aggiungi prima
   un altro modo di accedere. Vedi la guida `identity-http`.
+- `MapTasselliOpenApi` può pubblicare documenti OpenAPI scritti a mano.
+  `OpenApiEndpointOptions.Documents` li prende in JSON o YAML, e vengono serviti byte per
+  byte al posto del documento generato. `AllowAnonymous` pubblica documenti e pagina per
+  tutti, anche in produzione. `IsolatedPage` tiene la pagina sulla sua sola origine, con
+  una `Content-Security-Policy` e un nonce, e senza font remoti, telemetria o assistente.
+  `TestRequests = false` nasconde le richieste di prova. Tutto è spento per impostazione
+  predefinita: un host che non cambia nulla pubblica lo stesso documento e la stessa
+  pagina. Vedi `host-compatibility`.
 
 ## 0.39.2 (2026-12-24)
 
