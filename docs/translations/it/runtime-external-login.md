@@ -410,10 +410,10 @@ namespace del client; un host può registrarne una propria prima. Un provider
 disattivato o ricreato nel frattempo risponde 403
 `Authentication.MethodUnavailable` alla route di finish o del secondo fattore e
 chiude la continuazione. `TasselliOidcRegistration.RedeemAsync` solleva
-`StrongAuthenticationException` con lo stesso codice e non registra nulla; lo
-stato lo sceglie la route del prodotto (403 consigliato). `PeekAsync` solleva la
-stessa eccezione e lascia intatto l'handle, che torna utilizzabile se il provider viene
-riabilitato in tempo. Due casi sono voluti:
+`StrongAuthenticationException` con lo stesso codice e non registra nulla;
+`UseTasselliExceptionHandler` risponde 403, quindi la route del prodotto non ha bisogno di
+un filtro. `PeekAsync` solleva la stessa eccezione e lascia intatto l'handle, che torna
+utilizzabile se il provider viene riabilitato in tempo. Due casi sono voluti:
 - Quando il finish passa a un secondo fattore, il provider viene controllato
   solo al completamento del fattore, quindi l'utente può inserire il fattore ed
   essere rifiutato allora. Nessuna sessione viene emessa; costa solo quel passo.

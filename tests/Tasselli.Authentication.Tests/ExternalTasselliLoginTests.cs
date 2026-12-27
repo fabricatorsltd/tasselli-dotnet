@@ -569,7 +569,7 @@ public sealed class ExternalTasselliLoginTests
                     handle = notLinked.GetProperty("registration").GetString(),
                 }
             ),
-            HttpStatusCode.BadRequest,
+            HttpStatusCode.Forbidden,
             "Authentication.MethodUnavailable"
         );
         Assert.Empty(h.Links.Created);

@@ -479,6 +479,12 @@
   `TestRequests = false` nasconde le richieste di prova. Tutto è spento per impostazione
   predefinita: un host che non cambia nulla pubblica lo stesso documento e la stessa
   pagina. Vedi `host-compatibility`.
+- `StrongAuthenticationException.ClientError` traduce
+  `Authentication.MethodUnavailable`, `Authentication.ClientRejected` e
+  `Authentication.CsrfRejected` in un 403, come rispondono le route di Tasselli. Con
+  `UseTasselliExceptionHandler` una route dell'host che ne lascia passare uno, come una
+  route di registrazione esterna, risponde 403 invece di 500, e non ha bisogno di un
+  filtro proprio. Un host che intercetta da sé questi codici non vede differenze.
 
 ## 0.39.2 (2026-12-24)
 

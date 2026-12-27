@@ -1268,7 +1268,6 @@ public sealed class PasswordCredentialTests
             string code in new[]
             {
                 "Authentication.InvalidInput",
-                "Authentication.MethodUnavailable",
                 "Authentication.AccessDenied",
                 "Authentication.Unauthorized",
                 "Authentication.InvalidSession",

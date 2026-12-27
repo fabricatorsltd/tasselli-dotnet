@@ -25,6 +25,21 @@ public sealed class StrongAuthenticationClientErrorTests
         ErrorType.Conflict,
         "The last sign-in method cannot be removed."
     )]
+    [InlineData(
+        "Authentication.MethodUnavailable",
+        ErrorType.Forbidden,
+        "The request is not allowed."
+    )]
+    [InlineData(
+        "Authentication.ClientRejected",
+        ErrorType.Forbidden,
+        "The request is not allowed."
+    )]
+    [InlineData(
+        "Authentication.CsrfRejected",
+        ErrorType.Forbidden,
+        "The request is not allowed."
+    )]
     public void A_listed_code_keeps_its_type_and_description(
         string code,
         ErrorType type,

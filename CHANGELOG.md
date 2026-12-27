@@ -445,6 +445,12 @@
   assistant. `TestRequests = false` hides the test requests. Everything is off by default:
   a host that changes nothing publishes the same document and page. See
   `host-compatibility`.
+- `StrongAuthenticationException.ClientError` translates
+  `Authentication.MethodUnavailable`, `Authentication.ClientRejected` and
+  `Authentication.CsrfRejected` to a 403, as the Tasselli routes answer them. With
+  `UseTasselliExceptionHandler` a route of the host that lets one of them through, such
+  as an external registration route, answers 403 instead of 500, and needs no filter of
+  its own. A host that catches these codes itself sees no change.
 
 ## 0.39.2 (2026-12-24)
 

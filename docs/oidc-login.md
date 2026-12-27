@@ -317,7 +317,7 @@ app.MapPost("/account/register-external/check", async (
         await TasselliOidcRegistration.PeekAsync(http, input.Handle, ct);
     string? refusal = await rules.RefuseAsync(Applicant.Of(seen), ct);
     return Results.Ok(new { refusal }); // the decision, not the identity
-}).AddEndpointFilter(RegistrationErrors.Forbid).RequireRateLimiting("sign-up");
+}).RequireRateLimiting("sign-up");
 
 app.MapPost("/account/register-external", async (
     HttpContext http, RegisterExternalInput input, SignUpRules rules,
@@ -333,7 +333,7 @@ app.MapPost("/account/register-external", async (
     await accounts.CreateAndLinkAsync(registration.Identity, input, ct);
     await TasselliOidcRegistration.ContinueLoginAsync(http, registration, ct);
     return Results.NoContent();
-}).AddEndpointFilter(RegistrationErrors.Forbid).RequireRateLimiting("sign-up");
+}).RequireRateLimiting("sign-up");
 
 // The values the rules need, the same for the look and for the redeem.
 public sealed record Applicant(
@@ -347,37 +347,15 @@ public sealed record Applicant(
         new(identity.ProviderId, identity.Issuer, identity.Subject,
             identity.EmailVerified ? identity.Email : null);
 }
-
-// UseTasselliExceptionHandler answers 400 for Authentication.InvalidProof and has no
-// status for these three codes.
-public static class RegistrationErrors
-{
-    public static async ValueTask<object?> Forbid(
-        EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        try
-        {
-            return await next(context);
-        }
-        catch (StrongAuthenticationException error) when (error.Code
-            is "Authentication.MethodUnavailable"
-                or "Authentication.ClientRejected"
-                or "Authentication.CsrfRejected")
-        {
-            // The same envelope as the exception handler, with status 403.
-            return Result
-                .Failure(Error.Forbidden(error.Code, "The request was refused."))
-                .ToApiResult();
-        }
-    }
-}
 ```
 
 The check is a JSON `POST` with `X-Session-CSRF` from the same browser, like the
 confirm. The look refuses what the redeem refuses, with the same codes:
-`Authentication.InvalidProof` for a handle that is unknown, spent, expired or of another
-client or application, and `Authentication.MethodUnavailable` when external sign-in is
-off or a runtime provider is no longer active. A refused look does not spend the handle
+`Authentication.InvalidProof` (400) for a handle that is unknown, spent, expired or of
+another client or application, and `Authentication.MethodUnavailable` (403) when external
+sign-in is off or a runtime provider is no longer active. A request without the session
+client or its CSRF token gets 403 `Authentication.ClientRejected` or
+`Authentication.CsrfRejected`. A refused look does not spend the handle
 either.
 
 - **A look is advice, and the confirm decides.** Run every rule again after the redeem,

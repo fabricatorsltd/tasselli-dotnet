@@ -428,10 +428,10 @@ enabled, under the same driver, protocol and client namespace; a host can
 register its own first. A provider disabled or recreated in between answers 403
 `Authentication.MethodUnavailable` at the finish or second-factor route and ends
 the continuation. `TasselliOidcRegistration.RedeemAsync` throws
-`StrongAuthenticationException` with the same code and registers nothing; the
-product's route chooses the status (403 recommended). `PeekAsync` throws the same and
-leaves the handle, which works again if the provider is enabled in time. Two cases are
-deliberate:
+`StrongAuthenticationException` with the same code and registers nothing;
+`UseTasselliExceptionHandler` answers 403, so the product's route needs no filter.
+`PeekAsync` throws the same and leaves the handle, which works again if the provider is
+enabled in time. Two cases are deliberate:
 - When the finish hands off to a second factor, the provider is checked only
   when the factor completes, so a user may enter the factor and be refused then.
   No session is issued; it costs only that extra step.

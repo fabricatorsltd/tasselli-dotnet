@@ -893,7 +893,7 @@ public sealed class OidcTasselliLoginTests
         ExternalLogin(options, false);
         await ErrorAsync(
             await browser.RegisterAsync(handle, link: true),
-            HttpStatusCode.BadRequest,
+            HttpStatusCode.Forbidden,
             "Authentication.MethodUnavailable"
         );
         Assert.Equal(0, h.Links.Registered);
@@ -922,7 +922,7 @@ public sealed class OidcTasselliLoginTests
 
         await ErrorAsync(
             await browser.RegisterAsync(handle, link: true),
-            HttpStatusCode.BadRequest,
+            HttpStatusCode.Forbidden,
             "Authentication.MethodUnavailable"
         );
     }

@@ -187,8 +187,7 @@ No new one. In a route of the application these are exceptions, as for the redee
 | `Authentication.MethodUnavailable` | External sign-in is off, or the runtime provider is no longer active |
 | `Authentication.ClientRejected`, `Authentication.CsrfRejected` | The request is not a valid write of a browser client |
 
-`UseTasselliExceptionHandler` answers 400 for the first row. It has no status for the
-others, so the route has to catch them, with 403 recommended.
+`UseTasselliExceptionHandler` answers 400 for the first row and 403 for the others.
 
 ### Which sign-ins it covers
 

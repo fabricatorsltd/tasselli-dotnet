@@ -552,7 +552,9 @@ public class StrongAuthenticationException : Exception, IRetryAfterException
     /// 401 for Authentication.AccountChangeProofRequired (an
     /// AccountChangeProofRequiredError) and 409 for
     /// Authentication.RecentFactorCooldown (a RecentFactorCooldownError);
-    /// null for every other code.
+    /// 403 for Authentication.MethodUnavailable,
+    /// Authentication.ClientRejected and Authentication.CsrfRejected, as on
+    /// the Tasselli routes; null for every other code.
     /// </summary>
     public Error? ClientError =>
         MappedError
@@ -621,6 +623,12 @@ public class StrongAuthenticationException : Exception, IRetryAfterException
             RecentFactorCooldownError.DefaultCode => Error.Conflict(
                 Code,
                 "A recently enrolled factor cannot remove this factor yet."
+            ),
+            "Authentication.MethodUnavailable"
+            or "Authentication.ClientRejected"
+            or "Authentication.CsrfRejected" => Error.Forbidden(
+                Code,
+                "The request is not allowed."
             ),
             _ => null,
         };
