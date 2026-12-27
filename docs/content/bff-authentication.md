@@ -143,7 +143,8 @@ a fixed provider; the answer is the session, the second-factor prompt, or 403
 
 The BFF must forward every Tasselli cookie and header in both directions, and
 preserve each `Set-Cookie` header individually. With the default
-`CookiePrefix` of `__Host-tasselli-`:
+`CookiePrefix` of `__Host-tasselli-`, which the names with `tasselli.` and
+`.AspNetCore.` do not follow:
 
 | Cookie | Written by | Purpose |
 | --- | --- | --- |
@@ -152,7 +153,10 @@ preserve each `Set-Cookie` header individually. With the default
 | `__Host-tasselli-client` | session context, login | Session client binding |
 | `__Host-tasselli-context` | session grants | Signed session assertion; only with `AddTasselliSessionAssertions` |
 | `__Host-tasselli-continuation` | OIDC callback | Sealed outcome of an OIDC login for 5 minutes; only with `AddTasselliIdentityOidcLogin` |
-| `__Host-tasselli.oidc.*`, `__Host-tasselli.external.*` | OIDC begin and callback | Intent, correlation and nonce state, including their deletions |
+| `__Host-tasselli-reauthentication` | OIDC callback of a reauthentication | Sealed outcome of a provider reauthentication; only with `AddTasselliIdentityOidcReauthentication` |
+| `__Host-tasselli.oidc.*` | Begin and callback of a fixed provider | Intent state, including its deletion |
+| `.AspNetCore.Correlation.*`, `.AspNetCore.OpenIdConnect.Nonce.*` | Begin and callback of a fixed provider | Correlation and nonce state of ASP.NET Core, including their deletions. They do not have the `__Host-` prefix, and a sign-in without them is refused |
+| `__Host-tasselli.external.*` | Begin and callback of a runtime provider | Intent, correlation and nonce state, including their deletions |
 | `__Host-tasselli-rf` | A second-factor login that asked to remember the device | The remembered factor secret; only with `RememberedFactor` in [conditional access](doc:conditional-access#weaker-skip-the-second-factor-on-a-remembered-device-inside-a-zone) |
 
 Browser writes also need the `X-Session-CSRF` header, and native clients the

@@ -250,9 +250,10 @@ app.MapPost("/account/register-external", async (
         await TasselliOidcRegistration.RedeemAsync(http, input.Handle);
     OidcExternalIdentity identity = registration.Identity;
 
-    // Product rules: terms, invitations, uniqueness. Trust the email only when
-    // identity.EmailVerified is true, and never attach the identity to an
-    // existing account because the email matches.
+    // Product rules: terms, invitations, uniqueness. EmailVerified is the word of
+    // the provider: enough from one you trust yourself, such as Google. For one that
+    // a customer configures, confirm the address with a mail of your own. Never
+    // attach the identity to an existing account because the email matches.
     AuthenticationSubject subject = await accounts.CreateAsync(identity, input);
     await accounts.LinkAsync(subject, identity); // ResolveAsync now finds it
 
@@ -306,7 +307,11 @@ login was validated.
 and provider `amr` and `acr` never count as local MFA. An OIDC link begin
 (`OidcLoginPurpose.Link`) inside an impersonation session answers 409
 `Impersonation.ActorRefused`, because linking an identity the staff member
-controls to the target would outlive the impersonation.
+controls to the target would outlive the impersonation. The bridge asks the registered
+`IStrongAuthenticationAuthority` who acts. In a host that registers none, or whose own
+authority throws `StrongAuthenticationException` for this request, the link goes on and
+your rule for links has to refuse a staff member itself. The authority of
+`AddTasselliIdentity` answers for every session.
 
 ### Check an identity before the sign-up
 
@@ -419,6 +424,11 @@ validation accepts only signed RS256 ID tokens with a well-formed payload (numer
 `exp`/`iat`/`nbf`, fractional allowed) and, for several audiences, `azp` equal to
 the ClientId; Apple's ES256 client secret is a different credential. Native and web client audiences must be configured explicitly.
 Microsoft sign-in requests no Graph grant: mailbox OAuth consent remains separate.
+A callback body over 32 KiB is refused while it is read, whether or not the request
+names its length.
+
+A logout that the provider starts (front-channel or back-channel) is not supported:
+the session of the product goes on until it ends or your code revokes it.
 
 ## Evidence and limits
 
@@ -577,7 +587,9 @@ provider. Correlation/nonce and intent cookies are Secure/HttpOnly, root-path,
 host-only cookies; through the BFF they belong to `app.example.test`, not the API
 origin. Do not follow provider redirects server-side or flatten Set-Cookie headers.
 Do not change Apple's cross-site form-post SameSite behavior. A missing or mismatched
-correlation cookie still fails before product completion.
+correlation cookie still fails before product completion. For the fixed providers the
+correlation and nonce cookies have the names of ASP.NET Core; see
+[the cookies a BFF forwards](doc:bff-authentication#forward-the-tasselli-cookies-and-headers).
 
 The product's completion port records a client-bound local result; the BFF can
 redeem that result using its original pending ContextId and set its own session
@@ -934,7 +946,7 @@ your own: both are called, in registration order.
 | --- | --- |
 | Rows | One row per authority, provider account and OAuth client id. One Apple account that signed in on the web (services id) and in the app (bundle id) has two grants at Apple and two rows; a login replaces only its own client's row. |
 | What is kept | The refresh token, or an access token that has no expiry. Never a token that expires, and never an access token over a stored refresh token: a returning Google user's code exchange carries none. The token, issuer, provider subject and runtime account namespace are protected with `ISecretProtector` under the scope of the authority and the provider id; the table holds no provider subject in clear and no email or name. The account is looked up by an HMAC-SHA256 of the provider id, issuer and subject under a random key that the first node makes and keeps in a row of the same table, wrapped with `ISecretProtector`, so a database reader cannot recompute it from a public id such as a GitHub user id. Each process wraps that row again with the current Data Protection key on its first read, so key rotation does not strand it. A Data Protection key must reach every node before it becomes active, as it does with the default key ring settings: a row wrapped with a key other nodes do not have yet makes the account lookup unreadable for the whole fleet, not for one grant. A node that cannot read it revokes and deletes nothing: its pruner waits and an erasure keeps the rows and asks for a rerun. Never delete that row, since the existing rows can no longer be found or checked without it. A missing row while grants are left counts as one that cannot be read: no node makes a new key, a login stores nothing, `BindAsync` and `ReplaceAsync` throw `InvalidOperationException`, and the rows wait until the row is restored from a backup. |
-| Replacement | A new login for the same account and client replaces that row's material. The replaced token is never revoked, because Google ends the whole grant on any revocation and Apple's revocation ends the user's authorization of the client, so revoking the old token could end the new grant. A login that names no subject keeps an existing binding, and a row queued for revocation by an unlink goes back to active. |
+| Replacement | A new login for the same account and client replaces that row's material. The replaced token is never revoked, because Google ends the whole grant on any revocation and Apple's revocation ends the user's authorization of the client, so revoking the old token could end the new grant. The drivers of runtime providers follow the same rule, because Tasselli cannot know whether another provider ends one token or the whole grant: a replaced token lives until it expires at the provider. A login that names no subject keeps an existing binding, and a row queued for revocation by an unlink goes back to active. |
 | Hosts that refresh tokens | Call `IProviderGrantStore.ReplaceAsync(account, oauthClientId, token, type, ct)` after a refresh, or the store may revoke a token the provider already rotated away. A row that does not exist is left alone. A write that conflicts with another write to the row reads it again; after five conflicts in a row the call throws `DbUpdateConcurrencyException`, so retry it. |
 
 **Binding.** A row is bound to the local subject when `ProviderTokens.Subject` is set at

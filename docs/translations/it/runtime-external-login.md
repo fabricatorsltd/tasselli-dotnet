@@ -34,8 +34,12 @@ e schermate restano responsabilità del consumer.
 
 Scope non impostati usano i default del driver (`openid email` per OIDC, nessuno
 scope per OAuth). Una lista esplicita li sostituisce; OIDC richiede `openid`.
-PKCE è attivo per default e disabilitarlo richiede un consenso esplicito nella
-policy dell'host. Anche la riautenticazione OIDC richiede un'abilitazione del
+PKCE è attivo per default. Per un provider OIDC che lo rifiuta, imposta
+`AllowPkceDisabled` nel driver e `UsePkce = false` nella definizione: il nonce dell'ID
+token lega comunque il codice al browser che lo ha chiesto. OAuth non ha un nonce, quindi
+un driver OAuth con `AllowPkceDisabled` ferma l'avvio con una `ArgumentException`, e una
+definizione che disattiva PKCE viene rifiutata. Un server che non conosce PKCE ignora i
+parametri in più, come chiede la specifica OAuth. Anche la riautenticazione OIDC richiede un'abilitazione del
 driver e della configurazione. OAuth non dimostra un'autenticazione recente.
 
 ## Adapter OAuth estendibili
@@ -327,8 +331,15 @@ I passi di inizio, callback e finish sono quelli del percorso fisso. La callback
 | `ProviderId` | `ExternalAccount.LinkProviderId`: `external.` e 43 caratteri base64url |
 | `ExternalAccount` | `ExternalAccountNamespace(Protocol, DriverId, TenantId, ProviderId, ClientNamespace)` |
 | `Issuer`, `Subject` | l'issuer configurato e il subject stabile del provider |
-| `Email`, `EmailVerified`, `DisplayName`, `PictureUrl` | solo presentazione |
+| `Email`, `EmailVerified`, `DisplayName`, `PictureUrl` | ciò che dice il provider, vedi sotto |
 | `ProviderAuthenticatedAt` | `auth_time` firmato per OIDC; sempre null per OAuth |
+
+`EmailVerified` è la parola del provider, e un provider configurato da un cliente può
+dirlo di qualsiasi indirizzo. Usalo per precompilare un modulo di registrazione o per
+saltare la mail di conferma con un provider di cui ti fidi tu, come Google. Detto dal
+provider di un cliente non prova nulla fuori da quel cliente: conferma l'indirizzo con una
+mail tua prima di considerarlo verificato, e non cercare, collegare o unire mai un account
+in base ad esso.
 
 Indicizza il collegamento per `ProviderId`, `Issuer` e `Subject`, mai per email.
 `LinkProviderId` è uno SHA-256 di protocollo, driver, tenant, provider e
@@ -342,6 +353,20 @@ client ne avvia di nuovi. `ListLinkedProvidersAsync`, `UnlinkAsync` e
 subject non collegato risponde 403 `Authentication.AccountNotLinked` con un
 handle di registrazione; l'identità registrata conserva `ExternalAccount`, così
 il prodotto la collega con la stessa chiave.
+
+### Limitare ciò che il provider di un cliente può aprire
+
+Chi gestisce il provider di un cliente decide chi accede tramite quel provider, quindi può
+entrare come ogni account collegato. Nessun controllo di Tasselli può distinguerlo. Tieni
+questo potere dentro il cliente:
+
+- Fai aprire a un provider del tenant A solo sessioni per il tenant A. Leggi
+  `ExternalAccount.TenantId` dell'identità in `ILoginProviderLinks.ResolveAsync`, rispondi
+  null per un account che non appartiene a quel tenant, e nelle tue regole di accesso non
+  ammettere altri tenant per una sessione iniziata lì.
+- A una persona che appartiene a più tenant chiedi un altro accesso, o un fattore che ha
+  presso di te, prima che la sessione raggiunga un secondo tenant.
+- Non far accedere il tuo staff tramite il provider di un cliente.
 
 ### Salvare gli intenti
 
@@ -613,7 +638,9 @@ Per URL scelti da tenant o clienti, senza un elenco fisso di origini, usa invece
 [client protetto](doc:guarded-http); entrambi condividono il nucleo di connessione e
 la regola degli indirizzi.
 La cache dei soli metadata/chiavi pubbliche ha 128 elementi, cinque minuti di
-scadenza scorrevole e quindici assoluta, separati per binding. Non si accumulano
+scadenza scorrevole e quindici assoluta, separati per binding. Con più di 128 provider in
+uso insieme gli accessi restano corretti, ma quelli che non trovano posto nella cache
+rileggono ogni volta il documento di discovery e le chiavi. Non si accumulano
 schemi globali per ogni tenant.
 
 Sono supportati client confidenziali con `client_secret_post` e
@@ -623,3 +650,28 @@ OIDC native già esistenti mantengono le proprie regole audience/nonce. Gli erro
 pubblici sono sanitizzati; i log verbosi degli handler sono disabilitati perché
 possono contenere stato, cookie e risposte del provider. Il prodotto mantiene
 l'audit applicativo senza serializzare record riservati o credenziali.
+
+Una callback di accesso rifiutata lascia una riga nella categoria di log
+`Tasselli.Authentication.OpenIdConnect.ExternalLoginBridge`, con l'id del provider, l'id
+del tenant e un motivo fisso:
+
+| Motivo | Significato | Livello |
+| --- | --- | --- |
+| `Credentials` | Il client secret manca o il provider lo ha rifiutato | Warning |
+| `Exchange` | Il provider non ha scambiato il codice | Warning |
+| `Issuer` | La risposta indica un altro issuer, o manca quello promesso dai metadata | Warning |
+| `IdToken` | L'ID token manca o non è valido | Warning |
+| `Profile` | Il provider non ha dato un'identità utilizzabile | Warning |
+| `Configuration` | Nel frattempo il provider è stato disattivato, cambiato o rimosso | Warning |
+| `Refused` | La persona o il provider ha rifiutato | Information |
+| `Other` | Tutto il resto: una pagina aperta due volte, un cookie mancante, un completamento che ha rifiutato | Information |
+
+Una risposta il cui stato non è stato scritto da questo host, o arrivata troppo tardi, non
+nomina alcun provider e non scrive righe. Per il codice di errore esatto del provider esegui
+una [prova di connessione](doc:runtime-external-login#test-a-provider-before-you-enable-it).
+
+Un logout avviato dal provider, front-channel o back-channel di OpenID Connect, non è
+supportato: Tasselli non espone un indirizzo per riceverlo, e una persona rimossa presso il
+provider mantiene la sessione qui finché non termina. Tieni brevi le sessioni di questi
+account, oppure revocale dal tuo codice quando il provider ti avvisa, per esempio con la sua
+API di provisioning.

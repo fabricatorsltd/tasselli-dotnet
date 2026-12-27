@@ -36,7 +36,12 @@ for product-owned persistence; do not put secrets in definitions, state or logs.
 
 An unset scope list uses the driver's defaults (`openid email` for OIDC, an empty
 list for OAuth); an explicit list replaces them. OIDC must include `openid`.
-PKCE is enabled by default. Disabling it requires explicit trusted driver opt-in.
+PKCE is enabled by default. For an OIDC provider that refuses it, set
+`AllowPkceDisabled` on the driver and `UsePkce = false` in the definition: the nonce of
+the ID token still ties the code to the browser that asked for it. OAuth has no nonce, so
+an OAuth driver with `AllowPkceDisabled` stops the start with an `ArgumentException`, and
+a definition that turns PKCE off is refused. A server that does not know PKCE ignores
+the extra parameters, as the OAuth specification asks.
 The driver must also explicitly permit OIDC reauthentication before a tenant
 configuration can enable it. OAuth never supplies fresh authentication evidence.
 
@@ -351,8 +356,14 @@ The begin, callback and finish steps are those of the fixed path. The callback i
 | `ProviderId` | `ExternalAccount.LinkProviderId`: `external.` and 43 base64url characters |
 | `ExternalAccount` | `ExternalAccountNamespace(Protocol, DriverId, TenantId, ProviderId, ClientNamespace)` |
 | `Issuer`, `Subject` | the configured issuer and the stable provider subject |
-| `Email`, `EmailVerified`, `DisplayName`, `PictureUrl` | presentation only |
+| `Email`, `EmailVerified`, `DisplayName`, `PictureUrl` | what the provider says, see below |
 | `ProviderAuthenticatedAt` | signed `auth_time` for OIDC; always null for OAuth |
+
+`EmailVerified` is the word of the provider, and a provider that a customer configures
+can say it of any address. Use it to fill in a sign-up form or to skip the confirmation
+mail for a provider you trust yourself, such as Google. From the provider of a customer
+it proves nothing outside that customer: confirm the address with a mail of your own
+before you treat it as verified, and never find, link or merge an account by it.
 
 Key the link by `ProviderId`, `Issuer` and `Subject`, never by email. The
 `LinkProviderId` is a SHA-256 of protocol, driver, tenant, provider and client
@@ -365,6 +376,20 @@ and `DELETE /login-providers/{providerId}` take the same `LinkProviderId`. A
 subject that is not linked answers 403 `Authentication.AccountNotLinked` with a
 registration handle; the registered identity keeps `ExternalAccount`, so the
 product links it under the same key.
+
+### Limit what a customer's provider can open
+
+Whoever runs the provider of a customer decides who signs in through it, so they can
+sign in as every account linked to it. No check in Tasselli can tell the difference. Keep
+that power inside the customer:
+
+- Let a provider of tenant A open sessions for tenant A only. Read
+  `ExternalAccount.TenantId` of the identity in `ILoginProviderLinks.ResolveAsync`,
+  answer null for an account that does not belong to that tenant, and admit no other
+  tenant in your access rules for a session that began there.
+- For a person who belongs to several tenants, ask for another sign-in, or for a factor
+  the person holds with you, before the session reaches a second tenant.
+- Do not let your own staff sign in through the provider of a customer.
 
 ### Store the intents
 
@@ -650,7 +675,9 @@ used for the actual connection; private destinations require a trusted-host
 `AllowPrivateNetwork` opt-in, with certificate validation retained. Responses are
 bounded to 1 MiB and requests to 15 seconds. Metadata/key caches contain only
 public data, have 128 entries with five-minute sliding/fifteen-minute absolute
-expiry, and are isolated by complete configuration binding. Named authentication
+expiry, and are isolated by complete configuration binding. With more than 128 providers
+in use at once, sign-ins stay correct, but those that find no place in the cache read
+the discovery document and the keys again each time. Named authentication
 options are request-local and do not accumulate tenant schemes globally.
 
 Confidential clients support `client_secret_post` and `client_secret_basic`.
@@ -661,3 +688,27 @@ Normal errors disclose only a safe code. Framework challenge/token-error logging
 is suppressed on these request-local handlers because it can contain state,
 cookies and provider response bodies. Products should log sanitized admission
 outcomes and their own audit without serializing the server-only records.
+
+A refused callback of a sign-in leaves one line in the log category
+`Tasselli.Authentication.OpenIdConnect.ExternalLoginBridge`, with the provider id, the
+tenant id and one fixed reason:
+
+| Reason | Meaning | Level |
+| --- | --- | --- |
+| `Credentials` | The client secret is missing or the provider refused it | Warning |
+| `Exchange` | The provider did not exchange the code | Warning |
+| `Issuer` | The answer names another issuer, or lacks the one the metadata promise | Warning |
+| `IdToken` | The ID token is missing or not valid | Warning |
+| `Profile` | The provider gave no usable identity | Warning |
+| `Configuration` | The provider was disabled, changed or removed meanwhile | Warning |
+| `Refused` | The person or the provider declined | Information |
+| `Other` | Everything else: a page opened twice, a missing cookie, a completion that refused | Information |
+
+An answer whose state this host did not write, or that came too late, names no provider
+and writes no line. For the exact error code of the provider, run a
+[connection test](doc:runtime-external-login#test-a-provider-before-you-enable-it).
+
+A logout that the provider starts, OpenID Connect front-channel or back-channel logout, is
+not supported: Tasselli maps no address for it, and a person removed at the provider keeps
+the session here until it ends. Keep the sessions of these accounts short, or revoke them
+from your own code when the provider tells you, for example through its provisioning API.
