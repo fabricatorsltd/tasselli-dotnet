@@ -1,6 +1,6 @@
 # RFC 0025: Signed calls between services
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/54

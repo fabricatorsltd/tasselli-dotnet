@@ -110,7 +110,7 @@ Proposed until a change accepts it.
 | [0022](0022-mailboxes-connected-by-consent.md) | Mailboxes connected by consent | Accepted | Not scheduled |
 | [0023](0023-workflows.md) | Workflows drawn at run time | Proposed | Not scheduled |
 | [0024](0024-provider-connection-test.md) | Test the connection of a sign-in provider | Accepted | Not scheduled |
-| [0025](0025-signed-service-calls.md) | Signed calls between services | Proposed | Not scheduled |
+| [0025](0025-signed-service-calls.md) | Signed calls between services | Accepted | Not scheduled |
 | [0026](0026-audit-status-webhook-groups-queued-traces.md) | Audit status, webhook groups and queued traces | Accepted | Not scheduled |
 | [0027](0027-look-at-a-registration.md) | Look at a registration before the sign-up | Accepted | Not scheduled |
 | [0028](0028-files-through-the-bff.md) | Files through the BFF | Accepted | Not scheduled |
