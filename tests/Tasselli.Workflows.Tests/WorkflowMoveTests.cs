@@ -238,6 +238,65 @@ public sealed class WorkflowMoveTests
     }
 
     [Fact]
+    public async Task The_variant_that_was_loaded_chooses_the_workflow()
+    {
+        await using HelpdeskHost<MainDb> host = await StartAsync();
+        await host.SeedAsync(
+            Definition(
+                    Go("")
+                        + """, { "key": "auto", "from": ["new"], "to": "waiting", "label": { "en": "Auto" }, "trigger": "answered" }"""
+                )
+                .Replace(
+                    "\"states\": [",
+                    """
+                    "states": [{ "key": "triage", "label": { "en": "Triage" }, "category": "to-do" },
+                    """,
+                    StringComparison.Ordinal
+                ),
+            "bug"
+        );
+        Guid id = await host.TicketAsync();
+        await host.WorkAsync(async workflows =>
+        {
+            await using MainDb db = host.Context();
+            Ticket ticket = await ReadAsync(db, id);
+            // The request names the variant with the rules it likes.
+            ticket.TypeKey = "bug";
+            WorkflowView view = await workflows.ViewAsync(
+                db,
+                ticket,
+                Anna,
+                null,
+                default
+            );
+            Assert.DoesNotContain(view.Transitions, button =>
+                button.Key == "go"
+            );
+            Assert.Equal(
+                WorkflowErrors.NotAllowed,
+                await CodeAsync(() =>
+                    workflows.MoveAsync(db, ticket, "go", Anna, null, default)
+                )
+            );
+            Assert.Null(
+                await workflows.TriggerAsync(
+                    db,
+                    ticket,
+                    "answered",
+                    Job,
+                    default
+                )
+            );
+
+            // The host that changes the variant places the entity in the same save.
+            await workflows.PlaceAsync(db, ticket, "triage", Job, default);
+            await workflows.SaveAsync(db, default);
+        });
+        Ticket stored = await host.StoredAsync(id);
+        Assert.Equal(("triage", "bug"), (stored.State, stored.TypeKey));
+    }
+
+    [Fact]
     public async Task The_values_of_columns_meet_conditions_and_texts()
     {
         await using HelpdeskHost<MainDb> host =

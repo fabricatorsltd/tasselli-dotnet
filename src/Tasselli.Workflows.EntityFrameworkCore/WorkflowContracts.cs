@@ -5,13 +5,14 @@ using Tasselli.Kernel.Security.Authorization;
 namespace Tasselli.Workflows.EntityFrameworkCore;
 
 /// <summary>
-/// Reads and changes the state of an entity as its workflow says. Every call
-/// takes the context that tracks the entity, and a move is saved with
-/// whatever else that context holds. A refusal is a WorkflowException. When a
-/// move fails after the state was set, or its save fails, the context cannot
-/// save any more: use a new one, or ChangeTracker.Clear() and read the entity
-/// again. An entity is loaded by a query: one that was attached from a request
-/// carries values that nobody read.
+/// Reads and changes the state of an entity as its workflow says. Every
+/// call takes the context that tracks the entity, and a move is saved with
+/// whatever else that context holds. A refusal is a WorkflowException. When
+/// a move fails after the state was set, or its save fails, the context
+/// cannot save any more: use a new one, or ChangeTracker.Clear() and read
+/// the entity again. Detaching every entry one by one also makes a refused
+/// context save again: use Clear(). An entity is loaded by a query: one that
+/// was attached from a request carries values that nobody read.
 /// </summary>
 public interface IWorkflows
 {
@@ -69,7 +70,14 @@ public interface IWorkflows
     )
         where TEntity : class;
 
-    /// <summary>SaveChangesAsync, with Workflows.Changed when an entity moved here was changed by someone else.</summary>
+    /// <summary>
+    /// SaveChangesAsync, with Workflows.Changed when an entity moved here was
+    /// changed by someone else. In a serializable or snapshot transaction the
+    /// database refuses the later save itself, as a DbUpdateException. When the
+    /// answer of a commit is lost, a retrying strategy can report
+    /// Workflows.Changed or a DbUpdateException for the caller's own move,
+    /// which is stored once with its effects.
+    /// </summary>
     Task SaveAsync(DbContext db, CancellationToken cancellationToken);
 
     /// <summary>The states of a workflow, in the order of the administrator and with the retired ones, for a board or a filter.</summary>

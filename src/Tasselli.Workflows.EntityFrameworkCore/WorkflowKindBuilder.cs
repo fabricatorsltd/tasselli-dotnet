@@ -109,7 +109,13 @@ public sealed class WorkflowKindBuilder<TEntity>
         return this;
     }
 
-    /// <summary>The property with the subtype that can have a workflow of its own. A value that is no key, or has no published workflow, uses the workflow without variant.</summary>
+    /// <summary>
+    /// The property with the subtype that can have a workflow of its own. A
+    /// value that is no key, or has no published workflow, uses the workflow
+    /// without variant. A loaded entity follows the variant that was loaded,
+    /// whatever a request changed; only PlaceAsync follows the one in memory,
+    /// so a host that changes the variant calls it in the same save.
+    /// </summary>
     public WorkflowKindBuilder<TEntity> Variant(
         Expression<Func<TEntity, string?>> property
     )
@@ -123,7 +129,22 @@ public sealed class WorkflowKindBuilder<TEntity>
         Expression<Func<TEntity, DateTimeOffset?>> property
     )
     {
-        _since = Property(property);
+        PropertyInfo column = Property(property);
+        if (
+            (
+                Nullable.GetUnderlyingType(column.PropertyType)
+                ?? column.PropertyType
+            ) != typeof(DateTimeOffset)
+        )
+        {
+            throw new InvalidOperationException(
+                "The workflow kind '"
+                    + _key
+                    + "' needs a DateTimeOffset for Since: "
+                    + column.Name
+            );
+        }
+        _since = column;
         return this;
     }
 

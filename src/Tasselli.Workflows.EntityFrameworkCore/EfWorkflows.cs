@@ -175,7 +175,13 @@ internal sealed class EfWorkflows(
         where TEntity : class
     {
         ArgumentNullException.ThrowIfNull(state);
-        Opened opened = await OpenAsync(db, entity, actor, cancellationToken)
+        Opened opened = await OpenAsync(
+                db,
+                entity,
+                actor,
+                cancellationToken,
+                place: true
+            )
             .ConfigureAwait(false);
         opened.RequireNoMove();
         string? from =
@@ -303,7 +309,8 @@ internal sealed class EfWorkflows(
         DbContext db,
         object entity,
         PermissionActor actor,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool place = false
     )
     {
         ArgumentNullException.ThrowIfNull(db);
@@ -327,9 +334,18 @@ internal sealed class EfWorkflows(
         await versions
             .RequireStoreAsync(db, scope, cancellationToken)
             .ConfigureAwait(false);
-        string? variant = kind.Variant is { } property
-            ? (string?)entry.Property(property).CurrentValue
-            : null;
+        // Rules are those of the variant that was loaded: a request can have changed the one in memory. A placement
+        // follows a variant that the host changed.
+        string? variant = null;
+        if (kind.Variant is { } property)
+        {
+            PropertyEntry named = entry.Property(property);
+            variant = (string?)(
+                place || entry.State == EntityState.Added
+                    ? named.CurrentValue
+                    : named.OriginalValue
+            );
+        }
         return new Opened(
             db,
             entry,

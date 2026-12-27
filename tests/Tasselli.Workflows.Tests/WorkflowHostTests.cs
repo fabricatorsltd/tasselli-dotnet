@@ -105,6 +105,7 @@ public sealed class WorkflowHostTests
         Refuse(foreign, kind => kind.State(t => t.Parent!.State));
         Refuse(foreign, kind => kind.Field("parent", t => t.Parent!.Subject));
         Refuse(foreign, kind => kind.Field("length", t => t.Subject.Length));
+        Refuse("needs a DateTimeOffset", kind => kind.Since(t => t.ClosedAt));
         Refuse(untyped, kind => kind.Field("parent", t => t.Parent));
         Refuse(untyped, kind => kind.Field("score", t => t.Score));
         Refuse(untyped, kind => kind.Field("channels", t => t.Channels));

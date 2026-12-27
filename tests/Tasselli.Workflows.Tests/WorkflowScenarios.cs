@@ -229,6 +229,72 @@ internal static class WorkflowScenarios
         Assert.Equal(("new", "Only this"), (stored.State, stored.Subject));
     }
 
+    // Someone else made the same move, and the entity is read again before the save.
+    public static async Task A_reloaded_entity_does_not_end_the_move(
+        bool server
+    )
+    {
+        await using HelpdeskHost<MainDb> host = await StartAsync(server);
+        Guid id = await host.TicketAsync(change: Closable);
+
+        await host.WorkAsync(async workflows =>
+        {
+            await using MainDb db = host.Context();
+            Ticket ticket = await ReadAsync(db, id);
+            await workflows.MoveAsync(db, ticket, "close", Anna, null, default);
+            await MoveAsync(host, id, "close");
+            await db.Entry(ticket).ReloadAsync();
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                workflows.SaveAsync(db, default)
+            );
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                db.SaveChangesAsync()
+            );
+        });
+
+        Assert.Single(await host.NotesAsync());
+    }
+
+    public static async Task A_savepoint_takes_a_move_back(bool server)
+    {
+        await using HelpdeskHost<MainDb> host = await StartAsync(server);
+        Guid id = await host.TicketAsync(change: Closable);
+
+        await host.WorkAsync(async workflows =>
+        {
+            await using MainDb db = host.Context();
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            await transaction.CreateSavepointAsync("before");
+            Ticket ticket = await ReadAsync(db, id);
+            await workflows.MoveAsync(db, ticket, "close", Anna, null, default);
+            await workflows.SaveAsync(db, default);
+            await transaction.RollbackToSavepointAsync("before");
+
+            // The entity in memory is closed and its row is not.
+            await workflows.TriggerAsync(db, ticket, "answered", Job, default);
+            Assert.Equal(
+                WorkflowErrors.Changed,
+                await CodeAsync(() => workflows.SaveAsync(db, default))
+            );
+            db.ChangeTracker.Clear();
+            await workflows.MoveAsync(
+                db,
+                await ReadAsync(db, id),
+                "wait",
+                Anna,
+                null,
+                default
+            );
+            await workflows.SaveAsync(db, default);
+            await transaction.CommitAsync();
+        });
+
+        Assert.Equal("waiting", (await host.StoredAsync(id)).State);
+        Assert.Empty(await host.NotesAsync());
+    }
+
     public static async Task A_rollback_leaves_nothing(bool server)
     {
         await using HelpdeskHost<MainDb> host = await StartAsync(server);

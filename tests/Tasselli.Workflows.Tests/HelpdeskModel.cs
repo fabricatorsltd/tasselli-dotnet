@@ -25,6 +25,7 @@ internal sealed class Ticket
     public string CompanyId { get; set; } = "";
     public string State { get; set; } = "";
     public DateTimeOffset? StateSince { get; set; }
+    public DateTime? ClosedAt { get; set; }
     public string? TypeKey { get; set; }
     public string Subject { get; set; } = "Printer on fire";
     public string? Resolution { get; set; }

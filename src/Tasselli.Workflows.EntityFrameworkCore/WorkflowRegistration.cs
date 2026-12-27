@@ -56,12 +56,13 @@ public static class WorkflowRegistration
     }
 
     /// <summary>
-    /// Registers IWorkflows and IWorkflowManagement as scoped services over
-    /// the databases of the ITenantDatabaseRouter (a host with one database
+    /// Registers IWorkflows and IWorkflowManagement as scoped services over the
+    /// databases of the ITenantDatabaseRouter (a host with one database
     /// registers AddTasselliSingleTenantDatabase), and the check of every save
     /// of TContext, which refuses a state that was set without its workflow.
     /// Call it for each context that maps a kind, after AddTasselliWorkflows
-    /// and before AddTasselliTenantRows. The host maps the tables with
+    /// and before AddTasselliTenantRows. An interceptor registered after it can
+    /// still change a state unseen. The host maps the tables with
     /// ApplyTasselliWorkflows and the state with HasWorkflowState; start fails
     /// when either is missing, when no such context maps a kind, and when a
     /// declared permission is not in the PermissionCatalog. It reads no

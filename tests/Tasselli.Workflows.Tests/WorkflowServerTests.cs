@@ -1,4 +1,9 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Integrations.Tests;
+using static Tasselli.Workflows.Tests.Helpdesk;
+using static Tasselli.Workflows.Tests.WorkflowScenarios;
 
 namespace Tasselli.Workflows.Tests;
 
@@ -77,4 +82,72 @@ public sealed class WorkflowServerTests
         WorkflowScenarios.The_limit_of_one_scope_leaves_the_others_alone(
             server: true
         );
+
+    [PostgresFact]
+    public Task A_reloaded_entity_does_not_end_the_move() =>
+        WorkflowScenarios.A_reloaded_entity_does_not_end_the_move(server: true);
+
+    [PostgresFact]
+    public Task A_savepoint_takes_a_move_back() =>
+        WorkflowScenarios.A_savepoint_takes_a_move_back(server: true);
+
+    // Both transactions are open: the second save waits for the row until the first commits.
+    [PostgresFact]
+    public async Task Two_open_transactions_move_one_entity()
+    {
+        var update = new SentUpdate();
+        await using HelpdeskHost<MainDb> host =
+            await HelpdeskHost<MainDb>.CreateAsync(
+                new HelpdeskSetup
+                {
+                    Server = true,
+                    After = services =>
+                        services.ConfigureDbContext<MainDb>(options =>
+                            options.AddInterceptors(update)
+                        ),
+                }
+            );
+        Guid id = await host.TicketAsync(change: Closable);
+
+        await host.WorkAsync(async workflows =>
+        {
+            await using MainDb first = host.Context();
+            await using MainDb second = host.Context();
+            await using IDbContextTransaction one =
+                await first.Database.BeginTransactionAsync();
+            await using IDbContextTransaction two =
+                await second.Database.BeginTransactionAsync();
+            Ticket mine = await ReadAsync(first, id);
+            Ticket theirs = await ReadAsync(second, id);
+            await workflows.MoveAsync(
+                first,
+                mine,
+                "close",
+                Anna,
+                null,
+                default
+            );
+            await workflows.MoveAsync(
+                second,
+                theirs,
+                "close",
+                Anna,
+                null,
+                default
+            );
+            await workflows.SaveAsync(first, default);
+
+            update.Context = second;
+            Task<string> lost = CodeAsync(() =>
+                workflows.SaveAsync(second, default)
+            );
+            await update.Sent.WaitAsync(TimeSpan.FromMinutes(1));
+            Assert.False(lost.IsCompleted);
+            await one.CommitAsync();
+
+            Assert.Equal(WorkflowErrors.Changed, await lost);
+        });
+
+        Assert.Single(await host.NotesAsync());
+    }
 }

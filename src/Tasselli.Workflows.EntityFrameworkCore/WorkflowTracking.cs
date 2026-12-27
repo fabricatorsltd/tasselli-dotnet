@@ -8,7 +8,8 @@ namespace Tasselli.Workflows.EntityFrameworkCore;
 
 // The moves that a context holds and has not saved, and whether it can still save. ChangeTracker.Clear() and
 // the return of a pooled context tell nobody, so a row that is never saved is tracked beside the moves: when it is
-// gone, so is everything the moves had added.
+// gone, so is everything the moves had added. What the entity looks like never says that its move is stored: someone
+// else can make the same one, and a reload then shows it. Only the end of a save of this context does.
 internal sealed class WorkflowTracking
 {
     private static readonly ConditionalWeakTable<
@@ -21,7 +22,9 @@ internal sealed class WorkflowTracking
     );
     private WorkflowVersionRecord? _marker;
     private bool _blocked;
-    private bool _saving;
+
+    // What the last save with moves was about to write.
+    private List<EntityEntry> _sent = [];
 
     // While the effects of a move run, nothing is saved and nothing else moves.
     public bool Running { get; set; }
@@ -37,9 +40,10 @@ internal sealed class WorkflowTracking
             known._marker = null;
             known._moves.Clear();
             known._blocked = false;
-            known._saving = false;
+            known._sent = [];
             known.Running = false;
         }
+        known.Accept(context);
         return known;
     }
 
@@ -114,52 +118,108 @@ internal sealed class WorkflowTracking
                 );
             }
         }
-        foreach ((object entity, WorkflowPending move) in _moves)
+        if (_moves.Count > 0)
         {
-            move.Deleting = context.Entry(entity).State == EntityState.Deleted;
+            // A save that was not accepted runs again: its moves are to be written once more.
+            Mark(context);
+            context.Entry(_marker!).State = EntityState.Unchanged;
+            foreach (WorkflowPending move in _moves.Values)
+            {
+                move.Step = WorkflowStep.Saving;
+            }
+            _sent =
+            [
+                .. context
+                    .ChangeTracker.Entries()
+                    .Where(entry =>
+                        entry.State
+                            is not (
+                                EntityState.Unchanged
+                                or EntityState.Detached
+                            )
+                    ),
+            ];
         }
-        _saving = _moves.Count > 0;
     }
 
     public void Saved(DbContext context)
     {
-        _saving = false;
-        Forget(context);
+        // After SaveChanges(false) the entries stay as they were until the host accepts them.
+        bool accepted = true;
+        foreach ((object entity, WorkflowPending move) in _moves)
+        {
+            if (move.Step == WorkflowStep.Saving)
+            {
+                move.Step = WorkflowStep.Written;
+                accepted &= !move.IsWhole(context.Entry(entity));
+            }
+        }
+        _sent = [];
+        if (accepted)
+        {
+            Forget(context, WorkflowStep.Written);
+        }
+        else
+        {
+            // AcceptAllChanges tells nobody either, but it makes this row unchanged again. The check of the next save
+            // does so first, so the row is never written.
+            context.Entry(_marker!).State = EntityState.Modified;
+        }
     }
 
     public void Failed(DbContext context)
     {
-        _saving = false;
         if (_moves.Count > 0)
         {
             Block(context);
         }
     }
 
+    private void Accept(DbContext context)
+    {
+        if (
+            _marker is { } marker
+            && context.Entry(marker).State == EntityState.Unchanged
+        )
+        {
+            Forget(context, WorkflowStep.Written);
+        }
+    }
+
     private void CheckMoves(DbContext context)
     {
-        // The audit trail saves again before the end of a save is told here: by then the moves are stored.
-        Forget(context);
+        // The audit trail saves again before the end of a save is told here. By then every row of that save was
+        // accepted; after a save that was stopped, some still wait.
         if (
-            _saving && _moves.Count > 0
+            _sent.TrueForAll(entry =>
+                entry.State is EntityState.Unchanged or EntityState.Detached
+            )
+        )
+        {
+            Forget(context, WorkflowStep.Saving);
+        }
+        bool stopped = _moves.Values.Any(move =>
+            move.Step == WorkflowStep.Saving
+        );
+        if (
+            stopped
             || _moves.Any(move => !move.Value.IsWhole(context.Entry(move.Key)))
         )
         {
             Block(context);
             throw new InvalidOperationException(
-                _saving
+                stopped
                     ? "An earlier save of a workflow move was stopped. Use a new context, or ChangeTracker.Clear() and read the entity again. Nothing was saved."
-                    : "An entity was changed back or detached after its workflow move, and what the move had added is still there. Use a new context, or ChangeTracker.Clear() and read the entity again. Nothing was saved."
+                    : "An entity was changed back, read again or detached after its workflow move, and what the move had added is still there. Use a new context, or ChangeTracker.Clear() and read the entity again. Nothing was saved."
             );
         }
     }
 
-    // Drops the moves that are stored: after SaveChanges(false) they stay until the host accepts them.
-    private void Forget(DbContext context)
+    private void Forget(DbContext context, WorkflowStep step)
     {
         foreach (
             object entity in _moves
-                .Where(move => move.Value.IsStored(context.Entry(move.Key)))
+                .Where(move => move.Value.Step == step)
                 .Select(move => move.Key)
                 .ToList()
         )
@@ -183,11 +243,17 @@ internal sealed class WorkflowTracking
     }
 }
 
+internal enum WorkflowStep
+{
+    Made = 0,
+    Saving = 1,
+    Written = 2,
+}
+
 // A state that a move set. From is null for a new entity.
 internal sealed class WorkflowPending(IProperty state, string? from, string to)
 {
-    // Whether the running save deletes the entity, which is then tracked no more.
-    public bool Deleting { get; set; }
+    public WorkflowStep Step { get; set; }
 
     public bool IsWhole(EntityEntry entry)
     {
@@ -207,18 +273,6 @@ internal sealed class WorkflowPending(IProperty state, string? from, string to)
                             || entry.State == EntityState.Deleted
                         )
             );
-    }
-
-    public bool IsStored(EntityEntry entry)
-    {
-        if (entry.State is not (EntityState.Unchanged or EntityState.Modified))
-        {
-            return Deleting && entry.State == EntityState.Detached;
-        }
-        PropertyEntry current = entry.Property(state);
-        return !current.IsModified
-            && Equals(current.OriginalValue, to)
-            && Equals(current.CurrentValue, to);
     }
 }
 

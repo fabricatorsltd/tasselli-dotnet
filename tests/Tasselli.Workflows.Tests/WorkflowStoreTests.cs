@@ -73,4 +73,14 @@ public sealed class WorkflowStoreTests
         WorkflowScenarios.The_limit_of_one_scope_leaves_the_others_alone(
             server: false
         );
+
+    [Fact]
+    public Task A_reloaded_entity_does_not_end_the_move() =>
+        WorkflowScenarios.A_reloaded_entity_does_not_end_the_move(
+            server: false
+        );
+
+    [Fact]
+    public Task A_savepoint_takes_a_move_back() =>
+        WorkflowScenarios.A_savepoint_takes_a_move_back(server: false);
 }
