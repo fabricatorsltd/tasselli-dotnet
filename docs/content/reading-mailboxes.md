@@ -207,7 +207,8 @@ mail. Tasselli verifies no signature.
 **Always dispose a download.** A node opens two connections for a mailbox
 connection, and only one of them for a download, so that listing and reading go on
 meanwhile. Open one download at a time: with one left open, the next one waits and
-fails as `Unavailable`, also when your import opens it. A forgotten download ends by itself only after 10 minutes.
+fails as `Unavailable`, also when your import opens it. A forgotten download ends by
+itself only after 10 minutes.
 
 **Copy the file to your own storage first**, then send it to the browser from
 there. A person with a slow line would otherwise hold back the other downloads of
