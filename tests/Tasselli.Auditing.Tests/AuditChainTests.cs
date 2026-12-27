@@ -1603,7 +1603,16 @@ public sealed partial class AuditChainTests
     {
         await using var f = new AuditFixture();
         await f.InitializeAsync();
-        foreach (string name in new[] { "=Ada", ",Ada" })
+        foreach (
+            string name in new[]
+            {
+                "=Ada",
+                ",Ada",
+                "x;=1",
+                "x; \"@1\"",
+                "x;y -1",
+            }
+        )
         {
             using (
                 f.Scope.RunAs(AuditFixture.Staff with { DisplayName = name })
@@ -1625,9 +1634,17 @@ public sealed partial class AuditChainTests
         string[] lines = Encoding
             .UTF8.GetString(csv.ToArray())
             .Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(3, lines.Length);
+        Assert.Equal(6, lines.Length);
         Assert.Contains(",'=Ada,", lines[1], StringComparison.Ordinal);
         Assert.Contains(",\",Ada\",", lines[2], StringComparison.Ordinal);
+        // A spreadsheet whose separator is ';' starts a cell after it.
+        Assert.Contains(",\"x;'=1\",", lines[3], StringComparison.Ordinal);
+        Assert.Contains(
+            ",\"x; \"\"'@1\"\"\",",
+            lines[4],
+            StringComparison.Ordinal
+        );
+        Assert.Contains(",\"x;y -1\",", lines[5], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2241,6 +2258,7 @@ public sealed partial class AuditChainTests
                     1,
                     repeated.Seal.EntryId
                 ),
+                .. Unproven(1),
             ],
             report.Issues
         );
@@ -2293,6 +2311,7 @@ public sealed partial class AuditChainTests
                     AuditVerificationIssueKind.CheckpointSignatureInvalid,
                     5
                 ),
+                .. Unproven(1),
             ],
             report.Issues
         );
@@ -2314,6 +2333,7 @@ public sealed partial class AuditChainTests
                     AuditVerificationIssueKind.Truncated,
                     2
                 ),
+                .. Unproven(1),
             ],
             report.Issues
         );
@@ -2330,6 +2350,7 @@ public sealed partial class AuditChainTests
                     AuditVerificationIssueKind.HeadMismatch,
                     1
                 ),
+                .. Unproven(1),
             ],
             report.Issues
         );
@@ -2831,6 +2852,16 @@ public sealed partial class AuditChainTests
                 new AuditVerificationOptions()
             );
         Assert.Equal(Unproven(0), items.Issues);
+
+        // Entries that nothing signed are no better than none.
+        items = await new AuditChainVerifier([]).VerifyAsync(
+            Chain,
+            ItemsAsync(Item(1, Genesis)),
+            [],
+            f.Signer.PublicKeys,
+            new AuditVerificationOptions()
+        );
+        Assert.Equal(Unproven(1), items.Issues);
 
         async Task AssertUnprovenAsync(long from)
         {

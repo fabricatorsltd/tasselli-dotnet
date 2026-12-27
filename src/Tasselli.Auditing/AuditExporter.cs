@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Kernel.Common;
@@ -79,7 +80,7 @@ public interface IAuditExporter
 /// Exports any registered IAuditChainSource; with chains, the source comes
 /// from IAuditChainSources and sources is not read.
 /// </summary>
-public sealed class AuditExporter(
+public sealed partial class AuditExporter(
     IEnumerable<IAuditChainSource> sources,
     IEnumerable<IAuditInspectionRecorder> recorders,
     TimeProvider clock,
@@ -156,6 +157,19 @@ public sealed class AuditExporter(
             request.ChainId,
             cancellationToken
         );
+        // The bundle carries the retirement, so its reader sees one that does
+        // not hold; the rendering could only leave its entries out in silence.
+        if (
+            origin is not null
+            && request.Format == AuditExportFormat.Csv
+            && !AuditRetirements.SignatureValid(
+                origin,
+                keys?.RetentionKeys ?? []
+            )
+        )
+        {
+            origin = null;
+        }
         (long from, long to) = await RangeAsync(
             source,
             request,
@@ -563,24 +577,24 @@ public sealed class AuditExporter(
         return count;
     }
 
-    // RFC 4180 quoting; a leading formula character is neutralized with an
-    // apostrophe because the rendering is meant for spreadsheets. The JSON
-    // Lines bundle is the exact copy.
+    // RFC 4180 quoting; an apostrophe goes before a formula character at the
+    // start of a cell because the rendering is meant for spreadsheets, and one
+    // that splits the line at ';', a tab or a line end starts a cell there.
+    // The JSON Lines bundle is the exact copy.
     private static string Cell(string value)
     {
-        if (
-            value.Length > 0
-            && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r'
-        )
-        {
-            value = "'" + value;
-        }
-        return value.IndexOfAny([',', '"', '\r', '\n']) >= 0
+        value = FormulaStart().Replace(value, "$1'");
+        return value.IndexOfAny([',', ';', '"', '\t', '\r', '\n']) >= 0
             ? "\""
                 + value.Replace("\"", "\"\"", StringComparison.Ordinal)
                 + "\""
             : value;
     }
+
+    [GeneratedRegex(
+        "((?:\\A|[;\\t\\r\\n])[ \"]*)(?=[=+@\\-]|(?<=\\A)[\\t\\r])"
+    )]
+    private static partial Regex FormulaStart();
 
     private static void WriteInstant(
         Utf8JsonWriter writer,

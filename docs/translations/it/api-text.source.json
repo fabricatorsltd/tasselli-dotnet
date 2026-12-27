@@ -4660,5 +4660,6 @@
   "The most characters of a subject. A longer rendered one is cut.",
   "Stores the password of an SMTP or IMAP connection together with the server it was typed for, so that it is never sent to another one.",
   "Protects the password for this host, port and user name. Store the result where the output of ISecretProtector.Protect was; it is about 120 characters longer.",
-  "The password, for the host, port and user name the connection has now. Sealed for others, it fails with MailSubmissionException and InvalidConfiguration: ask the person for the password again. The case of the host and a final point do not matter. A value that ISecretProtector.Protect made names no server and is opened for any."
+  "The password, for the host, port and user name the connection has now. Sealed for others, it fails with MailSubmissionException and InvalidConfiguration: ask the person for the password again. The case of the host and a final point do not matter. A value that ISecretProtector.Protect made names no server and is opened for any.",
+  "Verifies entries that the caller read. As from a source, a range whose last entry no checkpoint signed by one of the keys covers is Unauthenticated."
 ]

@@ -365,6 +365,11 @@ public sealed class AuditChainVerifier
         }
     }
 
+    /// <summary>
+    /// Verifies entries that the caller read. As from a source, a range whose
+    /// last entry no checkpoint signed by one of the keys covers is
+    /// Unauthenticated.
+    /// </summary>
     public async Task<AuditVerificationReport> VerifyAsync(
         string chainId,
         IAsyncEnumerable<AuditChainItem> items,
@@ -377,23 +382,20 @@ public sealed class AuditChainVerifier
         using Activity? activity = AuditActivities.StartVerify("items");
         try
         {
-            AuditVerificationReport report = await VerifyChainAsync(
-                chainId,
-                items,
-                checkpoints,
-                keys,
-                options,
-                cancellationToken
-            );
             return AuditActivities.Tag(
                 activity,
-                report.EntriesChecked == 0
-                    ? Authenticated(
-                        report,
-                        options.ToSequence is null,
-                        options.MaximumIssues
-                    )
-                    : report
+                Authenticated(
+                    await VerifyChainAsync(
+                        chainId,
+                        items,
+                        checkpoints,
+                        keys,
+                        options,
+                        cancellationToken
+                    ),
+                    options.ToSequence is null,
+                    options.MaximumIssues
+                )
             );
         }
         catch (Exception error) when (AuditActivities.Fail(activity, error))

@@ -1304,6 +1304,14 @@ public sealed class AuditRetentionTests
         AFullyRetiredChainIsValidWithNoEntriesCore(true);
 
     [Fact]
+    public async Task ACsvOfARetiredChainStartsAfterTheRetirement()
+    {
+        await using AuditRetentionFixture f = await RetiredAsync();
+
+        Assert.Equal((8, 1), await CsvAsync(f));
+    }
+
+    [Fact]
     public async Task ABundleWithoutAReceiptReportsRetirementUnattested()
     {
         await using AuditRetentionFixture f = await RetiredAsync();
@@ -1858,6 +1866,39 @@ public sealed class AuditRetentionTests
         Assert.Equal(4, await f.CountAsync<AuditEntryRecord>());
         Assert.Contains((await f.VerifyAsync()).Issues, issue =>
             issue.Kind == AuditVerificationIssueKind.RetirementInvalid
+        );
+        // Nor does it leave an entry out of the readable copy.
+        Assert.Equal((1, 4), await CsvAsync(f));
+    }
+
+    // The first sequence of the rendering and its rows.
+    private static async Task<(long From, int Rows)> CsvAsync(
+        AuditRetentionFixture f
+    )
+    {
+        using var output = new MemoryStream();
+        AuditExportResult result = await new AuditExporter(
+            [f.Source],
+            [],
+            f.Clock,
+            keys: new AuditVerificationKeys([])
+            {
+                RetentionKeys = f.RetentionKeys,
+            }
+        ).ExportAsync(
+            output,
+            new AuditExportRequest(
+                AuditRetentionFixture.Chain,
+                AuditExportFormat.Csv
+            ),
+            CancellationToken.None
+        );
+        return (
+            result.FromSequence,
+            Encoding
+                .UTF8.GetString(output.ToArray())
+                .Split("\r\n", StringSplitOptions.RemoveEmptyEntries)
+                .Length - 1
         );
     }
 

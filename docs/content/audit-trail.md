@@ -1469,7 +1469,10 @@ range with `FromSequence` and `ToSequence`, or with `FromUtc` (inclusive) and
   per checkpoint, then a manifest line with the chain, range, head hash, public
   keys with validity, export time, exporter and Tasselli version.
 - `Csv` is the human-readable copy: server UTC in its own column and a local time
-  in the presentation time zone when an `IZonedClock` is registered.
+  in the presentation time zone when an `IZonedClock` is registered. A text that a
+  spreadsheet could read as a formula gets an apostrophe, so the exact copy is the
+  JSON Lines one. A retirement row leaves entries out only when one of your
+  `AuditExportOptions.RetentionKeys` verifies it.
 - `IncludeProtectedValues = true` decrypts protected fields into a separate
   member and needs an `ISecretProtector`. The access stream holds no protected
   values and refuses it.

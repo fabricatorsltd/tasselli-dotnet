@@ -1555,7 +1555,10 @@ un export programmatico non viene registrato. Scegli un intervallo con `FromSequ
   della testa, chiavi pubbliche con validità, istante dell'export, esportatore
   e versione di Tasselli.
 - `Csv` è la copia leggibile: UTC del server in una colonna a parte e un'ora
-  locale nel fuso orario di presentazione quando è registrato un `IZonedClock`.
+  locale nel fuso orario di presentazione quando è registrato un `IZonedClock`. Un
+  testo che un foglio di calcolo potrebbe leggere come formula riceve un apostrofo,
+  quindi la copia esatta è quella JSON Lines. Una riga di ritiro esclude voci solo
+  quando una delle tue `AuditExportOptions.RetentionKeys` la verifica.
 - `IncludeProtectedValues = true` decifra i campi protetti in un membro separato
   e richiede un `ISecretProtector`. Lo stream degli accessi non contiene valori
   protetti e lo rifiuta.

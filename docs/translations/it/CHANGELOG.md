@@ -723,6 +723,8 @@
   frattempo può accettare entrambe le forme.
 - L'audit trail confronta le chiavi dei proprietari come fa EF Core, e conserva la
   voce di un inserimento quando un altro interceptor salva di nuovo.
+- Un CSV dell'audit esclude voci solo per un ritiro che le tue chiavi verificano, e
+  segna ogni formula; `AuditChainVerifier.VerifyAsync` segnala le voci non firmate.
 
 ## 0.39.2 (2026-12-24)
 
