@@ -23,6 +23,7 @@ internal sealed partial class EfWorkflowManagement(
 ) : IWorkflowManagement
 {
     // Null without the audit trail.
+    private const int Page = 500;
     private readonly IAuditTrail? _audit = services.GetService<IAuditTrail>();
 
     public async Task<bool> SeedAsync(
@@ -157,8 +158,6 @@ internal sealed partial class EfWorkflowManagement(
             })
             .ConfigureAwait(false);
     }
-
-    private const int Page = 500;
 
     private async Task<bool?> TrySeedAsync(
         string scope,

@@ -62,12 +62,12 @@ internal static class WorkflowKeys
     public const string Yes = "yes";
     public const string No = "no";
 
-    public static bool IsKey(string? value) =>
-        value is { Length: > 0 and <= WorkflowLimits.MaximumKeyLength }
-        && !value.AsSpan().ContainsAnyExcept(Characters);
-
     private static readonly System.Buffers.SearchValues<char> Characters =
         System.Buffers.SearchValues.Create(
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
         );
+
+    public static bool IsKey(string? value) =>
+        value is { Length: > 0 and <= WorkflowLimits.MaximumKeyLength }
+        && !value.AsSpan().ContainsAnyExcept(Characters);
 }

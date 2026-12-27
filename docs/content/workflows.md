@@ -387,6 +387,50 @@ editor, and seeds the first workflow of a company.
 ```csharp
 internal static class HelpdeskApp
 {
+    private const string Definition = """
+        {
+          "languages": ["en", "it"],
+          "start": { "to": "new" },
+          "states": [
+            { "key": "new", "label": { "en": "New", "it": "Nuovo" }, "category": "to-do" },
+            { "key": "waiting", "label": { "en": "Waiting", "it": "In attesa" }, "category": "in-progress" },
+            { "key": "closed", "label": { "en": "Closed", "it": "Chiuso" }, "category": "done" }
+          ],
+          "transitions": [
+            {
+              "key": "wait", "from": ["new"], "to": "waiting",
+              "label": { "en": "Wait for the customer", "it": "Attendi il cliente" },
+              "who": [{ "everyone": true }]
+            },
+            {
+              "key": "close", "from": ["new", "waiting"], "to": "closed",
+              "label": { "en": "Close", "it": "Chiudi" },
+              "who": [{ "permission": "helpdesk.tickets.close" }, { "person": "assignee" }],
+              "when": { "all": [{ "field": "resolution", "is": "not-empty" }] },
+              "message": { "en": "Write a resolution first.", "it": "Scrivi prima una soluzione." },
+              "then": [
+                { "notify": {
+                  "to": [{ "person": "assignee" }],
+                  "title": { "en": "Closed: {subject}", "it": "Chiuso: {subject}" },
+                  "text": { "en": "{move.from} to {move.to}.", "it": "Da {move.from} a {move.to}." } } },
+                { "mail": {
+                  "to": "requester",
+                  "title": { "en": "Closed: {subject}", "it": "Chiuso: {subject}" },
+                  "text": { "en": "We closed your request. {resolution}", "it": "Abbiamo chiuso la tua richiesta. {resolution}" } } },
+                { "webhook": "ticket.closed" },
+                { "action": "stop-timers" }
+              ]
+            },
+            {
+              "key": "reopen", "from": ["waiting", "closed"], "to": "new",
+              "label": { "en": "Reopen", "it": "Riapri" },
+              "who": [{ "person": "assignee" }],
+              "trigger": "customer-answered"
+            }
+          ]
+        }
+        """;
+
     // Call it after you registered your authentication.
     public static WebApplication Build(
         WebApplicationBuilder builder,
@@ -751,50 +795,6 @@ internal static class HelpdeskApp
             }
         );
     }
-
-    private const string Definition = """
-        {
-          "languages": ["en", "it"],
-          "start": { "to": "new" },
-          "states": [
-            { "key": "new", "label": { "en": "New", "it": "Nuovo" }, "category": "to-do" },
-            { "key": "waiting", "label": { "en": "Waiting", "it": "In attesa" }, "category": "in-progress" },
-            { "key": "closed", "label": { "en": "Closed", "it": "Chiuso" }, "category": "done" }
-          ],
-          "transitions": [
-            {
-              "key": "wait", "from": ["new"], "to": "waiting",
-              "label": { "en": "Wait for the customer", "it": "Attendi il cliente" },
-              "who": [{ "everyone": true }]
-            },
-            {
-              "key": "close", "from": ["new", "waiting"], "to": "closed",
-              "label": { "en": "Close", "it": "Chiudi" },
-              "who": [{ "permission": "helpdesk.tickets.close" }, { "person": "assignee" }],
-              "when": { "all": [{ "field": "resolution", "is": "not-empty" }] },
-              "message": { "en": "Write a resolution first.", "it": "Scrivi prima una soluzione." },
-              "then": [
-                { "notify": {
-                  "to": [{ "person": "assignee" }],
-                  "title": { "en": "Closed: {subject}", "it": "Chiuso: {subject}" },
-                  "text": { "en": "{move.from} to {move.to}.", "it": "Da {move.from} a {move.to}." } } },
-                { "mail": {
-                  "to": "requester",
-                  "title": { "en": "Closed: {subject}", "it": "Chiuso: {subject}" },
-                  "text": { "en": "We closed your request. {resolution}", "it": "Abbiamo chiuso la tua richiesta. {resolution}" } } },
-                { "webhook": "ticket.closed" },
-                { "action": "stop-timers" }
-              ]
-            },
-            {
-              "key": "reopen", "from": ["waiting", "closed"], "to": "new",
-              "label": { "en": "Reopen", "it": "Riapri" },
-              "who": [{ "person": "assignee" }],
-              "trigger": "customer-answered"
-            }
-          ]
-        }
-        """;
 }
 ```
 

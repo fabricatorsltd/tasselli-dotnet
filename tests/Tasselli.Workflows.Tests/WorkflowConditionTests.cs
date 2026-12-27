@@ -1,5 +1,4 @@
 using System.Globalization;
-using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Kernel.Security.Authorization;
 using static Tasselli.Workflows.Tests.WorkflowFixture;
 
@@ -7,12 +6,6 @@ namespace Tasselli.Workflows.Tests;
 
 public sealed class WorkflowConditionTests
 {
-    private enum Priority
-    {
-        Low,
-        High,
-    }
-
     [Theory]
     [InlineData("equal", "\"PRINTER on fire\"", true)]
     [InlineData("equal", "\"printer\"", false)]
@@ -585,5 +578,11 @@ public sealed class WorkflowConditionTests
             new WorkflowActor(actor ?? Human(Anna)),
             new WorkflowMoment(now ?? Now, Rome)
         );
+    }
+
+    private enum Priority
+    {
+        Low,
+        High,
     }
 }

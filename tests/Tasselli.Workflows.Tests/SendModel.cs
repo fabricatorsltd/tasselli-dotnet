@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Auditing;
 using Tasselli.Application.Localization;
-using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Application.Security.StrongAuthentication;
