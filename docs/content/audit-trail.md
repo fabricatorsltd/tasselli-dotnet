@@ -345,6 +345,11 @@ entity, save inside an explicit transaction; without one the save throws
 (`Guid`) need no transaction and are the recommended choice. Wrap the unit of
 work in `CreateExecutionStrategy().ExecuteAsync` when your provider retries.
 
+The entry of such an entity is written when its save completes. An interceptor that
+calls `SaveChanges` again in `SavedChanges` must therefore run after the audit one:
+register it later. Before that, its save throws an `InvalidOperationException`. When a
+save fails after the insert, roll the transaction back: do not commit it.
+
 ## Give each change a reason
 
 Open an `IAuditScope` around the use case:

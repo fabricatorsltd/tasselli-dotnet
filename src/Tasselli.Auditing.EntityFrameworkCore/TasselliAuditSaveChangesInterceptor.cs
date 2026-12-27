@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Storage;
 using Tasselli.Application.Auditing;
 
 namespace Tasselli.Auditing.EntityFrameworkCore;
@@ -176,8 +177,8 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
     )
     {
         SaveState state = _states.GetOrCreateValue(context);
+        RefuseOutstanding(context, state);
         Detach(context, state);
-        CarryDeferred(context, state);
         state.Candidates.Clear();
         var model = AuditModel.For(context.Model, _writer.Options);
         if (!model.HasAuditedTypes)
@@ -378,12 +379,12 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             {
                 // The key is known only after the insert: the entry is
                 // written by a second SaveChanges in the same transaction.
-                if (context.Database.CurrentTransaction is null)
-                {
-                    throw new AuditException(
+                IDbContextTransaction current = context
+                    .Database
+                    .CurrentTransaction
+                    ?? throw new AuditException(
                         AuditErrorCodes.TransactionRequired
                     );
-                }
                 deferred.Add(
                     new Deferred(
                         root,
@@ -392,7 +393,8 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                         reason,
                         authority,
                         transaction,
-                        now
+                        now,
+                        current.TransactionId
                     )
                 );
                 continue;
@@ -436,7 +438,6 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         {
             return;
         }
-        state.Carried.Clear();
         // The rows stay listed: under SaveChanges(false) they are still
         // Added, and a retry after a failed commit must drop them first.
         AuditMetrics.Entries.Add(state.Uncounted);
@@ -486,29 +487,28 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         }
     }
 
-    // Another interceptor can save again before this one completed the save
-    // that inserted the records: their entries then go with that save.
-    private void CarryDeferred(DbContext context, SaveState state)
+    // The entries of the records that a save inserted are written when it
+    // completes. An interceptor that saves again before that is refused, and
+    // the entries stay: a second save that fails could lose them, or leave
+    // them to a later save after a rollback.
+    private static void RefuseOutstanding(DbContext context, SaveState state)
     {
-        context.ChangeTracker.StateChanged -= state.OnStateChanged;
-        // The others were never inserted: that interceptor saved before the
-        // first save did, which captures them again, or a later interceptor
-        // refused the save, which EF does not report as a failure.
-        state.Deferred.RemoveAll(item =>
-            !state.Inserted.Contains(item.Root.Entry.Entity)
-        );
-        state.Inserted.Clear();
-        if (state.Deferred.Count == 0)
+        // The others were never inserted, or their transaction is over.
+        Guid? current = context.Database.CurrentTransaction?.TransactionId;
+        if (
+            state.Deferred.Exists(item =>
+                item.DbTransactionId == current
+                && state.Inserted.Contains(item.Root.Entry.Entity)
+            )
+        )
         {
-            return;
+            throw new InvalidOperationException(
+                "This transaction has audited records with store-generated keys whose entries are not written yet. An interceptor that saves again in SavedChanges must run after the audit interceptor. If a save failed, roll the transaction back."
+            );
         }
-        MarkSaved(context);
-        List<object> rows = DeferredRows(state);
-        context.AddRange(rows);
-        state.Added.AddRange(rows);
-        state.Uncounted += rows.Count / 2;
-        state.Carried.AddRange(state.Deferred);
+        context.ChangeTracker.StateChanged -= state.OnStateChanged;
         state.Deferred.Clear();
+        state.Inserted.Clear();
     }
 
     private List<object> DeferredRows(SaveState state)
@@ -545,14 +545,7 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         )
         {
             Detach(context, state);
-            // The save that inserted these records succeeded, and still
-            // completes when the caller of this one goes on.
             state.Deferred.Clear();
-            state.Deferred.AddRange(state.Carried);
-            state.Inserted.UnionWith(
-                state.Carried.Select(item => item.Root.Entry.Entity)
-            );
-            state.Carried.Clear();
             state.Uncounted = 0;
             state.Candidates.Clear();
         }
@@ -560,15 +553,18 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
 
     private static void Detach(DbContext context, SaveState state)
     {
+        int dropped = 0;
         foreach (object row in state.Added)
         {
             EntityEntry entry = context.Entry(row);
             if (entry.State == EntityState.Added)
             {
                 entry.State = EntityState.Detached;
+                dropped++;
             }
         }
         state.Added.Clear();
+        state.Uncounted = Math.Max(0, state.Uncounted - dropped / 2);
     }
 
     // An entity attached with Update or Attach has original values equal to
@@ -1211,9 +1207,6 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         public HashSet<object> Inserted { get; } =
             new(ReferenceEqualityComparer.Instance);
 
-        // The deferred records whose entries the save in progress writes.
-        public List<Deferred> Carried { get; } = [];
-
         public void OnStateChanged(
             object? sender,
             EntityStateChangedEventArgs change
@@ -1245,6 +1238,7 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         AuditReason? Reason,
         string? Authority,
         Guid TransactionId,
-        long RecordedUtcTicks
+        long RecordedUtcTicks,
+        Guid DbTransactionId
     );
 }

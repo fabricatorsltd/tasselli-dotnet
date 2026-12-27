@@ -373,6 +373,12 @@ scrivere qualsiasi cosa. Le chiavi generate dal client (`Guid`) non richiedono
 transazione e sono la scelta consigliata. Racchiudi l'unità di lavoro in
 `CreateExecutionStrategy().ExecuteAsync` quando il tuo provider ritenta.
 
+La voce di un'entità di questo tipo è scritta quando il suo salvataggio finisce. Un
+interceptor che chiama di nuovo `SaveChanges` in `SavedChanges` deve quindi girare dopo
+quello dell'audit: registralo più tardi. Prima di allora il suo salvataggio lancia
+`InvalidOperationException`. Quando un salvataggio fallisce dopo l'inserimento, annulla
+la transazione: non farne il commit.
+
 ## Dare un motivo a ogni modifica
 
 Apri un `IAuditScope` attorno al caso d'uso:

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
@@ -12,46 +13,64 @@ namespace Tasselli.Integrations.Tests;
 public sealed class AuditCaptureSaveTests
 {
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public Task ASaveInsideASaveKeepsEveryEntry(bool first, bool sync) =>
-        SaveInsideASave(false, first, sync);
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task ASaveInsideASaveKeepsEveryEntry(bool sync) =>
+        SaveInsideASave(false, sync);
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 1)]
+    [InlineData(false, 2)]
+    public Task ASaveBeforeTheEntriesAreWrittenIsRefused(
+        bool sync,
+        int attempts
+    ) => SaveTooEarly(false, sync, attempts);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task PostgresASaveInsideASaveKeepsEveryEntry()
     {
-        await SaveInsideASave(true, true, false);
-        await SaveInsideASave(true, false, false);
+        await SaveInsideASave(true, false);
+        await SaveTooEarly(true, false, 2);
+        await RolledBack(true, false, false);
+        await RolledBack(true, true, false);
     }
 
-    // The records of the first save are no longer tracked by the second.
+    // The first save fails with the second, and its rows are rolled back.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task ARolledBackInsertLeavesNoEntryToALaterSave(
+        bool concurrency,
+        bool pooled
+    ) => RolledBack(false, concurrency, pooled);
+
+    // EF Core reports no failure to the interceptors here, and the row is
+    // still in the transaction.
     [Fact]
-    public async Task ASaveInsideASaveThatClearsTheTrackerKeepsTheEntry()
+    public async Task ASaveAfterAFailedOneIsRefusedInTheSameTransaction()
     {
         await using var f = new AuditFixture();
         await f.InitializeAsync();
-        var again = new SaveAgain(db =>
-        {
-            db.ChangeTracker.Clear();
-            db.Add(new AuditBatch { Name = "B-1" });
-        });
         using (f.Scope.RunAs(AuditFixture.Staff))
         {
-            await using AuditTestContext db = With(f, again, true);
+            await using var db = new AuditTestContext(
+                With(f, new SaveAgain(Conflict), true)
+            );
             await using IDbContextTransaction transaction =
                 await db.Database.BeginTransactionAsync();
             db.Add(new AuditCounter { Name = "C-1" });
-            await db.SaveChangesAsync();
-            await transaction.CommitAsync();
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+                db.SaveChangesAsync()
+            );
+            db.Add(new AuditBatch { Name = "B-1" });
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                db.SaveChangesAsync()
+            );
         }
-        Assert.Equal(
-            ["batch", "counter"],
-            (await f.EntriesAsync())
-                .Select(entry => entry.EntityType)
-                .Order(StringComparer.Ordinal)
-        );
+        Assert.Empty(await f.EntriesAsync());
     }
 
     // EF Core does not call the interceptors for a save that one of them
@@ -63,7 +82,9 @@ public sealed class AuditCaptureSaveTests
         await f.InitializeAsync();
         using (f.Scope.RunAs(AuditFixture.Staff))
         {
-            await using AuditTestContext db = With(f, new RefuseX(), false);
+            await using var db = new AuditTestContext(
+                With(f, new RefuseX(), false)
+            );
             await using IDbContextTransaction transaction =
                 await db.Database.BeginTransactionAsync();
             var refused = new AuditCounter { Name = "X" };
@@ -78,42 +99,6 @@ public sealed class AuditCaptureSaveTests
         }
         AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
         Assert.Contains("C-1", entry.Payload, StringComparison.Ordinal);
-    }
-
-    // The interceptor gives up on its own save, and the caller's goes on.
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AFailedSaveInsideASaveLeavesTheEntryOfTheFirst(
-        bool retries
-    )
-    {
-        await using var f = new AuditFixture();
-        await f.InitializeAsync();
-        var note = new AuditNote();
-        await using (AuditTestContext db = f.CreateDbContext())
-        {
-            db.Add(note);
-            await db.SaveChangesAsync();
-        }
-        var again = new SaveAgain(db => db.Add(new AuditNote { Id = note.Id }))
-        {
-            Forgives = true,
-            Retries = retries,
-        };
-        using (f.Scope.RunAs(AuditFixture.Staff))
-        {
-            await using AuditTestContext db = With(f, again, true);
-            await using IDbContextTransaction transaction =
-                await db.Database.BeginTransactionAsync();
-            db.Add(new AuditCounter { Name = "C-1" });
-            await db.SaveChangesAsync();
-            await transaction.CommitAsync();
-        }
-        Assert.True(again.Failed);
-        Assert.Equal(retries, again.Retried);
-        AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
-        Assert.Equal(AuditAction.Created, entry.Action);
     }
 
     [Fact]
@@ -214,11 +199,103 @@ public sealed class AuditCaptureSaveTests
         }
     }
 
-    private static async Task SaveInsideASave(
+    private static void Conflict(DbContext db) =>
+        throw new DbUpdateConcurrencyException("Conflict.");
+
+    // The interceptor goes on without its save, also after a second attempt.
+    private static async Task SaveTooEarly(bool server, bool sync, int attempts)
+    {
+        await using var f = new AuditFixture(server);
+        await f.InitializeAsync();
+        var again = new SaveAgain(db => db.Add(new AuditBatch { Name = "B-1" }))
+        {
+            Attempts = attempts,
+        };
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using var db = new AuditTestContext(With(f, again, true));
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            db.Add(new AuditCounter { Name = "C-1" });
+            await SaveAsync(db, sync);
+            await transaction.CommitAsync();
+        }
+        Assert.Equal(attempts, again.Refused);
+        Assert.Equal(
+            ["batch", "counter"],
+            (await f.EntriesAsync())
+                .Select(entry => entry.EntityType)
+                .Order(StringComparer.Ordinal)
+        );
+    }
+
+    private static async Task RolledBack(
         bool server,
-        bool first,
-        bool sync
+        bool concurrency,
+        bool pooled
     )
+    {
+        await using var f = new AuditFixture(server);
+        await f.InitializeAsync();
+        var again = new SaveAgain(
+            concurrency
+                ? Conflict
+                : db => db.Add(new AuditBatch { Name = "B-1" })
+        );
+        var contexts = new PooledDbContextFactory<AuditTestContext>(
+            With(f, again, true)
+        );
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            AuditTestContext db = await contexts.CreateDbContextAsync();
+            AuditTestContext first = db;
+            await using (
+                IDbContextTransaction transaction =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                db.Add(new AuditCounter { Name = "C-1" });
+                Exception? error = await Record.ExceptionAsync(() =>
+                    db.SaveChangesAsync()
+                );
+                Assert.IsType(
+                    concurrency
+                        ? typeof(DbUpdateConcurrencyException)
+                        : typeof(InvalidOperationException),
+                    error
+                );
+                await transaction.RollbackAsync();
+            }
+            if (pooled)
+            {
+                await db.DisposeAsync();
+                db = await contexts.CreateDbContextAsync();
+                Assert.Same(first, db);
+            }
+            db.ChangeTracker.Clear();
+            db.Add(new AuditBatch { Name = "B-2" });
+            await db.SaveChangesAsync();
+            await db.DisposeAsync();
+        }
+        AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
+        Assert.Contains("B-2", entry.Payload, StringComparison.Ordinal);
+    }
+
+    private static async Task SaveAsync(DbContext db, bool sync)
+    {
+        if (sync)
+        {
+#pragma warning disable CA1849 // The synchronous save is what is tested.
+            db.SaveChanges();
+#pragma warning restore CA1849
+        }
+        else
+        {
+            await db.SaveChangesAsync();
+        }
+    }
+
+    private static async Task SaveInsideASave(bool server, bool sync)
     {
         await using var f = new AuditFixture(server);
         await f.InitializeAsync();
@@ -229,20 +306,11 @@ public sealed class AuditCaptureSaveTests
         });
         using (f.Scope.RunAs(AuditFixture.Staff))
         {
-            await using AuditTestContext db = With(f, again, first);
+            await using var db = new AuditTestContext(With(f, again, false));
             await using IDbContextTransaction transaction =
                 await db.Database.BeginTransactionAsync();
             db.Add(new AuditCounter { Name = "C-1" });
-            if (sync)
-            {
-#pragma warning disable CA1849 // The synchronous save is what is tested.
-                db.SaveChanges();
-#pragma warning restore CA1849
-            }
-            else
-            {
-                await db.SaveChangesAsync();
-            }
+            await SaveAsync(db, sync);
             await transaction.CommitAsync();
         }
         Assert.True(again.Done);
@@ -274,7 +342,7 @@ public sealed class AuditCaptureSaveTests
         Assert.Equal(3, await check.Set<AuditPendingRecord>().CountAsync());
     }
 
-    private static AuditTestContext With(
+    private static DbContextOptions<AuditTestContext> With(
         AuditFixture f,
         IInterceptor interceptor,
         bool first
@@ -302,7 +370,7 @@ public sealed class AuditCaptureSaveTests
         {
             options.AddInterceptors(interceptor);
         }
-        return new(options.Options);
+        return options.Options;
     }
 
     private static AuditBlobContext Blobs(AuditFixture f) =>
@@ -327,31 +395,23 @@ public sealed class AuditCaptureSaveTests
                 : ValueTask.FromResult(result);
     }
 
-    // Changes something and saves again, once, after the first save.
+    // Changes something and saves again, once, after the first save. With
+    // attempts it catches the refusal and tries that many times.
     private sealed class SaveAgain(Action<DbContext> change)
         : SaveChangesInterceptor
     {
-        public bool Forgives { get; init; }
+        public int Attempts { get; init; }
 
-        public bool Retries { get; init; }
-
-        public bool Retried { get; private set; }
+        public int Refused { get; private set; }
 
         public bool Done { get; private set; }
-
-        public bool Failed { get; private set; }
 
         public override int SavedChanges(
             SaveChangesCompletedEventData eventData,
             int result
         )
         {
-            if (!Done)
-            {
-                Done = true;
-                change(eventData.Context!);
-                eventData.Context!.SaveChanges();
-            }
+            SaveAsync(eventData.Context!, true).GetAwaiter().GetResult();
             return result;
         }
 
@@ -361,33 +421,29 @@ public sealed class AuditCaptureSaveTests
             CancellationToken cancellationToken = default
         )
         {
+            await SaveAsync(eventData.Context!, false);
+            return result;
+        }
+
+        private async Task SaveAsync(DbContext db, bool sync)
+        {
             if (Done)
             {
-                return result;
+                return;
             }
             Done = true;
-            change(eventData.Context!);
-            try
+            change(db);
+            do
             {
-                await eventData.Context!.SaveChangesAsync(cancellationToken);
-            }
-            catch (DbUpdateException error) when (Forgives)
-            {
-                Failed = true;
-                foreach (EntityEntry entry in error.Entries)
+                try
                 {
-                    entry.State = EntityState.Detached;
+                    await AuditCaptureSaveTests.SaveAsync(db, sync);
                 }
-                if (Retries)
+                catch (InvalidOperationException) when (Refused < Attempts)
                 {
-                    eventData.Context!.Add(new AuditNote());
-                    await eventData.Context!.SaveChangesAsync(
-                        cancellationToken
-                    );
-                    Retried = true;
+                    Refused++;
                 }
-            }
-            return result;
+            } while (Refused > 0 && Refused < Attempts);
         }
     }
 }
