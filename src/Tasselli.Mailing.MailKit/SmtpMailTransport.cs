@@ -177,7 +177,7 @@ public sealed class SmtpMailTransport(
             connectionMaximumMimeBytes,
             MailSizeLimitKind.ConnectionMime
         );
-        using SmtpClient client = CreateClient(limit, submitting);
+        using SmtpClient client = CreateClient(limit);
         await ConnectAsync(
             client,
             oauthUsername,
@@ -187,7 +187,7 @@ public sealed class SmtpMailTransport(
         // Progress forces MailKit's exact post-Prepare size hook even when the
         // server does not advertise SIZE or CHUNKING.
         await client.SendAsync(
-            new SmtpSendRequest(mime)
+            new SizeCheckedSmtpClient.Request(mime, submitting)
             {
                 TransferProgress = SizeCheckedSmtpClient.Progress,
             },
@@ -224,12 +224,9 @@ public sealed class SmtpMailTransport(
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    internal SmtpClient CreateClient(
-        MailSizeLimit? limit = null,
-        Action? submitting = null
-    )
+    internal SmtpClient CreateClient(MailSizeLimit? limit = null)
     {
-        SmtpClient client = new SizeCheckedSmtpClient(limit, submitting)
+        SmtpClient client = new SizeCheckedSmtpClient(limit)
         {
             Timeout = _options.TimeoutMilliseconds,
             CheckCertificateRevocation =

@@ -1349,7 +1349,8 @@ risoluzione del nome e di handshake TLS sono `Unavailable`. Retry-After supporta
 di 0-24 ore. Nessuno stato provoca un nuovo tentativo automatico o
 la ripetizione dopo una nuova autenticazione. Il rifiuto di un comando
 SMTP ha un esito negativo noto. La perdita della risposta dopo DATA
-produce UnknownOutcome. Anche l'annullamento dopo l'inizio dell'invio
+produce UnknownOutcome. Finché il server non ha chiesto il contenuto, una
+connessione persa o un timeout è Unavailable: nulla è partito. Anche l'annullamento dopo l'inizio dell'invio
 esterno non dimostra che il messaggio non sia partito. Conserva questo
 esito tramite un flusso di chiusura che prosegue anche dopo l'annullamento.
 

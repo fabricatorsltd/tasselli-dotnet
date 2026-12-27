@@ -28,7 +28,12 @@ internal static class SmtpOperation
                 Diagnostics = new(MailTransportCause.Protocol),
             };
         }
-        catch (global::MailKit.Security.AuthenticationException)
+        // The second one is the answer 530 to MAIL FROM or RCPT TO.
+        catch (Exception error)
+            when (error is global::MailKit.Security.AuthenticationException
+                || error is global::MailKit.ServiceNotAuthenticatedException
+                    && !submitting
+            )
         {
             throw new MailSubmissionException(
                 MailFailure.AuthenticationRequired

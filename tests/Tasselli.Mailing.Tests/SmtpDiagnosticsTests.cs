@@ -146,6 +146,85 @@ public sealed class SmtpDiagnosticsTests
         await check.WaitAsync(TimeSpan.FromSeconds(60));
     }
 
+    // The server leaves at a command, or answers it. Until it has asked for
+    // the content it has no mail to deliver.
+    [Theory]
+    [InlineData("", "MAIL", null, MailFailure.Unavailable)]
+    [InlineData("", "RCPT", null, MailFailure.Unavailable)]
+    [InlineData("", "DATA", null, MailFailure.Unavailable)]
+    [InlineData("", "DATA", "354 go on", MailFailure.UnknownOutcome)]
+    [InlineData("", "MAIL", "530 no", MailFailure.AuthenticationRequired)]
+    [InlineData("PIPELINING", "MAIL", null, MailFailure.Unavailable)]
+    [InlineData("PIPELINING", "RCPT", null, MailFailure.Unavailable)]
+    public async Task OnlyAServerThatAskedForTheContentLeavesAnUnknownOutcome(
+        string extension,
+        string last,
+        string? answer,
+        MailFailure expected
+    )
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var transport = new SmtpMailTransport(
+            Options.Create(
+                new SmtpOptions
+                {
+                    Host = "127.0.0.1",
+                    Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+                    Security = SmtpSecurity.UnencryptedLoopback,
+                    TimeoutMilliseconds = 60_000,
+                }
+            ),
+            TimeProvider.System
+        );
+        Task<MailSubmission> send = transport.SubmitAsync(
+            new(
+                "failure@example.test",
+                "sender@example.test",
+                ["recipient@example.test"],
+                "Subject",
+                "Body"
+            )
+        );
+        using (TcpClient client = await listener.AcceptTcpClientAsync())
+        {
+            using var reader = new StreamReader(client.GetStream());
+            await using var writer = new StreamWriter(client.GetStream())
+            {
+                AutoFlush = true,
+                NewLine = "\r\n",
+            };
+            await writer.WriteLineAsync("220 ready");
+            string command;
+            while (
+                !(command = (await reader.ReadLineAsync())!).StartsWith(
+                    last,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                await writer.WriteLineAsync(
+                    command.StartsWith("EHLO", StringComparison.Ordinal)
+                    && extension.Length > 0
+                        ? "250-ready\r\n250 " + extension
+                        : "250 ok"
+                );
+            }
+            if (answer is not null)
+            {
+                await writer.WriteLineAsync(answer);
+                await reader.ReadLineAsync();
+            }
+        }
+
+        MailSubmissionException met =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                send.WaitAsync(TimeSpan.FromSeconds(60))
+            );
+
+        Assert.Equal(expected, met.Failure);
+    }
+
     // Over TLS the timeout arrives inside an IOException.
     [Theory]
     [InlineData(false)]

@@ -526,6 +526,11 @@
   `Unavailable` anche per Microsoft Graph e Gmail, come per SMTP: nulla è partito,
   quindi la outbox ritenta la mail. Note di aggiornamento: adatta un filtro dei log
   che confronta tutta la riga.
+- SMTP: una connessione persa o un timeout prima che il server abbia chiesto il
+  contenuto della mail, per esempio a `MAIL FROM` o `RCPT TO`, vale ora `Unavailable`
+  e non più `UnknownOutcome`: nulla è partito, quindi la outbox ritenta la mail. Un
+  server che a quel punto chiede l'accesso dà `AuthenticationRequired`. Note di
+  aggiornamento: nessuna modifica da fare.
 
 ## 0.39.2 (2026-12-24)
 

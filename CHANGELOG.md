@@ -488,6 +488,11 @@
   source that returns null now counts as `Unavailable` for Microsoft Graph and Gmail
   too, as for SMTP: nothing was sent, so the outbox tries the mail again. Upgrade
   notes: adapt a log filter that matches the whole line.
+- SMTP: a connection lost or a timeout before the server has asked for the content of
+  the mail, such as at `MAIL FROM` or `RCPT TO`, is now `Unavailable` and no longer
+  `UnknownOutcome`: nothing was sent, so the outbox tries the mail again. A server
+  that asks for a sign-in at that point gives `AuthenticationRequired`. Upgrade notes:
+  no change to make.
 
 ## 0.39.2 (2026-12-24)
 
