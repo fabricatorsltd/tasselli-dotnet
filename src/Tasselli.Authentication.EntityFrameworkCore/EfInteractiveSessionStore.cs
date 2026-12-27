@@ -1528,9 +1528,28 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 string staffKey = AuthenticationRules.SubjectKey(
                     staff.Authentication.Subject
                 );
+                // Both accounts, in the order of their keys: one session of the
+                // staff member starts one impersonation, and two staff members
+                // who start on each other wait instead of deadlocking.
+                bool staffFirst = string.CompareOrdinal(staffKey, key) < 0;
+                AuthenticationAccountRecord? staffAccount = staffFirst
+                    ? await TryLockAccountAsync(
+                        context,
+                        staffKey,
+                        cancellationToken
+                    )
+                    : null;
                 AuthenticationAccount account = DecodeAccount(
                     await LockAccountAsync(context, key, cancellationToken)
                 );
+                if (!staffFirst)
+                {
+                    staffAccount = await TryLockAccountAsync(
+                        context,
+                        staffKey,
+                        cancellationToken
+                    );
+                }
                 string receiptHash = AuthenticationRules.Hash(
                     "impersonation:"
                         + staff.Id.ToString("N")
@@ -1603,13 +1622,6 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         cancellationToken
                     )
                     ?? throw InvalidSession();
-                AuthenticationAccountRecord? staffAccount = await context
-                    .Set<AuthenticationAccountRecord>()
-                    .AsNoTracking()
-                    .SingleOrDefaultAsync(
-                        value => value.Key == staffKey,
-                        cancellationToken
-                    );
                 // The staff session only needs to be live and current: its
                 // refresh expiry is meaningless once its cookies are replaced.
                 if (
