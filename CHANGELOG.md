@@ -519,6 +519,16 @@
   `AddTasselliIdempotency` and `AddTasselliIdempotencyStore<TContext>`, apply
   `ApplyTasselliIdempotency` in the model, also in that of the tenant databases, and
   generate the migration of `idempotency_requests`. See the guide `idempotency-key`.
+- Add `AddTasselliSignedCallReceiver` in `Tasselli.Authentication.AspNetCore` for a
+  service that other services of the product call (RFC 0025). The caller signs the
+  request with its private key, and the receiver checks it with a file of public keys,
+  which it reads again every minute. The whole host answers 401 before routing to
+  every request without a valid signature, except the GET and HEAD of `OpenPaths`.
+  `RequireSignedCall` names the callers of an endpoint, and the start stops for an
+  endpoint without it. `GetSignedCall` returns the caller, the person and the account,
+  and `GetSignedCallContext` a small typed record of the product. Only GET and HEAD
+  are accepted. `AddTasselliAuditSignedCallActor` makes the person the audit actor. A
+  host that does not call these methods sees no change. See the guide `signed-calls`.
 
 ## 0.39.2 (2026-12-24)
 

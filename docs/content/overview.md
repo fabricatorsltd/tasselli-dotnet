@@ -18,6 +18,7 @@ your customer directory, tenant membership, database migrations or frontend.
 - Security operator: [detect an intrusion with decoys and alerts](doc:intrusion-detection), then [prove it with a drill](doc:security-drill).
 - Product architect: [choose package boundaries](doc:packages).
 - API author: [secure browser and machine requests](doc:request-security).
+- Product with several services: [sign the calls between them](doc:signed-calls).
 - Operator: [configure logs and request measurements](doc:observability).
 - Operator: [recover after a restore of the database](doc:recovery-after-restore), and prepare for it.
 - App developer: [use the authoring contract](doc:authoring).

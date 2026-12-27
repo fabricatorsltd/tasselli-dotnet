@@ -406,6 +406,8 @@ tuoi utenti, oppure memorizzala accanto a ciascuno, e confronta.
   `Tasselli.Authentication.AspNetCore`) legge l'attore dalla sessione
   Tasselli autenticata. In una sessione di impersonificazione l'attore è il
   membro dello staff e l'account impersonificato è `OnBehalfOfKey`.
+- Chiamate di un altro servizio: `AddTasselliAuditSignedCallActor()` indica la
+  persona di una [chiamata firmata](doc:signed-calls#name-the-actor-in-the-audit-trail).
 - Job e servizi: la sorgente di attore predefinita non restituisce nessun
   attore, e un salvataggio senza attore fallisce con `Audit.ActorMissing`.
   Esegui il job come attore con nome:

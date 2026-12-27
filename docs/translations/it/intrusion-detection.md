@@ -776,6 +776,9 @@ stessi limiti.
 | Creazione o modifica di una sottoscrizione webhook rifiutata per il suo URL (una volta per scope e ora) | 400 `Webhooks.InvalidUrl` | `tasselli.webhook.url-refused` | Low |
 | Un webhook in ingresso con una firma mancante, malformata o sbagliata (una volta per receiver e partizione di rete del client ogni ora) | 401 `Webhooks.InvalidSignature` | `tasselli.webhook.receiver.signature-invalid` | Low |
 | Un webhook in ingresso con una firma valida e un timestamp fuori tolleranza (una volta per receiver ogni ora) | 401 `Webhooks.InvalidSignature` | `tasselli.webhook.receiver.stale` | Low |
+| Una chiamata firmata di un altro servizio con una firma sbagliata o un id di chiave sconosciuto (una volta per chiamante e indirizzo del mittente ogni ora) | 401 `SignedCalls.Unauthorized` | `tasselli.signed-call.invalid` | Medium |
+| Una chiamata firmata con una firma giusta fuori dalla sua finestra di tempo (una volta per chiamante e indirizzo del mittente ogni ora) | 401 `SignedCalls.Unauthorized` | `tasselli.signed-call.stale` | Low |
+| Un file di chiavi delle [chiamate firmate](doc:signed-calls#change-a-key) ha un difetto da un'ora | Il servizio va avanti con le chiavi che ha | `tasselli.signed-call.keys` | Medium |
 
 Note:
 

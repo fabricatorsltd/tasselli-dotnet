@@ -25,6 +25,7 @@ only in the integration layer that actually needs it.
 | --- | --- | --- |
 | Strong authentication and local sessions | `Tasselli.Authentication`, `Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore` | [Choose authentication](doc:authentication-paths) |
 | Google/Apple/Microsoft sign-in | `Tasselli.Authentication.OpenIdConnect` | [BFF and OIDC](doc:bff-authentication) |
+| Signed calls between the services of a product | `Tasselli.Authentication.AspNetCore` | [Sign the calls between your services](doc:signed-calls) |
 | Operation audit trail | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
 | Per-tenant databases | `Tasselli.Tenancy.EntityFrameworkCore` | [Tenant databases](doc:tenant-databases) |
 | Catalog of the tenants with a database each, and the router over it | `Tasselli.Tenancy.Catalog.EntityFrameworkCore` | [A database per tenant](doc:tenant-databases#a-database-per-tenant) |

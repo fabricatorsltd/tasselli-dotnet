@@ -376,6 +376,8 @@ users, or store it beside each one, and compare.
   `Tasselli.Authentication.AspNetCore`) reads the actor from the
   authenticated Tasselli session. In an impersonation session the staff member
   is the actor and the impersonated account is `OnBehalfOfKey`.
+- Calls of another service: `AddTasselliAuditSignedCallActor()` names the person
+  of a [signed call](doc:signed-calls#name-the-actor-in-the-audit-trail).
 - Jobs and services: the default actor source returns no actor, and a save
   without one fails with `Audit.ActorMissing`. Run the job as a named actor:
 

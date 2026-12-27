@@ -737,6 +737,21 @@ All'accesso ogni polling è uno span `tasselli.authentication.login` con
 polling ancora in attesa ha l'esito `second_factor_required`. Conta i login dagli span
 con `signed_in`.
 
+### Metriche delle chiamate firmate
+
+Un ricevente di [chiamate firmate](doc:signed-calls#take-signed-calls) aggiunge due
+strumenti al meter `Tasselli.Authentication`.
+
+| Strumento | Tag e valori |
+| --- | --- |
+| `tasselli.signed_calls.requests` | `outcome`: `verified`, oppure il motivo `unsigned`, `malformed`, `https`, `method`, `body`, `unknown-key`, `signature`, `receiver`, `age`, `context`; `caller`: un nome configurato o `unknown` |
+| `tasselli.signed_calls.age` (istogramma, `s`) | `caller` |
+
+L'età è registrata per ogni chiamata con una firma giusta, anche per una troppo
+vecchia. È negativa quando l'orologio del chiamante è avanti, quindi mostra un orologio
+che si sposta prima che le chiamate falliscano. Le richieste su un percorso aperto non
+sono contate.
+
 ### Contatore della pulizia delle identità
 
 `AddTasselliIdentityCleanup` (vedi [pulizia](doc:one-time-intents#clean-up)) aggiunge un

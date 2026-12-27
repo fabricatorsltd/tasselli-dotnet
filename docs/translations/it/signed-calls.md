@@ -1,0 +1,262 @@
+# Firmare le chiamate tra i tuoi servizi
+
+Un prodotto diviso in più servizi firma le chiamate HTTP tra di loro. Il servizio
+usato dalla persona, il **chiamante**, chiama un servizio interno, il
+**ricevente**, per conto di quella persona. Il ricevente controlla la firma prima
+del routing e dà ai suoi endpoint una chiamata verificata e tipizzata: chi ha
+chiamato, per quale persona e per quale account.
+
+Ogni chiamante ha una sola chiave privata. Il ricevente ha la metà pubblica in un
+file, quindi non custodisce segreti e non ha bisogno di una connessione di ritorno
+verso il chiamante. Il progetto è nella RFC 0025. Un host che non registra nulla
+non vede cambiamenti.
+
+## Che cosa copre e che cosa non copre
+
+- La firma copre il metodo, il percorso, la query, il nome del ricevente, la
+  persona, l'account e il contesto. Di nessun altro header ci si può fidare,
+  quindi né di `Host` né di `traceparent`.
+- Sono accettati solo GET e HEAD. Una chiamata con un body, o con un altro metodo,
+  è rifiutata anche se è firmata.
+- Una richiesta copiata funziona di nuovo finché non è troppo vecchia, 60 secondi
+  come valore predefinito. Per una lettura è accettabile.
+- Il ricevente sa che il chiamante ha indicato questa persona e questo account. Non
+  sa se la persona appartiene all'account: controlla appartenenza, ruolo e stato
+  dell'account nel tuo database, a ogni chiamata.
+- Un ricevente è un host intero. Non può servire anche i browser, quindi non ha
+  sessioni, WebSocket, gRPC o caricamenti.
+
+## Creare una coppia di chiavi
+
+```sh
+(umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \
+  -pkeyopt ec_param_enc:named_curve > edge.pem)
+(umask 022; openssl pkey -in edge.pem -pubout > edge.pub.pem)
+```
+
+`edge.pem` resta al chiamante. Ogni ricevente riceve una copia di `edge.pub.pem`,
+che non è un segreto: con quel file un servizio può controllare una chiamata e non
+può crearne una. Chi può scrivere quel file può firmare per qualsiasi persona,
+quindi montalo in sola lettura. Un file che il suo gruppo o altri possono scrivere
+è rifiutato.
+
+## Ricevere chiamate firmate
+
+### Registrare il ricevente
+
+```csharp
+builder.Services.AddTasselliSignedCallReceiver(options =>
+{
+    options.Name = "orders-eu";
+    options.Callers["edge"] = new()
+    {
+        PublicKeysFile = "/run/config/edge.pub.pem",
+        Authority = "example",
+    };
+    options.OpenPaths.Add("/health/live");
+}, CallJson.Default.CallContext);
+```
+
+Non c'è una chiamata `Use...` da posizionare: il controllo viene eseguito prima di
+tutto ciò che sta in `Program.cs`. Da questo momento l'host dà lo stesso 401 a ogni
+richiesta senza una firma valida, che il percorso esista o no.
+
+Chiamalo dopo `AddTasselliRequestCorrelation` o `AddTasselliHttpDiagnostics`,
+altrimenti l'avvio si ferma. Un tuo startup filter che aggiunge il routing o
+l'autenticazione va dopo. Quando l'autenticazione è già stata eseguita, o il routing ha
+già scelto un endpoint, la richiesta riceve un 503, e un'eccezione in Development.
+
+| Opzione | Default | Intervallo |
+| --- | --- | --- |
+| `Name` | nessuno | Il nome di questo servizio, da 1 a 64 caratteri tra `A-Z a-z 0-9 . _ -`. Usane uno diverso in ogni ambiente, altrimenti una chiamata per uno vale anche nell'altro |
+| `Callers` | vuoto | Al massimo 16, per nome |
+| `Callers[...].PublicKeysFile` | nessuno | Un file PEM con una, due o tre chiavi pubbliche, al massimo 4 KiB, oppure la parola `none` |
+| `Callers[...].Authority` | nessuno | L'autorità di identità delle persone, al massimo 128 caratteri. Non viene inviata: scrivi il valore che ha il chiamante |
+| `OpenPaths` | vuoto | Al massimo 8 |
+| `MaximumAge` | 60 secondi | Da 10 secondi a 5 minuti |
+| `ClockLead` | 10 secondi | Da 0 a 60 secondi, quanto può essere avanti l'orologio di un chiamante |
+
+Un valore fuori dal suo intervallo ferma l'avvio. Lo ferma anche
+`ASPNETCORE_FORWARDEDHEADERS_ENABLED`, perché allora qualsiasi peer potrebbe
+dichiarare che la sua richiesta HTTP in chiaro è arrivata su HTTPS.
+
+### Indicare i chiamanti di ogni endpoint
+
+```csharp
+app.MapGet("/orders", async (HttpContext http, OrderAccess access, CancellationToken ct) =>
+{
+    SignedCall call = http.GetSignedCall();
+    // Appartenenza, ruolo e stato dell'account vengono dal database di questo servizio.
+    OrderReader? orders = await access.FindAsync(call.Subject, call.AccountId, ct);
+    return orders is null ? Results.NotFound() : Results.Ok(await orders.ListAsync(ct));
+}).RequireSignedCall("edge");
+```
+
+`RequireSignedCall` indica i chiamanti che un endpoint o un gruppo ammette, come li
+scrive `Callers`. Un chiamante verificato che non è indicato riceve un 403. Prendi
+l'account da `call.AccountId`: anche un id di account nel percorso è firmato, ma
+nessuno ha confrontato i due.
+
+L'avvio si ferma per un endpoint
+
+- senza `RequireSignedCall`, a meno che sia un percorso aperto;
+- con `RequireSignedCall` due volte, per esempio su di esso e sul suo gruppo, o con
+  un chiamante che `Callers` non ha;
+- con `RequireHost`, perché `Host` non è firmato;
+- con `AllowAnonymous`, che spegnerebbe l'elenco;
+- con una policy che nomina un altro schema di autenticazione, anche quando è la
+  policy predefinita dell'host;
+- quando la policy predefinita dell'host chiede più di un chiamante autenticato.
+  ASP.NET Core la tralascia accanto a `RequireSignedCall`, quindi dai un nome a quella
+  policy e usala sull'endpoint.
+
+Una policy con un nome e senza schema è controllata sulla chiamata. Il suo principal ha i claim di
+`SignedCallDefaults` e nessun ruolo, nessun claim di sessione e nessun name
+identifier. `RequireTasselliTenant` legge la sessione, quindi rifiuta una chiamata
+firmata: apri il tenant con `RunAsync` dopo il tuo controllo.
+
+Un middleware che risponde senza un endpoint, come i file statici, sta dietro la
+firma ma non ha un elenco di chiamanti: lo raggiunge ogni chiamante configurato. Un
+host che chiama `UseRouting` da sé chiama anche `UseAuthorization` subito dopo.
+
+Un rate limiter può dividere per `GetSignedCall().Caller` o per persona: la chiamata
+c'è già prima di ogni middleware di `Program.cs`. Su un percorso aperto non c'è, e
+`GetSignedCall` lancia un'eccezione.
+
+### Leggere il contesto
+
+Il contesto è un record piccolo e piatto che il tuo prodotto aggiunge a ogni
+chiamata.
+
+```csharp
+public sealed record CallContext
+{
+    public required string Channel { get; init; }
+    public string? Locale { get; init; }
+}
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Strict,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip)]
+[JsonSerializable(typeof(CallContext))]
+internal sealed partial class CallJson : JsonSerializerContext;
+```
+
+`http.GetSignedCallContext<CallContext>()` lo restituisce. Un membro che il tipo non
+ha viene ignorato, quindi un chiamante può inviarne uno nuovo in qualsiasi momento.
+Una chiamata con un membro ripetuto, un tipo sbagliato o senza un membro `required`
+riceve il 401. Senza un tipo di contesto il ricevente non legge il contesto.
+
+`AddTasselliSignedCallReceiver` lancia un'eccezione se le opzioni non sono quelle qui
+sopra (la naming policy la scegli tu), se un membro non è `required` o nullable, o se
+non è una stringa, un booleano, un intero, un `Guid` o un `DateTimeOffset`. Un
+parametro nullable di un record posizionale ha bisogno anche del valore predefinito
+`null`.
+
+Un ricevente può richiedere un membro solo dopo che ogni chiamante lo invia. Un
+membro che limita ciò che una chiamata può fare va nel verso opposto: ogni ricevente
+deve leggerlo prima che un chiamante ci faccia affidamento, perché uno più vecchio lo
+ignora.
+
+### Aprire un percorso per una sonda di salute
+
+Un GET o HEAD il cui target è esattamente una voce di `OpenPaths` passa senza una
+chiamata, anche su HTTP in chiaro. `/health/live/`, `/health/live?x=1` e
+`/Health/live` sono altri target e ricevono il 401. Una voce non ha codifica
+percentuale e non ha segmenti vuoti o di punti.
+
+Un endpoint è un percorso aperto quando il suo intero pattern è una voce.
+`/health/{kind}` non lo è, perché ha anche altri target. Con `UsePathBase` il target
+ha la base e il pattern no, quindi aggiungi entrambi.
+
+### Che cosa viene rifiutato
+
+| Richiesta | Risposta |
+| --- | --- |
+| Nessuna firma, una sbagliata, una chiave sconosciuta o rimossa, un altro ricevente, troppo vecchia o troppo avanti | 401 |
+| Uno dei sette header mancante, doppio o in un'altra forma | 401 |
+| Qualsiasi metodo tranne GET e HEAD, `X-HTTP-Method-Override`, preflight CORS | 401, anche con una firma |
+| Un body, anche uno chunked vuoto | 401 |
+| CONNECT, `Connection: Upgrade` | 401, anche su un percorso aperto |
+| HTTP in chiaro | 401, tranne che su un percorso aperto |
+
+Ogni 401 è lo stesso `ResultEnvelope` con il codice `SignedCalls.Unauthorized`,
+`Cache-Control: no-store` e `WWW-Authenticate: TasselliSignedCall`. Solo il log dice
+il perché. Un cookie o un header `Authorization` accanto a una firma non cambia
+nulla: la persona è quella della firma.
+
+Il controllo non legge body, database o file. Kestrel non ha un limite predefinito di
+connessioni, quindi imposta `MaxConcurrentConnections`.
+
+### Indicare l'attore nel registro di audit
+
+`AddTasselliAuditSignedCallActor()` rende la persona della chiamata
+l'[attore di audit](doc:audit-trail#name-the-actor), con la stessa chiave del
+soggetto che ha presso il chiamante. L'id dell'account diventa `ContextKey`, che il
+controllo della partizione confronta. Le voci di una chiamata hanno il suo id di
+richiesta come id di correlazione, al posto del trace id, e con quello il log dice
+quale servizio ha chiamato. Chiamalo dopo la registrazione di un altro
+`IAuditActorSource`, che risponde ancora fuori da una chiamata.
+
+### Leggere il log, le metriche e i segnali
+
+Nessuno di loro contiene la persona, l'account, il contesto, il percorso, la query o
+una firma. I log delle richieste di ASP.NET Core sono separati e contengono il
+percorso.
+
+**Log.** Una voce per ogni chiamata: `Information` con l'id di richiesta per una
+verificata, `Warning` con il motivo per una rifiutata. Entrambe hanno il chiamante,
+l'id della chiave e l'indirizzo del mittente. Il motivo è `unsigned`, `malformed`,
+`https`, `method`, `body`, `unknown-key`, `signature`, `receiver`, `age` o `context`.
+Una richiesta su un percorso aperto non ha voci.
+
+**Metriche.** Sul meter `Tasselli.Authentication`, in
+[osservabilità](doc:observability#signed-call-metrics).
+
+**Segnali,** tramite `ISecuritySignalWriter` quando ne è registrato uno:
+
+| Regola | Gravità | Quando |
+| --- | --- | --- |
+| `tasselli.signed-call.invalid` | Medium | Una firma sbagliata o un id di chiave sconosciuto. Una volta all'ora per ogni chiamante e indirizzo di mittente |
+| `tasselli.signed-call.stale` | Low | Una firma giusta fuori dalla finestra: una richiesta copiata o un orologio sbagliato. Una volta all'ora per ogni chiamante e indirizzo di mittente |
+| `tasselli.signed-call.keys` | Medium | Un file di chiavi ha un difetto da un'ora: finché non torna buono, lì non si può ritirare nessuna chiave |
+
+Ogni nodo segue 4.096 mittenti all'ora. Oltre questo numero i nuovi mittenti
+condividono un segnale all'ora per ogni regola e chiamante. Un chiamante che non è in
+`Callers` conta come `unknown`.
+
+## Cambiare una chiave
+
+Nulla si riavvia e nessuna chiamata va persa:
+
+1. Crea una nuova coppia e aggiungi la sua chiave pubblica al file di ogni ricevente.
+   Ora il file le ha entrambe.
+2. Metti la nuova chiave privata nel file di ogni istanza del chiamante.
+3. Togli la vecchia chiave pubblica da ogni ricevente.
+
+Dopo ogni passo guarda il log. Ogni servizio scrive gli id delle sue chiavi
+all'avvio, quando cambiano e una volta al giorno. Vai avanti solo quando la voce più
+recente di ogni istanza mostra gli id che ti aspetti. Guardale anche dopo un
+rollback, che può riportare un file vecchio.
+
+Quando la chiave privata è stata rubata, non aspettare tra un passo e l'altro: metti
+solo la nuova chiave pubblica in ogni ricevente e la nuova chiave privata nel
+chiamante. Le chiamate sono rifiutate finché entrambi non hanno letto i loro file,
+circa un minuto. Per chiudere fuori un chiamante, scrivi la parola `none` nel suo
+file presso ogni ricevente.
+
+Un servizio legge i suoi file ogni minuto, e ne prende uno cambiato solo quando due
+letture a cinque secondi l'una dall'altra coincidono. Un file con un difetto non
+cambia nulla mentre il servizio è in esecuzione: va avanti con le chiavi che ha e
+scrive un errore ogni ora. All'avvio lo stesso difetto ferma il servizio, quindi
+riparalo prima del prossimo riavvio.
+
+In un container monta la cartella e sostituisci il file con una rinomina, oppure
+monta il singolo file e scrivilo sul posto. Un `subPath` di Kubernetes non riceve
+aggiornamenti.
+
+## Provare un ricevente
+
+Eseguilo su Kestrel con HTTPS. Il `TestServer` in memoria lascia vuoto il target
+grezzo di una richiesta, quindi un ricevente risponde a ogni chiamata che passa di lì
+con il 401.

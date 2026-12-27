@@ -719,6 +719,22 @@
       ]
     },
     {
+      "id": "signed-calls",
+      "title": "Sign the calls between your services",
+      "summary": "Let an internal service check who calls it, for which person and account, with key files that change without a restart.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/signed-calls.md",
+      "keywords": [
+        "service to service",
+        "HTTP Message Signatures",
+        "RFC 9421",
+        "internal API",
+        "key rotation"
+      ]
+    },
+    {
       "id": "bff-authentication",
       "title": "Integrate OIDC behind a BFF",
       "summary": "Bind public callbacks, trusted proxy transport, native SDK challenges, local completion and signed session assertions.",

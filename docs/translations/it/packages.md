@@ -26,6 +26,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | --- | --- | --- |
 | Autenticazione forte e sessioni locali | `Tasselli.Authentication`, `Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore` | [Scegli l'autenticazione](doc:authentication-paths) |
 | Accesso con Google, Apple o Microsoft | `Tasselli.Authentication.OpenIdConnect` | [BFF e OIDC](doc:bff-authentication) |
+| Chiamate firmate tra i servizi di un prodotto | `Tasselli.Authentication.AspNetCore` | [Firmare le chiamate tra i tuoi servizi](doc:signed-calls) |
 | Audit trail delle operazioni | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Riferimento](doc:api.tasselli.auditing) |
 | Database per tenant | `Tasselli.Tenancy.EntityFrameworkCore` | [Database dei tenant](doc:tenant-databases) |
 | Catalogo dei tenant con un database ciascuno, e il router che lo usa | `Tasselli.Tenancy.Catalog.EntityFrameworkCore` | [Un database per tenant](doc:tenant-databases#a-database-per-tenant) |

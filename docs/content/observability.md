@@ -680,6 +680,20 @@ At sign-in every poll is a `tasselli.authentication.login` span with
 `DeviceKeyApproval`; a poll that still waits has the outcome
 `second_factor_required`. Count logins from the spans with `signed_in`.
 
+### Signed call metrics
+
+A receiver of [signed calls](doc:signed-calls#take-signed-calls) adds two instruments
+to the meter `Tasselli.Authentication`.
+
+| Instrument | Tags and values |
+| --- | --- |
+| `tasselli.signed_calls.requests` | `outcome`: `verified`, or the reason `unsigned`, `malformed`, `https`, `method`, `body`, `unknown-key`, `signature`, `receiver`, `age`, `context`; `caller`: a configured name or `unknown` |
+| `tasselli.signed_calls.age` (histogram, `s`) | `caller` |
+
+The age is recorded for every call with a right signature, also for one that is too
+old. It is negative when the clock of the caller is ahead, so it shows a clock that
+drifts before calls fail. Requests on an open path are not counted.
+
 ### Identity cleanup counter
 
 `AddTasselliIdentityCleanup` (see [clean up](doc:one-time-intents#clean-up)) adds one
