@@ -46,30 +46,27 @@ public sealed class AuditCaptureSaveTests
         bool pooled
     ) => RolledBack(false, concurrency, pooled);
 
-    // EF Core reports no failure to the interceptors here, and the row is
-    // still in the transaction.
-    [Fact]
-    public async Task ASaveAfterAFailedOneIsRefusedInTheSameTransaction()
+    // The row can still be in the transaction, and the tracker does not show
+    // whether a savepoint took it away. EF Core reports a conflict to no
+    // interceptor, and the other failures to all.
+    [Theory]
+    [InlineData("refusal", false)]
+    [InlineData("refusal", true)]
+    [InlineData("conflict", false)]
+    [InlineData("conflict", true)]
+    [InlineData("entries", false)]
+    [InlineData("entries", true)]
+    public Task ASaveAfterAFailedOneIsRefusedInTheSameTransaction(
+        string failure,
+        bool savepoint
+    ) => SaveAfterAFailure(false, failure, savepoint);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresASaveAfterAFailedOneIsRefusedInTheSameTransaction()
     {
-        await using var f = new AuditFixture();
-        await f.InitializeAsync();
-        using (f.Scope.RunAs(AuditFixture.Staff))
-        {
-            await using var db = new AuditTestContext(
-                With(f, new SaveAgain(Conflict), true)
-            );
-            await using IDbContextTransaction transaction =
-                await db.Database.BeginTransactionAsync();
-            db.Add(new AuditCounter { Name = "C-1" });
-            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
-                db.SaveChangesAsync()
-            );
-            db.Add(new AuditBatch { Name = "B-1" });
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                db.SaveChangesAsync()
-            );
-        }
-        Assert.Empty(await f.EntriesAsync());
+        await SaveAfterAFailure(true, "refusal", false);
+        await SaveAfterAFailure(true, "refusal", true);
+        await SaveAfterAFailure(true, "entries", false);
     }
 
     // EF Core does not call the interceptors for a save that one of them
@@ -200,6 +197,65 @@ public sealed class AuditCaptureSaveTests
 
     private static void Conflict(DbContext db) =>
         throw new DbUpdateConcurrencyException("Conflict.");
+
+    private static async Task SaveAfterAFailure(
+        bool server,
+        string failure,
+        bool savepoint
+    )
+    {
+        await using var f = new AuditFixture(server);
+        await f.InitializeAsync();
+        DbContextOptions<AuditTestContext> options = failure switch
+        {
+            "refusal" => With(
+                f,
+                new SaveAgain(db => db.Add(new AuditNote())),
+                true
+            ),
+            "conflict" => With(f, new SaveAgain(Conflict), true),
+            _ => With(f, new RefuseEntries(), false),
+        };
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using var db = new AuditTestContext(options);
+            await using (
+                IDbContextTransaction transaction =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                await transaction.CreateSavepointAsync("before");
+                db.Add(new AuditCounter { Name = "C-1" });
+                await Assert.ThrowsAnyAsync<Exception>(() =>
+                    db.SaveChangesAsync()
+                );
+                if (savepoint)
+                {
+                    await transaction.RollbackToSavepointAsync("before");
+                }
+                db.ChangeTracker.Clear();
+                db.Add(new AuditBatch { Name = "B-1" });
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    Assert.Contains(
+                        "roll back the whole transaction",
+                        (
+                            await Assert.ThrowsAsync<InvalidOperationException>(
+                                () =>
+                                    db.SaveChangesAsync()
+                            )
+                        ).Message,
+                        StringComparison.Ordinal
+                    );
+                }
+                await transaction.RollbackAsync();
+            }
+            await db.SaveChangesAsync();
+            Assert.Empty(await db.Set<AuditCounter>().ToListAsync());
+        }
+        AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
+        Assert.Contains("B-1", entry.Payload, StringComparison.Ordinal);
+    }
 
     // The interceptor goes on without its save, also after a second attempt.
     private static async Task SaveTooEarly(bool server, bool sync, int attempts)
@@ -392,6 +448,31 @@ public sealed class AuditCaptureSaveTests
                 .Local.Any(counter => counter.Name == "X")
                 ? throw new InvalidOperationException("Refused.")
                 : ValueTask.FromResult(result);
+    }
+
+    // Fails the save of the entries, once.
+    private sealed class RefuseEntries : SaveChangesInterceptor
+    {
+        private bool _done;
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                !_done
+                && eventData
+                    .Context!.ChangeTracker.Entries<AuditEntryRecord>()
+                    .Any()
+            )
+            {
+                _done = true;
+                throw new InvalidOperationException("Refused.");
+            }
+            return ValueTask.FromResult(result);
+        }
     }
 
     // Changes something and saves again, once, after the first save. With

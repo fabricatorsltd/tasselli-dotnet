@@ -458,6 +458,7 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             );
         }
         List<object> rows = DeferredRows(state);
+        List<Deferred> pending = [.. state.Deferred];
         state.Deferred.Clear();
         foreach (object row in rows)
         {
@@ -479,6 +480,18 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         }
         catch
         {
+            // Not when the entries were written and a later interceptor failed.
+            if (
+                rows.Exists(row =>
+                    context.Entry(row).State == EntityState.Added
+                )
+            )
+            {
+                state.Deferred.AddRange(pending);
+                state.Inserted.UnionWith(
+                    pending.Select(item => item.Root.Entry.Entity)
+                );
+            }
             foreach (object row in rows)
             {
                 context.Entry(row).State = EntityState.Detached;
@@ -503,7 +516,7 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         )
         {
             throw new InvalidOperationException(
-                "This transaction has audited records with store-generated keys whose entries are not written yet. An interceptor that saves again in SavedChanges must run after the audit interceptor. If a save failed, roll the transaction back."
+                "This transaction has audited records with store-generated keys whose entries are not written yet. An interceptor that saves again in SavedChanges must run after the audit interceptor. If a save failed, roll back the whole transaction: a savepoint is not enough."
             );
         }
         context.ChangeTracker.StateChanged -= state.OnStateChanged;
@@ -545,7 +558,11 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         )
         {
             Detach(context, state);
-            state.Deferred.Clear();
+            // The records that were inserted can still be in the transaction:
+            // its next save is refused, or they would have no entry.
+            state.Deferred.RemoveAll(item =>
+                !state.Inserted.Contains(item.Root.Entry.Entity)
+            );
             state.Uncounted = 0;
             state.Candidates.Clear();
         }
