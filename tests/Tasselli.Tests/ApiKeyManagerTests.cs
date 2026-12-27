@@ -122,6 +122,24 @@ public sealed class ApiKeyManagerTests
         Assert.Equal(2, invalidator.Count);
     }
 
+    [Fact]
+    public void Revocation_by_a_node_whose_clock_is_behind_counts_from_the_creation()
+    {
+        DateTimeOffset now = new(2026, 8, 31, 12, 0, 0, TimeSpan.Zero);
+        var key = new ApiKeyRecord(
+            "key-1",
+            "mirror",
+            new string('a', 64),
+            "fab_mirror_",
+            now,
+            now.AddDays(30)
+        );
+
+        key.Revoke(now.AddSeconds(-2));
+
+        Assert.Equal(now, key.RevokedUtc);
+    }
+
     private static ApiKeyManager CreateManager(
         FakeStore store,
         RecordingInvalidator invalidator,

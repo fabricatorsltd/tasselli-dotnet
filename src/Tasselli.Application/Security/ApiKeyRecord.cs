@@ -74,9 +74,9 @@ public sealed class ApiKeyRecord
 
     public void Revoke(DateTimeOffset revokedUtc)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(revokedUtc, CreatedUtc);
-
-        RevokedUtc = revokedUtc;
+        // The clock of the node that revokes can be behind the one that created
+        // the key.
+        RevokedUtc = revokedUtc < CreatedUtc ? CreatedUtc : revokedUtc;
     }
 
     public void RecordUsage(DateTimeOffset usedUtc)
