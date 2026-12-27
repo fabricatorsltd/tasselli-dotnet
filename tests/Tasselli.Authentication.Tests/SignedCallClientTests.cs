@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.SignedCalls;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.AspNetCore;
@@ -521,6 +522,35 @@ public sealed partial class SignedCallClientTests : IAsyncLifetime, IDisposable
         );
     }
 
+    // Not started, so that only the test looks at the files.
+    [Theory]
+    [InlineData("key", 1)]
+    [InlineData("roots", 0)]
+    public async Task A_key_file_with_a_fault_for_an_hour_raises_a_signal(
+        string file,
+        int signals
+    )
+    {
+        var writer = new Signals();
+        _host = Host(services: services =>
+            services.AddSingleton<ISecuritySignalWriter>(writer)
+        );
+        await Assert.Single(Watches()).StartingAsync(default);
+        Write(file, "damaged");
+        await ReadAgainAsync();
+        Assert.Empty(writer.Written);
+
+        _clock.Advance(TimeSpan.FromHours(1));
+        await ReadAgainAsync();
+        await ReadAgainAsync();
+
+        Assert.Equal(2, _log.Of(LogLevel.Error).Length);
+        Assert.Equal(signals, writer.Written.Count);
+        Assert.All(writer.Written, signal =>
+            Assert.Equal("tasselli.signed-call.keys", signal.Rule)
+        );
+    }
+
     [Fact]
     public async Task The_start_logs_what_is_in_use_and_no_secret()
     {
@@ -959,6 +989,17 @@ public sealed partial class SignedCallClientTests : IAsyncLifetime, IDisposable
             HttpRequestMessage request,
             CancellationToken cancellationToken
         ) => throw new NotSupportedException();
+    }
+
+    private sealed class Signals : ISecuritySignalWriter
+    {
+        public List<SecuritySignal> Written { get; } = [];
+
+        public bool TryWrite(SecuritySignal signal)
+        {
+            Written.Add(signal);
+            return true;
+        }
     }
 
     private sealed class Records : ILoggerProvider, ILogger
