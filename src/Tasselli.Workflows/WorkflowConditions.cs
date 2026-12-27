@@ -139,12 +139,14 @@ internal static class WorkflowConditions
                 operand,
                 moment
             ),
-            WorkflowFieldType.Choice => Contains(operand.Keys!, value.AsText)
+            WorkflowFieldType.Choice => operand
+                .KeySet(value)
+                .Contains(value.AsText)
                 == (operation == WorkflowOperator.OneOf),
             WorkflowFieldType.Choices => Choices(
                 value.AsKeys,
                 operation,
-                operand.Keys!
+                operand.KeySet(value)
             ),
             WorkflowFieldType.Person => actor.IsOneOf(value.AsPeople)
                 == (operation == WorkflowOperator.Actor),
@@ -235,35 +237,15 @@ internal static class WorkflowConditions
     private static bool Choices(
         IReadOnlyList<string> value,
         WorkflowOperator operation,
-        IReadOnlyList<string> wanted
-    )
-    {
-        int found = 0;
-        for (int index = 0; index < wanted.Count; index++)
+        HashSet<string> wanted
+    ) =>
+        operation switch
         {
-            if (Contains(value, wanted[index]))
-            {
-                found++;
-            }
-        }
-        return operation switch
-        {
-            WorkflowOperator.AnyOf => found > 0,
-            WorkflowOperator.AllOf => found == wanted.Count,
-            WorkflowOperator.NoneOf => found == 0,
+            WorkflowOperator.AnyOf => wanted.Overlaps(value),
+            WorkflowOperator.AllOf => wanted.IsSubsetOf(
+                value.ToHashSet(WorkflowOptionKeys.Comparer)
+            ),
+            WorkflowOperator.NoneOf => !wanted.Overlaps(value),
             _ => false,
         };
-    }
-
-    private static bool Contains(IReadOnlyList<string> keys, string key)
-    {
-        for (int index = 0; index < keys.Count; index++)
-        {
-            if (keys[index] == key)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
 }

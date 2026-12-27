@@ -44,7 +44,7 @@ public static class WorkflowProblems
     /// <summary>A text is too long.</summary>
     public const string TooLong = "Workflows.Problem.TooLong";
 
-    /// <summary>A text has a control character.</summary>
+    /// <summary>A text has a character that would be left out, such as a tab or one that turns the direction of the text.</summary>
     public const string InvalidText = "Workflows.Problem.InvalidText";
 
     /// <summary>A brace in a text neither forms a placeholder such as {subject} nor is doubled.</summary>

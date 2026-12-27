@@ -50,11 +50,22 @@ internal sealed class TransitionPart
 
     public string? Trigger { get; set; }
 
-    public RulePart? When { get; set; }
+    // A null here would make a move without conditions of one that had them, so it is told from a missing member.
+    public RulePart? When
+    {
+        get;
+        set
+        {
+            field = value;
+            WhenIsNull = value is null;
+        }
+    }
 
     public Dictionary<string, string?>? Message { get; set; }
 
     public List<EffectPart?>? Then { get; set; }
+
+    internal bool WhenIsNull { get; private set; }
 }
 
 // Null keys stand for "*".

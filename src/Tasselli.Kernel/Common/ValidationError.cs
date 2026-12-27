@@ -4,7 +4,6 @@ namespace Tasselli.Kernel.Common;
 
 public sealed record ValidationError : Error
 {
-    [JsonConstructor]
     public ValidationError(Error[] errors)
         : base(
             "Validation.General",
@@ -15,6 +14,7 @@ public sealed record ValidationError : Error
     }
 
     /// <summary>A validation error with a code of its own instead of Validation.General.</summary>
+    [JsonConstructor]
     public ValidationError(string code, string description, Error[] errors)
         : base(code, description, ErrorType.Validation)
     {

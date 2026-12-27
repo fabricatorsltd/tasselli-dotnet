@@ -1,3 +1,4 @@
+using System.Globalization;
 using Tasselli.Application.Notifications;
 using static Tasselli.Workflows.Tests.WorkflowFixture;
 
@@ -63,6 +64,89 @@ public sealed class WorkflowTemplateTests
         Assert.Equal(1000, Fill("{subject}", "en", endless).Length);
     }
 
+    [Theory]
+    [InlineData("en", "Go")]
+    [InlineData("it", "Vai")]
+    public void ABlankTitleIsTheNameOfTheTransition(
+        string language,
+        string expected
+    )
+    {
+        Assert.Equal(expected, Fill("{resolution}", language, title: true));
+        Assert.Equal("", Fill("{resolution}", language));
+    }
+
+    [Theory]
+    [InlineData("en", "A")]
+    [InlineData("it", "A it")]
+    public void ABlankTitleAtTheStartIsTheNameOfTheState(
+        string language,
+        string expected
+    ) =>
+        Assert.Equal(
+            expected,
+            Parse(Words("{move.from}", "{move.from}"))
+                .Fill(
+                    language,
+                    InboxFormatLimits.Title,
+                    new WorkflowTextValues(
+                        Catalog,
+                        new WorkflowValues((_, _, _) => default),
+                        Rome,
+                        Start(
+                            WorkflowDefinition.Load(Definition("")).State("a")!
+                        )
+                    )
+                )
+        );
+
+    [Fact]
+    public void TimesInSummerAreThoseOfTheZone()
+    {
+        var values = new WorkflowValues((_, _, _) => default);
+        values.Set(
+            "answered",
+            WorkflowValue.Instant(
+                new DateTimeOffset(2026, 7, 27, 22, 30, 0, TimeSpan.Zero)
+            )
+        );
+
+        string text = Write("{answered}", "it", values);
+
+        Assert.Contains("28 luglio 2026", text, StringComparison.Ordinal);
+        Assert.Contains("00:30", text, StringComparison.Ordinal);
+    }
+
+    // The calendar of this culture goes from 1900 to 2077. The words stay in its language.
+    [Theory]
+    [InlineData("{due}", 2150)]
+    [InlineData("{due}", 1850)]
+    [InlineData("{answered}", 2150)]
+    [InlineData("{answered}", 1850)]
+    public void ADayOutsideTheCalendarOfTheLanguageIsWrittenToo(
+        string text,
+        int year
+    )
+    {
+        var values = new WorkflowValues((_, _, _) => default);
+        values.Set("due", WorkflowValue.Date(new DateOnly(year, 3, 4)));
+        values.Set(
+            "answered",
+            WorkflowValue.Instant(
+                new DateTimeOffset(year, 3, 4, 12, 0, 0, TimeSpan.Zero)
+            )
+        );
+
+        string written = Write(text, "ar-SA", values);
+
+        Assert.Contains(
+            year.ToString(CultureInfo.InvariantCulture),
+            written,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("March", written, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ANoIsWrittenToo()
     {
@@ -78,7 +162,7 @@ public sealed class WorkflowTemplateTests
                 .Fill(
                     "en",
                     InboxFormatLimits.Text,
-                    new WorkflowTextValues(Catalog, values, Rome, null, state)
+                    new WorkflowTextValues(Catalog, values, Rome, Start(state))
                 )
         );
     }
@@ -95,8 +179,9 @@ public sealed class WorkflowTemplateTests
                         Catalog,
                         new WorkflowValues((_, _, _) => default),
                         Rome,
-                        null,
-                        WorkflowDefinition.Load(Definition("")).State("a")!
+                        Start(
+                            WorkflowDefinition.Load(Definition("")).State("a")!
+                        )
                     )
                 )
         );
@@ -120,6 +205,26 @@ public sealed class WorkflowTemplateTests
                 title ? InboxFormatLimits.Title : InboxFormatLimits.Text,
                 Values(subject)
             );
+
+    private static string Write(
+        string text,
+        string language,
+        WorkflowValues values
+    ) =>
+        Parse(new([new(language, text)]))
+            .Fill(
+                language,
+                InboxFormatLimits.Text,
+                new WorkflowTextValues(
+                    Catalog,
+                    values,
+                    Rome,
+                    Start(WorkflowDefinition.Load(Definition("")).State("a")!)
+                )
+            );
+
+    private static WorkflowDecision Start(WorkflowStateNode state) =>
+        new(null, null, state, [], "start");
 
     private static WorkflowTemplate Parse(WorkflowText text)
     {
@@ -147,13 +252,22 @@ public sealed class WorkflowTemplateTests
         values.Set("due", WorkflowValue.Date(new DateOnly(2026, 12, 27)));
         values.Set("answered", WorkflowValue.Instant(Now));
         values.Set("requester", WorkflowValue.Address("anna@example.org"));
-        var definition = WorkflowDefinition.Load(Definition(""));
+        var definition = WorkflowDefinition.Load(
+            Definition(
+                """{ "key": "go", "from": ["a"], "to": "b", "label": { "en": "Go", "it": "Vai" }, "who": [{ "everyone": true }] }"""
+            )
+        );
         return new WorkflowTextValues(
             Catalog,
             values,
             Rome,
-            definition.State("a"),
-            definition.State("b")!
+            new WorkflowDecision(
+                definition.Transition("go"),
+                definition.State("a"),
+                definition.State("b")!,
+                [],
+                "everyone"
+            )
         );
     }
 }

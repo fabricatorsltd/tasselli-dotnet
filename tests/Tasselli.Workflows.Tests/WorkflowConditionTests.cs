@@ -161,6 +161,148 @@ public sealed class WorkflowConditionTests
     public void ManyChoices(string operation, string value, bool met) =>
         Check("tags", operation, value, WorkflowValue.Choices(["red"]), met);
 
+    [Theory]
+    [InlineData("one-of", "[\"1\"]", true)]
+    [InlineData("none-of", "[\"1\"]", false)]
+    [InlineData("one-of", "[\"2\"]", false)]
+    [InlineData("none-of", "[\"2\"]", true)]
+    public void ANumberIsTheOptionWhateverItsZeros(
+        string operation,
+        string value,
+        bool met
+    )
+    {
+        WorkflowCatalog catalog = Sizes("1", "2");
+        Check(
+            "size",
+            operation,
+            value,
+            From(WorkflowFieldType.Choice, 1.00m),
+            met,
+            catalog: catalog
+        );
+        bool many = operation == "none-of";
+        Check(
+            "sizes",
+            many ? operation : "any-of",
+            value,
+            From(WorkflowFieldType.Choices, new List<decimal> { 1.00m }),
+            met,
+            catalog: catalog
+        );
+    }
+
+    // The zeros can be those of the option too.
+    [Theory]
+    [InlineData("1.50", 1.5)]
+    [InlineData("0.0", 0)]
+    [InlineData("-2.0", -2)]
+    public void AnOptionWithZerosIsTheNumber(string option, double number)
+    {
+        string value = "[\"" + option + "\"]";
+        WorkflowCatalog catalog = Sizes(option);
+        decimal held = (decimal)number;
+        WorkflowValue one = From(WorkflowFieldType.Choice, held);
+        WorkflowValue many = From(
+            WorkflowFieldType.Choices,
+            new List<decimal> { held }
+        );
+
+        Check("size", "one-of", value, one, true, catalog: catalog);
+        Check("sizes", "none-of", value, many, false, catalog: catalog);
+        foreach (WorkflowValue written in new[] { one, many })
+        {
+            Assert.Equal(
+                option + " (it)",
+                written.Write(
+                    catalog.Options("size"),
+                    "it",
+                    CultureInfo.InvariantCulture,
+                    Rome
+                )
+            );
+        }
+    }
+
+    // A text is another key: only a number is compared as one.
+    [Fact]
+    public void ATextIsNotComparedAsANumber()
+    {
+        WorkflowCatalog catalog = Sizes("1.0");
+        var text = WorkflowValue.Choice("1");
+        Check("size", "one-of", "[\"1.0\"]", text, false, catalog: catalog);
+        Check(
+            "sizes",
+            "any-of",
+            "[\"1.0\"]",
+            WorkflowValue.Choices(["1"]),
+            false,
+            catalog: catalog
+        );
+    }
+
+    [Theory]
+    [InlineData("0197F000-0000-7000-8000-000000000001")]
+    [InlineData("0197f000000070008000000000000001")]
+    [InlineData("{0197f000-0000-7000-8000-000000000001}")]
+    public void AnIdIsTheOptionInEveryForm(string option)
+    {
+        string value = "[\"" + option + "\"]";
+        WorkflowCatalog catalog = Sizes(option);
+        foreach (object held in new object[] { Anna, Anna.ToString("N") })
+        {
+            WorkflowValue read = From(WorkflowFieldType.Choice, held);
+            Check("size", "one-of", value, read, true, catalog: catalog);
+            Check("size", "none-of", value, read, false, catalog: catalog);
+        }
+    }
+
+    [Fact]
+    public void AnOptionIsTheSameInUpperAndLowerCase()
+    {
+        var one = WorkflowValue.Choice("HIGH");
+        var many = WorkflowValue.Choices(["RED"]);
+
+        Check("priority", "one-of", "[\"High\"]", one, true);
+        Check("priority", "none-of", "[\"high\"]", one, false);
+        Check("tags", "any-of", "[\"red\"]", many, true);
+        Check("tags", "all-of", "[\"red\"]", many, true);
+        Check("tags", "none-of", "[\"red\"]", many, false);
+    }
+
+    // An option that was deleted since is another one: the rule can be checked.
+    [Fact]
+    public void AnOptionThatIsGoneIsNoneOfTheOthers() =>
+        Check(
+            "priority",
+            "none-of",
+            "[\"High\"]",
+            WorkflowValue.Choice("Urgent"),
+            true
+        );
+
+    // In summer Rome is two hours ahead: 22:30 in UTC on the 27th is the 28th there, and 21:30 is not.
+    [Theory]
+    [InlineData(22, "2026-07-24", true)]
+    [InlineData(22, "2026-07-25", false)]
+    [InlineData(21, "2026-07-24", false)]
+    [InlineData(21, "2026-07-23", true)]
+    public void DaysAreThoseOfTheZoneInSummer(
+        int hour,
+        string date,
+        bool met
+    ) =>
+        Check(
+            "due",
+            "older-than",
+            "3",
+            WorkflowValue.Date(
+                DateOnly.Parse(date, CultureInfo.InvariantCulture)
+            ),
+            met,
+            now: new DateTimeOffset(2026, 7, 27, hour, 30, 0, TimeSpan.Zero)
+        );
+
     [Fact]
     public void AnEmptyValueFailsEveryOperatorButEmpty()
     {
@@ -211,6 +353,12 @@ public sealed class WorkflowConditionTests
         Assert.True(WorkflowValue.Text(" \n").IsEmpty);
         Assert.True(WorkflowValue.Choice("").IsEmpty);
         Assert.True(WorkflowValue.Choices([]).IsEmpty);
+        Assert.True(WorkflowValue.Choices(["", " "]).IsEmpty);
+        Assert.Equal(["red"], WorkflowValue.Choices(["", "red"]).AsKeys);
+        Assert.True(
+            From(WorkflowFieldType.Choices, new List<string> { "" }).IsEmpty
+        );
+        Check("tags", "not-empty", null, WorkflowValue.Choices([""]), false);
         Assert.True(WorkflowValue.People([]).IsEmpty);
         Assert.True(WorkflowValue.Number(null).IsEmpty);
         Assert.False(WorkflowValue.Number(0).IsEmpty);
@@ -359,6 +507,7 @@ public sealed class WorkflowConditionTests
             (WorkflowFieldType.Choice, (Priority)9),
             (WorkflowFieldType.Choices, "red"),
             (WorkflowFieldType.Choices, new object[] { Priority.Low, 1.5d }),
+            (WorkflowFieldType.Choices, new object[] { "red", 1 }),
             (WorkflowFieldType.Person, Anna),
             (WorkflowFieldType.Address, Anna),
         ];
@@ -370,6 +519,18 @@ public sealed class WorkflowConditionTests
         }
         Assert.False(WorkflowValue.Number(1).Reads(WorkflowFieldType.Text));
     }
+
+    private static WorkflowCatalog Sizes(params string[] options) =>
+        new(
+            Kind with
+            {
+                Fields =
+                [
+                    Field("size", WorkflowFieldType.Choice, options),
+                    Field("sizes", WorkflowFieldType.Choices, options),
+                ],
+            }
+        );
 
     private static WorkflowValue From(WorkflowFieldType type, object? value)
     {
@@ -384,16 +545,18 @@ public sealed class WorkflowConditionTests
         string? value,
         WorkflowValue held,
         bool met,
-        PermissionActor? actor = null
+        PermissionActor? actor = null,
+        WorkflowCatalog? catalog = null,
+        DateTimeOffset? now = null
     )
     {
         string rest = value is null ? "" : ", \"value\": " + value;
         string json = When(
             $$"""{ "all": [{ "field": "{{field}}", "is": "{{operation}}"{{rest}} }] }"""
         );
-        Assert.Empty(Problems(json));
+        Assert.Empty(Problems(json, catalog));
         Assert.True(
-            met == IsMet(json, field, held, actor),
+            met == IsMet(json, field, held, actor, now),
             field + " " + operation + " " + value
         );
     }
@@ -402,7 +565,8 @@ public sealed class WorkflowConditionTests
         string json,
         string field,
         WorkflowValue held,
-        PermissionActor? actor = null
+        PermissionActor? actor = null,
+        DateTimeOffset? now = null
     )
     {
         var values = new WorkflowValues((_, _, _) => default);
@@ -419,7 +583,7 @@ public sealed class WorkflowConditionTests
             WorkflowDefinition.Load(json).Transition("go")!.When,
             values,
             new WorkflowActor(actor ?? Human(Anna)),
-            new WorkflowMoment(Now, Rome)
+            new WorkflowMoment(now ?? Now, Rome)
         );
     }
 }

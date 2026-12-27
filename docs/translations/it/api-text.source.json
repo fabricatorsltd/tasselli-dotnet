@@ -4492,7 +4492,7 @@
   "A list has too many entries.",
   "The groups of conditions go too deep.",
   "A text is too long.",
-  "A text has a control character.",
+  "A text has a character that would be left out, such as a tab or one that turns the direction of the text.",
   "A brace in a text neither forms a placeholder such as {subject} nor is doubled.",
   "The host does not accept the language, or the definition does not list it.",
   "A category other than to-do, in-progress and done.",

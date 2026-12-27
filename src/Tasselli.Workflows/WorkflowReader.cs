@@ -1,7 +1,9 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Tasselli.Application.Mailing;
+using Tasselli.Application.Notifications;
 
 namespace Tasselli.Workflows;
 
@@ -27,6 +29,11 @@ internal sealed class WorkflowReader
     private readonly List<string> _languages = [];
     private readonly List<string> _languagePaths = [];
     private readonly List<WorkflowStateNode> _states = [];
+    private readonly Dictionary<string, WorkflowStateNode> _statesByKey = new(
+        StringComparer.Ordinal
+    );
+
+    private int _statesGiven;
 
     private WorkflowReader(WorkflowProblemList problems) =>
         _problems = problems;
@@ -42,7 +49,8 @@ internal sealed class WorkflowReader
         return problems.Count == before ? definition : null;
     }
 
-    // The parts that could be read, also when others have problems; null when the JSON itself cannot be read.
+    // The parts that could be read, also when others have problems; null when the JSON itself cannot be read, or has
+    // too many states to go on.
     public static WorkflowDefinition? ReadParts(
         string json,
         WorkflowProblemList problems
@@ -89,10 +97,13 @@ internal sealed class WorkflowReader
         return new WorkflowReader(problems).Read(document);
     }
 
-    private WorkflowDefinition Read(WorkflowDocument document)
+    private WorkflowDefinition? Read(WorkflowDocument document)
     {
         ReadLanguages(document.Languages);
-        ReadStates(document.States);
+        if (!ReadStates(document.States))
+        {
+            return null;
+        }
         string start = "";
         if (Required(document.Start?.To, "$.start.to"))
         {
@@ -162,16 +173,24 @@ internal sealed class WorkflowReader
         }
     }
 
-    private void ReadStates(List<StatePart?>? states)
+    private bool ReadStates(List<StatePart?>? states)
     {
         const string Path = "$.states";
         if (!NotEmpty(states, Path))
         {
-            return;
+            return true;
+        }
+        if (
+            states.Count(state => state?.Retired != true)
+            > WorkflowLimits.MaximumStates
+        )
+        {
+            AddTooMany(Path, WorkflowLimits.MaximumStates);
+            return false;
         }
         // The database may compare the state of an entity without looking at upper and lower case.
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (int index = 0; index < states!.Count; index++)
+        for (int index = 0; index < states.Count; index++)
         {
             string path = WorkflowPath.At(Path, index);
             if (!Required(states[index], path, out StatePart? state))
@@ -194,26 +213,21 @@ internal sealed class WorkflowReader
             );
             if (ReadKey(state.Key, path + ".key", seen))
             {
-                _states.Add(
-                    new WorkflowStateNode(
-                        state.Key!,
-                        label ?? state.Key!,
-                        category,
-                        marks,
-                        markPaths,
-                        state.Retired == true,
-                        path
-                    )
+                var node = new WorkflowStateNode(
+                    state.Key!,
+                    label ?? state.Key!,
+                    category,
+                    marks,
+                    markPaths,
+                    state.Retired == true,
+                    path
                 );
+                _states.Add(node);
+                _statesByKey.Add(node.Key, node);
             }
         }
-        if (
-            _states.Count(state => !state.Retired)
-            > WorkflowLimits.MaximumStates
-        )
-        {
-            AddTooMany(Path, WorkflowLimits.MaximumStates);
-        }
+        _statesGiven = states.Count;
+        return true;
     }
 
     private WorkflowCategory ReadCategory(string? category, string path)
@@ -309,6 +323,14 @@ internal sealed class WorkflowReader
                 "Nobody and no trigger can make this transition."
             );
         }
+        if (part.Trigger is "")
+        {
+            AddMissing(path + ".trigger");
+        }
+        if (part.WhenIsNull)
+        {
+            AddMissing(path + ".when");
+        }
         List<WorkflowWho> who = ReadWho(part.Who, path + ".who");
         WorkflowRule? when = ReadWhen(part.When, path + ".when");
         List<WorkflowEffect> effects = ReadEffects(part.Then, path + ".then");
@@ -351,7 +373,11 @@ internal sealed class WorkflowReader
             return null;
         }
         var read = new HashSet<string>(StringComparer.Ordinal);
-        if (!NotEmpty(from?.Keys, path))
+        // Each state once, so more entries than states are unknown or repeated ones.
+        if (
+            !NotEmpty(from?.Keys, path)
+            || _statesGiven > 0 && !Within(from!.Keys, _statesGiven, path)
+        )
         {
             return read;
         }
@@ -496,8 +522,9 @@ internal sealed class WorkflowReader
         }
         if (leaf)
         {
-            conditions++;
-            return ReadCondition(part, path);
+            return ++conditions > WorkflowLimits.MaximumConditions
+                ? null
+                : ReadCondition(part, path);
         }
         if (level > WorkflowLimits.MaximumLevels)
         {
@@ -517,7 +544,12 @@ internal sealed class WorkflowReader
             return null;
         }
         var rules = new List<WorkflowRule>(items.Count);
-        for (int index = 0; index < items.Count; index++)
+        for (
+            int index = 0;
+            index < items.Count
+                && conditions <= WorkflowLimits.MaximumConditions;
+            index++
+        )
         {
             string itemPath = WorkflowPath.At(itemsPath, index);
             if (
@@ -845,12 +877,12 @@ internal sealed class WorkflowReader
                     maximum
                 );
             }
-            else if (HasControl(text, lines))
+            else if (!IsClean(text, lines))
             {
                 _problems.Add(
                     WorkflowProblems.InvalidText,
                     itemPath,
-                    "The text has a control character."
+                    "The text has a character that would be left out, such as a tab."
                 );
             }
             else if (language == _languages[0])
@@ -870,24 +902,17 @@ internal sealed class WorkflowReader
         return read.Count > 0 ? new WorkflowText(read) : null;
     }
 
-    private static bool HasControl(string text, bool lines)
-    {
-        foreach (char character in text)
-        {
-            if (
-                char.IsControl(character)
-                && !(lines && character is '\n' or '\r' or '\t')
-            )
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    // A character that InboxText takes out would join two words, or change what the administrator read.
+    private static bool IsClean(string text, bool lines) =>
+        !text.AsSpan().ContainsAny('\u2028', '\u2029')
+        && InboxText.CleanOutput(
+            text,
+            new InboxFormatLimits(text.Length, lines)
+        ) == text;
 
     private WorkflowStateNode? FindState(string key, string path)
     {
-        WorkflowStateNode? state = _states.Find(item => item.Key == key);
+        WorkflowStateNode? state = _statesByKey.GetValueOrDefault(key);
         if (state is null)
         {
             _problems.Add(
@@ -947,7 +972,7 @@ internal sealed class WorkflowReader
         return value is not null;
     }
 
-    private bool NotEmpty<T>(List<T>? items, string path)
+    private bool NotEmpty<T>([NotNullWhen(true)] List<T>? items, string path)
     {
         if (items is { Count: > 0 })
         {

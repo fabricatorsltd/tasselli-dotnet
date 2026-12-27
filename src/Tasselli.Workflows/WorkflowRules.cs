@@ -20,10 +20,12 @@ internal sealed class WorkflowAdmission(
 
     public WorkflowActor Actor => actor;
 
-    // The first entry that admits the actor, or null. The persons were read before.
+    // The first entry that admits the actor, or null. The persons were read before. An entry that names something the
+    // kind no longer has admits nobody.
     public async ValueTask<WorkflowWho?> AdmitAsync(
         WorkflowTransition transition,
         WorkflowValues values,
+        WorkflowCatalog catalog,
         CancellationToken cancellationToken
     )
     {
@@ -36,14 +38,14 @@ internal sealed class WorkflowAdmission(
             bool admitted = who.Kind switch
             {
                 WorkflowWhoKind.Everyone => true,
-                WorkflowWhoKind.Person => values.Loaded(who.Key)
-                    is { IsEmpty: false } people
+                WorkflowWhoKind.Person => catalog.Field(who.Key)?.Type
+                    == WorkflowFieldType.Person
+                    && values.Loaded(who.Key) is { IsEmpty: false } people
+                    && people.Reads(WorkflowFieldType.Person)
                     && actor.IsOneOf(people.AsPeople) == true,
-                WorkflowWhoKind.Permission => await HasPermissionAsync(
-                        who.Key,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false),
+                WorkflowWhoKind.Permission => catalog.HasPermission(who.Key)
+                    && await HasPermissionAsync(who.Key, cancellationToken)
+                        .ConfigureAwait(false),
                 WorkflowWhoKind.Role => await HasRoleAsync(
                         who.Key,
                         cancellationToken
@@ -265,7 +267,7 @@ internal sealed class WorkflowRules(
     }
 
     // The buttons of this actor. One whose conditions are not met is shown with its message; one that the actor may
-    // never use is left out. What is broken is left out in who, and elsewhere shown as not allowed, without a message.
+    // never use is left out, and a broken one is shown as not allowed, without a message.
     public async ValueTask<IReadOnlyList<WorkflowOffer>> OffersAsync(
         string state,
         string? language,
@@ -282,30 +284,26 @@ internal sealed class WorkflowRules(
             {
                 continue;
             }
-            bool admitted = false;
             bool allowed = false;
             string? message = null;
             try
             {
-                admitted =
+                if (
                     await AdmitAsync(transition, cancellationToken)
                         .ConfigureAwait(false)
-                        is not null;
-                if (admitted)
+                    is null
+                )
                 {
-                    allowed = await IsMetAsync(transition, cancellationToken)
-                        .ConfigureAwait(false);
-                    message = allowed ? null : transition.Message?.In(language);
+                    continue;
                 }
+                allowed = await IsMetAsync(transition, cancellationToken)
+                    .ConfigureAwait(false);
+                message = allowed ? null : transition.Message?.In(language);
             }
             catch (WorkflowException exception)
                 when (exception.Code == WorkflowErrors.Broken)
             {
                 // The move says what is missing.
-            }
-            if (!admitted)
-            {
-                continue;
             }
             offers.Add(
                 new WorkflowOffer(
@@ -319,6 +317,8 @@ internal sealed class WorkflowRules(
         return offers;
     }
 
+    // The entries that can be checked decide first. Only someone they admit learns that another one is broken: for the
+    // rest the answer is the one of a transition that does not exist.
     private async ValueTask<WorkflowWho?> AdmitAsync(
         WorkflowTransition transition,
         CancellationToken cancellationToken
@@ -326,19 +326,31 @@ internal sealed class WorkflowRules(
     {
         var problems = new WorkflowProblemList();
         new WorkflowReferences(catalog, problems).CheckWho(transition);
-        ThrowIfBroken(problems);
-        await ReadAsync(transition.WhoFields, cancellationToken)
-            .ConfigureAwait(false);
+        IReadOnlyList<string> people =
+            problems.Count == 0
+                ? transition.WhoFields
+                :
+                [
+                    .. transition.WhoFields.Where(field =>
+                        catalog.Field(field)?.Type == WorkflowFieldType.Person
+                    ),
+                ];
+        await values.LoadAsync(people, cancellationToken).ConfigureAwait(false);
         WorkflowWho? who = await admission
-            .AdmitAsync(transition, values, cancellationToken)
+            .AdmitAsync(transition, values, catalog, cancellationToken)
             .ConfigureAwait(false);
-        return
-            who is not null
-            && await admission
+        if (
+            who is null
+            || !await admission
                 .MayRunAsync(transition.Effects, catalog, cancellationToken)
                 .ConfigureAwait(false)
-            ? who
-            : null;
+        )
+        {
+            return null;
+        }
+        ThrowIfBroken(problems);
+        await ReadAsync(people, cancellationToken).ConfigureAwait(false);
+        return who;
     }
 
     private async ValueTask<bool> IsMetAsync(

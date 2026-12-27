@@ -187,6 +187,9 @@ internal sealed partial record WorkflowOperand
     private const int MaximumDays = 36_500;
     private const int MaximumOptionLength = 200;
 
+    private readonly HashSet<string>? _keys;
+    private readonly HashSet<string>? _numberKeys;
+
     private static readonly string[] InstantFormats =
     [
         "yyyy-MM-dd'T'HH:mmzzz",
@@ -211,13 +214,29 @@ internal sealed partial record WorkflowOperand
 
     public TimeSpan? Duration { get; private init; }
 
+    // The options as they are written, for the check that each one exists.
     public IReadOnlyList<string>? Keys { get; private init; }
+
+    private WorkflowOperand() { }
+
+    private WorkflowOperand(List<string> keys)
+    {
+        Keys = keys;
+        _keys = keys.Select(WorkflowOptionKeys.Text)
+            .ToHashSet(WorkflowOptionKeys.Comparer);
+        _numberKeys = keys.Select(WorkflowOptionKeys.Number)
+            .ToHashSet(WorkflowOptionKeys.Comparer);
+    }
+
+    // The options in the form that the keys of a value have.
+    public HashSet<string> KeySet(in WorkflowValue value) =>
+        value.HasNumberKeys ? _numberKeys! : _keys!;
 
     // Null for a JSON value that no operator takes.
     public static WorkflowOperand? Read(JsonElement value) =>
         value.ValueKind switch
         {
-            JsonValueKind.String => ReadText(value.GetString()!),
+            JsonValueKind.String => ReadText(ReadString(value)),
             JsonValueKind.Number when value.TryGetDecimal(out decimal number) =>
                 new()
                 {
@@ -232,7 +251,7 @@ internal sealed partial record WorkflowOperand
             _ => null,
         };
 
-    private static WorkflowOperand? ReadText(string text) =>
+    private static WorkflowOperand? ReadText(string? text) =>
         string.IsNullOrWhiteSpace(text)
         || text.Length > WorkflowLimits.MaximumTextLength
             ? null
@@ -267,7 +286,7 @@ internal sealed partial record WorkflowOperand
         {
             if (
                 item.ValueKind != JsonValueKind.String
-                || item.GetString()
+                || ReadString(item)
                     is not { Length: > 0 and <= MaximumOptionLength } key
             )
             {
@@ -275,7 +294,20 @@ internal sealed partial record WorkflowOperand
             }
             keys.Add(key);
         }
-        return keys.Count == 0 ? null : new() { Keys = keys };
+        return keys.Count == 0 ? null : new WorkflowOperand(keys);
+    }
+
+    // Null for half of a surrogate pair, which JSON can write and a text cannot hold.
+    private static string? ReadString(JsonElement value)
+    {
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     // Weeks, days, hours and minutes: a month has no fixed length.

@@ -104,20 +104,19 @@ internal static class WorkflowFixture
             Triggers = [new("customer-answered", "The customer answered")],
             Actions =
             [
-                new("stop-timers", "Stops the timers", null, []),
-                new("refund", "Refunds the order", "orders.refund", []),
-                new(
-                    "assign",
-                    "Assigns to a team",
-                    null,
+                new("stop-timers", "Stops the timers", null),
+                new("refund", "Refunds the order", "orders.refund"),
+                new("assign", "Assigns to a team", null)
+                {
+                    Parameters =
                     [
                         new(
                             "team",
                             "Team",
                             [new("support", "Support"), new("sales", "Sales")]
                         ),
-                    ]
-                ),
+                    ],
+                },
             ],
             Webhooks = ["ticket.closed"],
             Notifications = true,
@@ -195,7 +194,12 @@ internal static class WorkflowFixture
     ) =>
         [
             .. WorkflowValidator
-                .Validate(json, catalog ?? Catalog, published)
+                .Validate(
+                    json,
+                    catalog ?? Catalog,
+                    published,
+                    (catalog ?? Catalog).ToInfo().Roles
+                )
                 .Problems.Select(problem => problem.Code + " " + problem.Path),
         ];
 }

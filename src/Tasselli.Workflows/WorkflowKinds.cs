@@ -50,18 +50,21 @@ public sealed record WorkflowDeclaration(string Key, string Description);
 /// <param name="Key">The key a definition names, with "custom." for a custom field.</param>
 /// <param name="Label">The name shown.</param>
 /// <param name="Type">What it holds.</param>
-/// <param name="Options">The options, for a Choice or Choices.</param>
-/// <param name="Operators">The operators a condition can use.</param>
-/// <param name="Texts">Whether a text may show the value.</param>
 public sealed record WorkflowFieldInfo(
     string Key,
     WorkflowText Label,
-    WorkflowFieldType Type,
-    IReadOnlyList<WorkflowOption> Options,
-    IReadOnlyList<string> Operators,
-    bool Texts
+    WorkflowFieldType Type
 )
 {
+    /// <summary>The options, for a Choice or Choices.</summary>
+    public IReadOnlyList<WorkflowOption> Options { get; init; } = [];
+
+    /// <summary>The operators a condition can use.</summary>
+    public IReadOnlyList<string> Operators { get; init; } = [];
+
+    /// <summary>Whether a text may show the value.</summary>
+    public bool Texts { get; init; }
+
     internal static WorkflowFieldInfo From(WorkflowField field, bool custom)
     {
         ArgumentNullException.ThrowIfNull(field);
@@ -93,29 +96,32 @@ public sealed record WorkflowFieldInfo(
         return new WorkflowFieldInfo(
             custom ? WorkflowKeys.CustomPrefix + field.Key : field.Key,
             field.Label,
-            field.Type,
-            field.Options,
-            WorkflowOperators.Names(field.Type),
-            !field.ConditionsOnly
+            field.Type
+        )
+        {
+            Options = field.Options,
+            Operators = WorkflowOperators.Names(field.Type),
+            Texts =
+                !field.ConditionsOnly
                 && field.Type != WorkflowFieldType.Person
-                && words
-        );
+                && words,
+        };
     }
-
-    internal WorkflowOption? Option(string key) => Options.Find(key);
 }
 
 /// <summary>An action of the host.</summary>
 /// <param name="Key">The key.</param>
 /// <param name="Description">What it does.</param>
 /// <param name="Permission">The permission it asks for at every move, or null.</param>
-/// <param name="Parameters">What the administrator chooses.</param>
 public sealed record WorkflowActionInfo(
     string Key,
     string Description,
-    string? Permission,
-    IReadOnlyList<WorkflowParameterInfo> Parameters
-);
+    string? Permission
+)
+{
+    /// <summary>What the administrator chooses.</summary>
+    public IReadOnlyList<WorkflowParameterInfo> Parameters { get; init; } = [];
+}
 
 /// <summary>A choice that an action needs.</summary>
 /// <param name="Key">The key.</param>
@@ -126,21 +132,3 @@ public sealed record WorkflowParameterInfo(
     WorkflowText Label,
     IReadOnlyList<WorkflowOption> Options
 );
-
-internal static class WorkflowOptionLists
-{
-    public static WorkflowOption? Find(
-        this IReadOnlyList<WorkflowOption> options,
-        string key
-    )
-    {
-        for (int index = 0; index < options.Count; index++)
-        {
-            if (options[index].Key == key)
-            {
-                return options[index];
-            }
-        }
-        return null;
-    }
-}

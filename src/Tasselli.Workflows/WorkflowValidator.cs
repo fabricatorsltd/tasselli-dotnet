@@ -4,11 +4,13 @@ namespace Tasselli.Workflows;
 internal static class WorkflowValidator
 {
     // The published states are those of the version in force, or, for the first version of a variant, those of the
-    // workflow without variant: entities are in them.
+    // workflow without variant: entities are in them. An empty list says that there are none. The roles are those the
+    // host has now, none without IWorkflowRoles.
     public static WorkflowValidation Validate(
         string json,
         WorkflowCatalog catalog,
-        IEnumerable<string>? publishedStates = null
+        IReadOnlyCollection<string> publishedStates,
+        IReadOnlyList<WorkflowOption> roles
     )
     {
         var problems = new WorkflowProblemList();
@@ -20,7 +22,7 @@ internal static class WorkflowValidator
         {
             return new WorkflowValidation(null, problems.Items);
         }
-        foreach (string state in publishedStates ?? [])
+        foreach (string state in publishedStates)
         {
             if (definition.State(state) is null)
             {
@@ -33,7 +35,10 @@ internal static class WorkflowValidator
                 );
             }
         }
-        new WorkflowReferences(catalog, problems).Check(definition);
+        new WorkflowReferences(catalog, problems).Check(
+            definition,
+            roles.Select(role => role.Key).ToHashSet(StringComparer.Ordinal)
+        );
         return new WorkflowValidation(
             problems.Count == 0 ? definition : null,
             problems.Items

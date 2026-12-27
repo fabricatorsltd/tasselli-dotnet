@@ -118,8 +118,11 @@ public sealed class WorkflowValidatorTests
     }
 
     [Fact]
-    public void ARoleNeedsNoListAtAMove() =>
-        Assert.Empty(Problems(Go(""" "who": [{ "role": "boss" }] """)));
+    public void WithoutRolesOfTheHostNoRoleIsPublished() =>
+        Assert.Equal(
+            [Problem("UnknownRole", "$.transitions[0].who[0].role")],
+            Problems(Go(""" "who": [{ "role": "boss" }] """))
+        );
 
     [Theory]
     [InlineData(
@@ -247,7 +250,7 @@ public sealed class WorkflowValidatorTests
         ".all[0].value"
     )]
     [InlineData(
-        """{ "all": [{ "field": "priority", "is": "none-of", "value": ["High", "high"] }] }""",
+        """{ "all": [{ "field": "priority", "is": "none-of", "value": ["high", "Higher"] }] }""",
         "UnknownOption",
         ".all[0].value[1]"
     )]
@@ -522,7 +525,7 @@ public sealed class WorkflowValidatorTests
     {
         WorkflowProblem problem = Assert.Single(
             WorkflowValidator
-                .Validate(Definition(""), Catalog, ["a", "old", "waiting"])
+                .Validate(Definition(""), Catalog, ["a", "old", "waiting"], [])
                 .Problems
         );
 
@@ -539,11 +542,13 @@ public sealed class WorkflowValidatorTests
     {
         Assert.Null(
             WorkflowValidator
-                .Validate(Definition(""), Catalog, ["x"])
+                .Validate(Definition(""), Catalog, ["x"], [])
                 .Definition
         );
         Assert.NotNull(
-            WorkflowValidator.Validate(Definition(""), Catalog).Definition
+            WorkflowValidator
+                .Validate(Definition(""), Catalog, [], [])
+                .Definition
         );
     }
 
@@ -666,7 +671,12 @@ public sealed class WorkflowValidatorTests
         );
         WorkflowProblem problem = Assert.Single(
             WorkflowValidator
-                .Validate(json + new string('\u4e00', characters + 1), Catalog)
+                .Validate(
+                    json + new string('\u4e00', characters + 1),
+                    Catalog,
+                    [],
+                    []
+                )
                 .Problems
         );
         Assert.Equal(WorkflowProblems.TooLarge, problem.Code);
@@ -711,7 +721,11 @@ public sealed class WorkflowValidatorTests
         );
         Assert.Null(catalog.Field("floor"));
         WorkflowKindInfo info = catalog.ToInfo();
-        Assert.Equal(Kind.Fields.Count + 1, info.Fields.Count);
+        // In the order of the code, then the fields of the scope.
+        Assert.Equal(
+            [.. Kind.Fields.Select(field => field.Key), "custom.floor"],
+            info.Fields.Select(field => field.Key)
+        );
         Assert.Equal(
             "Huge",
             info.Fields.Single(field => field.Key == "priority").Options[0].Key
@@ -758,12 +772,14 @@ public sealed class WorkflowValidatorTests
                 ],
                 Actions =
                 [
-                    new(
-                        "refund",
-                        "Refunds",
-                        "orders.refund",
-                        [new("by", "By", []), new("why", "Why", [])]
-                    ),
+                    new("refund", "Refunds", "orders.refund")
+                    {
+                        Parameters =
+                        [
+                            new("by", "By", []),
+                            new("why", "Why", []),
+                        ],
+                    },
                 ],
             }
         );
@@ -823,6 +839,170 @@ public sealed class WorkflowValidatorTests
         );
     }
 
+    [Theory]
+    [InlineData("subject", "equal", "\"\\ud800\"")]
+    [InlineData("due", "on", "\"\\ud800\"")]
+    [InlineData("answered", "within", "\"\\udc00\"")]
+    [InlineData("priority", "one-of", "[\"High\", \"\\ud800\"]")]
+    public void HalfACharacterIsNoValue(
+        string field,
+        string operation,
+        string value
+    ) =>
+        Assert.Equal(
+            [Problem("InvalidValue", "$.transitions[0].when.all[0].value")],
+            Problems(
+                When(
+                    $$"""{ "all": [{ "field": "{{field}}", "is": "{{operation}}", "value": {{value}} }] }"""
+                )
+            )
+        );
+
+    [Theory]
+    [InlineData("a\\tb")]
+    [InlineData("a\\rb")]
+    [InlineData("a\\u202eb")]
+    [InlineData("a\\u2066b")]
+    [InlineData("a\\u2028b")]
+    [InlineData("a\\u2029b")]
+    [InlineData("a\\ufff9b")]
+    public void ACharacterThatWouldBeLeftOutIsRefused(string text) =>
+        Assert.Equal(
+            [
+                Problem("InvalidText", "$.transitions[0].label.en"),
+                Problem("InvalidText", "$.transitions[0].message.en"),
+                Problem("InvalidText", "$.transitions[0].then[0].mail.text.en"),
+            ],
+            Problems(
+                    Definition(
+                        $$"""
+                        { "key": "go", "from": ["a"], "to": "b", "label": { "en": "{{text}}" }, {{Everyone}},
+                          "then": [{ "mail": { "to": "requester", "title": { "en": "T" }, "text": { "en": "{{text}}" } } }],
+                          "message": { "en": "{{text}}" } }
+                        """
+                    )
+                )
+                .Order(StringComparer.Ordinal)
+        );
+
+    [Theory]
+    [InlineData("a\\u200db")]
+    [InlineData("a\\u200fb")]
+    [InlineData("\\ud83d\\ude00")]
+    public void ACharacterThatStaysIsAccepted(string text) =>
+        Assert.Empty(
+            Problems(
+                Go($$""" {{Everyone}}, "message": { "en": "{{text}}" } """)
+            )
+        );
+
+    // Both would leave a transition that the administrator did not draw.
+    [Fact]
+    public void ANullConditionAndAnEmptyTriggerAreRefused() =>
+        Assert.Equal(
+            [
+                Problem("Missing", "$.transitions[0].trigger"),
+                Problem("Missing", "$.transitions[0].when"),
+            ],
+            Problems(Go($$""" {{Everyone}}, "when": null, "trigger": "" """))
+        );
+
+    [Fact]
+    public void TheStatesOfATransitionAreNoMoreThanThoseOfTheWorkflow() =>
+        Assert.Equal(
+            [Problem("TooMany", "$.transitions[0].from")],
+            Problems(
+                Definition(
+                    $$"""{ "key": "go", "from": ["a", "a", "a", "a", "a"], "to": "b", "label": { "en": "Go" }, {{Everyone}} }"""
+                )
+            )
+        );
+
+    // What comes after the limit is not read, so its own problems are not listed.
+    [Fact]
+    public void ReadingStopsAtALimit()
+    {
+        Assert.Equal(
+            [Problem("TooMany", "$.transitions[0].when")],
+            Problems(
+                When(
+                    $$"""{ "all": [{{Join(WorkflowLimits.MaximumConditions, _ => """{ "field": "subject", "is": "empty" }""")}}, { "field": "subject", "is": "empty" }, { "is": "?" }, {}] }"""
+                )
+            )
+        );
+        Assert.Equal(
+            [Problem("TooMany", "$.states")],
+            Problems(
+                States(WorkflowLimits.MaximumStates + 1)
+                    .Replace("\"to-do\"", "\"later\"", StringComparison.Ordinal)
+            )
+        );
+    }
+
+    [Fact]
+    public void AnOptionIsGivenOnce()
+    {
+        IReadOnlyList<WorkflowOption> twice =
+        [
+            new("high", "High"),
+            new("High", "High"),
+        ];
+
+        Assert.Throws<InvalidOperationException>(() =>
+            Catalog.In(
+                new WorkflowScopeInfo
+                {
+                    FieldOptions = new Dictionary<
+                        string,
+                        IReadOnlyList<WorkflowOption>
+                    >
+                    {
+                        ["priority"] = twice,
+                    },
+                }
+            )
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            Catalog.In(
+                new WorkflowScopeInfo
+                {
+                    CustomFields =
+                    [
+                        new("size", "Size", WorkflowFieldType.Choice)
+                        {
+                            Options = twice,
+                        },
+                    ],
+                }
+            )
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            Catalog.In(
+                new WorkflowScopeInfo
+                {
+                    ParameterOptions = new Dictionary<
+                        (string, string),
+                        IReadOnlyList<WorkflowOption>
+                    >
+                    {
+                        [("assign", "team")] = twice,
+                    },
+                }
+            )
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            new WorkflowCatalog(
+                Kind with
+                {
+                    Fields =
+                    [
+                        Field("size", WorkflowFieldType.Choice, "s", "S"),
+                    ],
+                }
+            )
+        );
+    }
+
     private static Dictionary<
         TKey,
         IReadOnlyList<WorkflowOption>
@@ -839,7 +1019,9 @@ public sealed class WorkflowValidatorTests
     {
         Assert.Empty(Problems(definition(limit)));
         WorkflowProblem problem = Assert.Single(
-            WorkflowValidator.Validate(definition(limit + 1), Catalog).Problems
+            WorkflowValidator
+                .Validate(definition(limit + 1), Catalog, [], [])
+                .Problems
         );
         Assert.Equal(Problem(code, path), problem.Code + " " + problem.Path);
         Assert.Equal(limited ? limit : null, problem.Max);

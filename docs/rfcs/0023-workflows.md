@@ -516,6 +516,10 @@ A release can remove a field, an enum name, an action or a permission. The next 
 transition that names it gets `Workflows.Broken`, and the editor marks it. Other transitions
 work, and the application starts. A condition is never skipped because it cannot be read.
 
+When it is in `who`, the entries that can still be checked decide first. Someone they admit
+gets `Workflows.Broken`; everyone else gets `Workflows.NotAllowed`, also when no entry can be
+checked, as for a transition that does not exist.
+
 ### Direct changes to the state
 
 `ticket.State = "closed"` would skip every rule. A save interceptor refuses a changed state

@@ -121,4 +121,22 @@ public sealed class ErrorSerializationTests : IDisposable
             JsonSerializer.Serialize<Error>(new RateLimitedError(), options)
         );
     }
+
+    [Fact]
+    public void Validation_error_keeps_a_code_of_its_own_when_read_back()
+    {
+        var error = new ValidationError(
+            "Workflows.Invalid",
+            "The workflow has problems.",
+            [Error.Failure("a", "b")]
+        );
+
+        ValidationError read = JsonSerializer.Deserialize<ValidationError>(
+            JsonSerializer.Serialize(error)
+        )!;
+
+        Assert.Equal("Workflows.Invalid", read.Code);
+        Assert.Equal("The workflow has problems.", read.Description);
+        Assert.Equal("a", Assert.Single(read.Errors).Code);
+    }
 }

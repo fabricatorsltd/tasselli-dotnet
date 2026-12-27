@@ -94,18 +94,20 @@ public interface IWorkflowManagement
 /// <summary>A workflow in a list.</summary>
 /// <param name="Id">The id.</param>
 /// <param name="Kind">The kind.</param>
-/// <param name="Variant">The variant, or null for the workflow of all the others.</param>
-/// <param name="Version">The version in force, or null when none was published.</param>
-/// <param name="Revision">The revision of the draft; a write names the one it read.</param>
-/// <param name="HasDraft">Whether there is a draft.</param>
-public sealed record WorkflowSummary(
-    Guid Id,
-    string Kind,
-    string? Variant,
-    WorkflowVersion? Version,
-    int Revision,
-    bool HasDraft
-);
+public sealed record WorkflowSummary(Guid Id, string Kind)
+{
+    /// <summary>The variant, or null for the workflow of all the others.</summary>
+    public string? Variant { get; init; }
+
+    /// <summary>The version in force, or null when none was published.</summary>
+    public WorkflowVersion? Version { get; init; }
+
+    /// <summary>The revision of the draft; a write names the one it read.</summary>
+    public int Revision { get; init; }
+
+    /// <summary>Whether there is a draft.</summary>
+    public bool HasDraft { get; init; }
+}
 
 /// <summary>A published version.</summary>
 /// <param name="Number">The number, from 1.</param>
@@ -114,13 +116,14 @@ public sealed record WorkflowVersion(int Number, DateTimeOffset At);
 
 /// <summary>A workflow with what is in force and what is being drawn.</summary>
 /// <param name="Summary">The workflow.</param>
-/// <param name="Current">The version in force, or null.</param>
-/// <param name="Draft">The draft, or null.</param>
-public sealed record WorkflowDetail(
-    WorkflowSummary Summary,
-    WorkflowContent? Current,
-    WorkflowContent? Draft
-);
+public sealed record WorkflowDetail(WorkflowSummary Summary)
+{
+    /// <summary>The version in force, or null.</summary>
+    public WorkflowContent? Current { get; init; }
+
+    /// <summary>The draft, or null.</summary>
+    public WorkflowContent? Draft { get; init; }
+}
 
 /// <summary>A definition and its problems.</summary>
 /// <param name="Definition">The JSON.</param>

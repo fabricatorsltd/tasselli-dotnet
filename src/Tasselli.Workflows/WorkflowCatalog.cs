@@ -23,8 +23,8 @@ internal sealed record WorkflowScopeInfo
 
     public IReadOnlyList<WorkflowOption> Variants { get; init; } = [];
 
-    // Null when nobody asked the host. A move needs no list: a role that was deleted is held by nobody.
-    public IReadOnlyList<WorkflowOption>? Roles { get; init; }
+    // For the editor. A move needs none: a role that was deleted is held by nobody.
+    public IReadOnlyList<WorkflowOption> Roles { get; init; } = [];
 }
 
 // What a definition may name, for the check of a draft and again at each move.
@@ -40,7 +40,16 @@ internal sealed class WorkflowCatalog
     private readonly FrozenSet<string> _webhooks;
     private readonly Dictionary<string, WorkflowFieldInfo>? _scopeFields;
     private readonly Dictionary<string, WorkflowActionInfo>? _scopeActions;
-    private readonly HashSet<string>? _roles;
+    private readonly FrozenDictionary<string, WorkflowOptionIndex> _options;
+    private readonly FrozenDictionary<
+        (string Action, string Parameter),
+        WorkflowOptionIndex
+    > _parameters;
+    private readonly Dictionary<string, WorkflowOptionIndex>? _scopeOptions;
+    private readonly Dictionary<
+        (string Action, string Parameter),
+        WorkflowOptionIndex
+    >? _scopeParameters;
 
     public string Kind => _kind.Key;
 
@@ -71,6 +80,24 @@ internal sealed class WorkflowCatalog
             .Triggers.Select(trigger => trigger.Key)
             .ToFrozenSet(StringComparer.Ordinal);
         _webhooks = kind.Webhooks.ToFrozenSet(StringComparer.Ordinal);
+        _options = kind
+            .Fields.Where(field => field.Options.Count > 0)
+            .ToFrozenDictionary(
+                field => field.Key,
+                field => new WorkflowOptionIndex(field.Options, field.Key),
+                StringComparer.Ordinal
+            );
+        _parameters = kind
+            .Actions.SelectMany(action =>
+                action.Parameters.Select(item => (action.Key, item))
+            )
+            .ToFrozenDictionary(
+                pair => (pair.Key, pair.item.Key),
+                pair => new WorkflowOptionIndex(
+                    pair.item.Options,
+                    pair.item.Key
+                )
+            );
     }
 
     private WorkflowCatalog(WorkflowCatalog declared, WorkflowScopeInfo scope)
@@ -82,13 +109,13 @@ internal sealed class WorkflowCatalog
         _marks = declared._marks;
         _triggers = declared._triggers;
         _webhooks = declared._webhooks;
+        _options = declared._options;
+        _parameters = declared._parameters;
         _scope = scope;
-        _roles = scope
-            .Roles?.Select(role => role.Key)
-            .ToHashSet(StringComparer.Ordinal);
         if (scope.FieldOptions.Count + scope.CustomFields.Count > 0)
         {
             _scopeFields = new(StringComparer.Ordinal);
+            _scopeOptions = new(StringComparer.Ordinal);
         }
         foreach (
             (
@@ -100,6 +127,7 @@ internal sealed class WorkflowCatalog
             WorkflowFieldInfo field = _fields.GetValueOrDefault(key)
                 ?? throw Undeclared(key);
             _scopeFields!.Add(key, field with { Options = options });
+            _scopeOptions!.Add(key, new WorkflowOptionIndex(options, key));
         }
         foreach (WorkflowField custom in scope.CustomFields)
         {
@@ -110,10 +138,18 @@ internal sealed class WorkflowCatalog
                     "The workflow field '" + field.Key + "' is given twice."
                 );
             }
+            _scopeOptions!.Add(
+                field.Key,
+                new WorkflowOptionIndex(field.Options, field.Key)
+            );
         }
         if (scope.ParameterOptions.Count > 0)
         {
             _scopeActions = ReadActions(scope);
+            _scopeParameters = scope.ParameterOptions.ToDictionary(
+                pair => pair.Key,
+                pair => new WorkflowOptionIndex(pair.Value, pair.Key.Parameter)
+            );
         }
     }
 
@@ -126,15 +162,14 @@ internal sealed class WorkflowCatalog
             {
                 Fields =
                 [
-                    .. _kind.Fields.Where(field =>
-                        _scopeFields?.ContainsKey(field.Key) != true
+                    .. _kind.Fields.Select(field => Field(field.Key)!),
+                    .. _scope.CustomFields.Select(field =>
+                        Field(WorkflowKeys.CustomPrefix + field.Key)!
                     ),
-                    .. _scopeFields?.Values
-                        ?? Enumerable.Empty<WorkflowFieldInfo>(),
                 ],
                 Actions = [.. _kind.Actions.Select(item => Action(item.Key)!)],
                 Variants = _scope.Variants,
-                Roles = _scope.Roles ?? [],
+                Roles = _scope.Roles,
             };
 
     public WorkflowFieldInfo? Field(string key) =>
@@ -149,6 +184,24 @@ internal sealed class WorkflowCatalog
             ? action
             : _actions.GetValueOrDefault(key);
 
+    public WorkflowOptionIndex Options(string field) =>
+        _scopeOptions is not null
+        && _scopeOptions.TryGetValue(field, out WorkflowOptionIndex? options)
+            ? options
+            : _options.GetValueOrDefault(field, WorkflowOptionIndex.None);
+
+    public WorkflowOptionIndex Options(string action, string parameter) =>
+        _scopeParameters is not null
+        && _scopeParameters.TryGetValue(
+            (action, parameter),
+            out WorkflowOptionIndex? options
+        )
+            ? options
+            : _parameters.GetValueOrDefault(
+                (action, parameter),
+                WorkflowOptionIndex.None
+            );
+
     public bool HasPermission(string id) => _permissions.Contains(id);
 
     public bool HasMark(string key) => _marks.Contains(key);
@@ -156,8 +209,6 @@ internal sealed class WorkflowCatalog
     public bool HasTrigger(string key) => _triggers.Contains(key);
 
     public bool HasWebhook(string type) => _webhooks.Contains(type);
-
-    public bool HasRole(string key) => _roles?.Contains(key) != false;
 
     public bool HasLanguage(string language) =>
         _kind.Languages.Count == 0

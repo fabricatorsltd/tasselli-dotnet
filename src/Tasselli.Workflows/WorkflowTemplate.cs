@@ -52,11 +52,7 @@ internal sealed class WorkflowTemplate
                 template = null;
                 return false;
             }
-            versions[index] = new Version(
-                language,
-                Culture(language),
-                segments
-            );
+            versions[index] = new Version(language, segments);
         }
         template = new WorkflowTemplate(text, versions, path);
         language = null;
@@ -64,7 +60,8 @@ internal sealed class WorkflowTemplate
     }
 
     // Values are put in once, so a value with braces shows them. The result is cut to the limits of a notification,
-    // and a title has no line break.
+    // and a title has no line break. A title that comes out blank becomes the name of the transition, or at the start
+    // the one of the state: a notification needs a title.
     public string Fill(
         string? language,
         InboxFormatLimits limits,
@@ -85,7 +82,10 @@ internal sealed class WorkflowTemplate
                 break;
             }
         }
-        return InboxText.CleanOutput(result.ToString(), limits);
+        string filled = InboxText.CleanOutput(result.ToString(), limits);
+        return !limits.AllowNewlines && string.IsNullOrWhiteSpace(filled)
+            ? InboxText.CleanOutput(values.Name(version.Language), limits)
+            : filled;
     }
 
     private static Segment[]? Split(string text)
@@ -151,11 +151,13 @@ internal sealed class WorkflowTemplate
         }
     }
 
-    private sealed record Version(
-        string Language,
-        CultureInfo Culture,
-        Segment[] Segments
-    );
+    // The culture is looked up only for a text that is written: the platform keeps each one it was asked for, and a
+    // draft can name any language.
+    private sealed record Version(string Language, Segment[] Segments)
+    {
+        public CultureInfo Culture =>
+            field ??= WorkflowTemplate.Culture(Language);
+    }
 
     // The text itself, or the key of a field.
     private readonly record struct Segment(bool IsField, string Text);
@@ -166,25 +168,20 @@ internal sealed class WorkflowTextValues(
     WorkflowCatalog catalog,
     WorkflowValues values,
     TimeZoneInfo zone,
-    WorkflowStateNode? from,
-    WorkflowStateNode to
+    WorkflowDecision decision
 )
 {
-    public string Write(string field, string language, CultureInfo culture)
-    {
-        switch (field)
+    public string Name(string language) =>
+        (decision.Transition?.Label ?? decision.To.Label).In(language);
+
+    public string Write(string field, string language, CultureInfo culture) =>
+        field switch
         {
             // Empty at the start, which comes from nowhere.
-            case WorkflowKeys.MoveFrom:
-                return from?.Label.In(language) ?? "";
-            case WorkflowKeys.MoveTo:
-                return to.Label.In(language);
-            default:
-                WorkflowFieldInfo info = catalog.Field(field)
-                    ?? throw new WorkflowException(WorkflowErrors.Broken);
-                return values
-                    .Current(field)
-                    .Write(info.Options, language, culture, zone);
-        }
-    }
+            WorkflowKeys.MoveFrom => decision.From?.Label.In(language) ?? "",
+            WorkflowKeys.MoveTo => decision.To.Label.In(language),
+            _ => values
+                .Current(field)
+                .Write(catalog.Options(field), language, culture, zone),
+        };
 }

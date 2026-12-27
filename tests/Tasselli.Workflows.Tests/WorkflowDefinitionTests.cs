@@ -8,7 +8,12 @@ public sealed class WorkflowDefinitionTests
     [Fact]
     public void ReadsTheDefinitionOfTheRfc()
     {
-        WorkflowValidation result = WorkflowValidator.Validate(Sample, Catalog);
+        WorkflowValidation result = WorkflowValidator.Validate(
+            Sample,
+            Catalog,
+            [],
+            []
+        );
 
         Assert.Empty(result.Problems);
         WorkflowDefinition definition = result.Definition!;
@@ -85,7 +90,7 @@ public sealed class WorkflowDefinitionTests
     {
         WorkflowProblem problem = Assert.Single(
             WorkflowValidator
-                .Validate("""{ "states": [{ "key": {} }] }""", Catalog)
+                .Validate("""{ "states": [{ "key": {} }] }""", Catalog, [], [])
                 .Problems
         );
 

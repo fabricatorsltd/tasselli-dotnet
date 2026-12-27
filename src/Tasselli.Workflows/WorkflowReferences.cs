@@ -7,8 +7,12 @@ internal sealed class WorkflowReferences(
     WorkflowProblemList problems
 )
 {
-    public void Check(WorkflowDefinition definition)
+    // Null at a move: a role that was deleted is held by nobody, and breaks nothing.
+    private HashSet<string>? _roles;
+
+    public void Check(WorkflowDefinition definition, HashSet<string> roles)
     {
+        _roles = roles;
         for (int index = 0; index < definition.Languages.Count; index++)
         {
             string language = definition.Languages[index];
@@ -41,10 +45,7 @@ internal sealed class WorkflowReferences(
             CheckWho(transition);
             foreach (WorkflowWho who in transition.Who)
             {
-                if (
-                    who.Kind == WorkflowWhoKind.Role
-                    && !catalog.HasRole(who.Key)
-                )
+                if (who.Kind == WorkflowWhoKind.Role && !HasRole(who.Key))
                 {
                     AddRole(who.Key, who.Path);
                 }
@@ -156,9 +157,10 @@ internal sealed class WorkflowReferences(
         {
             return;
         }
+        WorkflowOptionIndex options = catalog.Options(field.Key);
         for (int index = 0; index < keys.Count; index++)
         {
-            if (field.Option(keys[index]) is null)
+            if (!options.Has(keys[index]))
             {
                 problems.Add(
                     WorkflowProblems.UnknownOption,
@@ -187,7 +189,7 @@ internal sealed class WorkflowReferences(
                                 recipient.Path
                             );
                         }
-                        else if (!catalog.HasRole(recipient.Key))
+                        else if (!HasRole(recipient.Key))
                         {
                             AddRole(recipient.Key, recipient.Path);
                         }
@@ -252,7 +254,7 @@ internal sealed class WorkflowReferences(
                         + "'."
                 );
             }
-            else if (parameter.Options.Find(value) is null)
+            else if (!catalog.Options(call.Key, parameter.Key).Has(value))
             {
                 problems.Add(
                     WorkflowProblems.UnknownOption,
@@ -351,6 +353,8 @@ internal sealed class WorkflowReferences(
         }
         return field;
     }
+
+    private bool HasRole(string key) => _roles?.Contains(key) != false;
 
     private void AddRole(string key, string path) =>
         problems.Add(

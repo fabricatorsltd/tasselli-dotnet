@@ -219,15 +219,58 @@ public sealed class WorkflowRulesTests
 
         Assert.Equal(WorkflowErrors.Broken, exception.Code);
         IReadOnlyList<WorkflowOffer> offers = await host.OffersAsync("a");
-        if (rest.Length == 0)
-        {
-            // Nobody can say who may use it.
-            Assert.Empty(offers);
-            return;
-        }
         WorkflowOffer offer = Assert.Single(offers);
         Assert.False(offer.Allowed);
         Assert.Null(offer.Message);
+    }
+
+    // What is missing is told only to someone whom another entry admits.
+    [Theory]
+    [InlineData("""{ "permission": "gone.now" }""")]
+    [InlineData("""{ "person": "gone" }""")]
+    [InlineData("""{ "person": "subject" }""")]
+    [InlineData("""{ "permission": "gone.now" }, { "role": "support" }""")]
+    public async Task ABrokenWhoAdmitsNobodyAndIsNotNamed(string who)
+    {
+        var host = new Host(Go($$""" "who": [{{who}}] """));
+        host.Granted.Add("gone.now");
+
+        WorkflowException refused = await host.RefusedAsync("a", "go");
+
+        Assert.Equal(WorkflowErrors.NotAllowed, refused.Code);
+        Assert.Equal(
+            (await host.RefusedAsync("a", "unknown")).ClientError!.Description,
+            refused.ClientError!.Description
+        );
+        Assert.Empty(await host.OffersAsync("a"));
+
+        var admitted = new Host(
+            Go($$""" "who": [{{who}}, { "role": "boss" }] """)
+        );
+        admitted.Roles.Held.Add("boss");
+        Assert.Equal(
+            WorkflowErrors.Broken,
+            (await admitted.RefusedAsync("a", "go")).Code
+        );
+    }
+
+    [Theory]
+    [InlineData("""{ "person": "assignee" }""", WorkflowErrors.NotAllowed)]
+    [InlineData(
+        """{ "person": "assignee" }, { "everyone": true }""",
+        WorkflowErrors.Broken
+    )]
+    public async Task APersonThatCannotBeReadIsToldToWhoIsAdmitted(
+        string who,
+        string code
+    )
+    {
+        var host = new Host(Go($$""" "who": [{{who}}] """))
+        {
+            Loaded = WorkflowValue.Unreadable,
+        };
+
+        Assert.Equal(code, (await host.RefusedAsync("a", "go")).Code);
     }
 
     [Fact]
