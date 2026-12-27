@@ -509,6 +509,7 @@ internal sealed partial class EfWorkflowManagement
                         },
                         stored.Version,
                         version.Number,
+                        json,
                         cancellationToken
                     )
                     .ConfigureAwait(false);

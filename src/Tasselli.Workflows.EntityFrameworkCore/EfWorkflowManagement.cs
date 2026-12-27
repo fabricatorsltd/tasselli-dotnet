@@ -144,6 +144,7 @@ internal sealed partial class EfWorkflowManagement(
                                 row,
                                 row.Version,
                                 0,
+                                definition: null,
                                 cancellationToken
                             )
                             .ConfigureAwait(false);
@@ -344,6 +345,7 @@ internal sealed partial class EfWorkflowManagement(
                         workflow,
                         0,
                         version.Number,
+                        json,
                         cancellationToken
                     )
                     .ConfigureAwait(false);

@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Auditing;
@@ -20,6 +22,7 @@ internal static class WorkflowChangeAudit
         WorkflowRecord workflow,
         int before,
         int after,
+        string? definition,
         CancellationToken cancellationToken
     )
     {
@@ -40,6 +43,26 @@ internal static class WorkflowChangeAudit
         {
             changes = changes.Add(Same("variant", workflow.Variant));
         }
+        changes = changes.Add(
+            Change(
+                "version",
+                before > 0 ? before : null,
+                after > 0 ? after : null
+            )
+        );
+        if (definition is not null)
+        {
+            // Of the stored text, to find a version that something else changed.
+            changes = changes.Add(
+                Change(
+                    "definition-sha256",
+                    null,
+                    Convert.ToHexStringLower(
+                        SHA256.HashData(Encoding.UTF8.GetBytes(definition))
+                    )
+                )
+            );
+        }
         await trail
             .AppendAsync(
                 context,
@@ -49,13 +72,7 @@ internal static class WorkflowChangeAudit
                     workflow.Id.ToString("D")
                 )
                 {
-                    Changes = changes.Add(
-                        Change(
-                            "version",
-                            before > 0 ? before : null,
-                            after > 0 ? after : null
-                        )
-                    ),
+                    Changes = changes,
                     Reason = new AuditReason(reason),
                     // For a host that divides its entries, for example by the company in the scope.
                     PartitionValues = new Dictionary<string, object?>

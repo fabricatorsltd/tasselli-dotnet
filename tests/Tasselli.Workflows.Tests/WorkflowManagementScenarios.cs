@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -629,8 +631,20 @@ internal static class WorkflowManagementScenarios
             entry.Action == AuditAction.Modified
         );
         Assert.Equal(id.ToString("D"), published.EntityKey);
+        Assert.All(entries, entry =>
+            Assert.Equal(
+                entry.Action != AuditAction.Deleted,
+                entry.Payload.Contains(
+                    "definition-sha256",
+                    StringComparison.Ordinal
+                )
+            )
+        );
+        string fingerprint = Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(Drawing("new", "more")))
+        );
         Assert.Equal(
-            """[{"name":"kind","old":"ticket","new":"ticket"},{"name":"scope","old":"company:acme","new":"company:acme"},{"name":"version","old":1,"new":2}]""",
+            $$"""[{"name":"definition-sha256","new":"{{fingerprint}}"},{"name":"kind","old":"ticket","new":"ticket"},{"name":"scope","old":"company:acme","new":"company:acme"},{"name":"version","old":1,"new":2}]""",
             published.Payload
         );
         Assert.Empty(await db.Set<WorkflowVersionRecord>().ToListAsync());
