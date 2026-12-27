@@ -39,6 +39,12 @@ public sealed class WebhookFairnessTests
     }
 
     [Fact]
+    public Task EveryScopeHasAPlaceInAFullPage() => PageAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerEveryScopeHasAPlaceInAFullPage() => PageAsync(true);
+
+    [Fact]
     public Task ASubscriptionAtItsCapDoesNotHideAnotherOfItsScope() =>
         HiddenAsync(false);
 
@@ -331,5 +337,72 @@ public sealed class WebhookFairnessTests
             context.AddRange(_rows);
             await context.SaveChangesAsync();
         }
+    }
+
+    // One scope has more than a page of older messages, and the page is still
+    // full: what the others leave free goes to it, oldest first.
+    private static async Task PageAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(server);
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            for (int index = 0; index < WebhookWorker.FanOutBatch + 50; index++)
+            {
+                Add(context, "many", index);
+            }
+            Add(context, "one", 1_000);
+            Add(context, "two", 1_001);
+            Add(context, "two", 1_002);
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            WebhookWorker.FanOutBatch,
+            await fixture.Worker().FanOutAsync(default)
+        );
+
+        string[] fanned = await fixture.ReadAsync(context =>
+            context
+                .Set<WebhookMessageRecord>()
+                .Where(row => row.State == WebhookMessageState.FannedOut)
+                .OrderBy(row => row.CreatedUtcTicks)
+                .Select(row => row.Id)
+                .ToArrayAsync()
+        );
+        Assert.Equal(
+            [
+                .. Enumerable
+                    .Range(0, WebhookWorker.FanOutBatch - 3)
+                    .Select(index => "m" + index),
+                "m1000",
+                "m1001",
+                "m1002",
+            ],
+            fanned
+        );
+        Assert.Equal(53, await fixture.Worker().FanOutAsync(default));
+
+        static void Add(
+            WebhookStoreFixture.WebhookContext context,
+            string scope,
+            int index
+        ) =>
+            WebhookMessageRecord.Add(
+                context,
+                new()
+                {
+                    Id = "m" + index,
+                    Scope = scope,
+                    Type = WebhookStoreFixture.Type,
+                    SourceKey = "k" + index,
+                    CreatedUtcTicks =
+                        WebhookStoreFixture.Start.UtcTicks + index,
+                    State = WebhookMessageState.Pending,
+                    Sealed = [],
+                }
+            );
     }
 }
