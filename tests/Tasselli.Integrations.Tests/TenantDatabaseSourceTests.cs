@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,8 +9,10 @@ using Microsoft.Extensions.Options;
 using Tasselli.Application.Idempotency;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Scoping;
+using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Infrastructure.Idempotency;
 using Tasselli.Infrastructure.Mailing;
@@ -1027,25 +1030,45 @@ public sealed class TenantDatabaseSourceTests
             scope.RunAsync("a", _ => Task.CompletedTask, None)
         );
 
-        // Erasure, sealing and retention go through RunAsync, and host code
-        // called from there can name the open tenant again.
-        int deleted = await router.RunAsync(
+        ImmutableArray<SubjectErasureStoreReport> reports = await app
+            .Services.GetServices<ISubjectErasureStore>()
+            .Single()
+            .EraseAsync(
+                new(
+                    Guid.NewGuid(),
+                    "cloud",
+                    TestUserIds.Of("user-1").ToString("D"),
+                    AuthenticationRules.SubjectKey(
+                        new("cloud", TestUserIds.Of("user-1"))
+                    ),
+                    host.Clock.Now
+                )
+                {
+                    MailAddresses = ["ada@example.test"],
+                },
+                None
+            );
+        Assert.Equal(
+            [("mail:0", 0), ("mail:1", 1), ("mail:2", 0)],
+            reports.Select(report => (report.Store, report.Deleted))
+        );
+        Assert.All(reports, report =>
+            Assert.Equal(SubjectErasureOutcome.Done, report.Outcome)
+        );
+        await using (SessionDb session = host.Session("a"))
+        {
+            Assert.Equal(0, await session.Set<MailOutboxRecord>().CountAsync());
+        }
+        // Host code called from such work can name the open tenant again.
+        await router.RunAsync(
             new(1),
-            async (database, token) =>
+            async (_, token) =>
             {
                 await scope.RunAsync("a", _ => Task.CompletedTask, token);
-                await using DbContext context = await router.OpenAsync(
-                    database,
-                    default,
-                    token
-                );
-                return await context
-                    .Set<MailOutboxRecord>()
-                    .ExecuteDeleteAsync(token);
+                return true;
             },
             None
         );
-        Assert.Equal(1, deleted);
 
         await host.ChangeAsync("a", row => row.Enabled = true);
         await IndexesAsync(router);
