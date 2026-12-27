@@ -155,7 +155,7 @@ internal sealed class EfAccessPolicyStore<TContext>
             )
             .OrderBy(row => row.ZoneId)
             .ToListAsync(cancellationToken);
-        zones.RemoveAll(row => !Same(row.TenantId, tenantId));
+        zones.ForEach(row => RefuseOther(row.TenantId, tenantId));
         List<AccessRuleRecord> rows = await context
             .Set<AccessRuleRecord>()
             .AsNoTracking()
@@ -170,7 +170,7 @@ internal sealed class EfAccessPolicyStore<TContext>
             )
             .OrderBy(row => row.RuleId)
             .ToListAsync(cancellationToken);
-        rows.RemoveAll(row => !Same(row.TenantId, tenantId));
+        rows.ForEach(row => RefuseOther(row.TenantId, tenantId));
         AccessRuleRecord? settings = rows.SingleOrDefault(row =>
             row.Kind == AccessRowKinds.Settings
         );
@@ -212,7 +212,8 @@ internal sealed class EfAccessPolicyStore<TContext>
             )
             .Select(row => new { row.TenantId, row.RuleJson })
             .SingleOrDefaultAsync(cancellationToken);
-        return stored is null || !Same(stored.TenantId, tenantId)
+        RefuseOther(stored?.TenantId, tenantId);
+        return stored is null
             ? new AccessTenantSettings(false)
             : AccessPolicyJson.ReadSettings(stored.RuleJson);
     }
@@ -1843,14 +1844,14 @@ internal sealed class EfAccessPolicyStore<TContext>
     }
 
     // Some databases compare ids without letter case or trailing spaces, so a
-    // row of a tenant is compared again: one of another tenant is not there for
-    // a read, and refuses a write.
-    private static bool Same(string stored, string tenantId) =>
-        string.Equals(stored, tenantId, StringComparison.Ordinal);
-
+    // row of a tenant is compared again. One of another tenant fails a read as
+    // well as a write: without it a policy would have fewer rules and no error.
     private static void RefuseOther(string? stored, string tenantId)
     {
-        if (stored is not null && !Same(stored, tenantId))
+        if (
+            stored is not null
+            && !string.Equals(stored, tenantId, StringComparison.Ordinal)
+        )
         {
             throw new StrongAuthenticationException(
                 "Authentication.AccessPolicyUnavailable"
@@ -1876,7 +1877,7 @@ internal sealed class EfAccessPolicyStore<TContext>
             )
             .OrderBy(row => row.ZoneId)
             .ToListAsync(cancellationToken);
-        rows.RemoveAll(row => !Same(row.TenantId, tenantId));
+        rows.ForEach(row => RefuseOther(row.TenantId, tenantId));
         return rows;
     }
 
@@ -1895,7 +1896,7 @@ internal sealed class EfAccessPolicyStore<TContext>
             )
             .OrderBy(row => row.RuleId)
             .ToListAsync(cancellationToken);
-        rows.RemoveAll(row => !Same(row.TenantId, tenantId));
+        rows.ForEach(row => RefuseOther(row.TenantId, tenantId));
         return rows;
     }
 

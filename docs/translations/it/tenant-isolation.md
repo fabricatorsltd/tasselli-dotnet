@@ -55,7 +55,9 @@ Non dare a un tenant un id diverso da quello di un altro solo per le maiuscole o
 per gli spazi finali, perché alcuni database li confrontano come uguali. Il
 [catalogo dei tenant](doc:tenant-databases) rifiuta il secondo. Gli store di
 Tasselli confrontano di nuovo l'id dopo una lettura: una riga dell'altro tenant
-non viene trovata, e una scrittura che ne incontra una fallisce.
+non viene trovata, e una scrittura che ne incontra una fallisce. Fallisce anche una
+lettura delle regole di accesso o delle impostazioni di una persona, invece di
+rispondere senza.
 
 ### Una richiesta
 

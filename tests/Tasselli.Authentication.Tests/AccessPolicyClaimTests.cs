@@ -553,25 +553,14 @@ public sealed class AccessPolicyClaimTests
             await store.RecordSourceSnapshotAsync(Tenant, [], "hash", default)
         );
 
-        AccessTenantPolicy read = await store.GetTenantPolicyAsync(
-            other,
-            default
-        );
-        Assert.Empty(read.Zones);
-        Assert.Empty(read.Rules);
-        Assert.Null(read.Countries);
-        Assert.False(read.AcceptRelaxations);
-        Assert.False(
-            (
-                await store.GetTenantSettingsAsync(other, default)
-            ).AcceptRelaxations
-        );
-
         if (!server || TestServer.UsesSqlServer)
         {
             foreach (
-                Func<Task> write in (Func<Task>[])
+                Func<Task> call in (Func<Task>[])
                     [
+                        // Fewer rules and no error would open the tenant.
+                        () => store.GetTenantPolicyAsync(other, default),
+                        () => store.GetTenantSettingsAsync(other, default),
                         () =>
                             store.DeleteZoneAsync(
                                 other,
@@ -614,11 +603,20 @@ public sealed class AccessPolicyClaimTests
                     "Authentication.AccessPolicyUnavailable",
                     (
                         await Assert.ThrowsAsync<StrongAuthenticationException>(
-                            write
+                            call
                         )
                     ).Code
                 );
             }
+        }
+        else
+        {
+            AccessTenantPolicy read = await store.GetTenantPolicyAsync(
+                other,
+                default
+            );
+            Assert.Empty(read.Zones);
+            Assert.Empty(read.Rules);
         }
 
         AccessTenantPolicy kept = await store.GetTenantPolicyAsync(

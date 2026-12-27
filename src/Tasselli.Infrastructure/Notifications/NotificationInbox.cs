@@ -313,15 +313,23 @@ internal sealed class EfNotificationInbox(
         DbContext context = reading.Stores[0].Context;
         string key = reading.Key;
         string product = reading.Scope;
-        Dictionary<(string, InboxChannel), InboxSetting> stored = (
-            await context
-                .Set<NotificationPreferenceRecord>()
-                .AsNoTracking()
-                .Where(row => row.SubjectKey == key && row.Scope == product)
-                .ToArrayAsync(cancellationToken)
-        )
-            .Where(row => NotificationScopes.Same(row.Scope, product))
-            .ToDictionary(row => (row.Type, row.Channel), row => row.Setting);
+        Dictionary<(string, InboxChannel), InboxSetting> stored =
+            NotificationScopes
+                .AllOwn(
+                    await context
+                        .Set<NotificationPreferenceRecord>()
+                        .AsNoTracking()
+                        .Where(row =>
+                            row.SubjectKey == key && row.Scope == product
+                        )
+                        .ToArrayAsync(cancellationToken),
+                    row => row.Scope,
+                    product
+                )
+                .ToDictionary(
+                    row => (row.Type, row.Channel),
+                    row => row.Setting
+                );
         if (types.Any(type => NotificationKeys.IsReservedType(type.Key)))
         {
             (DbContext account, string accountScope) = PreferenceStore(
@@ -348,8 +356,12 @@ internal sealed class EfNotificationInbox(
                 row => row.SubjectKey == key && row.Scope == product,
                 cancellationToken
             );
+        if (digest is not null)
+        {
+            NotificationScopes.RequireOwn(digest.Scope, product);
+        }
         return new(
-            digest is null || !NotificationScopes.Same(digest.Scope, product)
+            digest is null
                 ? InboxDigestSettings.Default
                 : new(digest.Enabled, digest.Hour, digest.Weekday),
             [

@@ -623,7 +623,9 @@
   seconds without an answer, and a management request that is not UTF-8 answers 400.
 - Access policies, webhooks and notifications compare the tenant or scope of a stored
   row exactly. A write that meets the row of an id differing only in case or spaces at
-  the end fails.
+  the end fails, and so does a read of access rules or notification settings;
+  `PurgeScopeAsync` removes only its exact scope. Upgrade note: check that the stored
+  tenant ids and scopes have the exact form the host sends.
 - After a failed read of the access policy of a tenant, its requests get the same
   answer for 2 seconds before the store is read again.
 - A rendered mail subject longer than 500 characters is cut instead of failing.

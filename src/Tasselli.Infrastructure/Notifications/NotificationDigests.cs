@@ -252,11 +252,11 @@ internal sealed partial class NotificationDispatcher
                     && !row.Enabled
                 )
                 .Select(row => row.Scope)
-                .FirstOrDefaultAsync(cancellationToken)
-                is { } off
-            && NotificationScopes.Same(off, digestScope)
+                .FirstOrDefaultAsync(cancellationToken) is
+            { } off
         )
         {
+            NotificationScopes.RequireOwn(off, digestScope);
             await SkipDigestAsync(context, lease, cancellationToken);
             return;
         }

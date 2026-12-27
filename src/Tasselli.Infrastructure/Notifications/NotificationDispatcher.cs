@@ -594,29 +594,35 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         string scope = notification.Scope;
         string typeKey = notification.Type;
         // A mandatory type ignores preferences and digest settings.
-        Dictionary<string, InboxSetting> stored = type.Mandatory ? [] : (
-                await context
-                    .Set<NotificationPreferenceRecord>()
-                    .AsNoTracking()
-                    .Where(row =>
-                        row.Scope == scope
-                        && row.Type == typeKey
-                        && row.Channel == InboxChannel.Mail
-                    )
-                    .Where(
-                        EfNotificationInbox.In<
-                            NotificationPreferenceRecord,
-                            string
-                        >(row => row.SubjectKey, keys)
-                    )
-                    .Select(row => new
-                    {
-                        row.SubjectKey,
-                        row.Setting,
-                        row.Scope,
-                    })
-                    .ToArrayAsync(cancellationToken)
-            ).Where(row => NotificationScopes.Same(row.Scope, scope)).ToDictionary(row => row.SubjectKey, row => row.Setting);
+        Dictionary<string, InboxSetting> stored = type.Mandatory
+            ? []
+            : NotificationScopes
+                .AllOwn(
+                    await context
+                        .Set<NotificationPreferenceRecord>()
+                        .AsNoTracking()
+                        .Where(row =>
+                            row.Scope == scope
+                            && row.Type == typeKey
+                            && row.Channel == InboxChannel.Mail
+                        )
+                        .Where(
+                            EfNotificationInbox.In<
+                                NotificationPreferenceRecord,
+                                string
+                            >(row => row.SubjectKey, keys)
+                        )
+                        .Select(row => new
+                        {
+                            row.SubjectKey,
+                            row.Setting,
+                            row.Scope,
+                        })
+                        .ToArrayAsync(cancellationToken),
+                    row => row.Scope,
+                    scope
+                )
+                .ToDictionary(row => row.SubjectKey, row => row.Setting);
         string[] digestKeys =
         [
             .. keys.Where(key =>
@@ -633,20 +639,22 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         Dictionary<string, InboxDigestSettings> digests =
             digestKeys.Length == 0
                 ? []
-                : (
-                    await context
-                        .Set<NotificationDigestSettingRecord>()
-                        .AsNoTracking()
-                        .Where(row => row.Scope == scope)
-                        .Where(
-                            EfNotificationInbox.In<
-                                NotificationDigestSettingRecord,
-                                string
-                            >(row => row.SubjectKey, digestKeys)
-                        )
-                        .ToArrayAsync(cancellationToken)
-                )
-                    .Where(row => NotificationScopes.Same(row.Scope, scope))
+                : NotificationScopes
+                    .AllOwn(
+                        await context
+                            .Set<NotificationDigestSettingRecord>()
+                            .AsNoTracking()
+                            .Where(row => row.Scope == scope)
+                            .Where(
+                                EfNotificationInbox.In<
+                                    NotificationDigestSettingRecord,
+                                    string
+                                >(row => row.SubjectKey, digestKeys)
+                            )
+                            .ToArrayAsync(cancellationToken),
+                        row => row.Scope,
+                        scope
+                    )
                     .ToDictionary(
                         row => row.SubjectKey,
                         row => new InboxDigestSettings(

@@ -135,15 +135,13 @@ public sealed class NotificationScopeExactTests
         await fixture.Inbox.SetDigestAsync(Ada, Own, weekly);
 
         InboxPreferences own = await fixture.Inbox.PreferencesAsync(Ada, Own);
-        InboxPreferences other = await fixture.Inbox.PreferencesAsync(
-            Ada,
-            Other
-        );
 
         Assert.Equal(weekly, own.Digest);
         Assert.Equal(InboxSetting.Off, InApp(own));
-        Assert.Equal(InboxDigestSettings.Default, other.Digest);
-        Assert.Equal(InboxSetting.On, InApp(other));
+        // The defaults would hide that the person muted the type.
+        await RefusedAsync<InvalidOperationException>(server, () =>
+            fixture.Inbox.PreferencesAsync(Ada, Other)
+        );
         await RefusedAsync<InvalidOperationException>(server, () =>
             fixture.Inbox.SetPreferenceAsync(
                 Ada,
@@ -202,10 +200,12 @@ public sealed class NotificationScopeExactTests
         // The type of the first mail, then nothing for the type turned off.
         Assert.Single(fixture.Outbox.Items);
 
-        // The link to unsubscribe belongs to one scope too.
-        await fixture.PublishAsync(Publication(Other, "three", type: MailType));
+        // Where the setting cannot be told apart, no mail goes past it. The link
+        // to unsubscribe belongs to one scope too.
+        await fixture.PublishAsync(Publication(Other, "three"));
+        await fixture.PublishAsync(Publication(Other, "four", type: MailType));
         await DrainAsync(fixture);
-        Assert.Equal(IgnoresCase(server) ? 1 : 2, fixture.Outbox.Items.Count);
+        Assert.Equal(IgnoresCase(server) ? 1 : 3, fixture.Outbox.Items.Count);
 
         var target = Guid.NewGuid();
         await using (DbContext context = fixture.Open(0))

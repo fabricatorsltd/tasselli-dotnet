@@ -679,7 +679,10 @@
   che non è UTF-8 risponde 400.
 - Le regole di accesso, i webhook e le notifiche confrontano in modo esatto il tenant
   o lo scope di una riga salvata. Una scrittura che incontra la riga di un id diverso
-  solo per maiuscole o spazi finali fallisce.
+  solo per maiuscole o spazi finali fallisce, e così una lettura delle regole di
+  accesso o delle impostazioni di notifica; `PurgeScopeAsync` elimina solo il suo
+  scope esatto. Nota di aggiornamento: controlla che gli id di tenant e gli scope
+  salvati abbiano la forma esatta che l'host invia.
 - Dopo una lettura fallita della regola di accesso di un tenant, le sue richieste
   ricevono la stessa risposta per 2 secondi prima che lo store venga riletto.
 - L'oggetto generato di una mail più lungo di 500 caratteri viene tagliato invece di
