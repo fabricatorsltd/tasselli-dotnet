@@ -302,7 +302,7 @@ Tasselli non fa backup. Prima che serva, prepara il
 
 ## Health check
 
-Per il database e il key ring, Tasselli ha due controlli pronti per gli health
+Per i database e il key ring, Tasselli ha tre controlli pronti per gli health
 check di ASP.NET Core. Sono
 spenti finché non li aggiungi:
 
@@ -313,6 +313,7 @@ using Tasselli.Tenancy;
 
 builder.Services.AddHealthChecks()
     .AddTasselliDatabases()
+    .AddTasselliDbContext<BillingDbContext>()
     .AddTasselliKeyRing();
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
@@ -325,6 +326,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 | Controllo | Unhealthy | Degraded |
 | --- | --- | --- |
 | `AddTasselliDatabases` si connette a ogni database dell'[`ITenantDatabaseRouter`](doc:tenant-databases) registrato | Il database degli account non risponde, o il router non riesce a elencare i database; con `AddTasselliTenantDatabases`, anche un elenco del catalogo più vecchio di `MaximumStaleness` | Non rispondono solo altri database; con `AddTasselliTenantDatabases`, anche un catalogo che non si riesce a leggere finché il suo elenco è abbastanza recente |
+| `AddTasselliDbContext<TContext>` si connette al database di un contesto EF registrato | Il database non risponde, o il contesto non può essere creato | Mai, se non passi `failureStatus` |
 | `AddTasselliKeyRing` legge le [chiavi di Data Protection](doc:secret-protection) dal loro archivio e decifra quella corrente | L'archivio non risponde, non c'è nessuna chiave, o questa istanza non riesce a decifrare nessuna chiave valida | Nessuna chiave è valida adesso, o questa istanza decifra una chiave valida più vecchia ma non quella corrente |
 
 - ASP.NET Core risponde 200 per Degraded, quindi il database di un solo tenant
@@ -346,6 +348,11 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   catalogo, pure con `accountOnly`. Chiama il controllo senza `accountOnly` più
   di rado, su un endpoint di monitoraggio: apre una connessione a ogni database
   di tenant.
+- Aggiungi `AddTasselliDbContext` per un database che il router non conosce, come
+  quello di un modulo. La sua voce si chiama `tasselli-database:` seguito dal nome del
+  tipo del contesto; passa `name` quando due contesti hanno lo stesso. I contesti di
+  `AddTasselliTenantDatabases` hanno bisogno di `AddTasselliDatabases`: una sonda non
+  ha un tenant.
 - Dai alla sonda che chiama l'endpoint un timeout più lungo di quello dei
   controlli. In Kubernetes il valore predefinito è 1 secondo: così un solo
   database di tenant bloccato fa fallire la sonda di ogni istanza prima che

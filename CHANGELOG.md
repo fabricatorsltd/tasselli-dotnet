@@ -497,6 +497,10 @@
   with 400 on the verify routes and an `ArgumentException` from `VerifySourceAsync`.
   Until now it checked no entry. Upgrade notes: a caller that asks for `ToSequence` 0
   on an empty chain leaves it out.
+- Health checks: `AddTasselliDbContext<TContext>` checks the database of one
+  registered EF context, for a database that the tenant database router does not know.
+  It has the tag `ready` and a timeout of 5 seconds, like `AddTasselliDatabases`. Off
+  unless you add it. Upgrade notes: no change to make.
 
 ## 0.39.2 (2026-12-24)
 

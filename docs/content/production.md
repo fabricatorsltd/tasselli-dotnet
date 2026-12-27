@@ -289,7 +289,7 @@ Tasselli makes no backup. Before you need one, prepare the
 
 ## Health checks
 
-For the database and the key ring, Tasselli has two ready-made checks for
+For the databases and the key ring, Tasselli has three ready-made checks for
 ASP.NET Core health checks. They are off unless you add them:
 
 ```csharp
@@ -299,6 +299,7 @@ using Tasselli.Tenancy;
 
 builder.Services.AddHealthChecks()
     .AddTasselliDatabases()
+    .AddTasselliDbContext<BillingDbContext>()
     .AddTasselliKeyRing();
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
@@ -311,6 +312,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 | Check | Unhealthy | Degraded |
 | --- | --- | --- |
 | `AddTasselliDatabases` connects to every database of the registered [`ITenantDatabaseRouter`](doc:tenant-databases) | The account database does not answer, or the router cannot list the databases; with `AddTasselliTenantDatabases`, also a catalog list older than `MaximumStaleness` | Only other databases do not answer; with `AddTasselliTenantDatabases`, also a catalog that cannot be read while its list is young enough |
+| `AddTasselliDbContext<TContext>` connects to the database of one registered EF context | The database does not answer, or the context cannot be created | Never, unless you pass `failureStatus` |
 | `AddTasselliKeyRing` reads the [Data Protection keys](doc:secret-protection) from their storage and decrypts the current one | The storage does not answer, there is no key, or this instance can decrypt no valid key | No key is valid now, or this instance can decrypt an older valid key but not the current one |
 
 - ASP.NET Core answers 200 for Degraded, so one tenant database that is down
@@ -330,6 +332,10 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   `timeout`, `identity`, `schema` or `credential`. It also reports the catalog,
   with `accountOnly` too. Call the check without `accountOnly` less often, on an
   endpoint for monitoring: it opens a connection to every tenant database.
+- Add `AddTasselliDbContext` for a database that the router does not know, such as
+  the one of a module. Its entry is named `tasselli-database:` with the type name of
+  the context; pass `name` when two contexts have the same one. The contexts of
+  `AddTasselliTenantDatabases` need `AddTasselliDatabases`: a probe has no tenant.
 - Give the probe that calls the endpoint a longer timeout than the checks. The
   Kubernetes default is 1 second: with it, one tenant database that hangs fails
   the probe of every instance before the 200 arrives.
