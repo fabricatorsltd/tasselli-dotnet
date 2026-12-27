@@ -32,7 +32,9 @@ Tasselli does not read it there.
 IApiKeyManager returns random key material once. Persistence stores hashes. The
 host registers its EF context, both API-consumer/key configurations, the named
 authentication scheme and scope authorization. Issuance and revocation are
-administrative operations. A scope does not establish tenant membership.
+administrative operations. A scope does not establish tenant membership. A key
+outlives the session that issued it, so refuse `IssueAsync` in a staff impersonation:
+Tasselli does not know who asks.
 
 The lifecycle hydrates the key snapshot before startup completes. Later failures
 may use the last good snapshot only within MaximumStaleAge, then resolution fails

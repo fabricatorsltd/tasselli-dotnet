@@ -272,8 +272,9 @@ who verified the person in another way do all of this, in this order:
 8. **Product data.** Look in the [audit trail](doc:audit-trail) for what was changed
    meanwhile: forwarding rules, members, payment details.
 9. **Way back.** Remove the block, then send a link with
-   `PasswordResetService.IssueForSubjectAsync(subject, actorKey)`. In the other order a
-   link opened while the account is blocked is spent.
+   `PasswordResetService.IssueForSubjectAsync(subject, actorKey)`, only for an account
+   with a password: the link would give one to an account that signs in without it. In
+   the other order a link opened while the account is blocked is spent.
 
 The same holds for an account that somebody registered with the address of another
 person and never confirmed. The first login link or reset proves that the owner of the

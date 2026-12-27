@@ -284,8 +284,9 @@ persona in un altro modo:
 8. **Dati del prodotto.** Cerca nell'[audit trail](doc:audit-trail) che cosa è cambiato
    nel frattempo: regole di inoltro, membri, dati di pagamento.
 9. **Ritorno.** Togli il blocco, poi invia un link con
-   `PasswordResetService.IssueForSubjectAsync(subject, actorKey)`. Nell'ordine inverso un
-   link aperto mentre l'account è bloccato viene consumato.
+   `PasswordResetService.IssueForSubjectAsync(subject, actorKey)`, solo per un account
+   con una password: il link ne darebbe una a un account che accede senza. Nell'ordine
+   inverso un link aperto mentre l'account è bloccato viene consumato.
 
 Lo stesso vale per un account che qualcuno ha registrato con l'indirizzo di un'altra
 persona e mai confermato. Il primo link di accesso o reset prova che adesso c'è chi
