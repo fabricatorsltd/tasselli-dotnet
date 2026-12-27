@@ -26,13 +26,18 @@ internal sealed partial class EfWebhookSubscriptions : IWebhookSecretResealer
         {
             // A subscription created after this read is sealed by the current
             // protector already.
-            Guid[] ids = await context
+            var rows = await context
                 .Set<WebhookSubscriptionRecord>()
                 .AsNoTracking()
                 .Where(row => row.Scope == scope)
                 .OrderBy(row => row.Id)
-                .Select(row => row.Id)
+                .Select(row => new { row.Id, row.Scope })
                 .ToArrayAsync(cancellationToken);
+            Guid[] ids =
+            [
+                .. rows.Where(row => WebhookScopes.Same(row.Scope, scope))
+                    .Select(row => row.Id),
+            ];
             int resealed = 0;
             int unreadable = 0;
             foreach (Guid id in ids)

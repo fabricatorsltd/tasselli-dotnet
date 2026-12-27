@@ -67,6 +67,11 @@ internal sealed partial class EfWebhookSubscriptions : IWebhookScopeGroups
             update => update.SetProperty(row => row.Group, row => row.Group),
             cancellationToken
         );
+        await WebhookScopes.RequireOwnAsync(
+            stored.Select(row => row.Scope),
+            scope,
+            cancellationToken
+        );
         string? before = await stored
             .Select(row => row.Group)
             .FirstOrDefaultAsync(cancellationToken);

@@ -214,3 +214,33 @@ internal static class WebhookAudit
         await trail.AppendAsync(context, draft, cancellationToken);
     }
 }
+
+// Some databases compare text without letter case or trailing spaces, so a
+// scope that was read is compared again: the row of another scope is as if it
+// were missing, and a change of a whole scope that meets one is refused.
+internal static class WebhookScopes
+{
+    public static bool Same(string stored, string scope) =>
+        string.Equals(stored, scope, StringComparison.Ordinal);
+
+    public static async Task RequireOwnAsync(
+        IQueryable<string> stored,
+        string scope,
+        CancellationToken cancellationToken
+    )
+    {
+        await foreach (
+            string row in stored
+                .AsAsyncEnumerable()
+                .WithCancellation(cancellationToken)
+        )
+        {
+            if (!Same(row, scope))
+            {
+                throw new InvalidOperationException(
+                    "The database holds rows of a scope whose name differs only in letter case or trailing spaces, and compares the two as equal. Nothing was changed."
+                );
+            }
+        }
+    }
+}

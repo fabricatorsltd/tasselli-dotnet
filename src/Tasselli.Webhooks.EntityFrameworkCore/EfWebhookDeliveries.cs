@@ -142,7 +142,7 @@ internal sealed partial class EfWebhookSubscriptions
                     item => item.Id == deliveryId && item.Scope == scope,
                     cancellationToken
                 );
-            if (row is null)
+            if (row is null || !WebhookScopes.Same(row.Scope, scope))
             {
                 return null;
             }
@@ -204,6 +204,10 @@ internal sealed partial class EfWebhookSubscriptions
                     cancellationToken
                 )
                 ?? throw new WebhookException(WebhookErrors.NotFound);
+            if (!WebhookScopes.Same(row.Scope, scope))
+            {
+                throw new WebhookException(WebhookErrors.NotFound);
+            }
             long now = Now();
             long cutoff = now - runtime.Options.Retention.Ticks;
             var message = await context
@@ -350,7 +354,7 @@ internal sealed partial class EfWebhookSubscriptions
                     )
             );
             int skipped = await left.CountAsync(cancellationToken);
-            string[] chosen = await inRange
+            IQueryable<WebhookMessageRecord> missing = inRange
                 .Where(message =>
                     !context
                         .Set<WebhookDeliveryRecord>()
@@ -361,12 +365,33 @@ internal sealed partial class EfWebhookSubscriptions
                         )
                 )
                 .OrderBy(message => message.CreatedUtcTicks)
-                .ThenBy(message => message.Id)
-                .Take(RecoveryCap + 1)
-                .Select(message => message.Id)
-                .ToArrayAsync(cancellationToken);
-            bool more = chosen.Length > RecoveryCap;
-            chosen = [.. chosen.Take(RecoveryCap)];
+                .ThenBy(message => message.Id);
+            // One page, and another one only for the rows of another scope
+            // that the database compares as equal.
+            var found = new List<string>();
+            int seen = 0;
+            while (true)
+            {
+                int wantedRows = RecoveryCap + 1 - found.Count;
+                var page = await missing
+                    .Skip(seen)
+                    .Take(wantedRows)
+                    .Select(message => new { message.Id, message.Scope })
+                    .ToArrayAsync(cancellationToken);
+                found.AddRange(
+                    page.Where(message =>
+                            WebhookScopes.Same(message.Scope, scope)
+                        )
+                        .Select(message => message.Id)
+                );
+                seen += page.Length;
+                if (page.Length < wantedRows || found.Count > RecoveryCap)
+                {
+                    break;
+                }
+            }
+            bool more = found.Count > RecoveryCap;
+            string[] chosen = [.. found.Take(RecoveryCap)];
             long? accepted = acrossUrlChange
                 ? subscription.UrlChangedUtcTicks
                 : null;

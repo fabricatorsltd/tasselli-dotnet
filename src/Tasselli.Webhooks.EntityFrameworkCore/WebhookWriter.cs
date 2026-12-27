@@ -327,14 +327,17 @@ internal sealed class EfWebhookWriter(
         {
             return added.Id;
         }
-        string[] found = await context
+        var found = await context
             .Set<WebhookMessageRecord>()
             .AsNoTracking()
             .Where(row => row.Scope == scope && row.SourceKeyHash == hash)
-            .Select(row => row.Id)
-            .Take(1)
-            .ToArrayAsync(cancellationToken);
-        return found.Length == 0 ? null : found[0];
+            .Select(row => new { row.Id, row.Scope })
+            .FirstOrDefaultAsync(cancellationToken);
+        // Where the database compares two scopes as equal, the unique key
+        // refuses the message of the second one.
+        return found is not null && WebhookScopes.Same(found.Scope, scope)
+            ? found.Id
+            : null;
     }
 
     private async Task<WebhookPublishResult> PublishCoreAsync(

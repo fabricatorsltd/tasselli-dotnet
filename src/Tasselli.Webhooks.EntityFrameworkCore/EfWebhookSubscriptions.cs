@@ -44,6 +44,7 @@ internal sealed partial class EfWebhookSubscriptions(
                 .OrderBy(row => row.CreatedUtcTicks)
                 .ThenBy(row => row.Id)
                 .ToArrayAsync(cancellationToken);
+            rows = [.. rows.Where(row => WebhookScopes.Same(row.Scope, scope))];
             WebhookSecretRecord[] secrets = await context
                 .Set<WebhookSecretRecord>()
                 .AsNoTracking()
@@ -725,6 +726,22 @@ internal sealed partial class EfWebhookSubscriptions(
                             ),
                         cancellationToken
                     );
+                await WebhookScopes.RequireOwnAsync(
+                    context
+                        .Set<WebhookSubscriptionRecord>()
+                        .Where(row => row.Scope == scope)
+                        .Select(row => row.Scope),
+                    scope,
+                    cancellationToken
+                );
+                await WebhookScopes.RequireOwnAsync(
+                    context
+                        .Set<WebhookMessageRecord>()
+                        .Where(row => row.Scope == scope)
+                        .Select(row => row.Scope),
+                    scope,
+                    cancellationToken
+                );
                 await context
                     .Set<WebhookAttemptRecord>()
                     .Where(row => row.Scope == scope)
@@ -758,6 +775,14 @@ internal sealed partial class EfWebhookSubscriptions(
                     .ExecuteDeleteAsync(cancellationToken);
                 if (WebhookScopeGroupRecord.IsMapped(context))
                 {
+                    await WebhookScopes.RequireOwnAsync(
+                        context
+                            .Set<WebhookScopeGroupRecord>()
+                            .Where(row => row.Scope == scope)
+                            .Select(row => row.Scope),
+                        scope,
+                        cancellationToken
+                    );
                     await context
                         .Set<WebhookScopeGroupRecord>()
                         .Where(row => row.Scope == scope)
@@ -809,6 +834,8 @@ internal sealed partial class EfWebhookSubscriptions(
         return (context, database);
     }
 
+    // Every change of a subscription starts here. The rows below one have its
+    // scope, so what follows by its id needs no other exact comparison.
     private static async Task<WebhookSubscriptionRecord> FindAsync(
         DbContext context,
         string scope,
@@ -822,7 +849,10 @@ internal sealed partial class EfWebhookSubscriptions(
                 row => row.Id == id && row.Scope == scope,
                 cancellationToken
             )
-        ?? throw new WebhookException(WebhookErrors.NotFound);
+            is { } found
+        && WebhookScopes.Same(found.Scope, scope)
+            ? found
+            : throw new WebhookException(WebhookErrors.NotFound);
 
     // A store failure of the create's transaction, also the serialization
     // failure a provider's execution strategy wraps after SaveChanges.
@@ -1019,9 +1049,12 @@ internal sealed partial class EfWebhookSubscriptions(
         CancellationToken cancellationToken
     )
     {
-        int count = await context
+        string[] stored = await context
             .Set<WebhookSubscriptionRecord>()
-            .CountAsync(row => row.Scope == scope, cancellationToken);
+            .Where(row => row.Scope == scope)
+            .Select(row => row.Scope)
+            .ToArrayAsync(cancellationToken);
+        int count = stored.Count(row => WebhookScopes.Same(row, scope));
         if (count >= runtime.Options.MaximumSubscriptionsPerScope)
         {
             throw new WebhookException(WebhookErrors.LimitReached);
@@ -1143,7 +1176,7 @@ internal sealed partial class EfWebhookSubscriptions(
                 item => item.Id == id && item.Scope == scope,
                 cancellationToken
             );
-        if (row is null)
+        if (row is null || !WebhookScopes.Same(row.Scope, scope))
         {
             return null;
         }

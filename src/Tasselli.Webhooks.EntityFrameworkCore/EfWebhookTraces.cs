@@ -42,6 +42,7 @@ internal sealed partial class EfWebhookSubscriptions : IWebhookTraceReader
                 select new
                 {
                     message.Id,
+                    message.Scope,
                     message.Type,
                     message.CreatedUtcTicks,
                     SubscriptionId = (Guid?)delivery.SubscriptionId,
@@ -52,13 +53,14 @@ internal sealed partial class EfWebhookSubscriptions : IWebhookTraceReader
                 .ToArrayAsync(cancellationToken);
             return
             [
-                .. rows.Select(row => new WebhookTraceMatch(
-                    row.Id,
-                    row.Type,
-                    new DateTimeOffset(row.CreatedUtcTicks, TimeSpan.Zero),
-                    row.SubscriptionId,
-                    row.DeliveryId
-                )),
+                .. rows.Where(row => WebhookScopes.Same(row.Scope, scope))
+                    .Select(row => new WebhookTraceMatch(
+                        row.Id,
+                        row.Type,
+                        new DateTimeOffset(row.CreatedUtcTicks, TimeSpan.Zero),
+                        row.SubscriptionId,
+                        row.DeliveryId
+                    )),
             ];
         }
     }
