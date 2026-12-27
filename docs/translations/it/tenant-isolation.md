@@ -374,5 +374,10 @@ tenant lanciano un'eccezione quando arrivano al database.
   Tasselli non ne hanno: una query sui loro tipi di record nomina lo scope.
 - Un contesto con righe di tenant non può usare un modello compilato né query
   precompilate.
-- Un contesto costruito da opzioni fatte a mano ha il filtro, ma né il controllo
-  dei salvataggi né quello all'avvio.
+- Un contesto senza `AddTasselliTenantRows`, come uno costruito da opzioni fatte a
+  mano, ha il filtro ma non il controllo all'avvio. La sua prima query sulle righe
+  di un tenant genera `InvalidOperationException`. Un contesto che aggiunge soltanto
+  righe, o che ignora il filtro in ogni query, non arriva a quel controllo e salva
+  senza verifiche. Per un contesto che legge soltanto, chiama
+  `UseTasselliReadOnlyTenantRows()` sulle sue opzioni: le query funzionano e ogni
+  `SaveChanges` genera `TenantRowException`.

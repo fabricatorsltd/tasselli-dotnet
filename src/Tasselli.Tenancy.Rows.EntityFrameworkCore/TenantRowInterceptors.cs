@@ -314,3 +314,27 @@ internal sealed class TenantRowCheck : SaveChangesInterceptor
         }
     }
 }
+
+// For a context that only reads: the filter without the check of its saves.
+internal sealed class TenantRowRefusal : SaveChangesInterceptor
+{
+    internal static readonly TenantRowRefusal Instance = new();
+
+    private TenantRowRefusal() { }
+
+    public override InterceptionResult<int> SavingChanges(
+        DbContextEventData eventData,
+        InterceptionResult<int> result
+    ) => throw Refused();
+
+    public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+        DbContextEventData eventData,
+        InterceptionResult<int> result,
+        CancellationToken cancellationToken = default
+    ) => throw Refused();
+
+    private static TenantRowException Refused() =>
+        new(
+            "The context only reads: its options call UseTasselliReadOnlyTenantRows. Nothing was saved."
+        );
+}

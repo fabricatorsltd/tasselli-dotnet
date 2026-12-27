@@ -129,6 +129,14 @@ internal sealed class RowsFixture : IAsyncDisposable
     /// <summary>A context without the interceptors, to look at what is stored.</summary>
     public RowsDb Plain() => new(_plain);
 
+    /// <summary>A context built by hand that only reads.</summary>
+    public RowsDb ReadOnly()
+    {
+        var options = new DbContextOptionsBuilder<RowsDb>(_plain);
+        options.UseTasselliReadOnlyTenantRows();
+        return new(options.Options);
+    }
+
     /// <summary>Runs work in a tenant, with a new context; without one for null.</summary>
     public async Task InAsync(string? tenantId, Func<RowsDb, Task> work)
     {

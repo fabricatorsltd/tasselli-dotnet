@@ -79,7 +79,9 @@
   e `IsSharedByTenants` dichiarano ogni entità e `AddTasselliTenantRows` le protegge:
   una query restituisce le righe del tenant corrente, un salvataggio non scrive righe
   di un altro tenant e l'host non parte finché un'entità non è dichiarata o un mapping
-  lascerebbe righe senza protezione. `ITenantRows.RunAcrossTenantsAsync` esegue il
+  lascerebbe righe senza protezione. Senza `AddTasselliTenantRows` la prima query
+  genera un'eccezione; un contesto che legge soltanto può chiamare
+  `UseTasselliReadOnlyTenantRows`. `ITenantRows.RunAcrossTenantsAsync` esegue il
   lavoro destinato a tutti i tenant. Una tabella che ha già la colonna del tenant non
   richiede migrazioni. Un'entità di un tenant soggetta ad audit ha comunque bisogno di
   un proprio token di concorrenza per `DisconnectedUpdates.Reload`. Un host che non

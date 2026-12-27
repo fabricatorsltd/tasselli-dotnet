@@ -361,5 +361,10 @@ reach the database.
 - SQL that does not go through an entity query has no filter, and Tasselli's own
   tables have none: a query on their record types names the scope.
 - A context with owned rows cannot use a compiled model or precompiled queries.
-- A context built from options made by hand has the filter, and neither the save
-  check nor the start check.
+- A context without `AddTasselliTenantRows`, such as one built from options made
+  by hand, has the filter and no start check. Its first query of the rows of a
+  tenant throws `InvalidOperationException`. A context that only adds rows, or
+  ignores the filter in every query, does not reach that check and saves
+  unchecked. For a context that only reads, call `UseTasselliReadOnlyTenantRows()`
+  on its options: queries work, and every `SaveChanges` throws
+  `TenantRowException`.

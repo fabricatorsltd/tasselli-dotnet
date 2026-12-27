@@ -16,6 +16,7 @@ internal sealed class TenantContext
 
     private DbContextId _lease;
     private bool _serves;
+    private bool _saves; // Its options check the saves, or refuse them.
     private string? _tenantId;
 
     /// <summary>Whether the running save turned the automatic change detection off.</summary>
@@ -29,6 +30,7 @@ internal sealed class TenantContext
         {
             known._lease = lease;
             known._serves = false;
+            known._saves = false;
             known._tenantId = null;
             known.DetectionIsOff = false;
         }
@@ -44,7 +46,13 @@ internal sealed class TenantContext
             ?? throw new InvalidOperationException(
                 "A query in the work across tenants names the filter it ignores: IgnoreQueryFilters([TenantRows.FilterName])."
             );
-        Of(context).Serve(tenantId);
+        TenantContext known = Of(context);
+        if (!known._saves)
+        {
+            TenantRowsRules.CheckSaves(context);
+            known._saves = true;
+        }
+        known.Serve(tenantId);
         return tenantId;
     }
 

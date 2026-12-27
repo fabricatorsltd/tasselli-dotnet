@@ -64,16 +64,7 @@ internal static class TenantRowsRules
 
     internal static void CheckInterceptors(DbContext context)
     {
-        List<IInterceptor> saves =
-        [
-            .. context
-                .GetService<IDbContextOptions>()
-                .FindExtension<CoreOptionsExtension>()
-                ?.Interceptors?.Where(interceptor =>
-                    interceptor is ISaveChangesInterceptor
-                )
-                ?? [],
-        ];
+        List<IInterceptor> saves = Saves(context);
         int stamp = saves.IndexOf(TenantRowStamp.Instance);
         int audit = saves.FindIndex(interceptor =>
             interceptor.GetType().FullName == AuditInterceptor
@@ -88,6 +79,23 @@ internal static class TenantRowsRules
                 "The check of tenant rows does not run around the other save interceptors of "
                     + context.GetType().Name
                     + ". Call AddTasselliTenantRows after every registration that adds one, and add none in OnConfiguring or in options built by hand."
+            );
+        }
+    }
+
+    // The filter alone would make a context look protected. Asked by the
+    // first query, because design-time tools build the model without it.
+    internal static void CheckSaves(DbContext context)
+    {
+        List<IInterceptor> saves = Saves(context);
+        if (
+            !saves.Contains(TenantRowCheck.Instance)
+            && !saves.Contains(TenantRowRefusal.Instance)
+        )
+        {
+            throw new InvalidOperationException(
+                context.GetType().Name
+                    + " filters the rows of a tenant and does not check its saves. Call AddTasselliTenantRows for it, or UseTasselliReadOnlyTenantRows on the options of a context that only reads."
             );
         }
     }
@@ -131,6 +139,17 @@ internal static class TenantRowsRules
             CheckTables(type, protectedTables);
         }
     }
+
+    private static List<IInterceptor> Saves(DbContext context) =>
+        [
+            .. context
+                .GetService<IDbContextOptions>()
+                .FindExtension<CoreOptionsExtension>()
+                ?.Interceptors?.Where(interceptor =>
+                    interceptor is ISaveChangesInterceptor
+                )
+                ?? [],
+        ];
 
     // Configuration after IsTenantOwned can take back what it set.
     private static IProperty Tenant(IEntityType root, string column) =>

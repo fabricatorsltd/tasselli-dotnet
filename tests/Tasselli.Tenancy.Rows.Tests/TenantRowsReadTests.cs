@@ -149,6 +149,63 @@ public sealed class TenantRowsReadTests
     };
 
     [Fact]
+    public async Task A_context_without_the_check_of_its_saves_reads_no_row_of_a_tenant()
+    {
+        await using RowsFixture rows = await RowsFixture.CreateAsync();
+
+        await rows.Tenants.RunAsync(
+            RowsFixture.A,
+            async cancellationToken =>
+            {
+                await using RowsDb plain = rows.Plain();
+                // A shared row has no filter to complete.
+                Assert.Single(
+                    await plain.Set<Country>().ToListAsync(cancellationToken)
+                );
+                InvalidOperationException error =
+                    await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        plain.Set<Invoice>().ToListAsync(cancellationToken)
+                    );
+                Assert.Contains(
+                    nameof(TenantRowsRegistration.AddTasselliTenantRows),
+                    error.Message,
+                    StringComparison.Ordinal
+                );
+            },
+            CancellationToken.None
+        );
+    }
+
+    [Fact]
+    public async Task A_context_that_only_reads_saves_nothing()
+    {
+        await using RowsFixture rows = await RowsFixture.CreateAsync();
+
+        await rows.Tenants.RunAsync(
+            RowsFixture.A,
+            async cancellationToken =>
+            {
+                await using RowsDb reader = rows.ReadOnly();
+                Invoice invoice = await reader
+                    .Set<Invoice>()
+                    .SingleAsync(cancellationToken);
+                Assert.StartsWith(
+                    "A",
+                    invoice.Number,
+                    StringComparison.Ordinal
+                );
+
+                invoice.Number = "A-changed";
+                await Assert.ThrowsAsync<TenantRowException>(() =>
+                    reader.SaveChangesAsync(cancellationToken)
+                );
+                Assert.Throws<TenantRowException>(() => reader.SaveChanges());
+            },
+            CancellationToken.None
+        );
+    }
+
+    [Fact]
     public Task Each_way_to_read_returns_the_rows_of_the_tenant() =>
         ReadsAsync(server: false);
 

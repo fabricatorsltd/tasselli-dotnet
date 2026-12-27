@@ -59,6 +59,20 @@ public static class TenantRowsRegistration
         return services;
     }
 
+    /// <summary>
+    /// For a context that only reads the rows of the current tenant and is not
+    /// registered with AddTasselliTenantRows, such as one built by hand. Every
+    /// SaveChanges throws TenantRowException. ExecuteUpdate and ExecuteDelete
+    /// do not go through it.
+    /// </summary>
+    public static DbContextOptionsBuilder UseTasselliReadOnlyTenantRows(
+        this DbContextOptionsBuilder options
+    )
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return options.AddInterceptors(TenantRowRefusal.Instance);
+    }
+
     private static ServiceDescriptor Adding<TContext>(IInterceptor interceptor)
         where TContext : DbContext =>
         ServiceDescriptor.Singleton<IDbContextOptionsConfiguration<TContext>>(
