@@ -47,6 +47,7 @@ internal static class ExternalLoginRules
     [
         nameof(ExternalProviderDefinition.RevocationEndpoint),
         nameof(ExternalProviderDefinition.UseOwnCallback),
+        nameof(ExternalProviderDefinition.SupportsAccountChoice),
         nameof(ExternalProviderDriver.TokenRetention),
         nameof(ExternalProviderDriver.RevocationEndpoints),
         nameof(ExternalProviderDriver.RevocationOrigins),

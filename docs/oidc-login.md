@@ -67,6 +67,36 @@ of credential-bearing query/body logs, traces and third-party page assets. Leave
 IdentityModel PII/security-artifact logging disabled. The built-in backchannel
 uses HTTPS, bounded responses/timeouts and no cookies or HTTP redirect following.
 
+### Let the person choose the account
+
+A person who is signed in at the provider is often sent straight back, with no page in
+between. On a shared computer that account can be someone else's. A begin with
+`OidcLoginPurpose.Link` therefore asks Google and Microsoft to show their account chooser
+(`prompt=select_account`), so the person sees which account they link. A sign-in does not
+ask: turn it on where people share computers.
+
+```csharp
+await bridge.BeginAsync(http, google, context, new OidcBeginOptions { ChooseAccount = true });
+```
+
+| `ChooseAccount` | Login | Link | Reauthenticate |
+| --- | --- | --- | --- |
+| null (default) | Not asked | Asked, where the provider supports it | Not asked |
+| true | Asked | Asked | Not asked |
+| false | Not asked | Not asked | Not asked |
+
+`OidcProvider.SupportsAccountChoice` is true for Google and Microsoft. Apple documents no
+such parameter: a link there sends nothing, and `ChooseAccount = true` throws
+`InvalidOperationException` before the intent and its cookie are written. A
+reauthentication ignores the option, because it accepts only the linked account. For a
+runtime provider the definition decides: see
+[let the person choose the account](doc:runtime-external-login#let-the-person-choose-the-account).
+
+The chooser is a request to the provider, not a proof: the address passes through the
+browser, and no provider says in its answer that it showed the page. After a link, show
+which account was linked, with its address, and a way to undo it, such as
+[the unlink route](doc:identity-http#unlink-a-login-provider).
+
 ## Durable consumption and local completion
 
 CreateAsync persists a fresh intent with its provider, browser-binding hash,
@@ -725,7 +755,9 @@ nothing for people who already signed in. A native Google code follows the same 
 Google shows its consent screen at every login and issues a refresh token again. That is
 a visible cost for every person, so it stays opt-in. People who consented earlier
 otherwise get a refresh token only when they consent again, for example after they revoke
-the application's access.
+the application's access. When the begin also asks for the
+[account chooser](doc:oidc-login#let-the-person-choose-the-account), as a link does, the
+request carries `prompt=select_account consent`.
 
 ### Revoke a provider token
 

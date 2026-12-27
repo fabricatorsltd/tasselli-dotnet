@@ -51,14 +51,26 @@ public sealed partial class ExternalLoginBridge
     public static string CallbackPathFor(ExternalProviderKey key) =>
         ExternalLoginRules.OwnCallback(key);
 
-    public async Task BeginAsync(
+    public Task BeginAsync(
         HttpContext http,
         ExternalProviderKey key,
         OidcLoginContext context
+    ) => BeginAsync(http, key, context, OidcBeginOptions.Default);
+
+    /// <summary>
+    /// Like the overload without options, which passes the defaults, and with a say in
+    /// whether the provider shows the account chooser.
+    /// </summary>
+    public async Task BeginAsync(
+        HttpContext http,
+        ExternalProviderKey key,
+        OidcLoginContext context,
+        OidcBeginOptions options
     )
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(options);
         Uri origin = RequireBegin(http);
         ValidateContext(context);
         await OidcImpersonation.RefuseLinkAsync(http, context);
@@ -80,6 +92,11 @@ public sealed partial class ExternalLoginBridge
             );
         }
 
+        bool choose = OidcLoginBridge.ChoosesAccount(
+            options,
+            context,
+            definition.SupportsAccountChoice
+        );
         await _completion.AuthorizeAsync(binding, context, http.RequestAborted);
         DateTimeOffset now = _clock.GetUtcNow().ToUniversalTime();
         string id = ExternalLoginRules.Secret(),
@@ -111,6 +128,10 @@ public sealed partial class ExternalLoginBridge
         properties.Items[BindingProperty] = JsonSerializer.Serialize(binding);
         properties.Items[OidcLoginBridge.ReauthenticationProperty] =
             context.Purpose == OidcLoginPurpose.Reauthenticate ? "1" : "0";
+        if (choose)
+        {
+            properties.Items[OidcLoginBridge.AccountChoiceProperty] = "1";
+        }
         IAuthenticationHandler handler = await HandlerAsync(
             http,
             definition,

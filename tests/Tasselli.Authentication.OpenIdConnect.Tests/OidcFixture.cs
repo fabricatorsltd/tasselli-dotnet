@@ -71,6 +71,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
     public Dictionary<string, object> ProfileClaims { get; } = [];
     public OidcLoginContext Context { get; set; } =
         new("trusted-product-intent", OidcLoginPurpose.Login, "/done");
+
+    /// <summary>What the next begin asks for; null calls the overload without options.</summary>
+    public OidcBeginOptions? BeginOptions { get; set; }
     private bool IsMicrosoftMultiTenant =>
         Provider.Profile == OidcProviderProfile.Microsoft
         && Provider.MicrosoftTenantId
@@ -262,7 +265,16 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             {
                 try
                 {
-                    await bridge.BeginAsync(http, Provider, Context);
+                    await (
+                        BeginOptions is { } options
+                            ? bridge.BeginAsync(
+                                http,
+                                Provider,
+                                Context,
+                                options
+                            )
+                            : bridge.BeginAsync(http, Provider, Context)
+                    );
                 }
                 catch (InvalidOperationException error)
                 {
@@ -589,6 +601,7 @@ internal sealed class OidcMemoryStore : IOidcLoginIntentStore
     private readonly ConcurrentDictionary<string, OidcLoginIntent> _intents =
         new();
     public int Consumed { get; private set; }
+    public int Count => _intents.Count;
 
     public Task CreateAsync(
         OidcLoginIntent intent,

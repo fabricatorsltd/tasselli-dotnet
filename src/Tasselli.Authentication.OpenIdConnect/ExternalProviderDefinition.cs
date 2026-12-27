@@ -32,6 +32,14 @@ public sealed record ExternalProviderDefinition(
     public bool UseOwnCallback { get; init; }
 
     public bool SupportsReauthentication { get; init; }
+
+    /// <summary>
+    /// The provider documents prompt=select_account, which shows the account chooser. A
+    /// link then asks for it. A provider that does not know the value may answer with an
+    /// error.
+    /// </summary>
+    public bool SupportsAccountChoice { get; init; }
+
     public ImmutableArray<string> ValidAlgorithms { get; init; } = ["RS256"];
 
     public override string ToString() => "[external provider definition]";

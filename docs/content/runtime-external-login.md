@@ -169,6 +169,41 @@ OAuth cannot satisfy this purpose: use the account's local passkey/TOTP or anoth
 approved fresh-authentication method instead. Provider `amr`/`acr` does not confer
 local MFA. Keep mail/CRM consent and stored grants separate from login consent.
 
+## Let the person choose the account
+
+On a shared computer the provider may still know another person. A provider that documents
+`prompt=select_account` can show its account chooser first. Say so in the definition, for
+OIDC and for OAuth:
+
+```csharp
+definition with { SupportsAccountChoice = true };
+```
+
+A link then asks for the chooser. A sign-in asks only when the host says so:
+
+```csharp
+await bridge.BeginAsync(http, key, context, new OidcBeginOptions { ChooseAccount = true });
+```
+
+`ChooseAccount = false` leaves it out of a link. The other rules are those of the
+[fixed providers](doc:oidc-login#let-the-person-choose-the-account).
+
+- The default is false, because a provider may answer a `prompt` it does not know with an
+  error. [GitHub](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps),
+  for example, documents the value. Without the flag a link sends nothing, and
+  `ChooseAccount = true` throws `InvalidOperationException` before anything is stored.
+- If you copy definitions into a table of your own, store the flag too.
+- A definition that does not set the flag keeps its fingerprint. Turning it on or off
+  changes the fingerprint, so a sign-in under way at that moment has to begin again.
+  If your secret source looks up the whole binding, store the secret under a new
+  `Revision` first, then save the definition with that revision and the flag.
+- The connection test does not ask for the chooser. After you turn the flag on, try one
+  link too.
+
+The chooser is a request, not a proof. After a link, show which account was linked, with
+its address, and a way to undo it, such as
+[the unlink route](doc:identity-http#unlink-a-login-provider).
+
 ## Give a provider its own return address
 
 A definition with `UseOwnCallback` answers on a return address (redirect URI) of its own.

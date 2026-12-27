@@ -26,15 +26,27 @@ public sealed partial class OidcLoginBridge(
     /// context. Linking must already require fresh authentication. No endpoint or
     /// anonymous user/context binding is registered by this package.
     /// </summary>
-    public async Task BeginAsync(
+    public Task BeginAsync(
         HttpContext http,
         OidcProvider provider,
         OidcLoginContext context
+    ) => BeginAsync(http, provider, context, OidcBeginOptions.Default);
+
+    /// <summary>
+    /// Like the overload without options, which passes the defaults, and with a say in
+    /// whether the provider shows the account chooser.
+    /// </summary>
+    public async Task BeginAsync(
+        HttpContext http,
+        OidcProvider provider,
+        OidcLoginContext context,
+        OidcBeginOptions options
     )
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(options);
         provider.Validate();
         Uri origin = PublicOrigin(http, provider);
         ValidateContext(context);
@@ -50,6 +62,11 @@ public sealed partial class OidcLoginBridge(
             throw Rejected();
         }
 
+        bool choose = ChoosesAccount(
+            options,
+            context,
+            provider.SupportsAccountChoice
+        );
         DateTimeOffset now = clock.GetUtcNow().ToUniversalTime();
         bool reauth = context.Purpose == OidcLoginPurpose.Reauthenticate;
         if (reauth)
@@ -87,6 +104,10 @@ public sealed partial class OidcLoginBridge(
         if (reauth)
         {
             properties.Items[ReauthenticationProperty] = "1";
+        }
+        if (choose)
+        {
+            properties.Items[AccountChoiceProperty] = "1";
         }
         await http.ChallengeAsync(provider.Scheme, properties);
     }

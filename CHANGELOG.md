@@ -383,6 +383,17 @@
   `IConnectedMailTransport` or a connected transport directly and catches its own
   exceptions or an `OperationCanceledException` there now gets a
   `MailSubmissionException`, and so does an `IMailFailureClassifier` of the host.
+- A person who links a Google or Microsoft account now chooses it: a begin with
+  `OidcLoginPurpose.Link` sends `prompt=select_account`, so on a shared computer the
+  person sees which account they link. `OidcBeginOptions.ChooseAccount`, in a new
+  overload of `OidcLoginBridge.BeginAsync` and `ExternalLoginBridge.BeginAsync`, asks
+  for the same page at a sign-in, or leaves it out of a link.
+  `OidcProvider.SupportsAccountChoice` says which fixed providers have it; Apple does
+  not. A runtime provider sends it only when its definition sets the new
+  `SupportsAccountChoice`, for OIDC and OAuth. Upgrade notes: linking shows one more
+  page at Google and Microsoft; pass `ChooseAccount = false` to keep the link as it
+  was. After a link, show which account was linked and a way to undo it. A host
+  without links, and a runtime definition that does not set the flag, see no change.
 
 ## 0.39.2 (2026-12-24)
 

@@ -195,8 +195,17 @@ public static class OidcRegistration
                         "claims",
                         "{\"id_token\":{\"auth_time\":{\"essential\":true}}}"
                     );
+                    return Task.CompletedTask;
                 }
-                else if (
+                bool choose = OidcLoginBridge.IsAccountChoice(
+                    context.Properties
+                );
+                if (choose)
+                {
+                    context.ProtocolMessage.Prompt =
+                        OidcLoginBridge.AccountChoicePrompt;
+                }
+                if (
                     provider.Profile == OidcProviderProfile.Google
                     && provider.TokenRetention != ProviderTokenRetention.None
                 )
@@ -209,7 +218,9 @@ public static class OidcRegistration
                     );
                     if (provider.ForceRefreshToken)
                     {
-                        context.ProtocolMessage.Prompt = "consent";
+                        context.ProtocolMessage.Prompt = choose
+                            ? OidcLoginBridge.AccountChoicePrompt + " consent"
+                            : "consent";
                     }
                 }
                 return Task.CompletedTask;

@@ -139,6 +139,43 @@ versioni della sessione. OAuth non può soddisfare questa richiesta: occorre un
 metodo locale adeguato, ad esempio passkey o TOTP. Le claim del provider non
 conferiscono MFA locale. Consensi e token per mailbox/CRM restano separati.
 
+## Far scegliere l'account alla persona
+
+Su un computer condiviso il provider può ricordare ancora un'altra persona. Un provider
+che documenta `prompt=select_account` può mostrare prima la scelta dell'account. Indicalo
+nella definizione, per OIDC e per OAuth:
+
+```csharp
+definition with { SupportsAccountChoice = true };
+```
+
+Un collegamento chiede allora la scelta dell'account. Un accesso la chiede solo quando lo
+dice l'host:
+
+```csharp
+await bridge.BeginAsync(http, key, context, new OidcBeginOptions { ChooseAccount = true });
+```
+
+`ChooseAccount = false` la toglie da un collegamento. Le altre regole sono quelle dei
+[provider fissi](doc:oidc-login#let-the-person-choose-the-account).
+
+- Il valore predefinito è false, perché un provider può rispondere con un errore a un
+  `prompt` che non conosce.
+  [GitHub](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps),
+  per esempio, documenta il valore. Senza il flag un collegamento non invia nulla, e
+  `ChooseAccount = true` genera `InvalidOperationException` prima di salvare qualcosa.
+- Se copi le definizioni in una tua tabella, salva anche il flag.
+- Una definizione che non imposta il flag mantiene il suo fingerprint. Attivarlo o
+  disattivarlo cambia il fingerprint, quindi un accesso in corso in quel momento deve
+  ricominciare. Se la tua sorgente dei segreti cerca l'intero binding, salva prima il
+  segreto con una nuova `Revision`, poi la definizione con quella revisione e il flag.
+- La prova di connessione non chiede la scelta dell'account. Dopo aver attivato il flag,
+  prova anche un collegamento.
+
+La scelta dell'account è una richiesta, non una prova. Dopo un collegamento mostra quale
+account è stato collegato, con il suo indirizzo, e un modo per annullarlo, come
+[la route di scollegamento](doc:identity-http#unlink-a-login-provider).
+
 ## Dare a un provider un indirizzo di ritorno proprio
 
 Una definizione con `UseOwnCallback` risponde su un indirizzo di ritorno (redirect URI)

@@ -84,6 +84,37 @@ public sealed class ExternalProviderFingerprintTests
     }
 
     [Fact]
+    public void TheAccountChoiceChangesTheFingerprintOnlyWhenItIsSet()
+    {
+        foreach (
+            (
+                ExternalProviderDefinition value,
+                ExternalProviderDriver policy
+            ) in new[]
+            {
+                (OidcDefinition(), OidcDriver()),
+                (OAuthDefinition(), OAuthDriver()),
+            }
+        )
+        {
+            string unset = ExternalLoginRules.Bind(value, policy).Fingerprint;
+
+            Assert.Equal(
+                unset,
+                ExternalLoginRules
+                    .Bind(value with { SupportsAccountChoice = false }, policy)
+                    .Fingerprint
+            );
+            Assert.NotEqual(
+                unset,
+                ExternalLoginRules
+                    .Bind(value with { SupportsAccountChoice = true }, policy)
+                    .Fingerprint
+            );
+        }
+    }
+
+    [Fact]
     public void TheOwnCallbackChangesTheFingerprintOnlyWhenItIsSet()
     {
         foreach (

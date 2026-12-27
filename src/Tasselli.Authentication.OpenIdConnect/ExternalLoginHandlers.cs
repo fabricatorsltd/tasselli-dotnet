@@ -4,9 +4,11 @@ using Microsoft.AspNetCore.Authentication.OAuth;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -148,6 +150,13 @@ public sealed partial class ExternalLoginBridge
                             "claims",
                             "{\"id_token\":{\"auth_time\":{\"essential\":true}}}"
                         );
+                    }
+                    else if (
+                        OidcLoginBridge.IsAccountChoice(context.Properties)
+                    )
+                    {
+                        context.ProtocolMessage.Prompt =
+                            OidcLoginBridge.AccountChoicePrompt;
                     }
                     return Task.CompletedTask;
                 },
@@ -419,6 +428,29 @@ internal sealed class ExternalOAuthHandler(
         UrlEncoder.Default
     )
 {
+    protected override string BuildChallengeUrl(
+        AuthenticationProperties properties,
+        string redirectUri
+    )
+    {
+        string url = base.BuildChallengeUrl(properties, redirectUri);
+        if (!OidcLoginBridge.IsAccountChoice(properties))
+        {
+            return url;
+        }
+
+        // The configured endpoint may carry a prompt of its own: send one.
+        var address = new Uri(url);
+        Dictionary<string, StringValues> query = QueryHelpers.ParseQuery(
+            address.Query
+        );
+        query["prompt"] = OidcLoginBridge.AccountChoicePrompt;
+        return QueryHelpers.AddQueryString(
+            address.GetLeftPart(UriPartial.Path),
+            query
+        );
+    }
+
     protected override async Task<OAuthTokenResponse> ExchangeCodeAsync(
         OAuthCodeExchangeContext context
     )

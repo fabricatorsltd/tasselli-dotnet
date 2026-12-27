@@ -816,7 +816,11 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             SupportsReauthentication = supportsReauthentication,
             AuthorizationEndpoints =
                 protocol == ExternalLoginProtocol.OAuth2
-                    ? [new Uri(origin, "authorize")]
+                    ?
+                    [
+                        new Uri(origin, "authorize"),
+                        new Uri(origin, "authorize?prompt=none&kind=user"),
+                    ]
                     : [],
             TokenEndpoints =
                 protocol == ExternalLoginProtocol.OAuth2

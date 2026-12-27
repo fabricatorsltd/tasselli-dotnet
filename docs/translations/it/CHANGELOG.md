@@ -414,6 +414,19 @@
   trasporto collegato e lì intercetta le proprie eccezioni o una
   `OperationCanceledException` riceve ora una `MailSubmissionException`, e così un
   `IMailFailureClassifier` dell'host.
+- Chi collega un account Google o Microsoft ora lo sceglie: un avvio con
+  `OidcLoginPurpose.Link` invia `prompt=select_account`, quindi su un computer
+  condiviso la persona vede quale account collega. `OidcBeginOptions.ChooseAccount`,
+  in un nuovo overload di `OidcLoginBridge.BeginAsync` e
+  `ExternalLoginBridge.BeginAsync`, chiede la stessa pagina per un accesso, o la
+  toglie da un collegamento. `OidcProvider.SupportsAccountChoice` dice quali provider
+  fissi la offrono; Apple no. Un provider runtime la chiede solo quando la sua
+  definizione imposta il nuovo `SupportsAccountChoice`, per OIDC e OAuth. Note di
+  aggiornamento: il collegamento mostra una pagina in più presso Google e Microsoft;
+  passa `ChooseAccount = false` per lasciarlo com'era. Dopo un collegamento mostra
+  quale account è stato collegato e un modo per annullarlo. Un host senza
+  collegamenti, e una definizione runtime che non imposta il flag, non vedono
+  cambiamenti.
 
 ## 0.39.2 (2026-12-24)
 

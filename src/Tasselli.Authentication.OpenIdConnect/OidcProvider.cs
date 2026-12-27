@@ -66,6 +66,10 @@ public sealed record OidcProvider(
     public const string MicrosoftConsumerTenant =
         "9188040d-6c67-4c5b-b112-36a304b66dad";
 
+    /// <summary>Whether the provider can be asked to show the account chooser: Google and Microsoft document it, Apple does not.</summary>
+    public bool SupportsAccountChoice =>
+        Profile is OidcProviderProfile.Google or OidcProviderProfile.Microsoft;
+
     public string Scheme => "tasselli.oidc." + Id;
     public string CallbackPath => "/auth/oidc/callback/" + Id;
     public Uri PublicCallbackUri =>
