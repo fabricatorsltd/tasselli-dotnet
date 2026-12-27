@@ -696,6 +696,8 @@
   dell'outbox `Failed`. Note di aggiornamento: `SubmitAsync` dei nostri trasporti
   lanciava `ArgumentException`.
 - Ogni a capo nel testo e nell'HTML di una mail viene inviato come CR LF.
+- Con `TemplateOutputKind.Html`, ai caratteri `&`, `<`, `>`, `"` e `'` nei nomi dei
+  campi si applica l'escape come ai valori, quando un template li stampa.
 
 ## 0.39.2 (2026-12-24)
 

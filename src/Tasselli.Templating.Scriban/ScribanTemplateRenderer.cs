@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -8,6 +9,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Scriban;
+using Scriban.Parsing;
 using Scriban.Runtime;
 using Scriban.Syntax;
 using Tasselli.Application.Mailing;
@@ -213,11 +215,16 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
         switch (value.ValueKind)
         {
             case JsonValueKind.Object:
-                var result = new ScriptObject();
+                ScriptObject result =
+                    kind == TemplateOutputKind.Html
+                        ? new EscapedNames()
+                        : new ScriptObject();
                 foreach (JsonProperty property in value.EnumerateObject())
                 {
                     result.SetValue(
-                        property.Name,
+                        kind == TemplateOutputKind.Html
+                            ? EscapedNames.Escape(property.Name)
+                            : property.Name,
                         Convert(property.Value, kind, depth + 1),
                         true
                     );
@@ -267,6 +274,36 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
             CheckAbort();
             return base.EvaluateAsync(scriptNode, aliasReturnedFunction);
         }
+    }
+
+    // A template can print the names of the fields too, so in Html they are
+    // escaped like the values. It still finds a field by its name in the data.
+    private sealed class EscapedNames : ScriptObject
+    {
+        private static readonly SearchValues<char> Special =
+            SearchValues.Create("&<>\"'");
+
+        // Without false, the base class adds Escape as one more field.
+        public EscapedNames()
+            : base(0, false) { }
+
+        // Any other name stays as it is, accents included.
+        public static string Escape(string name) =>
+            name.AsSpan().ContainsAny(Special)
+                ? WebUtility.HtmlEncode(name)
+                : name;
+
+        public override bool TryGetValue(
+            TemplateContext? context,
+            SourceSpan span,
+            string member,
+            out object? value
+        ) =>
+            base.TryGetValue(context, span, member, out value)
+            || base.TryGetValue(context, span, Escape(member), out value);
+
+        public override bool Contains(string member) =>
+            base.Contains(member) || base.Contains(Escape(member));
     }
 
     private sealed class BoundedWriter : StringWriter

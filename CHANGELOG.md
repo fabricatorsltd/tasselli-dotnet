@@ -635,6 +635,8 @@
 - A mail that breaks the rules of a mail is `Rejected`, and its outbox item `Failed`.
   Upgrade notes: `SubmitAsync` of our transports threw `ArgumentException` for it.
 - Every line break in the text and the HTML of a mail is sent as CR LF.
+- With `TemplateOutputKind.Html`, the characters `&`, `<`, `>`, `"` and `'` in the
+  names of the fields are escaped like the values when a template prints them.
 
 ## 0.39.2 (2026-12-24)
 

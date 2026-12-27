@@ -206,7 +206,12 @@ await transport.SubmitAsync(
   lungo di 500 caratteri viene tagliato lì, e uno vuoto viene rifiutato.
 - Il corpo HTML viene generato con l'`HtmlKind` della riga: `Html` applica
   l'escape ai valori, mentre `HtmlExplicitEscaping` lascia l'escape alle
-  chiamate `html.escape` del template.
+  chiamate `html.escape` del template. `Html` applica l'escape anche ai caratteri `&`,
+  `<`, `>`, `"` e `'` nei nomi dei campi, per un template che li stampa; un campo si
+  trova ancora con il suo nome.
+- L'escape non controlla dove porta un link. Costruisci ogni link nella tua
+  applicazione, o controlla che un indirizzo scritto da una persona inizi con
+  `https://`, prima di metterlo nei dati.
 - `LocalizedMail` riporta `Locale` e `Revision` risolti per l'audit.
 - `ResolveAsync` restituisce il `MailTemplate` risolto senza generarlo, per chi
   divide i riepiloghi con `TemplateBatchComposer`.

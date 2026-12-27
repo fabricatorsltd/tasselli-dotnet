@@ -196,6 +196,11 @@ await transport.SubmitAsync(
   a blank one is rejected.
 - The HTML body renders with the row's `HtmlKind`: `Html` escapes values, and
   `HtmlExplicitEscaping` leaves escaping to the template's `html.escape` calls.
+  `Html` also escapes the characters `&`, `<`, `>`, `"` and `'` in the names of the
+  fields, for a template that prints them; a field is still found by its own name.
+- Escaping does not check where a link goes. Build every link in your application, or
+  check that an address a person typed starts with `https://`, before it goes into the
+  data.
 - `LocalizedMail` carries the resolved `Locale` and `Revision` for audit.
 - `ResolveAsync` returns the resolved `MailTemplate` without rendering, for
   callers that split digests with `TemplateBatchComposer`.
