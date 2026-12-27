@@ -19,6 +19,9 @@
     <ProjectReference Include="../../src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Tenancy.Rows.EntityFrameworkCore/Tasselli.Tenancy.Rows.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Testing/Tasselli.Testing.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Security.DataProtection/Tasselli.Security.DataProtection.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Templating.Scriban/Tasselli.Templating.Scriban.csproj" />
   </ItemGroup>
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>
