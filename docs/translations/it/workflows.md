@@ -1008,6 +1008,15 @@ Le condizioni sono gruppi di `all` e `any`, fino a tre livelli:
   con la stessa richiesta. Solo `actor` e `not-actor` leggono i valori caricati.
 - Non ci sono script, espressioni regolari né espressioni scritte a mano.
 
+Quando `MoveAsync` rifiuta con `Workflows.ConditionNotMet`, `UnmetConditions`
+dell'eccezione dice che cosa manca, mai con un valore. Ogni voce di un gruppo
+`all` che non è soddisfatta è elencata con il suo `Path` JSON, il suo `Field` e
+il suo `Operator`, come `resolution` e `not-empty`. Un gruppo `any` non
+soddisfatto è una voce sola con il solo percorso, perché basterebbe una qualsiasi
+delle sue condizioni. La risposta HTTP porta solo il messaggio
+dell'amministratore: **il nome di un campo può dire a una persona qualcosa che
+non può vedere**, quindi è il tuo codice a scegliere che cosa mostrare.
+
 ## Testi e lingue
 
 Una definizione elenca le sue lingue. Nomi, messaggi, titoli e testi sono
@@ -1154,6 +1163,71 @@ operazioni. Il servizio non fa autorizzazione: le route chiedono a
 
 C'è una sola versione in vigore, quindi una regola corretta è corretta per tutte
 le entità.
+
+### In una transazione tua
+
+`IWorkflowManagement` fa il commit da sé. `IWorkflowWriter` ha `PublishAsync` e
+`SeedAsync` con il tuo contesto come primo argomento, e scrive nella sua
+transazione aperta, così una nuova azienda e il suo workflow sono salvati insieme
+o per niente:
+
+```csharp
+private static async Task OnboardAsync(
+    HelpdeskDb db,
+    IWorkflowWriter workflows,
+    IAuditScope audits,
+    Agent first,
+    JsonElement definition,
+    CancellationToken cancellationToken
+)
+{
+    using IDisposable actor = audits.RunAs(
+        new AuditActor("job:onboarding", AuditActorKind.Service)
+    );
+    await using IDbContextTransaction transaction =
+        await db.Database.BeginTransactionAsync(cancellationToken);
+    db.Add(first);
+    await workflows.SeedAsync(
+        db,
+        "company:" + first.CompanyId,
+        "ticket",
+        null,
+        definition,
+        cancellationToken
+    );
+    await db.SaveChangesAsync(cancellationToken);
+    await transaction.CommitAsync(cancellationToken);
+}
+```
+
+Controlla le stesse cose e, come `IWorkflowManagement`, non fa autorizzazione.
+
+- **Serve una transazione**, da `Database.BeginTransaction` o
+  `Database.UseTransaction`. Senza, in un `TransactionScope`, dopo
+  `Database.EnlistTransaction` e su SQL Server con `MultipleActiveResultSets`
+  genera `InvalidOperationException` prima di leggere qualunque cosa. Il contesto
+  deve essere il database dello scope, altrimenti genera `Workflows.WrongStore`.
+- **Le tue modifiche in sospeso sono salvate per prime**, come le salva
+  `IWorkflows.SaveAsync`, quando la definizione ha superato i controlli. Restano
+  tracciate e restano nella tua transazione, anche quando poi la pubblicazione è
+  rifiutata. Quando `SeedAsync` restituisce false non ha salvato nulla, quindi
+  salva prima del commit.
+- **Una corsa persa è un errore**: `Workflows.DraftChanged` per una pubblicazione
+  e `Workflows.Changed` per un seed. Una transazione serializable o snapshot può
+  ricevere invece l'errore del database. Della pubblicazione non resta nulla, né
+  nel contesto né nella transazione. Fai il rollback e ricomincia in una nuova
+  transazione: la chiamata non si ripete mai da sola. Con una execution strategy
+  che ritenta, esegui al suo interno tutta la tua transazione.
+- **La riga del workflow resta bloccata fino al tuo commit.** Un'altra sua
+  pubblicazione aspetta, e così quella della prima versione di una variante, che
+  blocca anche il workflow senza variante. Pubblica verso la fine della
+  transazione, non chiamare altri sistemi dopo, e pubblica il workflow senza
+  variante prima di quelli delle sue varianti.
+- **Gli altri vedono la versione dopo il commit**; fino ad allora si muovono con
+  quella vecchia. Il tuo contesto usa già la nuova. Dopo un rollback, o un
+  rollback a un tuo savepoint, nessun nodo tiene la versione mai esistita, e la
+  pubblicazione successiva prende il suo numero.
+- La voce di audit è nella stessa transazione.
 
 ## Stati che spariscono
 
@@ -1319,8 +1393,8 @@ sostituisce quella del gruppo per questa route.
 | --- | --- | --- |
 | `Workflows.NotAllowed` | 403 | `who` o il permesso di un'azione rifiuta, o la transizione non esiste |
 | `Workflows.OtherState` | 409 | La transizione non parte dallo stato attuale, o porta a uno ritirato |
-| `Workflows.ConditionNotMet` | 409 | Con il messaggio dell'amministratore, mai un valore |
-| `Workflows.Changed` | 409 | Un'altra richiesta ha cambiato prima l'entità |
+| `Workflows.ConditionNotMet` | 409 | Con il messaggio dell'amministratore, mai un valore; `UnmetConditions` dell'eccezione dice di più |
+| `Workflows.Changed` | 409 | Un'altra richiesta ha cambiato prima l'entità, o il workflow di cui `IWorkflowWriter` fa il seed |
 | `Workflows.Broken` | 409 | La definizione nomina qualcosa che l'applicazione non ha più |
 | `Workflows.NotConfigured` | 409 | Nessun workflow è pubblicato per il tipo in questo scope |
 | `Workflows.DraftChanged` | 409 | La bozza ha un'altra revisione |
@@ -1330,7 +1404,8 @@ sostituisce quella del gruppo per questa route.
 | `Workflows.NotFound` | 404 | Nessun accesso, o workflow inesistente |
 | `Workflows.WrongStore` | 500 | Il contesto non è il database dello scope |
 
-`IWorkflows` e `IWorkflowManagement` generano `WorkflowException` con il codice.
+`IWorkflows`, `IWorkflowManagement` e `IWorkflowWriter` generano
+`WorkflowException` con il codice.
 `UseTasselliExceptionHandler` risponde con lo stato indicato sopra.
 
 ## Note di aggiornamento

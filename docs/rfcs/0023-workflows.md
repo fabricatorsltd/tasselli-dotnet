@@ -176,7 +176,7 @@ it declares a mark, such as `won`, and the administrator puts it on the states t
 | Package | Holds | Depends on |
 | --- | --- | --- |
 | `Tasselli.Workflows` | The definition, its validator, the conditions, `IWorkflowRoles`, `IWorkflowVariants`, `IWorkflowAccess`, `IWorkflowManagement`, the errors | `Tasselli.Application` |
-| `Tasselli.Workflows.EntityFrameworkCore` | The kinds, `IWorkflows`, `IWorkflowCustomFields`, two tables, the save check | `Tasselli.Workflows`, the EF Core packages of webhooks, audit and tenancy, `Tasselli.Infrastructure` for mail and notifications |
+| `Tasselli.Workflows.EntityFrameworkCore` | The kinds, `IWorkflows`, `IWorkflowWriter`, `IWorkflowCustomFields`, two tables, the save check | `Tasselli.Workflows`, the EF Core packages of webhooks, audit and tenancy, `Tasselli.Infrastructure` for mail and notifications |
 | `Tasselli.Workflows.AspNetCore` | `MapTasselliWorkflows` | `Tasselli.Workflows`, `Tasselli.Kernel.AspNetCore` |
 
 There is no background work. The editor offers mail, notifications and webhooks only when
@@ -255,6 +255,17 @@ public interface IWorkflows
     /// <summary>A filter on variant and state only. The caller still filters by tenant.</summary>
     Task<Expression<Func<TEntity, bool>>> WhereAsync<TEntity>(DbContext db, string scope,
         Func<WorkflowState, bool> states, CancellationToken cancellationToken) where TEntity : class;
+}
+
+public interface IWorkflowWriter
+{
+    /// <summary>Publishes in the open transaction of the caller.</summary>
+    Task<WorkflowVersion> PublishAsync(DbContext db, string scope, Guid id, int revision,
+        CancellationToken cancellationToken);
+
+    /// <summary>Seeds in the open transaction of the caller.</summary>
+    Task<bool> SeedAsync(DbContext db, string scope, string kind, string? variant, JsonElement definition,
+        CancellationToken cancellationToken);
 }
 
 public sealed record WorkflowMove(Guid Id, string Kind, string EntityKey, string Scope, int Version,
@@ -577,6 +588,21 @@ when that one got another version in the meantime, a seed is checked again and a
 `Workflows.DraftChanged`. `RemoveScopeAsync(scope)` deletes the workflows of a tenant that
 leaves.
 
+**In the transaction of the caller.** `IWorkflowWriter` publishes and seeds in the context and
+the open transaction of the host, so that a new tenant and its workflow commit together. It is
+an interface of the EF Core package, because `Tasselli.Workflows` does not know `DbContext`. It
+makes the same checks as `IWorkflowManagement`, and that of `IWorkflows` on the database of the
+scope.
+
+- It needs a transaction with savepoints, and refuses a `TransactionScope` and an enlisted
+  transaction. It never commits, clears the context or tries again.
+- The pending changes of the caller are saved first, in a save of their own. Then a savepoint is
+  made, and any failure goes back to it and takes the new rows out of the context: a caller that
+  catches the failure and commits stores its own changes and no half of a publication.
+- A lost race is an error, `Workflows.DraftChanged` or, for a seed, `Workflows.Changed`.
+- The row of the workflow stays locked until the caller commits. Others see the old version until
+  then. A rolled-back version cannot come out of a cache, because it is found by its random id.
+
 ### Management
 
 `MapTasselliWorkflows(prefix, authorizationPolicy, rateLimitPolicy)` follows
@@ -603,8 +629,8 @@ on the `Publish` route, which the call returns in `WorkflowRoutes`, as webhooks 
 | --- | --- | --- |
 | `Workflows.NotAllowed` | 403 | `who` refuses, from any state, or the transition does not exist: the same answer |
 | `Workflows.OtherState` | 409 | The transition does not start from the current state, or `PlaceAsync` names a state that is unknown or retired |
-| `Workflows.ConditionNotMet` | 409 | With the message of the administrator, never a value |
-| `Workflows.Changed` | 409 | Another request changed the entity first |
+| `Workflows.ConditionNotMet` | 409 | With the message of the administrator, never a value. `WorkflowException.UnmetConditions` has the path, field and operator of each condition that is not met, and the path alone of an `any` group; the answer leaves them out, because a field name can tell a person something they may not see |
+| `Workflows.Changed` | 409 | Another request changed the entity first, or the workflow that `IWorkflowWriter` seeds |
 | `Workflows.Broken` | 409 | The definition names something the application no longer has |
 | `Workflows.NotConfigured` | 409 | No workflow is published for the kind in this scope |
 | `Workflows.DraftChanged` | 409 | The draft has another revision |

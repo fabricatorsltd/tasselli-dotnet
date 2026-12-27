@@ -777,6 +777,14 @@
   nella fonte le sue query e il codice che apre, tiene nell'elenco i tenant sospesi,
   aggiunge i suggerimenti di lavoro ai propri contesti e mantiene i suoi indici; un host
   che non lo chiama non cambia nulla.
+- `IWorkflowWriter` pubblica un workflow e ne fa il seed nel contesto e nella
+  transazione aperta del chiamante (RFC 0023), così un nuovo tenant e il suo workflow
+  hanno un solo commit. Salva prima le modifiche in sospeso del contesto, e una corsa
+  persa è un errore. Vedi la guida `workflows`. Note di aggiornamento: nessuna
+  modifica da fare.
+- `WorkflowException.UnmetConditions` dice quali condizioni di una transizione non
+  sono soddisfatte: percorso, campo e operatore, mai un valore (RFC 0023). La risposta
+  HTTP resta com'è. Note di aggiornamento: nessuna modifica da fare.
 
 ## 0.39.2 (2026-12-24)
 

@@ -705,6 +705,13 @@
   `ITenantDatabaseRouter` moves its queries and its opening code to the source, keeps
   suspended tenants in the list, adds the work hints to its own contexts and keeps its
   indexes; a host that does not call it changes nothing.
+- `IWorkflowWriter` publishes and seeds a workflow in the context and the open
+  transaction of the caller (RFC 0023), so that a new tenant and its workflow commit
+  together. It saves the pending changes of the context first, and a lost race is an
+  error. See the guide `workflows`. Upgrade notes: no change to make.
+- `WorkflowException.UnmetConditions` says which conditions of a transition are not
+  met: path, field and operator, never a value (RFC 0023). The HTTP answer stays as it
+  is. Upgrade notes: no change to make.
 
 ## 0.39.2 (2026-12-24)
 
