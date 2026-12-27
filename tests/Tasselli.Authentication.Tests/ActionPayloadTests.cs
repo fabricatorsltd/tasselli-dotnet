@@ -526,6 +526,40 @@ public sealed class ActionPayloadTests
         );
     }
 
+    // Soft hyphen, grapheme joiner, Hangul filler, zero-width space, joiners
+    // and marks, word joiner, byte order mark, variation selectors and a tag.
+    [Theory]
+    [InlineData("\u00AD")]
+    [InlineData("\u034F")]
+    [InlineData("\u061C")]
+    [InlineData("\u3164")]
+    [InlineData("\u200B")]
+    [InlineData("\u200D")]
+    [InlineData("\u200E")]
+    [InlineData("\u200F")]
+    [InlineData("\u2060")]
+    [InlineData("\uFEFF")]
+    [InlineData("\uFE0F")]
+    [InlineData("\uDB40\uDD00")]
+    [InlineData("\uDB40\uDC41")]
+    public void PhrasesCompareWithoutTheCharactersNobodySees(string invisible)
+    {
+        string phrase = "Billing" + invisible + " API" + invisible;
+        Assert.Equal(
+            ActionDigests.PhraseDigest("c1", phrase, true),
+            ActionDigests.PhraseDigest("c1", "Billing API", true)
+        );
+        Assert.Equal(
+            ActionDigests.PhraseDigest("c1", "Billing API", true),
+            ActionDigests.PhraseDigest("c1", phrase, true)
+        );
+        // Nothing typed is no answer to a phrase that shows nothing.
+        Assert.NotEqual(
+            ActionDigests.PhraseDigest("c1", invisible, true),
+            ActionDigests.PhraseDigest("c1", "", true)
+        );
+    }
+
     [Fact]
     public void PhrasesCompareWithoutTheirBidiEmbeddingsOverridesAndIsolates()
     {
@@ -547,11 +581,6 @@ public sealed class ActionPayloadTests
                 ActionDigests.NormalizePhrase("a" + control + "b", false)
             );
         }
-        // The marks are not removed: they are not what the Kit strips.
-        Assert.Equal(
-            "A\u200FB",
-            ActionDigests.NormalizePhrase("a\u200Fb", false)
-        );
         // A control between a letter and its combining mark: the typed
         // precomposed letter matches.
         Assert.Equal(

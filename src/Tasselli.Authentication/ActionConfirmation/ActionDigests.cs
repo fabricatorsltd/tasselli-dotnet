@@ -1,5 +1,5 @@
-using System.Buffers;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text;
 
 namespace Tasselli.Authentication.ActionConfirmation;
@@ -9,11 +9,6 @@ namespace Tasselli.Authentication.ActionConfirmation;
 // assumed valid: the caller checks the records with ActionRules first.
 internal static class ActionDigests
 {
-    private static readonly SearchValues<char> BidiControls =
-        SearchValues.Create(
-            "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
-        );
-
     internal static string Request(
         string authority,
         string user,
@@ -121,16 +116,16 @@ internal static class ActionDigests
                 + NormalizePhrase(phrase, caseSensitive)
         );
 
-    // Without the bidirectional embeddings, overrides and isolates (U+202A to
-    // U+202E, U+2066 to U+2069), then NFC, trimmed and, unless case
+    // Without the characters nobody sees, then NFC, trimmed and, unless case
     // sensitive, folded with the invariant culture, on both sides of a
-    // comparison. The controls only change the order text is shown in, and the
-    // Kit shows the phrase without them, so the person types it without them.
+    // comparison: the person types what the phrase shows. A phrase of such
+    // characters only is kept as it is.
     internal static string NormalizePhrase(string phrase, bool caseSensitive)
     {
         // Removed before NFC, so a control between a letter and its
         // combining mark does not keep them apart.
-        string text = WithoutBidiControls(phrase)
+        string visible = WithoutInvisible(phrase);
+        string text = (string.IsNullOrWhiteSpace(visible) ? phrase : visible)
             .Normalize(NormalizationForm.FormC)
             .Trim();
         return caseSensitive ? text : text.ToUpperInvariant();
@@ -145,18 +140,34 @@ internal static class ActionDigests
                 .ThenBy(t => t.Id, StringComparer.Ordinal),
         ];
 
-    private static string WithoutBidiControls(string text)
+    // Format characters (the soft hyphen, zero-width and bidirectional ones,
+    // the byte order mark, tags) and the other code points that Unicode lets a
+    // font leave out: the grapheme joiner, the Hangul fillers and the variation
+    // selectors.
+    private static string WithoutInvisible(string text)
     {
-        if (!text.AsSpan().ContainsAny(BidiControls))
-        {
-            return text;
-        }
         var builder = new StringBuilder(text.Length);
-        foreach (char c in text)
+        foreach (Rune rune in text.EnumerateRunes())
         {
-            if (!BidiControls.Contains(c))
+            if (
+                Rune.GetUnicodeCategory(rune) != UnicodeCategory.Format
+                && rune.Value
+                    is not (
+                        0x034F
+                        or 0x115F
+                        or 0x1160
+                        or >= 0x180B
+                        and <= 0x180F
+                        or 0x3164
+                        or >= 0xFE00
+                        and <= 0xFE0F
+                        or 0xFFA0
+                        or >= 0xE0100
+                        and <= 0xE01EF
+                    )
+            )
             {
-                builder.Append(c);
+                builder.Append(rune.ToString());
             }
         }
         return builder.ToString();
