@@ -978,7 +978,8 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   data, never the client data itself. Pruning or erasing the
   [access context](doc:access-context) therefore does not break verification.
 - `ChainRefreshEvents` (default `true`) controls whether refresh events enter the
-  chain. Refresh conflicts and replay revocations are always chained.
+  chain. Replay revocations are always chained. A refresh conflict changes nothing
+  and writes no event.
 - Exports and verifications made through `MapTasselliAuditExport`, and
   exports made through `IAuditExporter` while an `IAuditInspectionRecorder` is
   registered, are recorded as `Audit.Exported` and `Audit.Verified` events, with

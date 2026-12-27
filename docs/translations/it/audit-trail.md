@@ -1048,8 +1048,8 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   del client, mai i dati del client stessi. Eliminare o cancellare l'[access
   context](doc:access-context) non rompe quindi la verifica.
 - `ChainRefreshEvents` (predefinito `true`) controlla se gli eventi di refresh
-  entrano nella chain. I conflitti di refresh e le revoche per replay sono
-  sempre concatenati.
+  entrano nella chain. Le revoche per replay sono sempre concatenate. Un
+  conflitto di refresh non cambia nulla e non scrive alcun evento.
 - Gli export e le verifiche fatti tramite `MapTasselliAuditExport`, e gli
   export fatti tramite `IAuditExporter` mentre è registrato un
   `IAuditInspectionRecorder`, sono registrati come eventi `Audit.Exported` e
