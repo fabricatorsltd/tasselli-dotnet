@@ -1150,6 +1150,52 @@ public sealed class OidcBridgeGuardTests
         return await fixture.Browser.SendAsync(request);
     }
 
+    private static void SelectProxy(OidcFixture fixture, string proxy)
+    {
+        fixture.Browser.DefaultRequestHeaders.Remove("X-Test-Proxy");
+        fixture.Browser.DefaultRequestHeaders.Add("X-Test-Proxy", proxy);
+    }
+
+    private static DefaultHttpContext JsonPost()
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Method = HttpMethods.Post;
+        http.Request.Scheme = Uri.UriSchemeHttps;
+        http.Request.Host = new HostString("login.example.test");
+        http.Request.ContentType = "application/json";
+        http.Request.Headers.Origin = "https://login.example.test";
+        return http;
+    }
+
+    private static OidcLoginContext LoginContext() =>
+        new("trusted-product-intent", OidcLoginPurpose.Login, "/done");
+
+    private static OidcProvider Provider(string id) =>
+        new(
+            id,
+            OidcProviderProfile.Google,
+            "test-client",
+            new Uri("https://login.example.test")
+        )
+        {
+            NativeClients = [new("mobile", ["native-client"])],
+        };
+
+    // Valid except for the missing openid scope.
+    private static OidcProvider InvalidProvider() =>
+        Provider("test-provider") with
+        {
+            Scopes = ["email"],
+        };
+
+    private static async Task<string?> CodeAsync(HttpResponseMessage response)
+    {
+        using var body = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync()
+        );
+        return body.RootElement.GetProperty("code").GetString();
+    }
+
     private sealed class UnresolvedActor : IStrongAuthenticationAuthority
     {
         public Task<AuthenticationActor> GetActorAsync(
@@ -1207,52 +1253,6 @@ public sealed class OidcBridgeGuardTests
 
         public override void Write(byte[] buffer, int offset, int count) =>
             throw new NotSupportedException();
-    }
-
-    private static void SelectProxy(OidcFixture fixture, string proxy)
-    {
-        fixture.Browser.DefaultRequestHeaders.Remove("X-Test-Proxy");
-        fixture.Browser.DefaultRequestHeaders.Add("X-Test-Proxy", proxy);
-    }
-
-    private static DefaultHttpContext JsonPost()
-    {
-        var http = new DefaultHttpContext();
-        http.Request.Method = HttpMethods.Post;
-        http.Request.Scheme = Uri.UriSchemeHttps;
-        http.Request.Host = new HostString("login.example.test");
-        http.Request.ContentType = "application/json";
-        http.Request.Headers.Origin = "https://login.example.test";
-        return http;
-    }
-
-    private static OidcLoginContext LoginContext() =>
-        new("trusted-product-intent", OidcLoginPurpose.Login, "/done");
-
-    private static OidcProvider Provider(string id) =>
-        new(
-            id,
-            OidcProviderProfile.Google,
-            "test-client",
-            new Uri("https://login.example.test")
-        )
-        {
-            NativeClients = [new("mobile", ["native-client"])],
-        };
-
-    // Valid except for the missing openid scope.
-    private static OidcProvider InvalidProvider() =>
-        Provider("test-provider") with
-        {
-            Scopes = ["email"],
-        };
-
-    private static async Task<string?> CodeAsync(HttpResponseMessage response)
-    {
-        using var body = JsonDocument.Parse(
-            await response.Content.ReadAsStringAsync()
-        );
-        return body.RootElement.GetProperty("code").GetString();
     }
 
     private sealed class RecordingIntentStore : IOidcLoginIntentStore

@@ -597,6 +597,12 @@ internal static class SealingTargets
     // likely not a chain but what all share, such as the signer.
     public const int MostFailures = 3;
 
+    // The most skipped or late chains a page makes room for.
+    private const int MostSkipped = 10_000;
+
+    // A partition no host names: its head is asked for and never found.
+    private const string NoPartition = "tasselli.none";
+
     // Once at the start of a hosted sealer. Checkpoints kept by hand serve as
     // well as an anchor, so it is no warning.
     public static void LogAnchors(ILogger logger, bool anchored)
@@ -608,12 +614,6 @@ internal static class SealingTargets
             );
         }
     }
-
-    // The most skipped or late chains a page makes room for.
-    private const int MostSkipped = 10_000;
-
-    // A partition no host names: its head is asked for and never found.
-    private const string NoPartition = "tasselli.none";
 
     // The loop of a hosted sealer over its targets: a pass, then the
     // maintenance when it is due, whether the pass failed or not.

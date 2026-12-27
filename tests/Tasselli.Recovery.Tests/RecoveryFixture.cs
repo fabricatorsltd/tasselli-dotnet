@@ -312,11 +312,11 @@ internal sealed class FakeHistory(params RecoveryEvent[] events)
 
     public DateTimeOffset? Newest { get; init; }
 
+    public List<DateTimeOffset> Reads { get; } = [];
+
     public Task<DateTimeOffset?> NewestAsync(
         CancellationToken cancellationToken
     ) => Task.FromResult(Newest);
-
-    public List<DateTimeOffset> Reads { get; } = [];
 
     public async IAsyncEnumerable<RecoveryEvent> ReadAsync(
         DateTimeOffset since,

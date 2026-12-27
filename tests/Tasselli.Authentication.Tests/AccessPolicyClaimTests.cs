@@ -514,43 +514,6 @@ public sealed class AccessPolicyClaimTests
         return null;
     }
 
-    // Timers fire two seconds late, so a wait on this clock outlasts the
-    // source's own budget.
-    private sealed class LateTimers : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() =>
-            AccessPolicyTestSupport.Now;
-
-        public override ITimer CreateTimer(
-            TimerCallback callback,
-            object? state,
-            TimeSpan dueTime,
-            TimeSpan period
-        ) =>
-            TimeProvider.System.CreateTimer(
-                callback,
-                state,
-                dueTime == Timeout.InfiniteTimeSpan
-                    ? dueTime
-                    : dueTime + TimeSpan.FromSeconds(2),
-                period
-            );
-    }
-
-    private sealed class TokenSource(
-        Func<
-            string,
-            CancellationToken,
-            ValueTask<ImmutableArray<TenantNetworkZone>?>
-        > read
-    ) : IAccessZoneSource
-    {
-        public ValueTask<ImmutableArray<TenantNetworkZone>?> GetZonesAsync(
-            string tenantId,
-            CancellationToken cancellationToken
-        ) => read(tenantId, cancellationToken);
-    }
-
     // Where the database ignores the case, a write that meets the rows of the
     // other tenant is refused; elsewhere the two tenants have their own rows.
     private static async Task ExactAsync(bool server)
@@ -669,5 +632,42 @@ public sealed class AccessPolicyClaimTests
         Assert.False(
             await store.RecordSourceSnapshotAsync(Tenant, [], "hash", default)
         );
+    }
+
+    // Timers fire two seconds late, so a wait on this clock outlasts the
+    // source's own budget.
+    private sealed class LateTimers : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() =>
+            AccessPolicyTestSupport.Now;
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        ) =>
+            TimeProvider.System.CreateTimer(
+                callback,
+                state,
+                dueTime == Timeout.InfiniteTimeSpan
+                    ? dueTime
+                    : dueTime + TimeSpan.FromSeconds(2),
+                period
+            );
+    }
+
+    private sealed class TokenSource(
+        Func<
+            string,
+            CancellationToken,
+            ValueTask<ImmutableArray<TenantNetworkZone>?>
+        > read
+    ) : IAccessZoneSource
+    {
+        public ValueTask<ImmutableArray<TenantNetworkZone>?> GetZonesAsync(
+            string tenantId,
+            CancellationToken cancellationToken
+        ) => read(tenantId, cancellationToken);
     }
 }

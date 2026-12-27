@@ -276,69 +276,6 @@ public sealed class WebhookFairnessTests
         );
     }
 
-    // Subscriptions and deliveries saved together: the claim reads neither the
-    // messages nor the secrets.
-    internal sealed class Seed
-    {
-        private readonly List<object> _rows = [];
-
-        public Guid Subscribe(string scope)
-        {
-            var id = Guid.NewGuid();
-            _rows.Add(
-                new WebhookSubscriptionRecord
-                {
-                    Id = id,
-                    Scope = scope,
-                    Url = WebhookStoreFixture.DefaultUrl,
-                    AllTypes = true,
-                    State = WebhookSubscriptionState.Enabled,
-                }
-            );
-            return id;
-        }
-
-        public void Add(
-            string scope,
-            Guid subscription,
-            int count,
-            long due,
-            long? lease = null,
-            bool ping = false
-        )
-        {
-            for (int index = 0; index < count; index++)
-            {
-                _rows.Add(
-                    new WebhookDeliveryRecord
-                    {
-                        Id = Guid.NewGuid(),
-                        MessageId = "msg_" + Guid.NewGuid().ToString("N"),
-                        SubscriptionId = subscription,
-                        Scope = scope,
-                        State = lease is null
-                            ? WebhookDeliveryState.Pending
-                            : WebhookDeliveryState.Leased,
-                        LeaseToken = lease is null ? null : Guid.NewGuid(),
-                        LeaseExpiresUtcTicks = lease,
-                        CreatedUtcTicks = due,
-                        DueUtcTicks = due,
-                        AgeFromUtcTicks = due,
-                        Ping = ping,
-                    }
-                );
-            }
-        }
-
-        public async Task SaveAsync(WebhookStoreFixture fixture)
-        {
-            await using WebhookStoreFixture.WebhookContext context =
-                fixture.Open();
-            context.AddRange(_rows);
-            await context.SaveChangesAsync();
-        }
-    }
-
     // One scope has more than a page of older messages, and the page is still
     // full: what the others leave free goes to it, oldest first.
     private static async Task PageAsync(bool server)
@@ -404,5 +341,68 @@ public sealed class WebhookFairnessTests
                     Sealed = [],
                 }
             );
+    }
+
+    // Subscriptions and deliveries saved together: the claim reads neither the
+    // messages nor the secrets.
+    internal sealed class Seed
+    {
+        private readonly List<object> _rows = [];
+
+        public Guid Subscribe(string scope)
+        {
+            var id = Guid.NewGuid();
+            _rows.Add(
+                new WebhookSubscriptionRecord
+                {
+                    Id = id,
+                    Scope = scope,
+                    Url = WebhookStoreFixture.DefaultUrl,
+                    AllTypes = true,
+                    State = WebhookSubscriptionState.Enabled,
+                }
+            );
+            return id;
+        }
+
+        public void Add(
+            string scope,
+            Guid subscription,
+            int count,
+            long due,
+            long? lease = null,
+            bool ping = false
+        )
+        {
+            for (int index = 0; index < count; index++)
+            {
+                _rows.Add(
+                    new WebhookDeliveryRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        MessageId = "msg_" + Guid.NewGuid().ToString("N"),
+                        SubscriptionId = subscription,
+                        Scope = scope,
+                        State = lease is null
+                            ? WebhookDeliveryState.Pending
+                            : WebhookDeliveryState.Leased,
+                        LeaseToken = lease is null ? null : Guid.NewGuid(),
+                        LeaseExpiresUtcTicks = lease,
+                        CreatedUtcTicks = due,
+                        DueUtcTicks = due,
+                        AgeFromUtcTicks = due,
+                        Ping = ping,
+                    }
+                );
+            }
+        }
+
+        public async Task SaveAsync(WebhookStoreFixture fixture)
+        {
+            await using WebhookStoreFixture.WebhookContext context =
+                fixture.Open();
+            context.AddRange(_rows);
+            await context.SaveChangesAsync();
+        }
     }
 }
