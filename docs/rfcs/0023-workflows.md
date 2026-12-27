@@ -531,6 +531,17 @@ When it is in `who`, the entries that can still be checked decide first. Someone
 gets `Workflows.Broken`; everyone else gets `Workflows.NotAllowed`, also when no entry can be
 checked, as for a transition that does not exist.
 
+**A version in force that this release cannot read**, such as one that a newer release
+published before the host went back, gets `Workflows.Broken` for every view and move. No draft
+can be published over it, because its states cannot be compared, and `SeedAsync` does nothing,
+because there is a version. There are two ways out:
+
+- Install the newer release again.
+- Call `RemoveScopeAsync` and seed again. This deletes every workflow of the scope, of all
+  kinds and variants, with the drafts and the earlier versions, so the host first copies the
+  definitions, which `VersionAsync` still returns. The new seed is compared with nothing: it
+  has to hold the states that entities are in, or `PlaceAsync` repairs them.
+
 ### Direct changes to the state
 
 `ticket.State = "closed"` would skip every rule. A save interceptor refuses a changed state
@@ -569,7 +580,7 @@ when access is refused. `IWorkflowManagement` offers the same in code.
 | `GET /kinds` | What the editor can offer for each kind: fields with operators and options, permissions, roles, marks, triggers, actions, languages, limits |
 | `GET /workflows`, `POST /workflows` | Lists them; creates one for a variant, as a copy |
 | `GET /workflows/{id}` | The current version, the draft, and the problems of each |
-| `PUT /workflows/{id}/draft`, `DELETE` | Saves the draft with the revision that was read; throws it away |
+| `PUT /workflows/{id}/draft`, `DELETE` | Saves the draft with the revision that was read; throws it away, and with it a workflow that was never published |
 | `POST /workflows/{id}/publish` | Validates and publishes the draft with the revision in the request, the one the person looked at. A newer draft gets `Workflows.DraftChanged` |
 | `GET /workflows/{id}/versions`, `/{number}` | Earlier versions |
 
@@ -589,6 +600,7 @@ on the `Publish` route, which the call returns in `WorkflowRoutes`, as webhooks 
 | `Workflows.NotConfigured` | 409 | No workflow is published for the kind in this scope |
 | `Workflows.DraftChanged` | 409 | The draft has another revision |
 | `Workflows.Invalid` | 422 | The definition has problems, listed |
+| `Workflows.InvalidRequest` | 400 | The request cannot be read, or names a variant that the kind does not offer |
 | `Workflows.LimitReached` | 409 | One of the limits below |
 | `Workflows.NotFound` | 404 | No access, or no such workflow |
 
