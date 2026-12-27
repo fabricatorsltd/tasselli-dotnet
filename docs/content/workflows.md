@@ -893,6 +893,11 @@ of it with your other changes. The scope and the variant come from the entity,
 never from the request. Load the entity with a query: one you attached from a
 request carries values that nobody read.
 
+A page can be older than the entity. A transition from several states, or from
+any, still passes after somebody else moved the entity meanwhile. To refuse
+that, let the page send the key of the state it showed, compare it with the
+loaded one before `MoveAsync`, and answer a conflict.
+
 An entity moves once for each save. A second move before the save throws
 `InvalidOperationException`.
 

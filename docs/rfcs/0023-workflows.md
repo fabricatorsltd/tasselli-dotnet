@@ -552,7 +552,7 @@ SQL; the guide says so.
 
 | Table | Holds |
 | --- | --- |
-| `workflows` | Scope, kind and variant, unique together, with an empty text for no variant, because servers disagree on null in a unique index; the number of the current version; the draft and its revision |
+| `workflows` | Scope, kind and variant, with an empty text for no variant, and a SHA-256 hash of the three as the unique key, because servers compare text differently; the number of the current version; the draft and its revision |
 | `workflow_versions` | Workflow, number, a random id, definition as JSON, time. Never changed |
 
 Both live in the database of the entity and are read through the caller's context. A version
@@ -593,7 +593,7 @@ on the `Publish` route, which the call returns in `WorkflowRoutes`, as webhooks 
 | Code | Status | When |
 | --- | --- | --- |
 | `Workflows.NotAllowed` | 403 | `who` refuses, from any state, or the transition does not exist: the same answer |
-| `Workflows.OtherState` | 409 | The transition does not start from the current state |
+| `Workflows.OtherState` | 409 | The transition does not start from the current state, or `PlaceAsync` names a state that is unknown or retired |
 | `Workflows.ConditionNotMet` | 409 | With the message of the administrator, never a value |
 | `Workflows.Changed` | 409 | Another request changed the entity first |
 | `Workflows.Broken` | 409 | The definition names something the application no longer has |

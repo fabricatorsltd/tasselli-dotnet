@@ -901,6 +901,12 @@ vengono dall'entità, mai dalla richiesta. Carica l'entità con una query: una
 collegata al contesto a partire da una richiesta porta valori che nessuno ha
 letto.
 
+Una pagina può essere più vecchia dell'entità. Una transizione da più stati, o
+da qualsiasi stato, passa anche se nel frattempo qualcun altro ha mosso
+l'entità. Per rifiutarla, fai inviare alla pagina la chiave dello stato che
+mostrava, confrontala con quella caricata prima di `MoveAsync` e rispondi con un
+conflitto.
+
 Un'entità si muove una volta per ogni salvataggio. Una seconda mossa prima del
 salvataggio genera `InvalidOperationException`.
 
