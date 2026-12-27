@@ -1,6 +1,6 @@
 # RFC 0023: Workflows drawn at run time
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-24
 - Discussion: None yet
@@ -736,7 +736,7 @@ the motivation.
 ## Unresolved questions
 
 Answered on 2026-12-24 with the recommendation of each question below, which the text above
-follows. The RFC is still Proposed: there is no code yet, and nothing here has been tried on
+follows. There was no code yet when it was accepted, and nothing here had been tried on
 the three databases.
 
 1. **Setting a field in a transition**, such as "assign to whoever starts it", without a
