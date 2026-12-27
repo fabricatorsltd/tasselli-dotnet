@@ -1,3 +1,4 @@
+using Tasselli.Kernel.Common;
 using Tasselli.Kernel.Security.Authorization;
 using static Tasselli.Workflows.Tests.WorkflowFixture;
 
@@ -179,6 +180,58 @@ public sealed class WorkflowRulesTests
             "Fire",
             silent.ClientError!.Description,
             StringComparison.Ordinal
+        );
+    }
+
+    // In the host the subject is "Fire", the price 10, and resolution and due are empty.
+    [Theory]
+    [InlineData(
+        """{ "all": [{ "field": "subject", "is": "equal", "value": "secret" }, { "field": "price", "is": "at-least", "value": 5 }, { "field": "resolution", "is": "not-empty" }] }""",
+        new[] { ".all[0] subject equal", ".all[2] resolution not-empty" }
+    )]
+    [InlineData(
+        """{ "any": [{ "field": "subject", "is": "empty" }, { "field": "resolution", "is": "not-empty" }] }""",
+        new[] { "  " }
+    )]
+    [InlineData(
+        """{ "all": [{ "any": [{ "field": "subject", "is": "empty" }, { "all": [{ "field": "price", "is": "less", "value": 5 }, { "field": "due", "is": "not-empty" }] }] }, { "all": [{ "field": "subject", "is": "not-empty" }, { "field": "due", "is": "not-empty" }, { "any": [{ "field": "price", "is": "more", "value": 77 }] }] }, { "any": [{ "field": "subject", "is": "empty" }, { "field": "price", "is": "equal", "value": 10 }] }] }""",
+        new[]
+        {
+            ".all[0]  ",
+            ".all[1].all[1] due not-empty",
+            ".all[1].all[2]  ",
+        }
+    )]
+    [InlineData(
+        """{ "all": [{ "field": "assignee", "is": "not-actor" }, { "field": "priority", "is": "none-of", "value": ["High"] }] }""",
+        new[] { ".all[0] assignee not-actor", ".all[1] priority none-of" }
+    )]
+    public async Task ARefusalSaysWhichConditionsAreNotMet(
+        string when,
+        string[] unmet
+    )
+    {
+        var host = new Host(When(when));
+
+        WorkflowException refused = await host.RefusedAsync("a", "go");
+
+        Assert.Equal(
+            unmet.Select(item => "$.transitions[0].when" + item),
+            refused.UnmetConditions.Select(item =>
+                item.Path + " " + item.Field + " " + item.Operator
+            )
+        );
+        // The host decides what a person sees of it.
+        Assert.Equal(
+            Error.Conflict(
+                WorkflowErrors.ConditionNotMet,
+                "A condition of the transition is not met."
+            ),
+            refused.ClientError
+        );
+        Assert.Equal(
+            "Workflow error Workflows.ConditionNotMet.",
+            refused.Message
         );
     }
 

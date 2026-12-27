@@ -96,6 +96,9 @@ internal static class WorkflowOperators
     public static WorkflowOperator? Find(string name) =>
         ByName.TryGetValue(name, out WorkflowOperator found) ? found : null;
 
+    public static string Name(WorkflowOperator operation) =>
+        AllNames[(int)operation];
+
     public static bool TakesValue(WorkflowOperator operation) =>
         operation
             is not (

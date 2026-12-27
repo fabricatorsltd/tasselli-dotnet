@@ -561,7 +561,7 @@ internal sealed class WorkflowReader
                 rules.Add(rule);
             }
         }
-        return new WorkflowGroup(all, rules);
+        return new WorkflowGroup(all, rules, path);
     }
 
     private WorkflowCondition? ReadCondition(RulePart part, string path)

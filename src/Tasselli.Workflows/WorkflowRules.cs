@@ -205,8 +205,13 @@ internal sealed class WorkflowRules(
         )
         {
             throw new WorkflowException(
-                WorkflowErrors.ConditionNotMet,
-                transition.Message?.In(language)
+                transition.Message?.In(language),
+                WorkflowConditions.Unmet(
+                    transition.When,
+                    values,
+                    admission.Actor,
+                    moment
+                )
             );
         }
         return await DecideAsync(

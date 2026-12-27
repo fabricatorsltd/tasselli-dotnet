@@ -14,7 +14,7 @@ public static class WorkflowErrors
     /// <summary>A condition is not met; the description is the message of the administrator. 409.</summary>
     public const string ConditionNotMet = "Workflows.ConditionNotMet";
 
-    /// <summary>Another request changed the entity first. 409.</summary>
+    /// <summary>Another request changed the entity first, or the workflow that IWorkflowWriter seeds. 409.</summary>
     public const string Changed = "Workflows.Changed";
 
     /// <summary>The definition names something the application no longer has. 409.</summary>
@@ -52,6 +52,14 @@ public sealed class WorkflowException : Exception, IClientErrorException
 
     /// <summary>The problems of the definition, with Workflows.Invalid.</summary>
     public IReadOnlyList<WorkflowProblem> Problems { get; } = [];
+
+    /// <summary>
+    /// With Workflows.ConditionNotMet from MoveAsync, what is not met: each
+    /// such entry of an all group, and an any group as a whole. ClientError
+    /// leaves it out, because the name of a field can tell a person something
+    /// they may not see: the host chooses what to show.
+    /// </summary>
+    public IReadOnlyList<WorkflowUnmetCondition> UnmetConditions { get; } = [];
 
     /// <summary>The error the routes answer; null for WrongStore.</summary>
     public Error? ClientError =>
@@ -131,4 +139,21 @@ public sealed class WorkflowException : Exception, IClientErrorException
     // value of the entity.
     internal WorkflowException(string code, string? description)
         : this(code) => _description = description;
+
+    internal WorkflowException(
+        string? description,
+        IReadOnlyList<WorkflowUnmetCondition> unmet
+    )
+        : this(WorkflowErrors.ConditionNotMet, description) =>
+        UnmetConditions = unmet;
 }
+
+/// <summary>A condition, or an any group, that is not met. It never has a value.</summary>
+/// <param name="Path">The JSON path in the version in force, such as "$.transitions[0].when.all[1]".</param>
+/// <param name="Field">The key of the field; null for an any group.</param>
+/// <param name="Operator">The operator as the definition writes it, such as "not-empty"; null for an any group.</param>
+public sealed record WorkflowUnmetCondition(
+    string Path,
+    string? Field,
+    string? Operator
+);

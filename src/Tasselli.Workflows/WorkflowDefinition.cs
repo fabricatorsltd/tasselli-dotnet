@@ -144,7 +144,8 @@ internal abstract record WorkflowRule;
 
 internal sealed record WorkflowGroup(
     bool All,
-    IReadOnlyList<WorkflowRule> Rules
+    IReadOnlyList<WorkflowRule> Rules,
+    string Path
 ) : WorkflowRule;
 
 internal sealed record WorkflowCondition(

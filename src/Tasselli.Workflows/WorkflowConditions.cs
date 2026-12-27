@@ -97,6 +97,54 @@ internal static class WorkflowConditions
         }
     }
 
+    // What a person has to change, for rules that are not met: every such entry of all, and any as a whole, because
+    // each of its entries would do. Fields and operators, never a value.
+    public static IReadOnlyList<WorkflowUnmetCondition> Unmet(
+        WorkflowRule? rule,
+        WorkflowValues values,
+        WorkflowActor actor,
+        in WorkflowMoment moment
+    )
+    {
+        var unmet = new List<WorkflowUnmetCondition>();
+        AddUnmet(rule, values, actor, moment, unmet);
+        return unmet;
+    }
+
+    private static void AddUnmet(
+        WorkflowRule? rule,
+        WorkflowValues values,
+        WorkflowActor actor,
+        in WorkflowMoment moment,
+        List<WorkflowUnmetCondition> unmet
+    )
+    {
+        if (rule is WorkflowGroup { All: true } group)
+        {
+            foreach (WorkflowRule item in group.Rules)
+            {
+                AddUnmet(item, values, actor, moment, unmet);
+            }
+        }
+        else if (!Met(rule, values, actor, moment))
+        {
+            unmet.Add(
+                rule switch
+                {
+                    WorkflowCondition condition => new(
+                        condition.Path,
+                        condition.Field,
+                        WorkflowOperators.Name(condition.Operator)
+                    ),
+                    WorkflowGroup any => new(any.Path, null, null),
+                    _ => throw new InvalidOperationException(
+                        "Unknown workflow rule."
+                    ),
+                }
+            );
+        }
+    }
+
     // An empty value fails every operator but Empty, also the negative ones.
     private static bool Met(
         WorkflowCondition condition,
