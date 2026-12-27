@@ -752,9 +752,72 @@ Each claim and mark is one statement keyed by the item id and its lease token,
 so correctness does not depend on the isolation level. A pooled SQL Server
 connection left at `SERIALIZABLE` by other code keeps the statements correct
 but can hold range locks longer and cause deadlocks; the dispatcher treats a
-lost claim as skipped and retries a mark up to three times. Give the dispatcher
-its own connection pool: register it with a context type whose connection
-string differs, for example by `Application Name`.
+lost claim as skipped and retries a mark up to three times.
+
+The dispatcher holds no connection while it renders or sends a mail, and its own
+statements use at most `Parallelism` connections at a time (1 by default, at most 16).
+It still shares the pool with your requests, so requests that use up the pool can
+delay a mark after a send. To keep the two apart, register the dispatcher with a context
+type of its own over the same database, whose connection string differs. The provider
+then gives it another pool:
+
+```csharp
+public class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
+    protected AppDbContext(DbContextOptions options) : base(options) { }
+    // OnModelCreating maps the outbox, as above.
+}
+
+public sealed class MailDispatchDbContext(DbContextOptions<MailDispatchDbContext> options)
+    : AppDbContext(options);
+```
+
+```csharp
+string mail = new NpgsqlConnectionStringBuilder(connectionString)
+{
+    ApplicationName = "app-mail",
+    MaxPoolSize = 5,
+}.ConnectionString;
+builder.Services.AddDbContextFactory<MailDispatchDbContext>(options => options.UseNpgsql(mail));
+builder.Services.AddTasselliMailOutbox<AppDbContext>(configureOutbox);
+builder.Services.AddTasselliMailOutboxDispatcher<MailDispatchDbContext>();
+```
+
+- This replaces `AddTasselliMailOutboxDispatcher<AppDbContext>()`. With both, one of the
+  two dispatchers still uses the shared pool.
+- Keep the largest size of the pool at `Parallelism` or above.
+- `IMailOutbox`, `IMailPreviewReader` and the erasure stay on `AppDbContext`, and
+  migrations too: pass `--context AppDbContext` to `dotnet ef`. The dispatcher writes the
+  delivery log and the previews through its own context, which maps them because it
+  derives from yours.
+- Only the statements of the dispatcher move. The templates, your renderer, attachment
+  source and other services use the context they ask for.
+- An `IMailOutboxObserver` gets the context of the dispatcher. What you registered for
+  `AppDbContext` does not reach the other type. If the observer writes audited records,
+  add `UseTasselliAuditTrail(provider)` to the options of the new context, not a second
+  `AddTasselliAuditTrail`, which would list the same chains twice. If it writes
+  [rows of a tenant](doc:tenant-isolation#what-the-rows-enforce), also call
+  `AddTasselliTenantRows<MailDispatchDbContext>()`.
+- With one database for all tenants, the dispatcher has no tenant when it saves, whichever
+  context it uses. An observer that writes rows of a tenant therefore saves them itself,
+  inside the tenant; the save is part of the dispatcher's transaction. If it only adds
+  them, the dispatcher's save fails and the item does not reach its final state. Here
+  your code put the tenant id in the `Context` of the item:
+
+  ```csharp
+  public Task OnFailedAsync(MailOutboxOutcome outcome, DbContext context, CancellationToken cancellationToken) =>
+      tenants.RunAsync(outcome.Context!, async token =>
+      {
+          context.Add(new Complaint { Reason = outcome.Reason });
+          await context.SaveChangesAsync(token);
+      }, cancellationToken);
+  ```
+
+- Count the new pool in [the connection limit](doc:production#database-connections):
+  call `AddTasselliConnectionLimitCheck<MailDispatchDbContext>()` too.
+- `AddTasselliTenantMailOutboxDispatcher` has no such option. It opens each database
+  with the connection of its tenant, so it shares the pool of that tenant only.
 
 `ProbeKeyRingAsync(sampleSize)` decrypts stored payloads. Run it before you
 change the Data Protection application name, certificate or key storage; an

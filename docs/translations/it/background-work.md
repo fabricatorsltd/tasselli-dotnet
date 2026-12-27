@@ -801,9 +801,72 @@ livello di isolamento. Una connessione SQL Server in pool lasciata a
 `SERIALIZABLE` da altro codice mantiene corrette le istruzioni, ma può tenere i
 lock di intervallo più a lungo e causare deadlock; il dispatcher tratta
 un'acquisizione persa come saltata e riprova una marcatura fino a tre volte.
-Assegna al dispatcher un pool di connessioni proprio: registralo con un tipo di
-contesto la cui stringa di connessione è diversa, per esempio per
-`Application Name`.
+
+Il dispatcher non tiene connessioni mentre prepara o invia una mail, e le sue istruzioni
+usano al massimo `Parallelism` connessioni alla volta (1 per impostazione predefinita, al
+massimo 16). Condivide comunque il pool con le tue richieste, quindi richieste che
+esauriscono il pool possono ritardare una marcatura dopo un invio. Per separarli,
+registra il dispatcher con un tipo di contesto proprio sullo stesso database, con una
+stringa di connessione diversa. Il provider gli dà allora un altro pool:
+
+```csharp
+public class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
+    protected AppDbContext(DbContextOptions options) : base(options) { }
+    // OnModelCreating mappa l'outbox, come sopra.
+}
+
+public sealed class MailDispatchDbContext(DbContextOptions<MailDispatchDbContext> options)
+    : AppDbContext(options);
+```
+
+```csharp
+string mail = new NpgsqlConnectionStringBuilder(connectionString)
+{
+    ApplicationName = "app-mail",
+    MaxPoolSize = 5,
+}.ConnectionString;
+builder.Services.AddDbContextFactory<MailDispatchDbContext>(options => options.UseNpgsql(mail));
+builder.Services.AddTasselliMailOutbox<AppDbContext>(configureOutbox);
+builder.Services.AddTasselliMailOutboxDispatcher<MailDispatchDbContext>();
+```
+
+- Questa registrazione sostituisce `AddTasselliMailOutboxDispatcher<AppDbContext>()`. Con
+  entrambe, uno dei due dispatcher usa ancora il pool condiviso.
+- Tieni la dimensione massima del pool pari o superiore a `Parallelism`.
+- `IMailOutbox`, `IMailPreviewReader` e la cancellazione restano su `AppDbContext`, e anche
+  le migrazioni: passa `--context AppDbContext` a `dotnet ef`. Il dispatcher scrive il
+  registro delle consegne e le anteprime con il proprio contesto, che li mappa perché
+  deriva dal tuo.
+- Si spostano solo le istruzioni del dispatcher. I template, il tuo renderer, la sorgente
+  degli allegati e gli altri servizi usano il contesto che chiedono.
+- Un `IMailOutboxObserver` riceve il contesto del dispatcher. Ciò che hai registrato per
+  `AppDbContext` non raggiunge l'altro tipo. Se l'observer scrive record sottoposti ad
+  audit, aggiungi `UseTasselliAuditTrail(provider)` alle opzioni del nuovo contesto, non
+  un secondo `AddTasselliAuditTrail`, che elencherebbe due volte le stesse chain. Se
+  scrive [righe di un tenant](doc:tenant-isolation#what-the-rows-enforce), chiama anche
+  `AddTasselliTenantRows<MailDispatchDbContext>()`.
+- Con un solo database per tutti i tenant, il dispatcher non ha un tenant quando salva,
+  qualunque contesto usi. Un observer che scrive righe di un tenant quindi le salva da sé,
+  dentro il tenant; il salvataggio fa parte della transazione del dispatcher. Se le
+  aggiunge soltanto, il salvataggio del dispatcher fallisce e l'elemento non raggiunge il
+  suo stato finale. Qui il tuo codice ha messo l'id del tenant nel `Context`
+  dell'elemento:
+
+  ```csharp
+  public Task OnFailedAsync(MailOutboxOutcome outcome, DbContext context, CancellationToken cancellationToken) =>
+      tenants.RunAsync(outcome.Context!, async token =>
+      {
+          context.Add(new Complaint { Reason = outcome.Reason });
+          await context.SaveChangesAsync(token);
+      }, cancellationToken);
+  ```
+
+- Conta il nuovo pool nel [limite di connessioni](doc:production#database-connections):
+  chiama anche `AddTasselliConnectionLimitCheck<MailDispatchDbContext>()`.
+- `AddTasselliTenantMailOutboxDispatcher` non ha questa opzione. Apre ogni database con
+  la connessione del suo tenant, quindi condivide solo il pool di quel tenant.
 
 `ProbeKeyRingAsync(sampleSize)` decifra i payload salvati. Eseguilo prima di
 cambiare il nome applicativo, il certificato o l'archivio delle chiavi di Data
