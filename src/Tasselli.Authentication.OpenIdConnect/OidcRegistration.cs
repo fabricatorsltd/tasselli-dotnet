@@ -35,6 +35,7 @@ public static class OidcRegistration
         }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<OidcBackchannel>();
+        services.TryAddTransient<OidcCallbackHandler>();
         services.TryAddScoped<OidcLoginBridge>();
         services.TryAddScoped<OidcNativeTokenValidator>();
         ProviderTokenRegistration.AddSubject(services);
@@ -52,6 +53,10 @@ public static class OidcRegistration
             provider.Validate();
             authentication.AddOpenIdConnect(provider.Scheme, options =>
                 Configure(options, provider)
+            );
+            services.Configure<AuthenticationOptions>(options =>
+                options.SchemeMap[provider.Scheme].HandlerType =
+                    typeof(OidcCallbackHandler)
             );
             services
                 .AddOptions<OpenIdConnectOptions>(provider.Scheme)

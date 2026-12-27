@@ -1,0 +1,68 @@
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Tasselli.Authentication.OpenIdConnect;
+
+// The body of a provider's form POST. The length the request declares is not
+// enough: a chunked one declares none.
+internal static class CallbackBody
+{
+    internal const int Maximum = 32_768;
+
+    internal static void Limit(HttpContext http, int longestValue)
+    {
+        http.Request.EnableBuffering(Maximum, Maximum);
+        http.Features.Set<IFormFeature>(
+            new FormFeature(
+                http.Request,
+                new FormOptions
+                {
+                    BufferBody = true,
+                    BufferBodyLengthLimit = Maximum,
+                    ValueCountLimit = 16,
+                    ValueLengthLimit = longestValue,
+                    KeyLengthLimit = 64,
+                    MultipartBodyLengthLimit = Maximum,
+                }
+            )
+        );
+    }
+}
+
+// The handler of ASP.NET reads the form before its first event, whatever the
+// profile of the provider expects.
+internal sealed class OidcCallbackHandler(
+    IOptionsMonitor<OpenIdConnectOptions> options,
+    ILoggerFactory logger,
+    HtmlEncoder htmlEncoder,
+    UrlEncoder encoder
+) : OpenIdConnectHandler(options, logger, htmlEncoder, encoder)
+{
+    protected override Task<HandleRequestResult> HandleRemoteAuthenticateAsync()
+    {
+        // A form that middleware of the host read before is in memory already.
+        if (
+            HttpMethods.IsPost(Request.Method)
+            && Context.Features.Get<IFormFeature>()?.Form is null
+        )
+        {
+            if (Request.ContentLength > CallbackBody.Maximum)
+            {
+                return Task.FromResult(
+                    HandleRequestResult.Fail(
+                        new InvalidOperationException(
+                            "Authentication.ExternalRejected"
+                        )
+                    )
+                );
+            }
+            CallbackBody.Limit(Context, CallbackBody.Maximum);
+        }
+        return base.HandleRemoteAuthenticateAsync();
+    }
+}

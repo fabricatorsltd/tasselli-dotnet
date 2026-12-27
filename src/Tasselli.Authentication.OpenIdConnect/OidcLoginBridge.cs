@@ -119,7 +119,7 @@ public sealed partial class OidcLoginBridge(
     {
         SecureResponse(http);
         RequireOrigin(http, provider);
-        if (http.Request.ContentLength > 32_768)
+        if (http.Request.ContentLength > CallbackBody.Maximum)
         {
             throw Rejected();
         }

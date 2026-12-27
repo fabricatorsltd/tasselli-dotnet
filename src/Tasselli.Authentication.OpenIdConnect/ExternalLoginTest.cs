@@ -63,21 +63,25 @@ internal sealed record ExternalLoginTestState(
     string ReturnPath
 );
 
-// The test one request runs, null for a sign-in. What it read stays here, out of
-// the reach of a completion.
+// What one request does with a provider: a sign-in, or the test below.
+internal class ExternalLoginRun
+{
+    // The step reached so far: the reason if the request ends here.
+    internal ExternalLoginTestFailure Step { get; set; } =
+        ExternalLoginTestFailure.Other;
+}
+
+// The test one request runs. What it read stays here, out of the reach of a
+// completion.
 internal sealed class ExternalLoginTestRun(
     ExternalProviderKey key,
     string revision,
     ExternalLoginTestState state
-)
+) : ExternalLoginRun
 {
     internal ExternalProviderKey Key { get; } = key;
     internal string Revision { get; } = revision;
     internal ExternalLoginTestState State { get; } = state;
-
-    // The step reached so far: the reason if the test ends here.
-    internal ExternalLoginTestFailure Step { get; set; } =
-        ExternalLoginTestFailure.Other;
     internal ExternalLoginIdentity? Identity { get; set; }
     internal ImmutableArray<string> Methods { get; set; } = [];
 }

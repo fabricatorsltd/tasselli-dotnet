@@ -223,19 +223,7 @@ public sealed partial class ExternalLoginBridge
         Exception? error
     )
     {
-        string? code = test.Step
-            is ExternalLoginTestFailure.Other
-                or ExternalLoginTestFailure.Exchange
-            ? error?.Data["error"] as string
-            : null;
-        ExternalLoginTestFailure failure = (test.Step, code) switch
-        {
-            (ExternalLoginTestFailure.Other, { Length: > 0 }) =>
-                ExternalLoginTestFailure.Refused,
-            (ExternalLoginTestFailure.Exchange, "invalid_client") =>
-                ExternalLoginTestFailure.Credentials,
-            _ => test.Step,
-        };
+        (ExternalLoginTestFailure failure, string? code) = Reason(test, error);
         if (!http.RequestAborted.IsCancellationRequested)
         {
             try
@@ -261,6 +249,32 @@ public sealed partial class ExternalLoginBridge
             }
         }
         return OidcLoginBridge.FailAsync(http);
+    }
+
+    // The step a request ended at, or what the error code of the provider says
+    // about it.
+    private static (ExternalLoginTestFailure Failure, string? Code) Reason(
+        ExternalLoginRun run,
+        Exception? error
+    )
+    {
+        string? code = run.Step
+            is ExternalLoginTestFailure.Other
+                or ExternalLoginTestFailure.Exchange
+            ? error?.Data["error"] as string
+            : null;
+        return (run.Step, code) switch
+        {
+            (ExternalLoginTestFailure.Other, { Length: > 0 }) => (
+                ExternalLoginTestFailure.Refused,
+                code
+            ),
+            (ExternalLoginTestFailure.Exchange, "invalid_client") => (
+                ExternalLoginTestFailure.Credentials,
+                code
+            ),
+            _ => (run.Step, code),
+        };
     }
 
     private void FinishTest(

@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.OpenIdConnect;
 
 namespace Tasselli.Integrations.Tests;
@@ -115,6 +116,70 @@ public sealed class OidcBridgeGuardTests
         Assert.Equal(0, f.TokenRequests);
         Assert.Equal(0, f.Store.Consumed);
         Assert.Empty(f.Completion.Logins);
+    }
+
+    // Chunked, so the request names no length. Google answers with a GET: its
+    // address reads no more of a POST than Apple's does.
+    [Theory]
+    [InlineData(OidcProviderProfile.Apple)]
+    [InlineData(OidcProviderProfile.Google)]
+    public async Task ACallbackBodyWithoutALengthIsReadOnlyUpToTheLimit(
+        OidcProviderProfile profile
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync(profile);
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+        using var body = new ChunkedForm(
+            "code="
+                + callback.Code
+                + "&state="
+                + Uri.EscapeDataString(callback.State)
+                + "&padding=",
+            3_000_000
+        );
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            f.Provider.CallbackPath
+        )
+        {
+            Content = new StreamContent(body, 4096),
+        };
+        request.Headers.TransferEncodingChunked = true;
+        request.Content.Headers.ContentType = new(
+            "application/x-www-form-urlencoded"
+        );
+        request.Headers.Add("Cookie", start.Cookies);
+
+        using HttpResponseMessage response = await f.Browser.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+        Assert.True(body.Taken < 1_000_000, $"read {body.Taken}");
+        Assert.Equal(0, f.TokenRequests);
+        Assert.Empty(f.Completion.Logins);
+    }
+
+    // Without an authority, or with one that cannot say who acts, the rule of
+    // the product for links decides alone.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALinkGoesOnWhenNoAuthorityNamesTheActor(bool registered)
+    {
+        var services = new ServiceCollection();
+        if (registered)
+        {
+            services.AddSingleton<IStrongAuthenticationAuthority>(
+                new UnresolvedActor()
+            );
+        }
+        await using ServiceProvider provider = services.BuildServiceProvider();
+
+        await OidcImpersonation.RefuseLinkAsync(
+            new DefaultHttpContext { RequestServices = provider },
+            new("product-link", OidcLoginPurpose.Link, "/")
+        );
     }
 
     [Fact]
@@ -1083,6 +1148,65 @@ public sealed class OidcBridgeGuardTests
         };
         request.Headers.Add("Cookie", start.Cookies);
         return await fixture.Browser.SendAsync(request);
+    }
+
+    private sealed class UnresolvedActor : IStrongAuthenticationAuthority
+    {
+        public Task<AuthenticationActor> GetActorAsync(
+            CancellationToken cancellationToken
+        ) =>
+            throw new StrongAuthenticationException(
+                "Authentication.AccessDenied"
+            );
+
+        public Task<AuthenticationPolicy> AuthorizeAsync(
+            AuthenticationActor actor,
+            AuthenticationSubject? subject,
+            AuthenticationOperation operation,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+
+    // The start of a form, then padding, counting what the host took.
+    private sealed class ChunkedForm(string start, int padding) : Stream
+    {
+        private readonly byte[] _start = Encoding.UTF8.GetBytes(start);
+        private int _taken;
+
+        public int Taken => Volatile.Read(ref _taken);
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = 0;
+            while (read < count && _taken < _start.Length + padding)
+            {
+                buffer[offset + read++] =
+                    _taken < _start.Length ? _start[_taken] : (byte)'p';
+                Interlocked.Increment(ref _taken);
+            }
+            return read;
+        }
+
+        public override void Flush() { }
+
+        public override long Seek(long offset, SeekOrigin origin) =>
+            throw new NotSupportedException();
+
+        public override void SetLength(long value) =>
+            throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
     }
 
     private static void SelectProxy(OidcFixture fixture, string proxy)

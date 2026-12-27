@@ -326,6 +326,114 @@ public sealed class ExternalLoginBridgeGuardTests
         await AssertOutcomeAsync(fixture, response, false);
     }
 
+    [Theory]
+    [InlineData("same", "client", "Credentials")]
+    [InlineData("oauth", "client", "Credentials")]
+    [InlineData("same", "token", "Exchange")]
+    [InlineData("oauth", "token", "Exchange")]
+    [InlineData("same", "signature", "IdToken")]
+    [InlineData("same", "nonce", "IdToken")]
+    [InlineData("oauth", "profile", "Profile")]
+    [InlineData("same", "changed", "Configuration")]
+    [InlineData("same", "completion", "Other")]
+    [InlineData("oauth", "completion", "Other")]
+    [InlineData("same", "declined", "Refused")]
+    [InlineData("oauth", "declined", "Refused")]
+    [InlineData("same", "", null)]
+    [InlineData("oauth", "", null)]
+    [InlineData("same", "foreign", null)]
+    public async Task ARefusedSignInLogsItsProviderAndOneFixedReason(
+        string provider,
+        string cause,
+        string? reason
+    )
+    {
+        const string canary = "provider-text-canary";
+        await using ExternalRuntimeFixture fixture =
+            await ExternalRuntimeFixture.StartAsync();
+        ExternalStart start = await fixture.BeginAsync("tenant-a", provider);
+        ExternalCallback callback = await fixture.AuthorizeAsync(start);
+        fixture.TokenFailure = cause;
+        fixture.Completion.Reject = cause == "completion";
+        if (cause is "client" or "token")
+        {
+            fixture.Answer = path =>
+                path == "/token"
+                    ? Results.Json(
+                        new
+                        {
+                            error = cause == "client"
+                                ? "invalid_client"
+                                : canary,
+                            error_description = canary,
+                        },
+                        statusCode: StatusCodes.Status400BadRequest
+                    )
+                    : null;
+        }
+        if (cause == "profile")
+        {
+            fixture.OAuthSubject = new string('s', 257);
+        }
+        if (cause == "changed")
+        {
+            fixture.Source.Set(
+                fixture.Oidc("tenant-a", provider) with
+                {
+                    Enabled = false,
+                }
+            );
+        }
+        if (cause == "foreign")
+        {
+            callback = callback with { State = "not-a-state" };
+        }
+
+        HttpResponseMessage response;
+        if (cause == "declined")
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                QueryHelpers.AddQueryString(
+                    "/auth/external/callback",
+                    new Dictionary<string, string?>
+                    {
+                        ["error"] = "access_denied",
+                        ["error_description"] = canary,
+                        ["state"] = callback.State,
+                    }
+                )
+            );
+            request.Headers.Add("Cookie", start.Cookies);
+            response = await fixture.Browser.SendAsync(request);
+        }
+        else
+        {
+            response = await fixture.CallbackAsync(callback, start.Cookies);
+        }
+
+        using (response)
+        {
+            Assert.Equal(
+                cause.Length == 0
+                    ? HttpStatusCode.Redirect
+                    : HttpStatusCode.Unauthorized,
+                response.StatusCode
+            );
+        }
+        Assert.Equal(
+            reason is null
+                ? []
+                :
+                [
+                    $"A sign-in through the external provider {provider} of tenant 'tenant-a' was refused: {reason}.",
+                ],
+            fixture.Logs.Where(line =>
+                line.StartsWith("A sign-in", StringComparison.Ordinal)
+            )
+        );
+    }
+
     // Kestrel refuses a Location header with characters outside ASCII. Read on
     // the server, since HttpClient encodes what it receives.
     [Fact]

@@ -4,6 +4,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Tasselli.Application.Security.OpenIdConnect;
 
 namespace Tasselli.Authentication.OpenIdConnect;
@@ -78,7 +80,7 @@ public sealed partial class ExternalLoginBridge
             ExternalProviderDefinition definition,
             ExternalProviderDriver driver,
             ExternalProviderBinding binding
-        ) = await ResolveAsync(http, key);
+        ) = await ResolveAsync(http, key, new());
         if (
             context.Purpose == OidcLoginPurpose.Reauthenticate
             && (
@@ -136,7 +138,8 @@ public sealed partial class ExternalLoginBridge
             http,
             definition,
             driver,
-            binding
+            binding,
+            new()
         );
         await handler.ChallengeAsync(properties);
     }
@@ -146,12 +149,14 @@ public sealed partial class ExternalLoginBridge
         Secure(http);
         bool reauthentication = false;
         ExternalLoginTestRun? test = null;
+        ExternalLoginRun? run = null;
+        ExternalProviderKey? key = null;
         try
         {
             RequireOrigin(http);
             IQueryCollection query = http.Request.Query;
             if (
-                http.Request.ContentLength > 32_768
+                http.Request.ContentLength > CallbackBody.Maximum
                 || http.Request.QueryString.Value?.Length > 32_768
                 || query.Count > 16
                 || query.Any(p =>
@@ -172,21 +177,7 @@ public sealed partial class ExternalLoginBridge
                     throw ExternalLoginRules.Rejected();
                 }
 
-                http.Request.EnableBuffering(32_768, 32_768);
-                http.Features.Set<IFormFeature>(
-                    new FormFeature(
-                        http.Request,
-                        new FormOptions
-                        {
-                            BufferBody = true,
-                            BufferBodyLengthLimit = 32_768,
-                            ValueCountLimit = 16,
-                            ValueLengthLimit = 16_384,
-                            KeyLengthLimit = 64,
-                            MultipartBodyLengthLimit = 32_768,
-                        }
-                    )
-                );
+                CallbackBody.Limit(http, 16_384);
                 IFormCollection form = await http.Request.ReadFormAsync(
                     http.RequestAborted
                 );
@@ -264,18 +255,20 @@ public sealed partial class ExternalLoginBridge
             ExternalProviderBinding expected =
                 JsonSerializer.Deserialize<ExternalProviderBinding>(encoded)
                 ?? throw ExternalLoginRules.Rejected();
-            test = OpenTest(http, properties, expected);
+            key = expected.Key;
+            run = test = OpenTest(http, properties, expected);
+            run ??= new();
             (
                 ExternalProviderDefinition definition,
                 ExternalProviderDriver driver,
                 ExternalProviderBinding binding
-            ) = await ResolveAsync(http, expected.Key, test);
+            ) = await ResolveAsync(http, expected.Key, run);
             if (binding != expected)
             {
                 throw ExternalLoginRules.Rejected();
             }
 
-            test?.Step = ExternalLoginTestFailure.Other;
+            run.Step = ExternalLoginTestFailure.Other;
             // The handler declines another path too, but only after the checks
             // of the method and of iss.
             if (!ExternalLoginRules.ArrivedAt(http.Request.Path, definition))
@@ -296,7 +289,7 @@ public sealed partial class ExternalLoginBridge
                 && !ExternalLoginRules.Issued(issuer, definition, driver)
             )
             {
-                test?.Step = ExternalLoginTestFailure.Issuer;
+                run.Step = ExternalLoginTestFailure.Issuer;
                 throw ExternalLoginRules.Rejected();
             }
 
@@ -305,7 +298,7 @@ public sealed partial class ExternalLoginBridge
                 definition,
                 driver,
                 binding,
-                test
+                run
             );
             if (
                 handler is not IAuthenticationRequestHandler remote
@@ -324,11 +317,54 @@ public sealed partial class ExternalLoginBridge
         {
             await (
                 test is null
-                    ? OidcLoginBridge.FailAsync(http, reauthentication)
+                    ? FailSignInAsync(http, key, run, null, reauthentication)
                     : FailTestAsync(http, test, null)
             );
         }
     }
+
+    // The browser learns only that the sign-in was refused. The log names the
+    // provider and the step, both of this host, and nothing the provider or the
+    // browser sent. An answer whose state is not of this host names no provider.
+    private static Task FailSignInAsync(
+        HttpContext http,
+        ExternalProviderKey? key,
+        ExternalLoginRun? run,
+        Exception? error,
+        bool reauthentication = false
+    )
+    {
+        if (
+            key is not null
+            && run is not null
+            && !http.RequestAborted.IsCancellationRequested
+        )
+        {
+            ExternalLoginTestFailure reason = Reason(run, error).Failure;
+            // A person who changed their mind, or an old page.
+            LogLevel level = reason
+                is ExternalLoginTestFailure.Refused
+                    or ExternalLoginTestFailure.Other
+                ? LogLevel.Information
+                : LogLevel.Warning;
+            ILogger logger = http
+                .RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger<ExternalLoginBridge>();
+            LogRefused(logger, level, key.ProviderId, key.TenantId, reason);
+        }
+        return OidcLoginBridge.FailAsync(http, reauthentication);
+    }
+
+    [LoggerMessage(
+        Message = "A sign-in through the external provider {ProviderId} of tenant '{TenantId}' was refused: {Reason}."
+    )]
+    private static partial void LogRefused(
+        ILogger logger,
+        LogLevel level,
+        string providerId,
+        string tenantId,
+        ExternalLoginTestFailure reason
+    );
 
     private async Task<(
         ExternalProviderDefinition,
@@ -337,17 +373,17 @@ public sealed partial class ExternalLoginBridge
     )> ResolveAsync(
         HttpContext http,
         ExternalProviderKey key,
-        ExternalLoginTestRun? test = null
+        ExternalLoginRun run
     )
     {
         ExternalLoginRules.ValidateKey(key);
-        test?.Step = ExternalLoginTestFailure.Other;
+        run.Step = ExternalLoginTestFailure.Other;
         ExternalProviderDefinition? found = await _source.GetAsync(
             key,
             http.RequestAborted
         );
-        test?.Step = ExternalLoginTestFailure.Configuration;
-        return Admit(found, key, allowDisabled: test is not null);
+        run.Step = ExternalLoginTestFailure.Configuration;
+        return Admit(found, key, allowDisabled: run is ExternalLoginTestRun);
     }
 
     // Only a connection test may allow a disabled definition: it goes on with an
@@ -399,12 +435,13 @@ public sealed partial class ExternalLoginBridge
         TicketReceivedContext ticket,
         ExternalProviderDefinition definition,
         ExternalProviderDriver driver,
-        ExternalProviderBinding binding
+        ExternalProviderBinding binding,
+        ExternalLoginRun run
     )
     {
         try
         {
-            await CompleteTicketAsync(ticket, definition, driver, binding);
+            await CompleteTicketAsync(ticket, definition, driver, binding, run);
         }
         finally
         {
@@ -416,9 +453,11 @@ public sealed partial class ExternalLoginBridge
         TicketReceivedContext ticket,
         ExternalProviderDefinition definition,
         ExternalProviderDriver driver,
-        ExternalProviderBinding binding
+        ExternalProviderBinding binding,
+        ExternalLoginRun run
     )
     {
+        run.Step = ExternalLoginTestFailure.Other;
         HttpContext http = ticket.HttpContext;
         AuthenticationProperties properties = ticket.Properties
             ?? throw ExternalLoginRules.Rejected();
@@ -440,11 +479,13 @@ public sealed partial class ExternalLoginBridge
             ExternalProviderDefinition _,
             ExternalProviderDriver _,
             ExternalProviderBinding? current
-        ) = await ResolveAsync(http, definition.Key);
+        ) = await ResolveAsync(http, definition.Key, run);
         if (current != binding)
         {
             throw ExternalLoginRules.Rejected();
         }
+
+        run.Step = ExternalLoginTestFailure.Other;
 
         DateTimeOffset now = _clock.GetUtcNow().ToUniversalTime();
         string browserHash = ExternalLoginRules.Hash(browser!);
