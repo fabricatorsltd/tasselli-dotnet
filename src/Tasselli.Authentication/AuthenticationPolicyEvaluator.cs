@@ -130,6 +130,20 @@ public sealed class AuthenticationPolicyEvaluator
     internal bool ApprovalsEnabled =>
         (_strong.Methods & StrongAuthenticationMethods.DeviceKeyApproval) != 0;
 
+    /// <summary>The login methods of the host, less a password or a passkey that its strong methods leave out.</summary>
+    internal LoginMethods LoginMethods =>
+        Options.LoginMethods
+        & ~(
+            (_strong.Methods & StrongAuthenticationMethods.Primary) == 0
+                ? LoginMethods.Password
+                : default
+        )
+        & ~(
+            (_strong.Methods & StrongAuthenticationMethods.Passkey) == 0
+                ? LoginMethods.Passkey
+                : default
+        );
+
     internal DateTimeOffset Now => _clock.GetUtcNow();
 
     // The tenants that accept remembered factors; null without access policy.
@@ -1029,17 +1043,7 @@ public sealed class AuthenticationPolicyEvaluator
                 && stepUp == AuthenticationAssurance.Primary
                 && (methods & StrongAuthenticationMethods.Primary) != 0
                 && sessionAssurance != AuthenticationAssurance.Recovery,
-            Options.LoginMethods
-                & ~(
-                    (_strong.Methods & StrongAuthenticationMethods.Primary) == 0
-                        ? LoginMethods.Password
-                        : default
-                )
-                & ~(
-                    (_strong.Methods & StrongAuthenticationMethods.Passkey) == 0
-                        ? LoginMethods.Passkey
-                        : default
-                )
+            LoginMethods
         );
     }
 

@@ -206,6 +206,23 @@ public interface IPasskeyVerifier
     );
 }
 
+/// <summary>
+/// Product port: ways to sign in that Tasselli does not count, such as email
+/// links, or a password, passkey or provider that only the application checks.
+/// The routes that remove a factor or unlink a provider ask it before they
+/// take the last way to sign in. With a registration, a stored password or
+/// passkey counts only while its login is on. An exception propagates and
+/// nothing is removed.
+/// </summary>
+public interface IOtherLoginMethods
+{
+    /// <summary>True when the subject has at least one of these ways now.</summary>
+    Task<bool> AnyAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    );
+}
+
 /// <summary>Names that identify an account to its owner in an authenticator. Untrusted: each is trimmed and replaced by its default when empty, over 64 UTF-8 bytes, or holding control, format, private-use, unassigned or lone surrogate characters.</summary>
 public sealed record AccountDisplayNames(string Name, string DisplayName)
 {

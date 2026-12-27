@@ -511,7 +511,7 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 | POST `/factors/device-keys/enrollment` | sessione nativa di un client elencato, solo con `AddTasselliDeviceKeys` | come sopra | `{challengeId, message, expiresAt}` |
 | POST `/factors/device-keys/enrollment/complete` | come sopra | come sopra | la risposta di registrazione più `keyId`, e `recoveryCodes` quando emessi |
 | PATCH `/factors/{factorId}` | sessione, solo con un `IAuthenticationAttemptLimiter` | nessuno | 204; rinomina il fattore, da 1 a 80 caratteri; 429 `Authentication.AttemptsExceeded` oltre `FactorRenameLimit`; è accettato l'id di una chiave del dispositivo |
-| DELETE `/factors/{factorId}` | sessione | `AcceptTasselliStepUp()` | 204; è accettato l'id di una chiave del dispositivo |
+| DELETE `/factors/{factorId}` | sessione | `AcceptTasselliStepUp()` | 204; è accettato l'id di una chiave del dispositivo; 409 `Authentication.LastLoginMethod` per l'ultima passkey di chi non ha [altri modi di accedere](doc:identity-http#keep-the-last-way-to-sign-in) |
 | POST `/factors/recovery-codes` | sessione | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | sessione | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |
 | POST `/step-up/totp/complete` | sessione | come sopra | `{proof, assurance, expiresAt}`; 429 `Authentication.AttemptsExceeded` oltre i [limiti della verifica rafforzata](doc:strong-authentication#limit-the-totp-codes-of-a-step-up) |
@@ -1606,16 +1606,69 @@ detiene, la sua richiesta successiva risponde 401
 browser inviano `X-Session-CSRF`) e risponde 204. Richiede un
 `ILoginProviderLinks` registrato dall'host che implementi `UnlinkAsync`.
 
-Tasselli passa `keepAtLeastOne`, true quando il soggetto non ha né una
-password né una passkey. La porta deve allora rifiutare in modo atomico, nella
-propria transazione, di rimuovere l'ultimo collegamento e restituire false, il
-che risponde 409 `Authentication.LastLoginMethod`. Una sessione di
-impersonificazione risponde 409 `Impersonation.ActorRefused`. Resta aperta una
-condizione di corsa: la rimozione di una passkey o l'eliminazione della password
-da parte dell'host tra il controllo e la chiamata può lasciare un account senza
-alcun metodo di accesso, perché chiuderla richiederebbe un'unica transazione tra
-gli store di Tasselli e del prodotto. Il reset della password o il percorso
-dello staff lo recuperano.
+Tasselli passa `keepAtLeastOne`, true quando la persona non ha altri modi di
+accedere (vedi [la sezione seguente](doc:identity-http#keep-the-last-way-to-sign-in)).
+La porta deve allora rifiutare in modo atomico, nella propria transazione, di
+rimuovere l'ultimo collegamento e restituire false, il che risponde 409
+`Authentication.LastLoginMethod`. Una sessione di impersonificazione risponde 409
+`Impersonation.ActorRefused`.
+
+## Conserva l'ultimo modo di accedere
+
+Due route rifiutano di togliere l'ultimo modo di accedere, con 409
+`Authentication.LastLoginMethod`: lo scollegamento di un provider e `DELETE
+/factors/{factorId}` per l'ultima passkey. Non viene rimosso nulla, e la persona prima
+aggiunge un'altra passkey, imposta una password o collega un provider. Un TOTP e una
+chiave del dispositivo sono secondi fattori: non contano mai e si possono sempre
+rimuovere secondo le regole della
+[gestione dei fattori](doc:strong-authentication#require-a-fresh-factor-for-account-changes).
+
+La rimozione dell'ultima passkey è controllata quando il login con passkey è attivo e
+Tasselli conosce gli altri modi di accedere: l'host registra `IOtherLoginMethods`,
+oppure registra `ILoginProviderLinks` e il login con link via email è disattivato. In
+ogni altro host la rimozione avviene senza questo controllo. Gli altri rifiuti, come
+una verifica rafforzata mancante o un fattore obbligatorio, rispondono per primi.
+
+| Un altro modo di accedere | Senza `IOtherLoginMethods` | Con la porta |
+| --- | --- | --- |
+| Password | La persona ne ha una | Il login con password è attivo e la persona ne ha una |
+| Passkey (solo scollegamento) | La persona ne ha una | Il login con passkey è attivo e la persona ne ha una |
+| Provider di login | Esiste un collegamento | Esiste un collegamento |
+| Qualsiasi altro | Non noto | `AnyAsync` risponde true |
+
+Un login è attivo quando è in `TasselliIdentityOptions.LoginMethods` e
+`StrongAuthenticationOptions.Methods` lo consente (`Primary` per una password o un
+link via email, `Passkey` per una passkey). Un collegamento conta anche mentre il suo
+provider è disabilitato.
+
+Registra la porta quando le persone possono accedere in un modo che Tasselli non conta:
+link via email, oppure una password, una passkey o un provider che solo la tua
+applicazione verifica. Anche la route di scollegamento la interroga:
+
+```csharp
+public sealed class EmailLoginMethods(AppDbContext db) : IOtherLoginMethods
+{
+    public Task<bool> AnyAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    ) =>
+        db.Users.AnyAsync(
+            user => user.Id == subject.UserId && user.EmailConfirmed,
+            cancellationToken
+        );
+}
+
+services.AddScoped<IOtherLoginMethods, EmailLoginMethods>();
+```
+
+Un'eccezione della porta o dello store dei collegamenti fa fallire la richiesta, e non
+viene rimosso nulla. Due rimozioni di due passkey nello stesso momento non possono toglierle
+entrambe: la seconda risponde 409 `Authentication.Conflict`, e il client rilegge i
+fattori e riprova. Restano aperte due condizioni di corsa: uno scollegamento nello
+stesso momento della rimozione dell'ultima passkey, e uno dei due nello stesso momento
+in cui l'host elimina la password. Possono lasciare un account senza alcun modo di
+accedere, perché chiuderle richiederebbe un'unica transazione tra gli store di Tasselli
+e del prodotto. Il reset della password o il percorso dello staff lo recuperano.
 
 ## Condividi una sessione con un BFF e avvia l'impersonificazione
 
@@ -1826,6 +1879,7 @@ Tasselli legge l'header di verifica rafforzata: `AcceptTasselliStepUp`,
 | 401 `Authentication.MfaLoginRequired` | Sì, quando ne è stata inviata una: `RequireTasselliTenantMfaAsync` viene eseguito nell'endpoint, dopo il riscatto | Accedi di nuovo con un secondo fattore |
 | 401 `Authentication.AccountChangeProofRequired` | Sì, quando è stata inviata una prova di modifica dell'account | Avvia una verifica rafforzata con `purpose: "accountChange"` e un metodo di `methods`, al livello `level`, e riprova con la nuova prova |
 | 409 `Authentication.RecentFactorCooldown` | Sì | Il fattore della prova è troppo recente per rimuovere questo fattore; riprova dopo `availableAt`, o con la prova di un fattore più vecchio |
+| 409 `Authentication.LastLoginMethod` | Sì, quando ne è stata inviata una | Mostra "aggiungi prima un altro modo di accedere"; vedi [conserva l'ultimo modo di accedere](doc:identity-http#keep-the-last-way-to-sign-in) |
 | 401 `Authentication.InvalidSession` o `Authentication.Unauthorized` | No | Rinnova la sessione o accedi |
 | 403 `Authentication.SessionRestricted` | No | Vai alla configurazione o alla registrazione |
 | 403 `Authentication.MfaSetupRequired` | Sì, quando ne è stata inviata una, come per `MfaLoginRequired` | Vai alla configurazione o alla registrazione |

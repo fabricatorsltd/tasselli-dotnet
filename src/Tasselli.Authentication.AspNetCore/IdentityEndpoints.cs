@@ -838,10 +838,20 @@ public static partial class IdentityEndpoints
             .MapDelete(
                 "/factors/{factorId}",
                 (HttpContext http, string factorId) =>
-                    SessionAsync(http, async (service, _) =>
+                    SessionAsync(http, async (service, feature) =>
                     {
                         await service.RemoveFactorAsync(
                             factorId,
+                            token =>
+                                LastLoginMethod.RemainsWithoutPasskeysAsync(
+                                    http,
+                                    feature
+                                        .Identity
+                                        .Session
+                                        .Authentication
+                                        .Subject,
+                                    token
+                                ),
                             http.RequestAborted
                         );
                         return Results.NoContent();

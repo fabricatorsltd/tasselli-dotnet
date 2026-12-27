@@ -457,6 +457,20 @@
     le conferme di un indirizzo nuovo: usa `RevokeAsync(subject)`.
   - Passa nei `Logins` della cancellazione di un soggetto anche un indirizzo nuovo in
     attesa di conferma.
+- `DELETE /auth/identity/factors/{factorId}` risponde 409
+  `Authentication.LastLoginMethod` quando toglierebbe l'ultima passkey a una persona
+  senza password e senza provider collegati, come la route di scollegamento fa già per
+  l'ultimo provider. Vale in un host con il login con passkey che registra
+  `ILoginProviderLinks` e non usa il login con link via email. La nuova porta
+  `IOtherLoginMethods` indica a Tasselli altri modi di accedere; entrambe le route la
+  interrogano, e con essa il controllo copre ogni host con il login con passkey. Un
+  host che chiama il servizio passa la propria risposta al nuovo overload di
+  `StrongAuthenticationService.RemoveFactorAsync`. Note di aggiornamento:
+  un'applicazione in cui le persone accedono in un modo che Tasselli non conosce
+  registra la porta con `services.AddScoped<IOtherLoginMethods, YourLoginMethods>()`;
+  da quel momento la route di scollegamento conta una password o una passkey solo
+  mentre il suo login è attivo. Un client mostra un testo per il 409: aggiungi prima
+  un altro modo di accedere. Vedi la guida `identity-http`.
 
 ## 0.39.2 (2026-12-24)
 

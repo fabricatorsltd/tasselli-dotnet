@@ -487,7 +487,7 @@ same check for code that holds a `SessionIdentity`.
 | POST `/factors/device-keys/enrollment` | native session of a listed client, only with `AddTasselliDeviceKeys` | as above | `{challengeId, message, expiresAt}` |
 | POST `/factors/device-keys/enrollment/complete` | as above | as above | the enrollment answer plus `keyId`, and `recoveryCodes` when issued |
 | PATCH `/factors/{factorId}` | session, only with an `IAuthenticationAttemptLimiter` | none | 204; renames the factor, 1 to 80 characters; 429 `Authentication.AttemptsExceeded` past `FactorRenameLimit`; a device key id is accepted |
-| DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204; a device key id is accepted |
+| DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204; a device key id is accepted; 409 `Authentication.LastLoginMethod` for the last passkey of a person with [no other way to sign in](doc:identity-http#keep-the-last-way-to-sign-in) |
 | POST `/factors/recovery-codes` | session | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | session | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |
 | POST `/step-up/totp/complete` | session | as above | `{proof, assurance, expiresAt}`; 429 `Authentication.AttemptsExceeded` past the [step-up limits](doc:strong-authentication#limit-the-totp-codes-of-a-step-up) |
@@ -1514,14 +1514,66 @@ client clears it. With `ResetEnabled` false the reset routes do not exist (404).
 that needs a current step-up (browsers send `X-Session-CSRF`) and answers 204. It
 needs a host-registered `ILoginProviderLinks` that implements `UnlinkAsync`.
 
-Tasselli passes `keepAtLeastOne`, true when the subject has no password and no
-passkey. The port must then refuse atomically, in its own transaction, to remove
-the last link and return false, which answers 409
-`Authentication.LastLoginMethod`. An impersonation session answers 409
-`Impersonation.ActorRefused`. One race stays open: a passkey removal or a host
-password deletion between the check and the call can leave an account with no
-sign-in method, because closing it would need one transaction across Tasselli
-and product stores. Password reset or the staff path recovers it.
+Tasselli passes `keepAtLeastOne`, true when the person has no other way to sign in
+(see [the next section](doc:identity-http#keep-the-last-way-to-sign-in)). The port
+must then refuse atomically, in its own transaction, to remove the last link and
+return false, which answers 409 `Authentication.LastLoginMethod`. An impersonation
+session answers 409 `Impersonation.ActorRefused`.
+
+## Keep the last way to sign in
+
+Two routes refuse to take the last way to sign in, with 409
+`Authentication.LastLoginMethod`: the unlink of a provider, and `DELETE
+/factors/{factorId}` for the last passkey. Nothing is removed, and the person first adds
+another passkey, sets a password or links a provider. A TOTP and a device key are
+second factors, so they never count and can always be removed under the rules of
+[factor management](doc:strong-authentication#require-a-fresh-factor-for-account-changes).
+
+The removal of the last passkey is checked when passkey login is on and Tasselli
+knows the other ways in: the host registers `IOtherLoginMethods`, or it registers
+`ILoginProviderLinks` and email link login is off. In every other host the removal
+works without this check. The other refusals, such as a missing step-up or a required
+factor, answer first.
+
+| Another way in | Without `IOtherLoginMethods` | With it |
+| --- | --- | --- |
+| Password | The person has one | Password login is on and the person has one |
+| Passkey (unlink only) | The person has one | Passkey login is on and the person has one |
+| Login provider | A link exists | A link exists |
+| Anything else | Not known | `AnyAsync` answers true |
+
+A login is on when it is in `TasselliIdentityOptions.LoginMethods` and
+`StrongAuthenticationOptions.Methods` allows it (`Primary` for a password or an email
+link, `Passkey` for a passkey). A link counts also while its provider is disabled.
+
+Register the port when people can sign in in a way that Tasselli does not count: email
+links, or a password, passkey or provider that only your application checks. The
+unlink route asks it too:
+
+```csharp
+public sealed class EmailLoginMethods(AppDbContext db) : IOtherLoginMethods
+{
+    public Task<bool> AnyAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    ) =>
+        db.Users.AnyAsync(
+            user => user.Id == subject.UserId && user.EmailConfirmed,
+            cancellationToken
+        );
+}
+
+services.AddScoped<IOtherLoginMethods, EmailLoginMethods>();
+```
+
+An exception of the port or of the links store fails the request, and nothing is
+removed. Two removals of two passkeys at the same moment cannot take both: the second
+answers 409 `Authentication.Conflict`, and the client reads the factors and tries
+again. Two races stay open: an unlink at the same moment as the removal of the last
+passkey, and either of them at the same moment as a password that the host deletes.
+They can leave an account with no way to sign in, because closing them would need one
+transaction across Tasselli and product stores. Password reset or the staff path
+recovers it.
 
 ## Share a session with a BFF and start impersonation
 
@@ -1715,6 +1767,7 @@ same holds wherever Tasselli reads the step-up header: `AcceptTasselliStepUp`,
 | 401 `Authentication.MfaLoginRequired` | Yes, when one was sent: `RequireTasselliTenantMfaAsync` runs in the endpoint, after the redemption | Sign in again with a second factor |
 | 401 `Authentication.AccountChangeProofRequired` | Yes, when an account change proof was sent | Begin a step-up with `purpose: "accountChange"` and a method of `methods`, at `level`, and retry with the new proof |
 | 409 `Authentication.RecentFactorCooldown` | Yes | The proving factor is too recent to remove this factor; retry after `availableAt`, or with a proof from an older factor |
+| 409 `Authentication.LastLoginMethod` | Yes, when one was sent | Show "add another way to sign in first"; see [keep the last way to sign in](doc:identity-http#keep-the-last-way-to-sign-in) |
 | 401 `Authentication.InvalidSession` or `Authentication.Unauthorized` | No | Refresh or sign in |
 | 403 `Authentication.SessionRestricted` | No | Go to setup or enrollment |
 | 403 `Authentication.MfaSetupRequired` | Yes, when one was sent, as for `MfaLoginRequired` | Go to setup or enrollment |

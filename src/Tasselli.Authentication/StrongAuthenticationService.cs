@@ -739,11 +739,31 @@ public sealed partial class StrongAuthenticationService(
         }
     }
 
+    public Task RemoveFactorAsync(
+        string factorId,
+        CancellationToken cancellationToken = default
+    ) =>
+        RemoveFactorAsync(
+            factorId,
+            static _ => Task.FromResult(true),
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Removes a factor and refuses to take the last way to sign in.
+    /// anotherLoginMethod runs only when the removal takes the last passkey,
+    /// after every other check and before the commit; false throws
+    /// Authentication.LastLoginMethod and removes nothing, as does an
+    /// exception of its own. The answer holds for the account as it was read:
+    /// a concurrent change of the account is Authentication.Conflict.
+    /// </summary>
     public async Task RemoveFactorAsync(
         string factorId,
+        Func<CancellationToken, Task<bool>> anotherLoginMethod,
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentNullException.ThrowIfNull(anotherLoginMethod);
         ManagementContext context = await ManagementAsync(
             AuthenticationOperation.RemoveFactor,
             cancellationToken
@@ -824,6 +844,16 @@ public sealed partial class StrongAuthenticationService(
         )
         {
             throw Error("Authentication.FactorRequired");
+        }
+        // Here and not in the caller: the commit expects the version of the
+        // account that this count was read from.
+        if (
+            passkey
+            && keys.IsEmpty
+            && !await anotherLoginMethod(cancellationToken)
+        )
+        {
+            throw Error("Authentication.LastLoginMethod");
         }
         if (!HoldsFactor(changed))
         {

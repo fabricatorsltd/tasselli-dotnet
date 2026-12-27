@@ -147,7 +147,9 @@ public static partial class IdentityEndpoints
     /// external login provider from the session subject after a current
     /// step-up (browsers send X-Session-CSRF; AcceptTasselliStepUp). When
     /// the subject has no password and no passkey the port refuses to remove
-    /// the last link: 409 Authentication.LastLoginMethod. Same group
+    /// the last link: 409 Authentication.LastLoginMethod. With an
+    /// IOtherLoginMethods, a password or passkey counts only while its login
+    /// is on, and the port can name another way to sign in. Same group
     /// conventions as MapTasselliIdentity. Requires AddTasselliIdentity
     /// and an ILoginProviderLinks with UnlinkAsync; a missing dependency
     /// throws InvalidOperationException here.
@@ -189,14 +191,11 @@ public static partial class IdentityEndpoints
                         // Read under the request; a concurrent passkey or
                         // password removal can still race the unlink (6.7).
                         bool keepAtLeastOne =
-                            !await HasPasswordAsync(http, subject)
-                            && (
-                                await http
-                                    .RequestServices.GetRequiredService<IStrongAuthenticationStore>()
-                                    .ReadAsync(subject, http.RequestAborted)
-                            )
-                                ?.Passkeys
-                                .IsDefaultOrEmpty != false;
+                            !await LastLoginMethod.RemainsWithoutLinksAsync(
+                                http,
+                                subject,
+                                http.RequestAborted
+                            );
                         if (
                             !await http
                                 .RequestServices.GetRequiredService<ILoginProviderLinks>()
@@ -851,18 +850,7 @@ public static partial class IdentityEndpoints
 
     private static void RequireEmailLink(IServiceProvider services)
     {
-        if (
-            (
-                services
-                    .GetRequiredService<IOptions<TasselliIdentityOptions>>()
-                    .Value.LoginMethods & LoginMethods.EmailLink
-            ) == 0
-            || (
-                services
-                    .GetRequiredService<IOptions<StrongAuthenticationOptions>>()
-                    .Value.Methods & StrongAuthenticationMethods.Primary
-            ) == 0
-        )
+        if (!LastLoginMethod.EmailLinkOn(services))
         {
             throw new StrongAuthenticationException(
                 "Authentication.MethodUnavailable"
@@ -904,15 +892,6 @@ public static partial class IdentityEndpoints
                 );
         }
     }
-
-    // A third-party host may run without the password services.
-    private static async Task<bool> HasPasswordAsync(
-        HttpContext http,
-        AuthenticationSubject subject
-    ) =>
-        http.RequestServices.GetService<IPasswordCredentialStore>()
-            is { } passwords
-        && await passwords.ReadAsync(subject, http.RequestAborted) is not null;
 
     private static void MapSecondFactorCode(
         RouteGroupBuilder factor,

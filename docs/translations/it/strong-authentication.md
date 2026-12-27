@@ -283,7 +283,8 @@ Recovery. Le regole:
   un fattore registrato dopo l'autenticazione di quella sessione, altrimenti
   409 `Authentication.FactorRequired`. La sessione non può rimuovere il fattore
   appena registrato, né rimuovere quello perso prima di registrarne un
-  sostituto.
+  sostituto. Un nuovo TOTP non basta per rimuovere l'ultima passkey di chi non ha
+  [altri modi di accedere](doc:identity-http#keep-the-last-way-to-sign-in).
 - Sostituzione del TOTP: il TOTP è uno per account, quindi la sessione Recovery
   registra un nuovo TOTP sopra quello esistente. La sfida registra il TOTP che
   sostituisce e la versione delle credenziali dell'account; il completamento
@@ -421,10 +422,17 @@ richiede MultiFactor per ogni rimozione. La registrazione non richiede mai più
 di MultiFactor, quindi chi ha perso il telefono con la passkey ne registra una
 nuova con un codice TOTP. Un'autorità host che richiede PhishingResistant per la
 gestione dei fattori lo ottiene ancora. Una sessione di sostituzione Recovery
-(vedi la sezione precedente), il controllo dell'ultimo fattore e il reset dello
-staff mantengono le loro regole. Una sessione `PasswordChangeRequired` può usare
+(vedi la sezione precedente), il controllo dell'ultimo fattore,
+[l'ultimo modo di accedere](doc:identity-http#keep-the-last-way-to-sign-in) e il
+reset dello staff mantengono le loro regole. Una sessione `PasswordChangeRequired` può usare
 le route di verifica rafforzata solo per lo scopo `accountChange`, così il
 cambio di password forzato può ottenere la sua prova.
+
+Un host che rimuove i fattori tramite il servizio passa la propria risposta
+sull'ultimo modo di accedere: `RemoveFactorAsync(factorId, anotherLoginMethod, ct)`
+esegue `anotherLoginMethod` solo quando se ne va l'ultima passkey, e false genera
+`Authentication.LastLoginMethod`. `RemoveFactorAsync(factorId, ct)` e
+`ResetFactorsAsync` non lo chiedono.
 
 Uno `StrongAuthenticationService` che l'host risolve da sé applica la stessa
 modalità qualunque sia la sua autorità, perché Tasselli identity registra le

@@ -253,7 +253,9 @@ itself. The rules:
 - New factor first: a removal from the Recovery session must leave a factor
   enrolled since that session's authentication, otherwise 409
   `Authentication.FactorRequired`. The session cannot remove the factor it just
-  enrolled, nor remove the lost one before enrolling a replacement.
+  enrolled, nor remove the lost one before enrolling a replacement. A new TOTP is
+  not enough to remove the last passkey of a person with
+  [no other way to sign in](doc:identity-http#keep-the-last-way-to-sign-in).
 - TOTP swap: TOTP is one per account, so the Recovery session enrolls a new
   TOTP over the existing one. The challenge records the TOTP it replaces and
   the account's credential version; the completion verifies the new code and
@@ -373,10 +375,17 @@ device key or a passkey that does not count asks MultiFactor.
 every removal. Enrollment never asks more than MultiFactor, so a person who
 lost the phone holding the passkey enrolls a new one with a TOTP code. A host
 authority that asks PhishingResistant for factor management still gets it. A
-Recovery replacement session (see the section above), the last-factor guard
-and the staff reset keep their rules. A `PasswordChangeRequired` session may
+Recovery replacement session (see the section above), the last-factor guard,
+[the last way to sign in](doc:identity-http#keep-the-last-way-to-sign-in) and the
+staff reset keep their rules. A `PasswordChangeRequired` session may
 use the step-up routes for the `accountChange` purpose only, so the forced
 password change can get its proof.
+
+A host that removes factors through the service passes its own answer about the
+last way to sign in: `RemoveFactorAsync(factorId, anotherLoginMethod, ct)` runs
+`anotherLoginMethod` only when the last passkey goes, and false throws
+`Authentication.LastLoginMethod`. `RemoveFactorAsync(factorId, ct)` and
+`ResetFactorsAsync` do not ask.
 
 A `StrongAuthenticationService` the host resolves itself applies the same
 mode whatever its authority, as Tasselli identity registers the rules with the

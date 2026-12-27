@@ -423,6 +423,20 @@
     the confirmations of a new address: use `RevokeAsync(subject)`.
   - Pass a new address that waits for its confirmation in the `Logins` of a subject
     erasure.
+- `DELETE /auth/identity/factors/{factorId}` answers 409
+  `Authentication.LastLoginMethod` when it would take the last passkey of a person
+  with no password and no linked provider, as the unlink route already does for the
+  last provider. It applies in a host with passkey login that registers
+  `ILoginProviderLinks` and does not use email link login. The new port
+  `IOtherLoginMethods` tells Tasselli about other ways to sign in; both routes ask it,
+  and with it the check covers every host with passkey login. A host that calls the
+  service passes its answer to the new overload of
+  `StrongAuthenticationService.RemoveFactorAsync`. Upgrade notes: an application where
+  people sign in in a way that Tasselli does not know registers the port with
+  `services.AddScoped<IOtherLoginMethods, YourLoginMethods>()`; from then on the
+  unlink route counts a password or a passkey only while its login is on. A client
+  shows a text for the 409: add another way to sign in first. See the guide
+  `identity-http`.
 
 ## 0.39.2 (2026-12-24)
 
