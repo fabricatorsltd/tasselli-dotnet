@@ -122,6 +122,11 @@ public sealed partial class RecoveryCoverageTests
         ["WebhookAttemptRecord"] = Log,
         ["WebhookScopeGroupRecord"] = "A setting of the product.",
         ["WebhookReceiptRecord"] = Told,
+        // Tasselli.Workflows.EntityFrameworkCore
+        ["WorkflowRecord"] =
+            "Drawn by people, like the states of the entities beside it, and goes back with them.",
+        ["WorkflowVersionRecord"] =
+            "Never changed. Its id is random, so no process takes a version published after the restore for a lost one with its number.",
         // Tasselli.Detection.EntityFrameworkCore
         ["SecurityAlertDeliveryRecord"] = "tasselli.alerts",
         ["DecoyRegistryShardRecord"] = "tasselli.decoys",
@@ -225,6 +230,7 @@ public sealed partial class RecoveryCoverageTests
         ["TenantDatabaseStartCheck"] = Checks,
         ["TenantRowsStartCheck"] = Checks,
         ["UsageStartCheck"] = Checks,
+        ["WorkflowStartCheck"] = Checks,
         ["RecoveryStartCheck"] = "The check itself.",
         ["TenantCatalogRefresher"] = Catalog,
     };

@@ -640,6 +640,20 @@
           "Tasselli.Webhooks": "[0.39.2, )"
         }
       },
+      "tasselli.workflows": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.39.2, )"
+        }
+      },
+      "tasselli.workflows.entityframeworkcore": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )",
+          "Tasselli.Workflows": "[0.39.2, )"
+        }
+      },
       "libsodium": {
         "type": "CentralTransitive",
         "requested": "[1.0.22, )",

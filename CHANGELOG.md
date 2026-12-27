@@ -543,8 +543,8 @@
 - Add the package `Tasselli.Workflows`, the first part of workflows drawn at run time
   (RFC 0023): the definition of states and transitions with the check of its problems,
   the conditions, and the contracts `IWorkflowRoles`, `IWorkflowVariants`,
-  `IWorkflowAccess` and `IWorkflowManagement`. It has no registration and no store yet,
-  so there is nothing to install for a host.
+  `IWorkflowAccess` and `IWorkflowManagement`. The registration and the store are in
+  `Tasselli.Workflows.EntityFrameworkCore`.
 - `ValidationError` has a constructor with a code and a description, for a 422 with a
   code other than `Validation.General`.
 - A notification can carry its own texts (RFC 0023). A type registered with
@@ -555,6 +555,21 @@
   type with a catalog, throws `ArgumentException`. No table changes, and types with a
   catalog behave as before. On such a type the catalog properties of `NotificationType`
   are empty strings and its `PublisherTexts` is true. See the guide `notifications`.
+- Add the package `Tasselli.Workflows.EntityFrameworkCore`: workflows drawn at run
+  time move the entities of a host (RFC 0023). `AddTasselliWorkflows` declares the
+  entities and what a definition may use, `AddTasselliWorkflowStore<TContext>`
+  registers the store, and `IWorkflows` shows the transitions of an entity and makes
+  them in the context of the caller. A move is saved with everything else in that
+  context, and of two moves at the same time one gets `Workflows.Changed`. A save that
+  sets a state without its workflow throws. `SeedAsync` publishes the first version.
+  Notifications, mails, webhooks and audit entries of a move, drafts and the routes
+  are not there yet: until then the other members of `IWorkflowManagement` throw
+  `NotSupportedException`. A host that registers nothing sees no change. Upgrade
+  notes, for a host that uses it: map the tables `workflows` and `workflow_versions`
+  with `ApplyTasselliWorkflows` and each state with `HasWorkflowState`, and generate
+  the migration. The state becomes a concurrency token, so every other save of the
+  entity can meet `DbUpdateConcurrencyException`. Call `AddTasselliWorkflowStore`
+  before `AddTasselliTenantRows`.
 
 ## 0.39.2 (2026-12-24)
 

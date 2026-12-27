@@ -585,8 +585,8 @@
 - Aggiunto il pacchetto `Tasselli.Workflows`, la prima parte dei workflow disegnati a
   runtime (RFC 0023): la definizione di stati e transizioni con il controllo dei suoi
   problemi, le condizioni, e i contratti `IWorkflowRoles`, `IWorkflowVariants`,
-  `IWorkflowAccess` e `IWorkflowManagement`. Non ha ancora una registrazione né uno
-  store, quindi un host non ha nulla da installare.
+  `IWorkflowAccess` e `IWorkflowManagement`. La registrazione e lo store sono in
+  `Tasselli.Workflows.EntityFrameworkCore`.
 - `ValidationError` ha un costruttore con codice e descrizione, per un 422 con un codice
   diverso da `Validation.General`.
 - Una notifica può portare i propri testi (RFC 0023). Un tipo registrato con
@@ -598,6 +598,22 @@
   tipi con un catalogo si comportano come prima. Su un tipo del genere le proprietà di
   catalogo di `NotificationType` sono stringhe vuote e `PublisherTexts` è true. Vedi la
   guida `notifications`.
+- Aggiunto il pacchetto `Tasselli.Workflows.EntityFrameworkCore`: i workflow disegnati
+  a runtime muovono le entità di un host (RFC 0023). `AddTasselliWorkflows` dichiara
+  le entità e ciò che una definizione può usare, `AddTasselliWorkflowStore<TContext>`
+  registra lo store, e `IWorkflows` mostra le transizioni di un'entità e le fa nel
+  contesto di chi chiama. Una mossa viene salvata con tutto il resto di quel contesto,
+  e di due mosse nello stesso momento una riceve `Workflows.Changed`. Un salvataggio
+  che imposta uno stato senza il suo workflow lancia un'eccezione. `SeedAsync`
+  pubblica la prima versione. Notifiche, mail, webhook e voci di audit di una mossa,
+  le bozze e le route non ci sono ancora: fino ad allora gli altri membri di
+  `IWorkflowManagement` lanciano `NotSupportedException`. Un host che non registra
+  nulla non vede cambiamenti. Note di aggiornamento, per un host che lo usa: mappa le
+  tabelle `workflows` e `workflow_versions` con `ApplyTasselliWorkflows` e ogni stato
+  con `HasWorkflowState`, e genera la migrazione. Lo stato diventa un token di
+  concorrenza, quindi ogni altro salvataggio dell'entità può incontrare
+  `DbUpdateConcurrencyException`. Chiama `AddTasselliWorkflowStore` prima di
+  `AddTasselliTenantRows`.
 
 ## 0.39.2 (2026-12-24)
 

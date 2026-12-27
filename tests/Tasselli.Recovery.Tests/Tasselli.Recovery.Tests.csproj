@@ -39,6 +39,7 @@
     <ProjectReference Include="../../src/Tasselli.Realtime.SignalR/Tasselli.Realtime.SignalR.csproj" />
     <ProjectReference Include="../../src/Tasselli.Webhooks.AspNetCore/Tasselli.Webhooks.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Webhooks.EntityFrameworkCore/Tasselli.Webhooks.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Workflows.EntityFrameworkCore/Tasselli.Workflows.EntityFrameworkCore.csproj" />
   </ItemGroup>
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>

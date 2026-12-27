@@ -55,6 +55,7 @@ internal static class TenantRowsRules
         "Tasselli.Tenancy.Catalog.EntityFrameworkCore",
         "Tasselli.Tenancy.EntityFrameworkCore",
         "Tasselli.Webhooks.EntityFrameworkCore",
+        "Tasselli.Workflows.EntityFrameworkCore",
     ];
 
     // By name: this package does not reference the audit trail.
