@@ -561,12 +561,14 @@
   registers the store, and `IWorkflows` shows the transitions of an entity and makes
   them in the context of the caller. A move is saved with everything else in that
   context, and of two moves at the same time one gets `Workflows.Changed`. A save that
-  sets a state without its workflow throws. `SeedAsync` publishes the first version,
-  and `IWorkflowManagement` holds the drafts, their problems, publishing and the
-  earlier versions. The new package `Tasselli.Workflows.AspNetCore` gives an editor
-  the same over HTTP: `MapTasselliWorkflows` maps the routes, which need an
-  `IWorkflowAccess` of the host, and returns the route `Publish` for a step-up or a
-  confirmation. With the audit trail registered, a seed, a publication and
+  sets a state without its workflow throws, and so does the save of a move in a
+  transaction of the host without savepoints: with `Database.AutoSavepointsEnabled`
+  off, or on SQL Server with `MultipleActiveResultSets`. `SeedAsync` publishes the
+  first version, and `IWorkflowManagement` holds the drafts, their problems,
+  publishing and the earlier versions. The new package `Tasselli.Workflows.AspNetCore`
+  gives an editor the same over HTTP: `MapTasselliWorkflows` maps the routes, which
+  need an `IWorkflowAccess` of the host, and returns the route `Publish` for a step-up
+  or a confirmation. With the audit trail registered, a seed, a publication and
   `RemoveScopeAsync` write an entry and need an actor, so a job opens
   `IAuditScope.RunAs`; an audit partition resolver gets `Scope`, `Kind` and `Variant`
   as values. A transition can also notify people and roles, send mail to an address of

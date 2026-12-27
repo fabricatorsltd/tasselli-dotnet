@@ -63,6 +63,24 @@ internal sealed class WorkflowTracking
         }
     }
 
+    // In a transaction of the host only a savepoint takes back the rows that a failed save had already written. Without
+    // one, a host that catches the failure and commits stores what a move had added, and not the move.
+    public static void RequireSavepoints(DbContext context)
+    {
+        if (
+            context.Database.CurrentTransaction is { } transaction
+            && !(
+                context.Database.AutoSavepointsEnabled
+                && transaction.SupportsSavepoints
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                "A workflow move cannot be saved in a transaction without savepoints: after a failed save, a commit would store its notifications and mails without the move. Leave Database.AutoSavepointsEnabled on, turn MultipleActiveResultSets off on SQL Server, or save without a transaction of your own. Nothing was saved."
+            );
+        }
+    }
+
     public IReadOnlySet<object> Moved() =>
         _moves.Keys.ToHashSet<object>(ReferenceEqualityComparer.Instance);
 
@@ -120,6 +138,7 @@ internal sealed class WorkflowTracking
         }
         if (_moves.Count > 0)
         {
+            RequireSavepoints(context);
             // A save that was not accepted runs again: its moves are to be written once more.
             Mark(context);
             context.Entry(_marker!).State = EntityState.Unchanged;

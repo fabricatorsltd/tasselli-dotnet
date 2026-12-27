@@ -483,6 +483,12 @@ would send it for a ticket that stayed open. A retry needs a new context, or
 `ChangeTracker.Clear()` and the entity read again. The mark follows `ContextId`, so a pooled
 context starts clean.
 
+**In a transaction of the host a move needs savepoints**, which take back what a failed save
+had already written. Without them a host that catches the failure and commits would store the
+mail and not the move. So `SaveAsync` and `SaveChangesAsync` refuse a move before they write
+when `Database.AutoSavepointsEnabled` is off, or the transaction supports none, as on SQL
+Server with `MultipleActiveResultSets`.
+
 A move is saved under the version it read, also when another one is published before the save.
 A second move of the same entity before the save is refused: from "new" to "waiting" and back
 would leave the row as it was, pass every token and still send the texts of both.

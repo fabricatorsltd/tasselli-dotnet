@@ -222,6 +222,11 @@ internal sealed class EfWorkflows(
         var tracking = WorkflowTracking.Of(db);
         tracking.RequireUsable();
         IReadOnlySet<object> moved = tracking.Moved();
+        if (moved.Count > 0)
+        {
+            // Here too, because a refusal below blocks the context.
+            WorkflowTracking.RequireSavepoints(db);
+        }
         try
         {
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);

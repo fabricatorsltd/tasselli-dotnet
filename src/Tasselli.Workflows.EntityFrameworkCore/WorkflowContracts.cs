@@ -76,7 +76,11 @@ public interface IWorkflows
     /// database refuses the later save itself, as a DbUpdateException. When the
     /// answer of a commit is lost, a retrying strategy can report
     /// Workflows.Changed or a DbUpdateException for the caller's own move,
-    /// which is stored once with its effects.
+    /// which is stored once with its effects. In a transaction of the host a
+    /// move needs savepoints: this and SaveChanges throw
+    /// InvalidOperationException, before anything is written, when
+    /// Database.AutoSavepointsEnabled is off or the transaction does not
+    /// support them, as on SQL Server with MultipleActiveResultSets.
     /// </summary>
     Task SaveAsync(DbContext db, CancellationToken cancellationToken);
 

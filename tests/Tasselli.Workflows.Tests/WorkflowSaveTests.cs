@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -237,6 +238,88 @@ public sealed class WorkflowSaveTests
         Assert.Equal(2, (await host.NotesAsync()).Length);
     }
 
+    // After a failed save the transaction would keep what was written before the failure.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_transaction_without_savepoints_saves_no_move(
+        bool supported
+    )
+    {
+        await using HelpdeskHost<MainDb> host =
+            await HelpdeskHost<MainDb>.CreateAsync(
+                new HelpdeskSetup
+                {
+                    After = services =>
+                        services.ConfigureDbContext<MainDb>(options =>
+                        {
+                            if (!supported)
+                            {
+                                options.ReplaceService<
+                                    IRelationalTransactionFactory,
+                                    NoSavepoints
+                                >();
+                            }
+                        }),
+                }
+            );
+        Guid id = await host.TicketAsync(change: Closable);
+        await host.WorkAsync(async workflows =>
+        {
+            await using MainDb db = host.Context();
+            db.Database.AutoSavepointsEnabled = !supported;
+            Ticket ticket = await ReadAsync(db, id);
+            await using (
+                IDbContextTransaction transaction =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                Assert.Equal(supported, transaction.SupportsSavepoints);
+                // Without a move it is the business of the host.
+                ticket.Subject = "Seen";
+                await db.SaveChangesAsync();
+                await workflows.MoveAsync(
+                    db,
+                    ticket,
+                    "close",
+                    Anna,
+                    null,
+                    default
+                );
+                host.Commands.Clear();
+                foreach (
+                    InvalidOperationException error in new[]
+                    {
+                        await Assert.ThrowsAsync<InvalidOperationException>(
+                            () =>
+                                workflows.SaveAsync(db, default)
+                        ),
+                        await Assert.ThrowsAsync<InvalidOperationException>(
+                            () =>
+                                db.SaveChangesAsync()
+                        ),
+                        Assert.Throws<InvalidOperationException>(() =>
+                            db.SaveChanges()
+                        ),
+                    }
+                )
+                {
+                    Assert.Contains("savepoints", error.Message);
+                }
+                Assert.Empty(host.Commands);
+                await transaction.CommitAsync();
+            }
+            Ticket stored = await host.StoredAsync(id);
+            Assert.Equal(("new", "Seen"), (stored.State, stored.Subject));
+            Assert.Empty(await host.NotesAsync());
+
+            // Refused before it wrote, so the context goes on.
+            await workflows.SaveAsync(db, default);
+        });
+        Assert.Equal("closed", (await host.StoredAsync(id)).State);
+        Assert.Single(await host.NotesAsync());
+    }
+
     private static Task<HelpdeskHost<MainDb>> StartAsync(SaveStep step) =>
         HelpdeskHost<MainDb>.CreateAsync(
             new HelpdeskSetup
@@ -247,6 +330,48 @@ public sealed class WorkflowSaveTests
                     ),
             }
         );
+
+    // Transactions as those of SQL Server with several active result sets.
+    private sealed class NoSavepoints(
+        RelationalTransactionFactoryDependencies dependencies
+    ) : RelationalTransactionFactory(dependencies)
+    {
+        public override RelationalTransaction Create(
+            IRelationalConnection connection,
+            DbTransaction transaction,
+            Guid transactionId,
+            IDiagnosticsLogger<DbLoggerCategory.Database.Transaction> logger,
+            bool transactionOwned
+        ) =>
+            new Plain(
+                connection,
+                transaction,
+                transactionId,
+                logger,
+                transactionOwned,
+                Dependencies.SqlGenerationHelper
+            );
+
+        private sealed class Plain(
+            IRelationalConnection connection,
+            DbTransaction transaction,
+            Guid transactionId,
+            IDiagnosticsLogger<DbLoggerCategory.Database.Transaction> logger,
+            bool transactionOwned,
+            ISqlGenerationHelper sql
+        )
+            : RelationalTransaction(
+                connection,
+                transaction,
+                transactionId,
+                logger,
+                transactionOwned,
+                sql
+            )
+        {
+            public override bool SupportsSavepoints => false;
+        }
+    }
 
     // Runs something once, after the check of the workflows and before the save writes.
     private sealed class SaveStep : SaveChangesInterceptor
