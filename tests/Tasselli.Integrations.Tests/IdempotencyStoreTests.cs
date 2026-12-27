@@ -243,6 +243,41 @@ public sealed class IdempotencyStoreTests
         Assert.Equal(new short[] { 0, 1, 2 }, fixture.Router.Runs.Order());
     }
 
+    // A pass that leaves expired rows behind is followed at once, not after an
+    // hour.
+    [Fact]
+    public async Task APurgeWithMoreRowsThanAPassTakesRunsAgainAtOnce()
+    {
+        const int rows = 1001;
+        await using IdempotencyFixture fixture =
+            await IdempotencyFixture.CreateAsync();
+        for (int index = 0; index < rows; index++)
+        {
+            await fixture.Store.ClaimAsync(
+                Request("row-" + index),
+                Lease,
+                default
+            );
+        }
+        fixture.Clock.Advance(TimeSpan.FromDays(2));
+        using var purge = new IdempotencyPurge(
+            fixture.Router,
+            fixture.Store,
+            fixture.Clock,
+            NullLogger<IdempotencyPurge>.Instance
+        )
+        {
+            Pages = 1,
+        };
+
+        await Task.WhenAll(await purge.Passes.StartDueAsync(default));
+        Assert.Single(await fixture.RowsAsync());
+        await Task.WhenAll(await purge.Passes.StartDueAsync(default));
+        Assert.Empty(await fixture.RowsAsync());
+        // Nothing waits any more: the next pass is an hour away.
+        Assert.Empty(await purge.Passes.StartDueAsync(default));
+    }
+
     [Fact]
     public async Task AFailedDatabaseOfAnErasureIsReportedAndTheNextOneRuns()
     {
@@ -583,10 +618,16 @@ public sealed class IdempotencyStoreTests
         );
         await fixture.Store.ClaimAsync(Request("dead"), Lease, default);
         fixture.Clock.Advance(TimeSpan.FromHours(2));
-        Assert.Equal(1, await fixture.Store.PurgeAsync(new(0), 10, default));
+        Assert.Equal(
+            (1, false),
+            await fixture.Store.PurgeAsync(new(0), 10, default)
+        );
         // A day after its lease nobody comes back for it.
         fixture.Clock.Advance(TimeSpan.FromDays(1));
-        Assert.Equal(1, await fixture.Store.PurgeAsync(new(0), 10, default));
+        Assert.Equal(
+            (1, false),
+            await fixture.Store.PurgeAsync(new(0), 10, default)
+        );
         Assert.Equal(
             Request("long").KeyHash,
             Assert.Single(await fixture.RowsAsync()).KeyHash

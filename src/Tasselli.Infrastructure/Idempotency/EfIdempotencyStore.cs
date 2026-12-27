@@ -184,8 +184,8 @@ internal sealed class EfIdempotencyStore(
     }
 
     // Deletes up to pages of 1,000 rows past their expiry; answers the number
-    // deleted.
-    internal async Task<int> PurgeAsync(
+    // deleted, and whether the last page was full, so more rows may wait.
+    internal async Task<(int Deleted, bool More)> PurgeAsync(
         TenantDatabase database,
         int pages,
         CancellationToken cancellationToken
@@ -209,7 +209,7 @@ internal sealed class EfIdempotencyStore(
                 .ToArrayAsync(cancellationToken);
             if (hashes.Length == 0)
             {
-                break;
+                return (deleted, false);
             }
             // The expiry is repeated, so a row taken over in between stays.
             deleted += await context
@@ -220,10 +220,10 @@ internal sealed class EfIdempotencyStore(
                 .ExecuteDeleteAsync(cancellationToken);
             if (hashes.Length < Page)
             {
-                break;
+                return (deleted, false);
             }
         }
-        return deleted;
+        return (deleted, true);
     }
 
     internal ValueTask<DbContext> OpenAsync(
