@@ -248,7 +248,8 @@ the route so that a step-up proof sent with the request counts;
 `MailCapability.Send` is the only capability today.
 
 The return path is a local path without a query. `LoginHint` on the request fills
-in an address at the provider and proves nothing.
+in an address at Google and proves nothing. Microsoft gets no hint: it accepts none
+beside the account chooser, which the person always sees.
 
 ### Save the mailbox
 

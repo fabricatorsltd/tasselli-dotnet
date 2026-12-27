@@ -177,9 +177,12 @@ internal static class MailboxConsentScheme
         );
         // The person always chooses the account.
         message.Prompt = "select_account";
-        message.LoginHint = context.Properties.GetParameter<string>(LoginHint);
+        // Microsoft does not accept a hint beside the account chooser.
         if (provider.Profile == OidcProviderProfile.Google)
         {
+            message.LoginHint = context.Properties.GetParameter<string>(
+                LoginHint
+            );
             // Google gives a refresh token only for offline access, and to a
             // person who agreed before only when asked to.
             message.Prompt = "select_account consent";

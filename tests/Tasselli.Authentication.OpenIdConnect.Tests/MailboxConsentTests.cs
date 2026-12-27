@@ -153,16 +153,17 @@ public sealed class MailboxConsentTests(ITestOutputHelper output)
         );
         Assert.Equal("code", asked["response_type"]);
         Assert.Equal("S256", asked["code_challenge_method"]);
-        Assert.Equal("hint@mail.example.test", asked["login_hint"]);
         Assert.Equal(64, asked["nonce"].Length);
         if (provider == Google)
         {
             Assert.Equal("select_account consent", asked["prompt"]);
+            Assert.Equal("hint@mail.example.test", asked["login_hint"]);
             Assert.Equal("offline", asked["access_type"]);
         }
         else
         {
             Assert.Equal("select_account", asked["prompt"]);
+            Assert.DoesNotContain("login_hint", asked.Keys);
             Assert.DoesNotContain("access_type", asked.Keys);
         }
         Assert.DoesNotContain("include_granted_scopes", asked.Keys);

@@ -4157,7 +4157,7 @@
   "The revision of the mailbox now. The completion compares it, so a second flow for the same mailbox saves nothing.",
   "What the host will do with the mailbox.",
   "The local page the person comes back to.",
-  "The address the provider fills in for the person. It proves nothing: the person can choose another account.",
+  "The address Google fills in for the person. Microsoft gets none, because it accepts no hint beside the account chooser. It proves nothing: the person can choose another account.",
   "Asks Microsoft for Mail.ReadWrite too, which a mail over about 2 MB needs. False asks for Mail.Send alone. Changes nothing at Google.",
   "A consent the provider confirmed, for IMailboxConsentCompletion. Address is a label the provider gave, not proof: never use it to find an account, to admit someone to a company or to confirm a domain.",
   "The mailbox of the request.",

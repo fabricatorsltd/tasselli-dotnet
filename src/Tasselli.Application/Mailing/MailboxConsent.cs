@@ -25,7 +25,11 @@ public sealed record MailboxConsentRequest(
     string ReturnPath
 )
 {
-    /// <summary>The address the provider fills in for the person. It proves nothing: the person can choose another account.</summary>
+    /// <summary>
+    /// The address Google fills in for the person. Microsoft gets none, because it accepts
+    /// no hint beside the account chooser. It proves nothing: the person can choose another
+    /// account.
+    /// </summary>
     public string? LoginHint { get; init; }
 
     /// <summary>

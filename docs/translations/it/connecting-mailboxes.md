@@ -253,7 +253,8 @@ impersonificazione viene rifiutata. `MailCapability.Send` è oggi l'unica
 capability.
 
 Il percorso di ritorno è un percorso locale senza query. `LoginHint` nella
-richiesta precompila un indirizzo presso il provider e non prova nulla.
+richiesta precompila un indirizzo presso Google e non prova nulla. Microsoft non lo
+riceve: non lo accetta insieme alla scelta dell'account, che la persona vede sempre.
 
 ### Salvare la casella
 
