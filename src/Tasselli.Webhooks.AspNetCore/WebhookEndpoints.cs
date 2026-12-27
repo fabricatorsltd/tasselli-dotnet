@@ -524,6 +524,7 @@ public static class WebhookEndpoints
         {
             throw new BadHttpRequestException("UTF-8 required.");
         }
+        CheckText(buffer.AsSpan(0, length));
         // A repeated property is invalid input, so a confirmation that shows
         // one value never applies another.
         using var document = JsonDocument.Parse(
@@ -533,6 +534,32 @@ public static class WebhookEndpoints
         return document.RootElement.ValueKind == JsonValueKind.Object
             ? document.RootElement.Clone()
             : throw new BadHttpRequestException("JSON object required.");
+    }
+
+    // An escape that is half a character parses, and throws
+    // InvalidOperationException only when a name or value is read: that is
+    // invalid input too.
+    private static void CheckText(ReadOnlySpan<byte> json)
+    {
+        var reader = new Utf8JsonReader(json);
+        try
+        {
+            while (reader.Read())
+            {
+                if (
+                    reader.TokenType
+                    is JsonTokenType.String
+                        or JsonTokenType.PropertyName
+                )
+                {
+                    _ = reader.GetString();
+                }
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            throw new BadHttpRequestException("Invalid text.");
+        }
     }
 
     // A route of Changes with an RFC 0001 action spends its ticket here, after

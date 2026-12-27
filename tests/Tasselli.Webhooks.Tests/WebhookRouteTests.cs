@@ -338,6 +338,11 @@ public sealed class WebhookRouteTests
                 $"/webhooks/subscriptions/{id}/recover?scope=tenant",
                 "{\"since\":\"" + Lone + "\"}"
             ),
+            (
+                HttpMethod.Post,
+                "/webhooks/subscriptions?scope=tenant",
+                "{\"url\":\"" + Url + "\",\"allTypes\":true,\"" + Lone + "\":1}"
+            ),
         ];
         foreach ((HttpMethod method, string path, string body) in cases)
         {
