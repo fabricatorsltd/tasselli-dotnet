@@ -261,18 +261,27 @@ internal sealed partial class NotificationDispatcher
             return;
         }
         // Nor is an item whose type the subject has turned off since.
-        Dictionary<string, InboxSetting> settings = (
-            await context
-                .Set<NotificationPreferenceRecord>()
-                .AsNoTracking()
-                .Where(row =>
-                    row.SubjectKey == key
-                    && row.Scope == digestScope
-                    && row.Channel == InboxChannel.Mail
-                )
-                .Select(row => new { row.Type, row.Setting })
-                .ToArrayAsync(cancellationToken)
-        ).ToDictionary(row => row.Type, row => row.Setting);
+        var settings = NotificationScopes
+            .AllOwn(
+                await context
+                    .Set<NotificationPreferenceRecord>()
+                    .AsNoTracking()
+                    .Where(row =>
+                        row.SubjectKey == key
+                        && row.Scope == digestScope
+                        && row.Channel == InboxChannel.Mail
+                    )
+                    .Select(row => new
+                    {
+                        row.Scope,
+                        row.Type,
+                        row.Setting,
+                    })
+                    .ToArrayAsync(cancellationToken),
+                row => row.Scope,
+                digestScope
+            )
+            .ToDictionary(row => row.Type, row => row.Setting);
         DigestItem[] items =
         [
             .. (await LoadDigestAsync(context, digest, cancellationToken))

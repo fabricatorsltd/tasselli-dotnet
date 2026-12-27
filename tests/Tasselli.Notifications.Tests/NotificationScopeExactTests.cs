@@ -275,6 +275,35 @@ public sealed class NotificationScopeExactTests
         Assert.Contains(items, item => item.Digest == Own);
         Assert.All(items, item => Assert.Equal(item.Item, item.Digest));
         Assert.Equal(IgnoresCase(server) ? 1 : 2, items.Length);
+
+        // The type is off in the other scope only.
+        context.Add(
+            new NotificationPreferenceRecord
+            {
+                SubjectKey = NotificationSubjects.Key(Subject(1)),
+                Scope = Other,
+                Type = DigestType,
+                Channel = InboxChannel.Mail,
+                Setting = InboxSetting.Off,
+            }
+        );
+        await context.SaveChangesAsync();
+        fixture.Clock.Advance(TimeSpan.FromDays(8));
+        await DrainAsync(fixture);
+        NotificationDigestRecord own = Assert.Single(
+            await context
+                .Set<NotificationDigestRecord>()
+                .AsNoTracking()
+                .ToArrayAsync(),
+            digest => digest.Scope == Own
+        );
+        // Where the setting cannot be told apart, the digest waits.
+        Assert.Equal(
+            IgnoresCase(server)
+                ? NotificationDigestState.Leased
+                : NotificationDigestState.Done,
+            own.State
+        );
     }
 
     private static InboxSetting InApp(InboxPreferences preferences) =>
