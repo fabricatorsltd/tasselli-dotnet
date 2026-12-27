@@ -637,6 +637,25 @@
 - Every line break in the text and the HTML of a mail is sent as CR LF.
 - With `TemplateOutputKind.Html`, the characters `&`, `<`, `>`, `"` and `'` in the
   names of the fields are escaped like the values when a template prints them.
+- A confirmed new address also revokes the login and reset links mailed before it.
+  Call `RevokeForSubjectAsync(subject)` too, after your code moved the address.
+- A request for a reset or login link counts on the network limit also when the login
+  cannot exist, for example an empty one, and can then answer 429.
+- A password login that is refused because every verification is busy gives back its
+  attempts, except the one of the network.
+- Add `PasswordCredentialOptions.ResetRequiresPassword`, opt-in: an account without a
+  password, such as one that signs in only with a passkey, gets no reset link.
+- `Email.Create` refuses control and invisible characters, a final line break and
+  `<>,;`. Upgrade note: look for stored addresses with them if you read them with it.
+- Upgrade note: an OAuth 2 driver with `AllowPkceDisabled` stops the start. Set
+  `UsePkce = true` in the definitions that select it, then remove it from the driver.
+- A refused sign-in through a runtime provider logs its provider, its tenant and one
+  fixed reason, never what the provider sent.
+- The callback of a fixed provider reads at most 32 KiB of a body, also when the
+  request does not name its length.
+- The guide of native apps ties the attestation of a device key to its public key. If
+  your verifier follows the guide, change it and the app: it can accept both
+  meanwhile.
 
 ## 0.39.2 (2026-12-24)
 

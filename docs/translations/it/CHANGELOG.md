@@ -698,6 +698,28 @@
 - Ogni a capo nel testo e nell'HTML di una mail viene inviato come CR LF.
 - Con `TemplateOutputKind.Html`, ai caratteri `&`, `<`, `>`, `"` e `'` nei nomi dei
   campi si applica l'escape come ai valori, quando un template li stampa.
+- Un indirizzo nuovo confermato revoca anche i link di accesso e di reset inviati
+  prima. Chiama anche `RevokeForSubjectAsync(subject)`, dopo che il tuo codice ha
+  cambiato l'indirizzo.
+- Una richiesta di un link di reset o di accesso conta sul limite della rete anche
+  quando il login non può esistere, per esempio se è vuoto, e può allora rispondere
+  429.
+- Un login con password rifiutato perché ogni verifica è occupata restituisce i suoi
+  tentativi, tranne quello della rete.
+- Aggiunta `PasswordCredentialOptions.ResetRequiresPassword`, da attivare: un account
+  senza password, come uno che accede solo con una passkey, non riceve link di reset.
+- `Email.Create` rifiuta i caratteri di controllo e invisibili, un a capo finale e
+  `<>,;`. Nota di aggiornamento: cerca indirizzi salvati che li contengono se li leggi
+  con `Email`.
+- Nota di aggiornamento: un driver OAuth 2 con `AllowPkceDisabled` ferma l'avvio.
+  Imposta `UsePkce = true` nelle definizioni che lo scelgono, poi toglilo dal driver.
+- Un accesso rifiutato tramite un provider a runtime scrive nei log il provider, il
+  tenant e un motivo fisso, mai ciò che il provider ha inviato.
+- La callback di un provider fisso legge al massimo 32 KiB di un corpo, anche quando
+  la richiesta non ne indica la lunghezza.
+- La guida delle app native lega l'attestazione di una chiave del dispositivo alla sua
+  chiave pubblica. Se il tuo verificatore segue la guida, cambia lui e l'app: nel
+  frattempo può accettare entrambe le forme.
 
 ## 0.39.2 (2026-12-24)
 
