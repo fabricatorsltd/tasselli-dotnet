@@ -125,7 +125,7 @@ reads the chain again.
 
 It follows `SecurityAlertDispatcher` in `src/Tasselli.Detection.EntityFrameworkCore`: a claim with a
 conditional update, a lease, and a lease token on every later write. Each process runs one
-verification at a time, the oldest first.
+verification at a time, the oldest first, with the partitions in turn.
 
 | Case | What happens |
 | --- | --- |
