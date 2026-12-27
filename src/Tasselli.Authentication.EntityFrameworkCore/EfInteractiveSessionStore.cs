@@ -372,6 +372,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     .CountAsync(
                         value =>
                             value.AccountKey == key
+                            && value.ApplicationId == request.ApplicationId
                             && value.ActorAccountKey == null
                             && value.RevokedUtcTicks == null
                             && value.AbsoluteExpiresUtcTicks

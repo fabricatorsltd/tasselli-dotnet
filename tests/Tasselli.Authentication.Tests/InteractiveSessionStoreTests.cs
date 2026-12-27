@@ -704,6 +704,35 @@ public sealed class InteractiveSessionStoreTests
         );
     }
 
+    // A person sees and ends the sessions of one application, so only those
+    // count.
+    [Fact]
+    public async Task TheSessionLimitCountsOneApplication()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        await f.LoginAsync();
+        SessionStart second = await StartAsync(f) with { MaximumSessions = 1 };
+        Assert.Equal(
+            "Authentication.SessionLimit",
+            await CodeAsync(() =>
+                f.Base.Store.StartSessionAsync(second, default)
+            )
+        );
+        await using (
+            StrongAuthenticationTests.AuthenticationContext db =
+                f.Base.Factory.CreateDbContext()
+        )
+        {
+            await db.Set<InteractiveSessionRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.ApplicationId, "other")
+                );
+        }
+
+        Assert.NotNull(await f.Base.Store.StartSessionAsync(second, default));
+    }
+
     [Fact]
     public async Task TheSessionLimitSkipsASessionAtItsIdleExpiry()
     {
