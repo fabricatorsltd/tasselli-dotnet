@@ -25,7 +25,7 @@ jobs:
       branch: ${{ steps.gate.outputs.branch }}
     steps:
       # Read the gate from trusted main, never from a workflow_run head.
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           persist-credentials: false
@@ -46,13 +46,13 @@ jobs:
       EUPROVGUARD_VERSION: v1.4.0
       EUPROVGUARD_SHA256: b1913c77bd3481c625d5e367352808e9876cf077737c182176909b5834933b2f
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release.outputs.sha }}
           persist-credentials: false
       # No cache: the build tool restores one project, and saving only its
       # packages would replace the cache of the whole solution.
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -89,7 +89,7 @@ jobs:
 
       - name: Preserve the scan reports
         if: always()
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: supply-chain-${{ needs.release.outputs.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/supply-chain/
@@ -108,13 +108,13 @@ jobs:
       packages: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release.outputs.sha }}
           persist-credentials: false
       # No cache: a restore does not check again the hash of a package that is
       # already extracted, and what is packed here is what gets published.
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -135,7 +135,7 @@ jobs:
 
       - name: Preserve the packed release artifacts
         id: packages
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tasselli-packages-${{ needs.release.outputs.sha }}-${{ github.run_attempt }}
           path: artifacts/platform-feed/
@@ -166,7 +166,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Fetch every branch with full history
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/heads/main
           fetch-depth: 0
@@ -189,19 +189,19 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
       - name: Download the verified release packages
-        uses: actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.publish.outputs.artifact_id }}
           path: ${{ runner.temp }}/tasselli-packages
 
       - name: Sign in to nuget.org with Trusted Publishing
         id: nuget-login
-        uses: NuGet/login@v1.2.0
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ${{ vars.NUGET_PUBLISH_USER }}
 
