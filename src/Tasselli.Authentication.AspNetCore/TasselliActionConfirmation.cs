@@ -499,13 +499,15 @@ internal sealed class ActionConfirmationState
 {
     private const int MaximumLimitEntries = 10_000;
 
-    private readonly ConcurrentDictionary<(string, string), long> _limits =
-        new();
+    private readonly ConcurrentDictionary<
+        (string, string, string),
+        long
+    > _claims = new();
 
     private int _pipeline;
 
     // The networks that sent the expected header to an endpoint without an
-    // action. _limits holds the subjects.
+    // action. _claims holds the subjects.
     internal SourceSignalState ExpectedHeaders { get; } = new();
 
     internal bool PipelineReady => Volatile.Read(ref _pipeline) == 1;
@@ -513,8 +515,9 @@ internal sealed class ActionConfirmationState
     internal bool TryMarkPipeline() =>
         Interlocked.CompareExchange(ref _pipeline, 1, 0) == 0;
 
-    // True at most once per subject, action and clock hour.
-    internal bool TryClaimLimitSignal(
+    // True at most once per rule, subject, action and clock hour.
+    internal bool TryClaimSignal(
+        string rule,
         string subjectKey,
         string action,
         DateTimeOffset now
@@ -523,17 +526,17 @@ internal sealed class ActionConfirmationState
         long hour = now.ToUnixTimeSeconds() / 3600;
         // At the cap the whole set goes: a subject may signal twice in that
         // hour, and the memory stays bounded without a scan per call.
-        if (_limits.Count >= MaximumLimitEntries)
+        if (_claims.Count >= MaximumLimitEntries)
         {
-            _limits.Clear();
+            _claims.Clear();
         }
         while (true)
         {
-            if (_limits.TryAdd((subjectKey, action), hour))
+            if (_claims.TryAdd((rule, subjectKey, action), hour))
             {
                 return true;
             }
-            if (!_limits.TryGetValue((subjectKey, action), out long seen))
+            if (!_claims.TryGetValue((rule, subjectKey, action), out long seen))
             {
                 continue;
             }
@@ -541,12 +544,18 @@ internal sealed class ActionConfirmationState
             {
                 return false;
             }
-            if (_limits.TryUpdate((subjectKey, action), hour, seen))
+            if (_claims.TryUpdate((rule, subjectKey, action), hour, seen))
             {
                 return true;
             }
         }
     }
+
+    internal void ReleaseSignal(
+        string rule,
+        string subjectKey,
+        string action
+    ) => _claims.TryRemove((rule, subjectKey, action), out _);
 }
 
 // Runs the endpoint checks once, after every endpoint is mapped

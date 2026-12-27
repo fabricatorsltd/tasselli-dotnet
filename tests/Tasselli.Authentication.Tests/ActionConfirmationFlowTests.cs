@@ -1225,6 +1225,63 @@ public sealed partial class SessionHttpTests
         Assert.Equal("New", projects.Items[id].Name);
     }
 
+    // The same refused ticket again: one signal for each rule and one row for
+    // each ticket in an hour, whatever the number of requests.
+    [Fact]
+    public async Task ARefusedTicketSentAgainIsReportedOnceAnHour()
+    {
+        await using var host = new HttpFixture();
+        var projects = new Projects();
+        var signals = new RecordingSignalWriter { Full = true };
+        await StartProjectsAsync(host, projects, signals);
+        ActionConfirmationFixture store = ActionStore(host);
+        Guid id = projects.Add("Billing API");
+        string path = "/projects/" + id + "/rename";
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        string[] tickets =
+        [
+            (await store.VerifiedAsync(store.Ask() with { Subject = Target }))
+                .Item2
+                .Value,
+            (await store.VerifiedAsync(store.Ask() with { Subject = Target }))
+                .Item2
+                .Value,
+        ];
+        // A queue that is full takes the signal later.
+        await SendAsync(tickets[0]);
+        Assert.Empty(signals.Signals);
+        signals.Full = false;
+
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            await SendAsync(tickets[0]);
+            await SendAsync(tickets[1]);
+            await SendAsync(tickets[0][..23] + new string('A', 43));
+        }
+
+        Assert.Equal(
+            [
+                SecurityRules.ActionTicketForeign,
+                SecurityRules.ActionTicketSecret,
+            ],
+            signals.Signals.Select(signal => signal.Rule)
+        );
+        Assert.Equal(
+            2,
+            await store.EventsAsync("Authentication.ActionTicketRejected")
+        );
+
+        async Task SendAsync(string ticket)
+        {
+            using HttpResponseMessage refused = await caller.SendAsync(
+                path,
+                new { name = "New" },
+                (TicketHeader, ticket)
+            );
+            Assert.False(refused.IsSuccessStatusCode);
+        }
+    }
+
     [Fact]
     public async Task AnotherSubjectsTicketIsRejected()
     {

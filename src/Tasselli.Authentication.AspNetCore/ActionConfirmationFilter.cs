@@ -89,6 +89,8 @@ internal sealed partial class ActionConfirmationFilter(
     internal const string LoggerName =
         "Tasselli.Authentication.ActionConfirmation";
 
+    private const string RejectedRow = "rejected-row";
+
     internal TasselliActionConfirmationMetadata Metadata { get; } = metadata;
 
     internal async ValueTask<object?> InvokeAsync(
@@ -279,39 +281,43 @@ internal sealed partial class ActionConfirmationFilter(
                             StatusCodes.Status409Conflict
                         );
                     case ActionTicketStatus.Consumed:
-                        Signal(
+                        SignalOnce(
                             http,
                             SecurityRules.ActionTicketReplay,
                             SecuritySeverity.High,
                             subject,
-                            action
+                            action,
+                            clock.GetUtcNow()
                         );
                         reason = "expired";
                         break;
                     case ActionTicketStatus.Foreign:
-                        await store.RecordRejectedTicketAsync(
+                        await RecordRejectedOnceAsync(
+                            services,
+                            store,
                             lookup,
-                            subject,
-                            session.Id,
+                            session,
                             clock.GetUtcNow(),
                             cancellationToken
                         );
-                        Signal(
+                        SignalOnce(
                             http,
                             SecurityRules.ActionTicketForeign,
                             SecuritySeverity.High,
                             subject,
-                            action
+                            action,
+                            clock.GetUtcNow()
                         );
                         reason = "expired";
                         break;
                     case ActionTicketStatus.WrongSecret:
-                        Signal(
+                        SignalOnce(
                             http,
                             SecurityRules.ActionTicketSecret,
                             SecuritySeverity.Medium,
                             subject,
-                            action
+                            action,
+                            clock.GetUtcNow()
                         );
                         reason = "expired";
                         break;
@@ -592,6 +598,67 @@ internal sealed partial class ActionConfirmationFilter(
         Error error,
         int status
     ) => new ActionDenial(error, status, options.WriteDenial);
+
+    // Once per person, action and hour on each node: a client that sends the
+    // same bad ticket again says nothing new.
+    private static void SignalOnce(
+        HttpContext http,
+        string rule,
+        SecuritySeverity severity,
+        AuthenticationSubject subject,
+        string action,
+        DateTimeOffset now
+    )
+    {
+        ActionConfirmationState state =
+            http.RequestServices.GetRequiredService<ActionConfirmationState>();
+        string key = AuthenticationRules.SubjectKey(subject);
+        if (
+            state.TryClaimSignal(rule, key, action, now)
+            && !Signal(http, rule, severity, subject, action)
+        )
+        {
+            // A full queue takes it at the next request.
+            state.ReleaseSignal(rule, key, action);
+        }
+    }
+
+    // The audit row of a foreign ticket, once per session that presents it,
+    // ticket and hour on each node. A row that could not be written is tried
+    // again.
+    private static async Task RecordRejectedOnceAsync(
+        IServiceProvider services,
+        IActionConfirmationStore store,
+        ActionTicketLookup lookup,
+        SessionState session,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ActionConfirmationState state =
+            services.GetRequiredService<ActionConfirmationState>();
+        string presenter = session.Id.ToString("N");
+        string ticket = lookup.ConfirmationId!;
+        if (!state.TryClaimSignal(RejectedRow, presenter, ticket, now))
+        {
+            return;
+        }
+        try
+        {
+            await store.RecordRejectedTicketAsync(
+                lookup,
+                session.Authentication.Subject,
+                session.Id,
+                now,
+                cancellationToken
+            );
+        }
+        catch
+        {
+            state.ReleaseSignal(RejectedRow, presenter, ticket);
+            throw;
+        }
+    }
 
     private static IResult StoreUnavailable(
         TasselliActionConfirmationOptions options
@@ -947,7 +1014,8 @@ internal sealed partial class ActionConfirmationFilter(
                 issued.Status == ActionIssueStatus.WindowExceeded
                 && services
                     .GetRequiredService<ActionConfirmationState>()
-                    .TryClaimLimitSignal(
+                    .TryClaimSignal(
+                        SecurityRules.ActionChallengeLimit,
                         AuthenticationRules.SubjectKey(login.Subject),
                         Metadata.Action,
                         clock.GetUtcNow()

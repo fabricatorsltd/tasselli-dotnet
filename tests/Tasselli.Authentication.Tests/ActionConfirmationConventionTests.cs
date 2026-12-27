@@ -566,18 +566,18 @@ public sealed class ActionConfirmationConventionTests
         )!;
         object state = Activator.CreateInstance(type, nonPublic: true)!;
         MethodInfo claim = type.GetMethod(
-            "TryClaimLimitSignal",
+            "TryClaimSignal",
             BindingFlags.NonPublic | BindingFlags.Instance
         )!;
         var limits = (System.Collections.ICollection)
             type.GetField(
-                        "_limits",
+                        "_claims",
                         BindingFlags.NonPublic | BindingFlags.Instance
                     )!
                 .GetValue(state)!;
         var now = new DateTimeOffset(2026, 1, 1, 10, 0, 0, TimeSpan.Zero);
         bool Claim(string subject) =>
-            (bool)claim.Invoke(state, [subject, "a", now])!;
+            (bool)claim.Invoke(state, ["rule", subject, "a", now])!;
 
         Assert.True(Claim("subject-0"));
         Assert.False(Claim("subject-0"));
