@@ -22,6 +22,42 @@ adapter with `AddTasselliModuleDbContext<TContext>()`. A module asks the resulti
 `IModuleDbContextFactory` for a new context. The caller owns async disposal and
 any transaction it starts.
 
+### Several contexts
+
+Give each context a key when the host has more than one, for example a control
+database and a documents database:
+
+```csharp
+builder.Services.AddDbContextFactory<ControlDbContext>(options => options.UseNpgsql(control));
+builder.Services.AddDbContextFactory<DocumentsDbContext>(options => options.UseNpgsql(documents));
+builder.Services.AddTasselliModuleDbContext<ControlDbContext>("control");
+builder.Services.AddTasselliModuleDbContext<DocumentsDbContext>("documents");
+```
+
+A module names the key, not the context type:
+
+```csharp
+public sealed class ArchiveModule(
+    [FromKeyedServices("documents")] IModuleDbContextFactory databases);
+```
+
+- One key names one context. The same registration twice is accepted; another context
+  under the same key throws `InvalidOperationException`.
+- The registration without a key still accepts one context, and a host can use it next
+  to the keyed ones. A module that asks for the factory without a key gets that one.
+- With [a database per tenant](doc:tenant-databases#a-database-per-tenant), the key of
+  the tenant context opens the database of the running tenant at each call, and throws
+  `TenantRequiredException` outside a tenant. The key of the account context always
+  opens the account database.
+- What you register for a context type holds for that type only. With
+  [rows of many tenants](doc:tenant-isolation#worked-example-one-database), call
+  `AddTasselliTenantRows<TContext>` for each context that holds them, and likewise
+  `AddTasselliAuditTrail<TContext>` for each context with audited records.
+- A `ModuleModelSet` registered as a service is the same for every context that takes
+  it. When the contexts have different modules, give each its own set.
+
+### Transactions
+
 The adapter does not join two independently created contexts into one transaction.
 If one use case must write several modules atomically, the trusted orchestration
 must deliberately use the same context/transaction or the provider's explicit

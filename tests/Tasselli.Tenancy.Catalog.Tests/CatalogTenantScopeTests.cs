@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Scoping;
+using Tasselli.Infrastructure.Persistence;
 using Tasselli.Tenancy.Catalog;
 
 namespace Tasselli.Integrations.Tests;
@@ -104,6 +105,55 @@ public sealed class CatalogTenantScopeTests
                 scope.ServiceProvider.GetRequiredService<TenantDb>()
             );
         }
+    }
+
+    // The modules keep one factory for each key while the tenants change.
+    [Fact]
+    public async Task A_keyed_module_factory_follows_the_running_tenant()
+    {
+        await using CatalogFixture fixture = await CatalogFixture.CreateAsync(
+            false,
+            "a",
+            "b"
+        );
+        IHost host = await fixture.StartAsync(after: services =>
+            services
+                .AddTasselliModuleDbContext<AccountDb>("account")
+                .AddTasselliModuleDbContext<TenantDb>("tenant")
+        );
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+        IModuleDbContextFactory account =
+            scope.ServiceProvider.GetRequiredKeyedService<IModuleDbContextFactory>(
+                "account"
+            );
+        IModuleDbContextFactory tenant =
+            scope.ServiceProvider.GetRequiredKeyedService<IModuleDbContextFactory>(
+                "tenant"
+            );
+
+        foreach (string id in (string[])["a", "b", "a"])
+        {
+            await host.Scope()
+                .RunAsync(
+                    id,
+                    async token =>
+                    {
+                        await using DbContext own =
+                            await tenant.CreateDbContextAsync(token);
+                        Assert.Equal(id, await own.OwnerAsync());
+                        await using DbContext shared =
+                            await account.CreateDbContextAsync(token);
+                        Assert.IsType<AccountDb>(shared);
+                    },
+                    CancellationToken.None
+                );
+        }
+
+        await Assert.ThrowsAsync<TenantRequiredException>(() =>
+            tenant.CreateDbContextAsync()
+        );
+        await using DbContext outside = await account.CreateDbContextAsync();
+        Assert.Equal(2, await outside.Set<TenantDatabaseRecord>().CountAsync());
     }
 
     [Fact]

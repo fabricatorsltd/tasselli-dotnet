@@ -503,6 +503,10 @@
 - `AuditModelSnapshot.Describe` accetta anche un solo tipo di entità e restituisce il
   blocco di quel record, per un test che ne fissa uno solo. L'intero modello viene
   comunque controllato.
+- `AddTasselliModuleDbContext<TContext>(key)` registra una factory dei context dei moduli
+  per ognuno dei diversi context di un container; un modulo la chiede con
+  `[FromKeyedServices(key)] IModuleDbContextFactory`. La registrazione senza chiave
+  accetta ancora un solo context. Vedi la guida `module-persistence`.
 
 ## 0.39.2 (2026-12-24)
 

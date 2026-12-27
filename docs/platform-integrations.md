@@ -161,7 +161,9 @@ shared `DbContext` without exposing the host's concrete context type to modules.
 The host registers its existing `IDbContextFactory<TContext>` and calls
 `AddTasselliModuleDbContext<TContext>()` to add the scoped adapter. Repeating
 the same registration is idempotent; selecting a different context or conflicting
-factory registration fails instead of silently selecting one. A missing host EF
+factory registration fails instead of silently selecting one. A host with several
+contexts registers each with a key, `AddTasselliModuleDbContext<TContext>("documents")`,
+and a module asks for that key with `FromKeyedServices`. A missing host EF
 factory fails DI resolution. Registration does not open or configure a database.
 
 The caller disposes each context and owns its transaction/unit of work. Operations

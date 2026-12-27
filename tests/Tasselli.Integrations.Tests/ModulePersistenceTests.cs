@@ -126,6 +126,69 @@ public sealed class ModulePersistenceTests
         );
     }
 
+    [Fact]
+    public async Task EachKeyOpensItsOwnContext()
+    {
+        var services = new ServiceCollection();
+        services.AddDbContextFactory<ControlContext>(options =>
+            options.UseSqlite("Data Source=control.db")
+        );
+        services.AddDbContextFactory<DocumentsContext>(options =>
+            options.UseSqlite("Data Source=documents.db")
+        );
+        // The factory without a key comes between the others: neither order
+        // may matter.
+        services.AddTasselliModuleDbContext<DocumentsContext>("documents");
+        services.AddTasselliModuleDbContext<ControlContext>();
+        services.AddTasselliModuleDbContext<ControlContext>("control");
+        await using ServiceProvider provider = services.BuildServiceProvider(
+            new ServiceProviderOptions
+            {
+                ValidateScopes = true,
+                ValidateOnBuild = true,
+            }
+        );
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+
+        await using DbContext plain = await scope
+            .ServiceProvider.GetRequiredService<IModuleDbContextFactory>()
+            .CreateDbContextAsync();
+        await using DbContext control = await Keyed("control");
+        await using DbContext documents = await Keyed("documents");
+
+        Assert.IsType<ControlContext>(plain);
+        Assert.IsType<ControlContext>(control);
+        Assert.IsType<DocumentsContext>(documents);
+        Assert.Equal(
+            "Data Source=documents.db",
+            documents.Database.GetConnectionString()
+        );
+
+        Task<DbContext> Keyed(string key) =>
+            scope
+                .ServiceProvider.GetRequiredKeyedService<IModuleDbContextFactory>(
+                    key
+                )
+                .CreateDbContextAsync();
+    }
+
+    [Fact]
+    public void AKeyNamesOneContext()
+    {
+        var services = new ServiceCollection();
+        services.AddTasselliModuleDbContext<ControlContext>("control");
+        services.AddTasselliModuleDbContext<ControlContext>("control");
+
+        Assert.Single(services);
+        Assert.Throws<InvalidOperationException>(() =>
+            services.AddTasselliModuleDbContext<DocumentsContext>("control")
+        );
+        Assert.Throws<ArgumentException>(() =>
+            services.AddTasselliModuleDbContext<DocumentsContext>(" ")
+        );
+        Assert.Single(services);
+    }
+
     private static async Task VerifyFactoryAsync(
         Action<DbContextOptionsBuilder> configure
     )
@@ -182,6 +245,14 @@ public sealed class ModulePersistenceTests
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
             ModuleModels.ApplyTo(modelBuilder);
     }
+
+    private sealed class ControlContext(
+        DbContextOptions<ControlContext> options
+    ) : DbContext(options);
+
+    private sealed class DocumentsContext(
+        DbContextOptions<DocumentsContext> options
+    ) : DbContext(options);
 
     private sealed class NoteModel : IModuleModel
     {

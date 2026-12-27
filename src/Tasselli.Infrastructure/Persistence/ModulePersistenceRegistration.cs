@@ -18,6 +18,7 @@ public static class ModulePersistenceRegistration
         if (
             services.Any(value =>
                 value.ServiceType == typeof(IModuleDbContextFactory)
+                && !value.IsKeyedService
                 && (
                     value.ImplementationType != implementation
                     || value.Lifetime != ServiceLifetime.Scoped
@@ -33,6 +34,44 @@ public static class ModulePersistenceRegistration
             IModuleDbContextFactory,
             ModuleDbContextFactory<TContext>
         >();
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the scoped adapter of one of several contexts under a key. A
+    /// module asks for it with FromKeyedServices and the same key; the factory
+    /// without a key does not change. One key names one context: another
+    /// context under it throws InvalidOperationException.
+    /// </summary>
+    public static IServiceCollection AddTasselliModuleDbContext<TContext>(
+        this IServiceCollection services,
+        string key
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        Type implementation = typeof(ModuleDbContextFactory<TContext>);
+        if (
+            services.Any(value =>
+                value.ServiceType == typeof(IModuleDbContextFactory)
+                && value.IsKeyedService
+                && key.Equals(value.ServiceKey)
+                && (
+                    value.KeyedImplementationType != implementation
+                    || value.Lifetime != ServiceLifetime.Scoped
+                )
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                $"A different module context factory is registered with the key {key}."
+            );
+        }
+        services.TryAddKeyedScoped<
+            IModuleDbContextFactory,
+            ModuleDbContextFactory<TContext>
+        >(key);
         return services;
     }
 

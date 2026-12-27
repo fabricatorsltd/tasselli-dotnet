@@ -467,6 +467,10 @@
   subject here. A host without access sees no change.
 - `AuditModelSnapshot.Describe` also takes one entity type and returns the block of that
   record alone, for a test that pins a single record. The whole model is still checked.
+- `AddTasselliModuleDbContext<TContext>(key)` registers a module context factory for each
+  of several contexts in one container; a module asks for it with
+  `[FromKeyedServices(key)] IModuleDbContextFactory`. The registration without a key
+  still accepts one context. See the guide `module-persistence`.
 
 ## 0.39.2 (2026-12-24)
 
