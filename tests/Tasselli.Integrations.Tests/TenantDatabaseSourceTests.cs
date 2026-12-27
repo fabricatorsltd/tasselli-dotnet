@@ -271,6 +271,67 @@ public sealed class TenantDatabaseSourceTests
     }
 
     [Fact]
+    public async Task A_tenant_never_gets_another_index()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(false);
+        host.Listed = () => [new("a", 1), new("Secret", 2)];
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+
+        // Also when it was gone in between, and in another spelling.
+        host.Listed = () => [new("a", 1)];
+        Assert.Equal([0, 1], await IndexesAsync(router));
+        foreach (string back in new[] { "Secret", "sECRET " })
+        {
+            host.Listed = () => [new("a", 1), new(back, 3)];
+            HostTenantListException refused =
+                await Assert.ThrowsAsync<HostTenantListException>(() =>
+                    IndexesAsync(router)
+                );
+            Assert.StartsWith(
+                "The tenant of index 3 had index 2 before",
+                refused.Message,
+                StringComparison.Ordinal
+            );
+        }
+        host.Listed = () => [new("a", 1), new("Secret", 2), new("c", 3)];
+        Assert.Equal([0, 1, 2, 3], await IndexesAsync(router));
+    }
+
+    [Fact]
+    public async Task A_read_that_ends_after_a_newer_one_changes_nothing()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(false);
+        host.Listed = () => [new("a", 1)];
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+        var started = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var hold = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        host.Reading = _ =>
+        {
+            started.SetResult();
+            return hold.Task;
+        };
+        Task<short[]> older = IndexesAsync(router);
+        await started.Task.WaitAsync(Wait);
+        host.Reading = null;
+        host.Listed = () => [new("a", 1) { Suspended = true }, new("b", 2)];
+        Assert.Equal([0, 1, 2], await IndexesAsync(router));
+
+        // The older read answers with what it found.
+        host.Listed = () => [new("a", 1)];
+        hold.SetResult();
+        Assert.Equal([0, 1], await older.WaitAsync(Wait));
+
+        int reads = host.Reads;
+        Assert.False(router.AcceptsDispatch(new(1)));
+        Assert.Equal((short)2, (await router.ForTenantAsync("b", None))?.Index);
+        Assert.Equal(reads, host.Reads);
+    }
+
+    [Fact]
     public async Task A_role_the_host_did_not_declare_is_never_opened()
     {
         await using HostTenants host = await HostTenants.CreateAsync(
@@ -469,6 +530,18 @@ public sealed class TenantDatabaseSourceTests
             Assert.Throws<ObjectDisposedException>(() => wrong.Model);
         }
 
+        // With the lease that the host attached, also when the host fails.
+        host.Opens = null;
+        host.Names = _ => "b";
+        await RefusedAsync();
+        Assert.Equal(0, host.Pools["a"].Rented);
+        host.Names = _ => throw new DatabaseBusyException();
+        await Assert.ThrowsAsync<DatabaseBusyException>(() =>
+            router.OpenAsync(new(1), default, None).AsTask()
+        );
+        Assert.Equal(0, host.Pools["a"].Rented);
+        host.Names = null;
+
         // Given twice, it is still in use by the first caller.
         await using WorkerDb once = host.Worker("a");
         host.Opens = _ => once;
@@ -481,6 +554,51 @@ public sealed class TenantDatabaseSourceTests
             Assert.ThrowsAsync<InvalidOperationException>(() =>
                 router.OpenAsync(new(1), default, None).AsTask()
             );
+    }
+
+    [Fact]
+    public async Task A_context_given_to_two_openings_at_once_goes_to_one()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+        await using WorkerDb shared = host.Worker("a");
+        host.Opens = _ => shared;
+        var asked = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        using var hold = new ManualResetEventSlim();
+        int calls = 0;
+        host.Names = _ =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                asked.SetResult();
+                Assert.True(hold.Wait(Wait));
+            }
+            return "a";
+        };
+
+        // The first opening is between the look and its answer.
+        Task<DbContext> first = Task.Run(async () =>
+            await router.OpenAsync(new(1), default, None)
+        );
+        await asked.Task.WaitAsync(Wait);
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                router.OpenAsync(new(1), default, None).AsTask()
+            );
+        }
+        finally
+        {
+            hold.Set();
+        }
+
+        Assert.Same(shared, await first.WaitAsync(Wait));
+        _ = shared.Model;
     }
 
     [Fact]

@@ -15,6 +15,7 @@ internal sealed class HostTenantRouter<TAccount> : ITenantDatabaseRouter
 {
     private static readonly TenantDatabase Account = new(0);
 
+    private readonly Lock _claiming = new();
     private readonly ConditionalWeakTable<DbContext, Tag> _opened = [];
 
     // Why the last opening of a database as a role failed.
@@ -324,41 +325,53 @@ internal sealed class HostTenantRouter<TAccount> : ITenantDatabaseRouter
             );
         }
         // Not disposed: whoever got it first still uses it.
-        if (
-            _opened.TryGetValue(context, out Tag? tag)
-            && tag.Lease == context.ContextId
-        )
+        if (!Claim(context, entry))
         {
             throw new InvalidOperationException(
                 "ITenantDatabaseSource.OpenAsync answered a context that it had already given; it creates a new one at each call."
             );
         }
-        string? fault = null;
         try
         {
-            fault =
+            string? fault =
                 context is TAccount
                     ? "ITenantDatabaseSource.OpenAsync answered a context of the account type for a tenant; the two need different types."
                 : _source.Value.TenantOf(context) is { } named
                 && !IsSame(named, entry.TenantId)
                     ? "ITenantDatabaseSource.OpenAsync answered the context of another tenant."
                 : null;
-            if (fault is null)
+            if (fault is not null)
             {
-                _opened.AddOrUpdate(
-                    context,
-                    new(entry.Index, entry.TenantId, context.ContextId)
-                );
-                return;
+                throw new InvalidOperationException(fault);
             }
         }
         catch
         {
+            _opened.Remove(context);
             await context.DisposeAsync();
             throw;
         }
-        await context.DisposeAsync();
-        throw new InvalidOperationException(fault);
+    }
+
+    // Looks and tags in one step: two openings can get one context at the same
+    // time. False when it carries the tag of its present lease.
+    private bool Claim(DbContext context, TenantDatabaseEntry entry)
+    {
+        lock (_claiming)
+        {
+            if (
+                _opened.TryGetValue(context, out Tag? tag)
+                && tag.Lease == context.ContextId
+            )
+            {
+                return false;
+            }
+            _opened.AddOrUpdate(
+                context,
+                new(entry.Index, entry.TenantId, context.ContextId)
+            );
+            return true;
+        }
     }
 
     private sealed class Tag(short index, string tenantId, DbContextId lease)

@@ -78,6 +78,11 @@ internal sealed partial class HostTenantList : IDisposable
     // Every tenant that had an index in this process, also after it left the
     // list: its rows and tokens still name the index.
     private readonly Dictionary<short, string> _owners = [];
+
+    // The other way round, with the ids compared as in one list.
+    private readonly Dictionary<string, short> _indexes = new(
+        StringComparer.OrdinalIgnoreCase
+    );
     private readonly CancellationToken _stopped;
     private volatile HostTenantSnapshot? _current;
     private Task<bool>? _extra;
@@ -362,6 +367,7 @@ internal sealed partial class HostTenantList : IDisposable
             foreach (TenantDatabaseEntry? entry in entries)
             {
                 _owners[entry!.Index] = entry.TenantId;
+                _indexes[entry.TenantId.TrimEnd()] = entry.Index;
             }
             if (_current is null || _current.Number < number)
             {
@@ -397,6 +403,12 @@ internal sealed partial class HostTenantList : IDisposable
                     StringComparison.Ordinal
                 )
                     ? $"Index {entry.Index} belonged to another tenant; an index is never given to a second one."
+                : _indexes.TryGetValue(
+                    entry.TenantId.TrimEnd(),
+                    out short before
+                )
+                && before != entry.Index
+                    ? $"The tenant of index {entry.Index} had index {before} before; the index of a tenant never changes."
                 : null;
             if (fault is not null)
             {
