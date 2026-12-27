@@ -692,6 +692,9 @@
 - Aggiunti `SealMailPassword` e `OpenMailPassword`, a scelta: una password SMTP o IMAP
   salvata si usa solo per il server per cui è stata salvata. Sigilla una volta ognuna
   di quelle già salvate (vedi la guida alla posta in uscita).
+- Una mail che non rispetta le regole di una mail è `Rejected`, e il suo elemento
+  dell'outbox `Failed`. Note di aggiornamento: `SubmitAsync` dei nostri trasporti
+  lanciava `ArgumentException`.
 
 ## 0.39.2 (2026-12-24)
 

@@ -127,7 +127,9 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
         GoogleServiceAccountToken? used = null;
         try
         {
-            MailMessageComposer.RequireSender(_allowedSenders, message);
+            MailRefusal.Run(message, () =>
+                MailMessageComposer.RequireSender(_allowedSenders, message)
+            );
             return await GmailSend.SubmitAsync(
                 _http,
                 _root,

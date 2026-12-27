@@ -493,7 +493,7 @@ public sealed class MailAttachmentResolutionTests
     }
 
     [Fact]
-    public async Task ADirectSendRefusesAnInvalidShapeWithArgumentException()
+    public async Task ADirectSendRejectsAnInvalidShape()
     {
         var source = new FakeSource();
         await using GraphServer server = await GraphServer.StartAsync();
@@ -503,12 +503,14 @@ public sealed class MailAttachmentResolutionTests
             authority,
             source
         );
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            transport.SubmitAsync(
-                authority.Connection,
-                Mail(Reference("a.exe", "r1", Bytes(10)))
-            )
-        );
+        MailSubmissionException error =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                transport.SubmitAsync(
+                    authority.Connection,
+                    Mail(Reference("a.exe", "r1", Bytes(10)))
+                )
+            );
+        Assert.Equal(MailFailure.Rejected, error.Failure);
         Assert.Empty(source.Requests);
         Assert.Empty(server.Requests);
     }

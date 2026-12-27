@@ -52,15 +52,20 @@ public sealed class GraphSystemMailTests
             tokens,
             source
         );
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            transport.SubmitAsync(
-                Message() with
-                {
-                    HtmlBody = "<p>No reference</p>",
-                    InlineImages = [new("logo", "image/gif", [.. "GIF89a"u8])],
-                }
-            )
-        );
+        MailSubmissionException error =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                transport.SubmitAsync(
+                    Message() with
+                    {
+                        HtmlBody = "<p>No reference</p>",
+                        InlineImages =
+                        [
+                            new("logo", "image/gif", [.. "GIF89a"u8]),
+                        ],
+                    }
+                )
+            );
+        Assert.Equal(MailFailure.Rejected, error.Failure);
         Assert.Empty(tokens.Requests);
         Assert.Empty(graph.Requests);
     }
@@ -284,16 +289,14 @@ public sealed class GraphSystemMailTests
         }
         else
         {
-            Exception error = await Assert.ThrowsAnyAsync<Exception>(() =>
-                transport.SubmitAsync(message)
-            );
+            MailSubmissionException error =
+                await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                    transport.SubmitAsync(message)
+                );
             Assert.True(
-                error is ArgumentException
-                    || error
-                        is MailSubmissionException
-                        {
-                            Failure: MailFailure.AccessDenied,
-                        }
+                error.Failure
+                    is MailFailure.AccessDenied
+                        or MailFailure.Rejected
             );
             Assert.Empty(tokens.Requests);
             Assert.Empty(graph.Requests);

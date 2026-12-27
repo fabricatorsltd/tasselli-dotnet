@@ -149,7 +149,9 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
         CancellationToken cancellationToken
     )
     {
-        MailMessageComposer.RequireConnection(connection, Provider, message);
+        MailRefusal.Run(message, () =>
+            MailMessageComposer.RequireConnection(connection, Provider, message)
+        );
         if (
             connection.Authentication
                 is not (

@@ -92,7 +92,9 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
         GraphApplicationToken? used = null;
         try
         {
-            MailMessageComposer.RequireSender(_allowedSenders, message);
+            MailRefusal.Run(message, () =>
+                MailMessageComposer.RequireSender(_allowedSenders, message)
+            );
             return await GraphSendMail.SubmitAsync(
                 _http,
                 _root,

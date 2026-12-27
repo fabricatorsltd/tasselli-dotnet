@@ -109,16 +109,12 @@ public sealed class GoogleSystemMailTests
             Assert.Single(server.Uploads);
             return;
         }
-        Exception error = await Assert.ThrowsAnyAsync<Exception>(() =>
-            transport.SubmitAsync(message)
-        );
+        MailSubmissionException error =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                transport.SubmitAsync(message)
+            );
         Assert.True(
-            error is ArgumentException
-                || error
-                    is MailSubmissionException
-                    {
-                        Failure: MailFailure.AccessDenied,
-                    }
+            error.Failure is MailFailure.AccessDenied or MailFailure.Rejected
         );
         Assert.Empty(server.TokenRequests);
         Assert.Empty(server.Uploads);
@@ -480,15 +476,17 @@ public sealed class GoogleSystemMailTests
         await using GoogleServer server = await GoogleServer.StartAsync();
         using GoogleServiceAccountTokenSource source = server.Source();
         using GoogleSystemMailTransport transport = Transport(server, source);
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            transport.SubmitAsync(
-                Message() with
-                {
-                    HtmlBody = "<p>No reference</p>",
-                    InlineImages = [new("logo", "image/png", Png)],
-                }
-            )
-        );
+        MailSubmissionException error =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                transport.SubmitAsync(
+                    Message() with
+                    {
+                        HtmlBody = "<p>No reference</p>",
+                        InlineImages = [new("logo", "image/png", Png)],
+                    }
+                )
+            );
+        Assert.Equal(MailFailure.Rejected, error.Failure);
         Assert.Empty(server.TokenRequests);
         Assert.Empty(server.Uploads);
     }

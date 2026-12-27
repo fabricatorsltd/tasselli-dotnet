@@ -74,7 +74,9 @@ Current submission bounds are 50 total To/Cc/Bcc recipients, 10 ReplyTo addresse
 50 References, 200 characters per message/thread ID and 500 subject characters.
 Message size follows the byte policy below.
 Header/address controls and default immutable collections
-are rejected before external submission. No arbitrary headers are accepted; the only
+are rejected before external submission: the send fails with `Rejected`, which the
+outbox does not try again. Every line break of the text and the HTML is sent as CR LF.
+No arbitrary headers are accepted; the only
 extra body parts are the bounded [inline images](doc:connected-mail#inline-images) and
 the bounded [attachments](doc:connected-mail#attachments).
 SMTP keeps blind recipients in its envelope without exposing a Bcc wire header;
@@ -181,7 +183,8 @@ var mail = new OutgoingMail(
 ```
 
 `MailMessageComposer.Create` validates every image before any token request or
-network call and throws `ArgumentException` when a rule fails:
+network call and throws `ArgumentException` when a rule fails, which a send reports
+as `MailSubmissionException` with `Rejected`:
 
 - inline images require `HtmlBody`; the HTML must contain `cid:<Content-ID>` for
   every image. The `cid:` scheme matches in any case, the ID itself exactly, and
@@ -425,8 +428,8 @@ The checks run in this order, before any token request or network call:
    ceiling and, for SMTP, the server's `SIZE`, as for any mail.
 4. For Graph, the request ceiling, or the [large-mail flow](doc:connected-mail#large-mail-over-microsoft-graph).
 
-A failure in 1 or 2, or a shape rule, is `ArgumentException` for a direct send
-and `MailAttachmentException` with `NotAllowed` or `TooLarge` from the outbox
+A failure in 1 or 2, or a shape rule, is `MailSubmissionException` with `Rejected`
+for a direct send and `MailAttachmentException` with `NotAllowed` or `TooLarge` from the outbox
 writer and the resolver. A failure in 3 or 4 is `MailSubmissionException` with
 `MessageTooLarge`, which the outbox classifier fails without a retry. Nothing is
 truncated, split or sent without its file.
@@ -812,12 +815,12 @@ public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection
 - **Leave the address to the rule.** The name is resolved again when the
   connection opens, so a check of the address here does not decide where it
   goes.
-- **Limit the network as well.** Let the nodes that send connected mail open
-  connections to public addresses only, with a firewall or a network policy, and
-  name each internal server they need as an exception.
 - **Tie the password to its server.** `OpenMailPassword` refuses a server the
   password was not [sealed for](doc:mail-setup#store-the-password-of-a-connection),
   so a changed host never receives the old password.
+- **Limit the network as well.** Let the nodes that send connected mail open
+  connections to public addresses only, with a firewall or a network policy, and
+  name each internal server they need as an exception.
 - **Choose the ports and the security yourself.** Do not take
   `UnencryptedTrustedRelay`, `UnencryptedLoopback` or a relaxed certificate
   policy from the customer's settings.

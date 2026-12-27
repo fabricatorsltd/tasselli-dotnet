@@ -141,17 +141,22 @@ public sealed class ConnectedSmtpTransport(
         CancellationToken cancellationToken
     )
     {
-        MailMessageComposer.RequireConnection(connection, Provider, message);
+        MailRefusal.Run(message, () =>
+            MailMessageComposer.RequireConnection(connection, Provider, message)
+        );
         MailAttachmentPolicy policy = attachmentPolicy
             ?? MailAttachmentPolicy.Default;
-        using MailAttachmentResolution attachments =
-            await MailTransportAttachments.ResolveAsync(
-                message,
-                attachmentSource,
-                policy,
-                connection.DatabaseIndex,
-                cancellationToken
-            );
+        using MailAttachmentResolution attachments = await MailRefusal.RunAsync(
+            message,
+            () =>
+                MailTransportAttachments.ResolveAsync(
+                    message,
+                    attachmentSource,
+                    policy,
+                    connection.DatabaseIndex,
+                    cancellationToken
+                )
+        );
         ResolvedSmtpConnection profile = await MailHostCall.RunAsync(
             () =>
                 _access.ResolveAsync(
@@ -161,9 +166,8 @@ public sealed class ConnectedSmtpTransport(
                 ),
             cancellationToken
         );
-        using MimeMessage mime = MailMessageComposer.Create(
-            attachments.Mail,
-            policy
+        using MimeMessage mime = MailRefusal.Run(message, () =>
+            MailMessageComposer.Create(attachments.Mail, policy)
         );
         SmtpMailTransport transport = Transport(profile);
         return await SmtpOperation.RunAsync(

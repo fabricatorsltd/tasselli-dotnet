@@ -87,8 +87,9 @@ I limiti di invio attuali sono 50 destinatari complessivi To/Cc/Bcc,
 conversazione e 500 caratteri per l'oggetto. La dimensione del messaggio segue
 la policy in byte qui sotto. Prima dell'invio
 esterno vengono rifiutati i caratteri di controllo negli header e negli
-indirizzi e le collezioni immutabili con valore predefinito. Non sono
-accettati header arbitrari; le sole parti aggiuntive sono le
+indirizzi e le collezioni immutabili con valore predefinito: l'invio fallisce con
+`Rejected`, che l'outbox non riprova. Ogni a capo del testo e dell'HTML viene inviato
+come CR LF. Non sono accettati header arbitrari; le sole parti aggiuntive sono le
 [immagini inline](doc:connected-mail#inline-images) con i loro limiti e gli [allegati](doc:connected-mail#attachments) con i loro limiti. SMTP mantiene i destinatari nascosti
 nella busta del messaggio senza un header Bcc sul canale. Graph riceve
 l'header MIME Bcc per elaborare i propri destinatari. Bcc è escluso dalle
@@ -212,7 +213,7 @@ var mail = new OutgoingMail(
 
 `MailMessageComposer.Create` convalida ogni immagine prima di qualsiasi richiesta
 di token o chiamata di rete e genera `ArgumentException` quando una regola non è
-rispettata:
+rispettata; un invio la riporta come `MailSubmissionException` con `Rejected`:
 
 - le immagini inline richiedono `HtmlBody`; l'HTML deve contenere
   `cid:<Content-ID>` per ogni immagine. Lo schema `cid:` corrisponde senza
@@ -473,8 +474,8 @@ o chiamata di rete:
 4. Per Graph, il limite della richiesta, oppure il [flusso per mail
    grandi](doc:connected-mail#large-mail-over-microsoft-graph).
 
-Un errore al punto 1 o 2, o una regola di forma, è `ArgumentException` per un invio
-diretto e `MailAttachmentException` con `NotAllowed` o `TooLarge` dal writer
+Un errore al punto 1 o 2, o una regola di forma, è `MailSubmissionException` con
+`Rejected` per un invio diretto e `MailAttachmentException` con `NotAllowed` o `TooLarge` dal writer
 dell'outbox e dal resolver. Un errore al punto 3 o 4 è `MailSubmissionException` con
 `MessageTooLarge`, che il classificatore dell'outbox fa fallire senza nuovo
 tentativo. Nulla viene troncato, diviso o inviato senza il suo file.
@@ -889,11 +890,11 @@ public async Task<SmtpConnectionSettings> ResolveAsync(MailConnection connection
 - **Lascia l'indirizzo alla regola.** Il nome viene risolto di nuovo quando si
   apre la connessione, quindi un controllo dell'indirizzo fatto qui non decide
   dove va.
-- **Limita anche la rete.** Lascia che i nodi che inviano la posta collegata
 - **Lega la password al suo server.** `OpenMailPassword` rifiuta un server per cui
   la password non è stata
   [sigillata](doc:mail-setup#store-the-password-of-a-connection), quindi un host
   cambiato non riceve mai la vecchia password.
+- **Limita anche la rete.** Lascia che i nodi che inviano la posta collegata
   aprano connessioni solo verso indirizzi pubblici, con un firewall o una policy
   di rete, e indica come eccezione ogni server interno che serve.
 - **Scegli tu le porte e la sicurezza.** Non prendere dalle impostazioni del

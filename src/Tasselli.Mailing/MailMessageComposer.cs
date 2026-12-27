@@ -128,7 +128,7 @@ public static class MailMessageComposer
         if (
             !allowedSenders.Any(allowed =>
                 string.Equals(
-                    Address(allowed).Address,
+                    Allowed(allowed),
                     sender,
                     StringComparison.OrdinalIgnoreCase
                 )
@@ -490,6 +490,27 @@ public static class MailMessageComposer
             !MailboxAddress.TryParse(value, out MailboxAddress? address)
             || address.Route.Count > 0
         )
+    // Every line of a body ends with CR LF: servers do not agree on what a CR
+    // or an LF alone means. Attachments and images keep their bytes.
+    private static string Lines(string text) =>
+        LineBreak().Replace(text, "\r\n");
+
+    [GeneratedRegex("\r\n|\r|\n")]
+    private static partial Regex LineBreak();
+
+    // An entry nobody can read is an error of the connection, not of the mail.
+    private static string Allowed(string sender)
+    {
+        try
+        {
+            return Address(sender).Address;
+        }
+        catch (ArgumentException)
+        {
+            throw new MailSubmissionException(MailFailure.InvalidConfiguration);
+        }
+    }
+
         {
             throw new ArgumentException("Invalid mailbox address.");
         }

@@ -105,16 +105,17 @@ public sealed class SmtpMailTransport(
         try
         {
             using MailAttachmentResolution attachments =
-                await MailTransportAttachments.ResolveAsync(
-                    message,
-                    attachmentSource,
-                    _policy,
-                    null,
-                    cancellationToken
+                await MailRefusal.RunAsync(message, () =>
+                    MailTransportAttachments.ResolveAsync(
+                        message,
+                        attachmentSource,
+                        _policy,
+                        null,
+                        cancellationToken
+                    )
                 );
-            using MimeMessage mime = MailMessageComposer.Create(
-                attachments.Mail,
-                _policy
+            using MimeMessage mime = MailRefusal.Run(message, () =>
+                MailMessageComposer.Create(attachments.Mail, _policy)
             );
             return await SmtpOperation.RunAsync(
                 submitting =>

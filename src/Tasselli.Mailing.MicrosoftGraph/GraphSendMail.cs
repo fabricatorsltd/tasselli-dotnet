@@ -43,17 +43,19 @@ internal static class GraphSendMail
         CancellationToken cancellationToken
     )
     {
-        using MailAttachmentResolution attachments =
-            await MailTransportAttachments.ResolveAsync(
-                message,
-                attachmentSource,
-                policy,
-                databaseIndex,
-                cancellationToken
-            );
-        using MimeMessage mime = MailMessageComposer.Create(
-            attachments.Mail,
-            policy
+        using MailAttachmentResolution attachments = await MailRefusal.RunAsync(
+            message,
+            () =>
+                MailTransportAttachments.ResolveAsync(
+                    message,
+                    attachmentSource,
+                    policy,
+                    databaseIndex,
+                    cancellationToken
+                )
+        );
+        using MimeMessage mime = MailRefusal.Run(message, () =>
+            MailMessageComposer.Create(attachments.Mail, policy)
         );
         FormatOptions format = FormatOptions.Default.Clone();
         format.NewLineFormat = NewLineFormat.Dos;

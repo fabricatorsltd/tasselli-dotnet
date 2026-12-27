@@ -196,6 +196,47 @@ public sealed class ConnectedSmtpTests
         }
     }
 
+    [Fact]
+    public async Task ASenderListNobodyCanReadIsAnErrorOfTheConnection()
+    {
+        MailAuthority authority = Authority(1);
+        var transport = new ConnectedSmtpTransport(
+            authority,
+            authority,
+            TimeProvider.System
+        );
+        async Task<MailFailure> FailureAsync(
+            MailConnection connection,
+            OutgoingMail mail
+        ) =>
+            (
+                await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                    transport.SubmitAsync(connection, mail)
+                )
+            ).Failure;
+
+        Assert.Equal(
+            MailFailure.InvalidConfiguration,
+            await FailureAsync(
+                authority.Connection with
+                {
+                    AllowedSenders = ["not an address, at all"],
+                },
+                Message()
+            )
+        );
+        Assert.Equal(
+            MailFailure.Rejected,
+            await FailureAsync(
+                authority.Connection,
+                Message() with
+                {
+                    From = "not an address, at all",
+                }
+            )
+        );
+    }
+
     private static MailAuthority Authority(
         int port,
         MailAuthentication mode = MailAuthentication.Anonymous

@@ -98,7 +98,9 @@ public sealed class ConnectedGmailTransport
         CancellationToken cancellationToken
     )
     {
-        MailMessageComposer.RequireConnection(connection, Provider, message);
+        MailRefusal.Run(message, () =>
+            MailMessageComposer.RequireConnection(connection, Provider, message)
+        );
         if (
             connection.Authentication != MailAuthentication.DelegatedOAuth
             || !GmailSend.IsMailbox(connection.MailboxId)

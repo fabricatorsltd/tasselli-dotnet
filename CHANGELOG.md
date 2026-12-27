@@ -632,6 +632,8 @@
   `LocalizedMailTemplates.MaximumSubjectLength` is 500, the limit of every transport.
 - Add the opt-in `SealMailPassword` and `OpenMailPassword`: a stored mail password is
   used only for the server it was saved for. Seal each stored one once (mail setup).
+- A mail that breaks the rules of a mail is `Rejected`, and its outbox item `Failed`.
+  Upgrade notes: `SubmitAsync` of our transports threw `ArgumentException` for it.
 
 ## 0.39.2 (2026-12-24)
 
