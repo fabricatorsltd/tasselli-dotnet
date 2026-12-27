@@ -1414,7 +1414,10 @@ anche le righe scadute della persona e tutte quelle finite tranne le dieci più 
 
 ### Il worker
 
-Ogni processo esegue una verifica alla volta, la più vecchia per prima.
+Ogni processo esegue una verifica alla volta. Le partizioni si alternano, e ognuna dà la
+sua richiesta più vecchia, quindi le richieste di un tenant non trattengono gli altri per
+più di una verifica per processo. Una partizione per cui lavora già un altro processo
+viene per ultima.
 
 | Opzione | Predefinito | Limiti |
 | --- | --- | --- |

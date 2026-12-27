@@ -1333,7 +1333,10 @@ rows of the person and all but the ten newest finished ones.
 
 ### The worker
 
-Each process runs one verification at a time, the oldest first.
+Each process runs one verification at a time. The partitions take turns, and each one
+gives its oldest request, so the requests of one tenant do not hold back the others by
+more than one verification for each process. A partition that another process works for
+comes last.
 
 | Option | Default | Limits |
 | --- | --- | --- |

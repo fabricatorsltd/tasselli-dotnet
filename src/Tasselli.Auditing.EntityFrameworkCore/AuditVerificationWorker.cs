@@ -10,7 +10,8 @@ using Tasselli.Application.Auditing;
 
 namespace Tasselli.Auditing.EntityFrameworkCore;
 
-// Runs one verification at a time, the oldest first. A claim is one
+// Runs one verification at a time: the partitions take turns, and each gives
+// its oldest one. A claim is one
 // conditional update, and every later write is keyed by its lease token, so a
 // worker that lost the lease or whose row is gone writes nothing.
 internal sealed class AuditVerificationWorker<TContext>(
@@ -27,7 +28,17 @@ internal sealed class AuditVerificationWorker<TContext>(
     internal static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
     internal static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(1);
 
+    // Another process can take the first ones meanwhile.
+    private const int Candidates = 10;
+
     private static readonly TimeSpan MarkTimeout = TimeSpan.FromSeconds(30);
+
+    // When this process last claimed a verification of a partition. SQL Server
+    // can group names that differ by case, which then share a turn.
+    private readonly Dictionary<string, long> _served = new(
+        StringComparer.OrdinalIgnoreCase
+    );
+    private long _lastTurn;
 
     internal TimeSpan RenewEvery { get; init; } = TimeSpan.FromSeconds(30);
 
@@ -148,15 +159,18 @@ internal sealed class AuditVerificationWorker<TContext>(
                 || row.State == AuditVerificationState.Running
                     && row.LeaseExpiresUtcTicks <= now
             );
-        Guid[] candidates = await set.AsNoTracking()
-            .Where(claimable)
-            .OrderBy(row => row.CreatedUtcTicks)
-            .ThenBy(row => row.Id)
-            .Select(row => row.Id)
-            .Take(10)
-            .ToArrayAsync(cancellationToken);
+        List<(Guid Id, string Partition)> candidates = await CandidatesAsync(
+            set.AsNoTracking().Where(claimable),
+            set.AsNoTracking()
+                .Where(row =>
+                    row.State == AuditVerificationState.Running
+                    && row.LeaseExpiresUtcTicks > now
+                ),
+            now,
+            cancellationToken
+        );
         var token = Guid.NewGuid();
-        foreach (Guid id in candidates)
+        foreach ((Guid id, string partition) in candidates)
         {
             long? until = now + Lease.Ticks;
             long expires = now + options.Value.Retention.Ticks;
@@ -187,6 +201,8 @@ internal sealed class AuditVerificationWorker<TContext>(
                     ) == 1
             )
             {
+                _lastTurn = Math.Max(now, _lastTurn + 1);
+                _served[partition] = _lastTurn;
                 // Claimed: read it whatever the host does, so that a stop
                 // gives it back.
                 using var limit = new CancellationTokenSource(MarkTimeout);
@@ -199,6 +215,82 @@ internal sealed class AuditVerificationWorker<TContext>(
         }
         return null;
     }
+
+    // The oldest verifications of the partition that waits longest for its
+    // turn, then those of the next ones; a partition that another process works
+    // for comes last. Many persons of one tenant wait
+    // behind each other and not in front of another tenant.
+    private async Task<List<(Guid Id, string Partition)>> CandidatesAsync(
+        IQueryable<AuditVerificationRecord> claimable,
+        IQueryable<AuditVerificationRecord> running,
+        long now,
+        CancellationToken cancellationToken
+    )
+    {
+        // Longer than any row waits, so a turn that old decides nothing.
+        long forgotten = now - options.Value.Retention.Ticks;
+        foreach (
+            string partition in _served
+                .Where(turn => turn.Value < forgotten)
+                .Select(turn => turn.Key)
+                .ToArray()
+        )
+        {
+            _served.Remove(partition);
+        }
+        var chains = await claimable
+            .GroupBy(row => row.ChainId)
+            .Select(group => new
+            {
+                ChainId = group.Key,
+                Oldest = group.Min(row => row.CreatedUtcTicks),
+            })
+            .ToListAsync(cancellationToken);
+        if (chains.Count == 0)
+        {
+            return [];
+        }
+        var busy = (
+            await running
+                .Select(row => row.ChainId)
+                .Distinct()
+                .ToListAsync(cancellationToken)
+        )
+            .Select(Partition)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var candidates = new List<(Guid Id, string Partition)>();
+        foreach (
+            var turn in chains
+                .GroupBy(
+                    chain => Partition(chain.ChainId),
+                    StringComparer.OrdinalIgnoreCase
+                )
+                .OrderBy(turn => busy.Contains(turn.Key))
+                .ThenBy(turn => _served.GetValueOrDefault(turn.Key))
+                .ThenBy(turn => turn.Min(chain => chain.Oldest))
+        )
+        {
+            string[] ids = [.. turn.Select(chain => chain.ChainId)];
+            Guid[] rows = await claimable
+                .Where(row => ids.Contains(row.ChainId))
+                .OrderBy(row => row.CreatedUtcTicks)
+                .ThenBy(row => row.Id)
+                .Select(row => row.Id)
+                .Take(Candidates - candidates.Count)
+                .ToArrayAsync(cancellationToken);
+            candidates.AddRange(rows.Select(id => (id, turn.Key)));
+            if (candidates.Count >= Candidates)
+            {
+                break;
+            }
+        }
+        return candidates;
+    }
+
+    private static string Partition(string chainId) =>
+        AuditChains.TryParse(chainId, out _, out string partition)
+            ? partition
+            : chainId;
 
     private async Task RunAsync(
         AuditVerificationRecord row,

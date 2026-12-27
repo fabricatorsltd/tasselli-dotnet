@@ -152,6 +152,19 @@ public sealed class AuditVerificationTests
     public Task PostgresOneOfTwoWorkersClaimsARow() => TwoWorkers(true);
 
     [Fact]
+    public Task ThePartitionsTakeTurns() => Turns(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresThePartitionsTakeTurns() => Turns(true);
+
+    [Fact]
+    public Task APartitionAnotherWorkerWorksForComesLast() => Busy(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAPartitionAnotherWorkerWorksForComesLast() =>
+        Busy(true);
+
+    [Fact]
     public Task ARowOfADeadWorkerIsClaimedAgain() => DeadWorker(false);
 
     [PostgresFact, Trait("Category", "Postgres")]
@@ -557,6 +570,80 @@ public sealed class AuditVerificationTests
         bool[] ran = await Task.WhenAll(runs).WaitAsync(Guard);
         Assert.Single(ran, value => value);
         Assert.Equal(1, await f.EventsAsync());
+    }
+
+    private static async Task Turns(bool postgres)
+    {
+        await using VerificationFixture f =
+            await VerificationFixture.CreateAsync(postgres);
+        await WaitAsync(f, "a", "a", "a", "b");
+        using AuditVerificationWorker<VerificationContext> worker = f.Worker();
+        var served = new List<string>();
+        for (int run = 0; run < 4; run++)
+        {
+            HashSet<Guid> before = await DoneAsync();
+            Assert.True(await worker.RunOnceAsync(default));
+            HashSet<Guid> after = await DoneAsync();
+            served.Add(
+                (await f.RowsAsync())
+                    .Single(row =>
+                        after.Contains(row.Id) && !before.Contains(row.Id)
+                    )
+                    .PersonKey
+            );
+        }
+        Assert.Equal(["p0", "p3", "p1", "p2"], served);
+
+        // The last one served waits behind one that has had its turn before.
+        await WaitAsync(f, "a", "b");
+        Assert.True(await worker.RunOnceAsync(default));
+        Assert.Equal(
+            "Access:a",
+            (await f.RowsAsync())
+                .Single(row => row.State == AuditVerificationState.Waiting)
+                .ChainId
+        );
+
+        async Task<HashSet<Guid>> DoneAsync() =>
+            [
+                .. (await f.RowsAsync())
+                    .Where(row => row.State == AuditVerificationState.Done)
+                    .Select(row => row.Id),
+            ];
+    }
+
+    private static async Task Busy(bool postgres)
+    {
+        await using VerificationFixture f =
+            await VerificationFixture.CreateAsync(postgres);
+        List<Guid> ids = await WaitAsync(f, "a", "a", "b");
+        await AbandonAsync(f, ids[0], attempts: 1);
+        Assert.True(await f.RunAsync());
+        Assert.Equal(
+            ids[1],
+            (await f.RowsAsync())
+                .Single(row => row.State == AuditVerificationState.Waiting)
+                .Id
+        );
+    }
+
+    // One verification for each partition named, each of another person.
+    private static async Task<List<Guid>> WaitAsync(
+        VerificationFixture f,
+        params string[] partitions
+    )
+    {
+        var ids = new List<Guid>();
+        foreach (string partition in partitions)
+        {
+            AuditVerificationStart start = await f.Verifications.StartAsync(
+                new("Access:" + partition, new("p" + ids.Count, null)),
+                default
+            );
+            ids.Add(start.Status!.Id);
+            f.Database.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        return ids;
     }
 
     private static async Task DeadWorker(bool postgres)
