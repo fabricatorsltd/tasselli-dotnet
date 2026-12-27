@@ -69,8 +69,9 @@ mail.
   and [notifications](doc:notifications) with an inbox, realtime and mail delivery.
 - Data and collaboration: [tenant isolation](doc:tenant-isolation),
   [tenant databases](doc:tenant-databases),
-  [single-use emailed intents](doc:one-time-intents) and
-  [document presence](doc:presence).
+  [single-use emailed intents](doc:one-time-intents),
+  [document presence](doc:presence) and
+  [workflows drawn at run time](doc:workflows).
 - Runtime: [presentation](doc:presentation-localization) with a zoned
   calendar-day clock, and [observability](doc:observability), which reads the
   standard `OTEL_*` variables to

@@ -41,6 +41,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Definizioni dei workflow disegnati a runtime, ancora senza store e route | `Tasselli.Workflows` | [Riferimento](doc:api.tasselli.workflows) |
 | Workflow disegnati a runtime: definizioni, e lo store che muove le entità, ancora senza bozze e route | `Tasselli.Workflows`, `Tasselli.Workflows.EntityFrameworkCore` | [Riferimento](doc:api.tasselli.workflows) |
 | Workflow disegnati a runtime: definizioni, lo store che muove le entità, e le route di un editor | `Tasselli.Workflows`, `Tasselli.Workflows.EntityFrameworkCore`, `Tasselli.Workflows.AspNetCore` | [Riferimento](doc:api.tasselli.workflows) |
+| Workflow disegnati a runtime: definizioni, lo store che muove le entità, e le route di un editor | `Tasselli.Workflows`, `Tasselli.Workflows.EntityFrameworkCore`, `Tasselli.Workflows.AspNetCore` | [Lasciare che gli amministratori disegnino i workflow](doc:workflows) |
 | Rilevamento delle intrusioni | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
 | CLI dell'esercitazione di sicurezza | `Tasselli.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
 | CLI di verifica offline degli export di audit | `Tasselli.Auditing.Tool` | [Verificare un'esportazione](doc:audit-trail#verify-an-export) |
