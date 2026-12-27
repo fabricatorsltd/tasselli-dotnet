@@ -16,60 +16,14 @@ public sealed class AuditCaptureSaveTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task ASaveInsideASaveKeepsEveryEntry(bool first, bool sync)
+    public Task ASaveInsideASaveKeepsEveryEntry(bool first, bool sync) =>
+        SaveInsideASave(false, first, sync);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresASaveInsideASaveKeepsEveryEntry()
     {
-        await using var f = new AuditFixture();
-        await f.InitializeAsync();
-        var again = new SaveAgain(db =>
-        {
-            db.Set<AuditCounter>().Local.Single().Name = "C-2";
-            db.Add(new AuditBatch { Name = "B-1" });
-        });
-        using (f.Scope.RunAs(AuditFixture.Staff))
-        {
-            await using AuditTestContext db = With(f, again, first);
-            await using IDbContextTransaction transaction =
-                await db.Database.BeginTransactionAsync();
-            db.Add(new AuditCounter { Name = "C-1" });
-            if (sync)
-            {
-#pragma warning disable CA1849 // The synchronous save is what is tested.
-                db.SaveChanges();
-#pragma warning restore CA1849
-            }
-            else
-            {
-                await db.SaveChangesAsync();
-            }
-            await transaction.CommitAsync();
-        }
-        Assert.True(again.Done);
-        List<AuditEntryRecord> entries = await f.EntriesAsync();
-        Assert.Equal(3, entries.Count);
-        AuditEntryRecord created = entries.Single(entry =>
-            entry.EntityType == "counter" && entry.Action == AuditAction.Created
-        );
-        Assert.Equal("[1]", created.EntityKey);
-        Assert.Equal(
-            "C-1",
-            AuditCaptureTests
-                .Fields(created)["Name"]
-                .GetProperty("new")
-                .GetString()
-        );
-        AuditEntryRecord modified = entries.Single(entry =>
-            entry.Action == AuditAction.Modified
-        );
-        Assert.Equal(
-            "C-1",
-            AuditCaptureTests
-                .Fields(modified)["Name"]
-                .GetProperty("old")
-                .GetString()
-        );
-        Assert.Contains(entries, entry => entry.EntityType == "batch");
-        await using AuditTestContext check = f.CreateDbContext();
-        Assert.Equal(3, await check.Set<AuditPendingRecord>().CountAsync());
+        await SaveInsideASave(true, true, false);
+        await SaveInsideASave(true, false, false);
     }
 
     // The records of the first save are no longer tracked by the second.
@@ -127,8 +81,12 @@ public sealed class AuditCaptureSaveTests
     }
 
     // The interceptor gives up on its own save, and the caller's goes on.
-    [Fact]
-    public async Task AFailedSaveInsideASaveLeavesTheEntryOfTheFirst()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedSaveInsideASaveLeavesTheEntryOfTheFirst(
+        bool retries
+    )
     {
         await using var f = new AuditFixture();
         await f.InitializeAsync();
@@ -141,6 +99,7 @@ public sealed class AuditCaptureSaveTests
         var again = new SaveAgain(db => db.Add(new AuditNote { Id = note.Id }))
         {
             Forgives = true,
+            Retries = retries,
         };
         using (f.Scope.RunAs(AuditFixture.Staff))
         {
@@ -152,6 +111,7 @@ public sealed class AuditCaptureSaveTests
             await transaction.CommitAsync();
         }
         Assert.True(again.Failed);
+        Assert.Equal(retries, again.Retried);
         AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
         Assert.Equal(AuditAction.Created, entry.Action);
     }
@@ -190,6 +150,47 @@ public sealed class AuditCaptureSaveTests
         );
     }
 
+    // The owned rows that go away still name their owner.
+    [Fact]
+    public async Task AnOwnedValueReplacedOrRemovedIsAChangeOfItsOwner()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Add(
+                    new AuditBatch
+                    {
+                        Address = new() { City = "Bari" },
+                        Lines =
+                        {
+                            new() { Sku = "a" },
+                            new() { Sku = "b" },
+                        },
+                    }
+                );
+                await db.SaveChangesAsync();
+            }
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                AuditBatch batch = await db.Set<AuditBatch>().SingleAsync();
+                batch.Address = new() { City = "Lecce" };
+                await db.SaveChangesAsync();
+                batch.Address = null;
+                await db.SaveChangesAsync();
+                batch.Lines.RemoveAt(0);
+                await db.SaveChangesAsync();
+                batch.Lines.Clear();
+                await db.SaveChangesAsync();
+            }
+        }
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(5, entries.Count);
+        Assert.Single(entries.Select(entry => entry.EntityKey).Distinct());
+    }
+
     [Fact]
     public async Task AChangeOfAnOwnedValueWithoutItsOwnerIsRefused()
     {
@@ -213,16 +214,85 @@ public sealed class AuditCaptureSaveTests
         }
     }
 
+    private static async Task SaveInsideASave(
+        bool server,
+        bool first,
+        bool sync
+    )
+    {
+        await using var f = new AuditFixture(server);
+        await f.InitializeAsync();
+        var again = new SaveAgain(db =>
+        {
+            db.Set<AuditCounter>().Local.Single().Name = "C-2";
+            db.Add(new AuditBatch { Name = "B-1" });
+        });
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = With(f, again, first);
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            db.Add(new AuditCounter { Name = "C-1" });
+            if (sync)
+            {
+#pragma warning disable CA1849 // The synchronous save is what is tested.
+                db.SaveChanges();
+#pragma warning restore CA1849
+            }
+            else
+            {
+                await db.SaveChangesAsync();
+            }
+            await transaction.CommitAsync();
+        }
+        Assert.True(again.Done);
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(3, entries.Count);
+        AuditEntryRecord created = entries.Single(entry =>
+            entry.EntityType == "counter" && entry.Action == AuditAction.Created
+        );
+        Assert.Equal("[1]", created.EntityKey);
+        Assert.Equal(
+            "C-1",
+            AuditCaptureTests
+                .Fields(created)["Name"]
+                .GetProperty("new")
+                .GetString()
+        );
+        AuditEntryRecord modified = entries.Single(entry =>
+            entry.Action == AuditAction.Modified
+        );
+        Assert.Equal(
+            "C-1",
+            AuditCaptureTests
+                .Fields(modified)["Name"]
+                .GetProperty("old")
+                .GetString()
+        );
+        Assert.Contains(entries, entry => entry.EntityType == "batch");
+        await using AuditTestContext check = f.CreateDbContext();
+        Assert.Equal(3, await check.Set<AuditPendingRecord>().CountAsync());
+    }
+
     private static AuditTestContext With(
         AuditFixture f,
         IInterceptor interceptor,
         bool first
     )
     {
-        DbContextOptionsBuilder<AuditTestContext> options =
-            new DbContextOptionsBuilder<AuditTestContext>().UseSqlite(
-                "Data Source=" + f.Path + ";Pooling=False"
+        var options = new DbContextOptionsBuilder<AuditTestContext>();
+        if (f.Postgres)
+        {
+            using AuditTestContext database = f.CreateDbContext();
+            TestServer.UseConnection(
+                options,
+                database.Database.GetConnectionString()!
             );
+        }
+        else
+        {
+            options.UseSqlite("Data Source=" + f.Path + ";Pooling=False");
+        }
         if (first)
         {
             options.AddInterceptors(interceptor);
@@ -262,6 +332,10 @@ public sealed class AuditCaptureSaveTests
         : SaveChangesInterceptor
     {
         public bool Forgives { get; init; }
+
+        public bool Retries { get; init; }
+
+        public bool Retried { get; private set; }
 
         public bool Done { get; private set; }
 
@@ -303,6 +377,14 @@ public sealed class AuditCaptureSaveTests
                 foreach (EntityEntry entry in error.Entries)
                 {
                     entry.State = EntityState.Detached;
+                }
+                if (Retries)
+                {
+                    eventData.Context!.Add(new AuditNote());
+                    await eventData.Context!.SaveChangesAsync(
+                        cancellationToken
+                    );
+                    Retried = true;
                 }
             }
             return result;

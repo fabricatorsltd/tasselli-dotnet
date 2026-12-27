@@ -655,8 +655,8 @@
   request does not name its length.
 - The guide of native apps ties the attestation of a device key to its public key. If
   your verifier follows it, change it and the app; it can accept both for a while.
-- The audit trail compares the keys of owners as EF Core does, and keeps the entry of
-  an insert when another interceptor saves again.
+- The audit trail keeps every entry when an interceptor saves again. Upgrade note: an
+  owned value changed without its owner is refused (`Audit.DisconnectedUpdate`).
 - An audit CSV skips only entries under a verified retirement and marks every formula.
   Upgrade note: `AuditChainVerifier.VerifyAsync` reports unsigned entries.
 - The recovery after a restore says how many events the history has and how recent it

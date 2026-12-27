@@ -549,6 +549,9 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             // completes when the caller of this one goes on.
             state.Deferred.Clear();
             state.Deferred.AddRange(state.Carried);
+            state.Inserted.UnionWith(
+                state.Carried.Select(item => item.Root.Entry.Entity)
+            );
             state.Carried.Clear();
             state.Uncounted = 0;
             state.Candidates.Clear();

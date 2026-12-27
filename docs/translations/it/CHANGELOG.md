@@ -721,8 +721,8 @@
 - La guida delle app native lega l'attestazione di una chiave del dispositivo alla sua
   chiave pubblica. Se il tuo verificatore segue la guida, cambia lui e l'app: nel
   frattempo può accettare entrambe le forme.
-- L'audit trail confronta le chiavi dei proprietari come fa EF Core, e conserva la
-  voce di un inserimento quando un altro interceptor salva di nuovo.
+- L'audit trail tiene ogni voce se un interceptor salva di nuovo. Aggiornamento: un
+  valore owned modificato senza proprietario è rifiutato (`Audit.DisconnectedUpdate`).
 - Un CSV dell'audit salta solo voci sotto un ritiro verificato e segna ogni formula.
   Nota di aggiornamento: `AuditChainVerifier.VerifyAsync` segnala voci non firmate.
 - Il recupero dopo un ripristino dice quanti eventi ha la history e quanto è recente,

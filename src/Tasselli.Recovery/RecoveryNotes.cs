@@ -77,7 +77,7 @@ internal static class RecoveryNotes
         && run.Request.StoppedAt - newest > Gap + skew
             ? string.Create(
                 CultureInfo.InvariantCulture,
-                $"Warning: the history ends at {newest.UtcDateTime:u} and the old system stopped at {run.Request.StoppedAt!.Value.UtcDateTime:u}. When its last entries are lost, or it went back with the database, what they said is not repeated: compare it with its source before you start the hosts."
+                $"Warning: the history ends at {newest.UtcDateTime:u} and the stop instant of this run is {run.Request.StoppedAt!.Value.UtcDateTime:u}. When its last entries are lost, or it went back with the database, what they said is not repeated: compare it with its source before you start the hosts."
             )
             : null;
 
