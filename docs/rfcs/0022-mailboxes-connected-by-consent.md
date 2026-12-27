@@ -234,8 +234,9 @@ public interface IMailboxConsentCompletion
    the finish together.
 3. **Redirect.** The person always chooses the account (`prompt=select_account`).
    Google also gets `access_type=offline` and `prompt=consent`, without which a
-   returning person brings no refresh token. `LoginHint` fills in an address and
-   proves nothing.
+   returning person brings no refresh token. `LoginHint` fills in an address at
+   Google and proves nothing. Microsoft does not accept it beside `select_account`, so it
+   is left out there.
 4. **Callback.** Checks the state, its cookie and `iss`. Google announces `iss`, so
    an answer of Google without it is [refused
    too](https://www.rfc-editor.org/rfc/rfc9207#section-2.4). The code is not used yet.
