@@ -662,8 +662,8 @@
   un nodo con l'orologio indietro, e registra la creazione. Note di aggiornamento:
   nessuna modifica da fare.
 - La conferma delle azioni segnala un ticket rifiutato una volta all'ora per persona e
-  azione su ogni nodo, e ne scrive la riga di audit una volta all'ora per ticket. Note
-  di aggiornamento: nessuna modifica da fare.
+  azione su ogni nodo, e ne scrive la riga di audit una volta all'ora per sessione e
+  ticket. Note di aggiornamento: nessuna modifica da fare.
 - Una frase di conferma digitata si confronta senza i caratteri che nessuno vede, come
   quelli a larghezza zero e i trattini morbidi. Note di aggiornamento: nessuna
   modifica da fare.
@@ -682,10 +682,6 @@
   solo per maiuscole o spazi finali fallisce.
 - Dopo una lettura fallita della regola di accesso di un tenant, le sue richieste
   ricevono la stessa risposta per 2 secondi prima che lo store venga riletto.
-- In una condizione di un workflow `contains` guarda i primi 4.000 caratteri di un
-  valore (RFC 0023).
-- Con l'audit trail, la voce di un workflow creato con il seed o pubblicato ha
-  `definition-sha256`, lo SHA-256 della definizione conservata (RFC 0023).
 - L'oggetto generato di una mail più lungo di 500 caratteri viene tagliato invece di
   far fallire l'invio. `LocalizedMailTemplates.MaximumSubjectLength` è 500, il limite
   di ogni trasporto.
@@ -697,7 +693,8 @@
   lanciava `ArgumentException`.
 - Ogni a capo nel testo e nell'HTML di una mail viene inviato come CR LF.
 - Con `TemplateOutputKind.Html`, ai caratteri `&`, `<`, `>`, `"` e `'` nei nomi dei
-  campi si applica l'escape come ai valori, quando un template li stampa.
+  campi si applica l'escape come ai valori, quando un template li stampa. Note di
+  aggiornamento: togli `html.escape` da un nome, e confrontane uno con `&amp;`.
 - Un indirizzo nuovo confermato revoca anche i link di accesso e di reset inviati
   prima. Chiama anche `RevokeForSubjectAsync(subject)`, dopo che il tuo codice ha
   cambiato l'indirizzo.

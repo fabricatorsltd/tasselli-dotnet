@@ -622,9 +622,10 @@ if (file is not null)
 posta firmata. Tasselli non verifica alcuna firma.
 
 **Esegui sempre il dispose di un download.** Un nodo apre due connessioni per una
-connessione di casella, e solo una per un download, così intanto l'importazione va
-avanti. Con un download lasciato aperto, il successivo aspetta e fallisce come
-`Unavailable`. Un download dimenticato finisce da solo solo dopo 10 minuti.
+connessione di casella, e solo una per un download, così intanto elenco e lettura
+vanno avanti. Apri un download alla volta: se uno resta aperto, il successivo aspetta
+e fallisce come `Unavailable`, anche quando lo apre la tua importazione. Un download
+dimenticato finisce da solo soltanto dopo 10 minuti.
 
 **Copia prima il file nel tuo archivio**, poi invialo al browser da lì. Altrimenti una
 persona con una linea lenta terrebbe fermi gli altri download di quella casella.

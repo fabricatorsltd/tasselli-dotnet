@@ -197,7 +197,9 @@ await transport.SubmitAsync(
 - The HTML body renders with the row's `HtmlKind`: `Html` escapes values, and
   `HtmlExplicitEscaping` leaves escaping to the template's `html.escape` calls.
   `Html` also escapes the characters `&`, `<`, `>`, `"` and `'` in the names of the
-  fields, for a template that prints them; a field is still found by its own name.
+  fields, for a template that prints them; a field is still found by its own name. Do
+  not add `html.escape` to a name there, and compare a name in its escaped form, such
+  as `"R&amp;D"`.
 - Escaping does not check where a link goes. Build every link in your application, or
   check that an address a person typed starts with `https://`, before it goes into the
   data.

@@ -84,8 +84,10 @@ string password = protector.OpenMailPassword(
 `scope` è l'[ambito del segreto](doc:secret-protection#protect-records-with-explicit-scope)
 e `SameServer` il tuo confronto dei tre valori. Se la riga indica un server diverso da
 quello della password, `OpenMailPassword` fallisce con `InvalidConfiguration` e non si
-apre nessuna connessione: chiedi di nuovo la password. Due regole lo mantengono vero:
+apre nessuna connessione: chiedi di nuovo la password. Tre regole lo mantengono vero:
 
+- Cambia ogni punto che legge la password: uno che usa ancora `Unprotect` riceve un
+  valore che non è solo la password.
 - Quando il campo della password è rimasto vuoto, non aprire mai il valore salvato per
   sigillarlo di nuovo per il nuovo server.
 - Un valore salvato con `Protect` non indica un server e si apre ancora per tutti.

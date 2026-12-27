@@ -603,12 +603,14 @@
   antiforgery gate. Upgrade notes: send the token or `DisableAntiforgery`.
 - In a staff impersonation the writes of `MapTasselliNotifications` answer 409
   `Impersonation.ActorRefused`. Upgrade notes: hide them there.
-- `CredentialService.IssueAsync` answers 409 with a `CredentialActor.Impersonator`.
-  Upgrade notes: set it where you allow impersonation.
+- `CredentialActor.Impersonator` names the staff member of an impersonation, and
+  `CredentialService.IssueAsync` then answers 409. Upgrade notes: set it where you
+  allow impersonation.
 - `ApiKeyRecord.Revoke` accepts an instant before the creation of the key, from a node
   whose clock is behind, and records the creation. Upgrade notes: no change to make.
-- Action confirmation reports a refused ticket, and writes its audit row, at most once
-  an hour on each node. Upgrade notes: no change to make.
+- Action confirmation reports a refused ticket once an hour for each person and action
+  on each node, and writes its audit row once an hour for each session and ticket.
+  Upgrade notes: no change to make.
 - A typed confirmation phrase is compared without the characters that nobody sees,
   such as zero-width ones and soft hyphens. Upgrade notes: no change to make.
 - A webhook id with a part after a dot that reads as a unix time, such as
@@ -624,10 +626,6 @@
   the end fails.
 - After a failed read of the access policy of a tenant, its requests get the same
   answer for 2 seconds before the store is read again.
-- In a workflow condition `contains` looks at the first 4,000 characters of a value
-  (RFC 0023).
-- With the audit trail, the entry of a seeded or published workflow has
-  `definition-sha256`, the SHA-256 of the stored definition (RFC 0023).
 - A rendered mail subject longer than 500 characters is cut instead of failing.
   `LocalizedMailTemplates.MaximumSubjectLength` is 500, the limit of every transport.
 - Add the opt-in `SealMailPassword` and `OpenMailPassword`: a stored mail password is
@@ -637,6 +635,7 @@
 - Every line break in the text and the HTML of a mail is sent as CR LF.
 - With `TemplateOutputKind.Html`, the characters `&`, `<`, `>`, `"` and `'` in the
   names of the fields are escaped like the values when a template prints them.
+  Upgrade notes: remove `html.escape` from a name, and compare one with `&amp;`.
 - A confirmed new address also revokes the login and reset links mailed before it.
   Call `RevokeForSubjectAsync(subject)` too, after your code moved the address.
 - A request for a reset or login link counts on the network limit also when the login

@@ -208,7 +208,8 @@ await transport.SubmitAsync(
   l'escape ai valori, mentre `HtmlExplicitEscaping` lascia l'escape alle
   chiamate `html.escape` del template. `Html` applica l'escape anche ai caratteri `&`,
   `<`, `>`, `"` e `'` nei nomi dei campi, per un template che li stampa; un campo si
-  trova ancora con il suo nome.
+  trova ancora con il suo nome. Lì non aggiungere `html.escape` a un nome, e
+  confronta un nome nella sua forma con l'escape, come `"R&amp;D"`.
 - L'escape non controlla dove porta un link. Costruisci ogni link nella tua
   applicazione, o controlla che un indirizzo scritto da una persona inizi con
   `https://`, prima di metterlo nei dati.

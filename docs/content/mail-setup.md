@@ -78,8 +78,10 @@ string password = protector.OpenMailPassword(
 `scope` is the [scope of the secret](doc:secret-protection#protect-records-with-explicit-scope)
 and `SameServer` your comparison of the three values. If the row names another server
 than the password, `OpenMailPassword` fails with `InvalidConfiguration` and no
-connection is opened: ask for the password again. Two rules keep this true:
+connection is opened: ask for the password again. Three rules keep this true:
 
+- Change every place that reads the password: one that still uses `Unprotect` gets a
+  value that is not the password alone.
 - When the password field was left empty, never open the stored value to seal it
   again for the new server.
 - A value stored with `Protect` names no server and still opens for any. Seal these
