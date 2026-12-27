@@ -42,6 +42,11 @@ the ID token still ties the code to the browser that asked for it. OAuth has no 
 an OAuth driver with `AllowPkceDisabled` stops the start with an `ArgumentException`, and
 a definition that turns PKCE off is refused. A server that does not know PKCE ignores
 the extra parameters, as the OAuth specification asks.
+
+Both settings are part of the fingerprint of the binding. When you change either, a
+sign-in under way begins again, and links stay. If your `IExternalProviderSecretSource`
+compares the fingerprint, save the definition with a new `Revision` and its secret for the
+new binding, or sign-ins fail for lack of a secret.
 The driver must also explicitly permit OIDC reauthentication before a tenant
 configuration can enable it. OAuth never supplies fresh authentication evidence.
 

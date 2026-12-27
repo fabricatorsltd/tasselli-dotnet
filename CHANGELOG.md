@@ -647,15 +647,14 @@
   password, such as one that signs in only with a passkey, gets no reset link.
 - `Email.Create` refuses control and invisible characters, a final line break and
   `<>,;`. Upgrade note: look for stored addresses with them if you read them with it.
-- Upgrade note: an OAuth 2 driver with `AllowPkceDisabled` stops the start. Set
-  `UsePkce = true` in the definitions that select it, then remove it from the driver.
+- Upgrade note: an OAuth 2 driver with `AllowPkceDisabled` stops the start. Remove it
+  and set `UsePkce = true`; this [changes the binding](doc:runtime-external-login).
 - A refused sign-in through a runtime provider logs its provider, its tenant and one
   fixed reason, never what the provider sent.
 - The callback of a fixed provider reads at most 32 KiB of a body, also when the
   request does not name its length.
 - The guide of native apps ties the attestation of a device key to its public key. If
-  your verifier follows the guide, change it and the app: it can accept both
-  meanwhile.
+  your verifier follows it, change it and the app; it can accept both for a while.
 
 ## 0.39.2 (2026-12-24)
 

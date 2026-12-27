@@ -39,7 +39,15 @@ PKCE è attivo per default. Per un provider OIDC che lo rifiuta, imposta
 token lega comunque il codice al browser che lo ha chiesto. OAuth non ha un nonce, quindi
 un driver OAuth con `AllowPkceDisabled` ferma l'avvio con una `ArgumentException`, e una
 definizione che disattiva PKCE viene rifiutata. Un server che non conosce PKCE ignora i
-parametri in più, come chiede la specifica OAuth. Anche la riautenticazione OIDC richiede un'abilitazione del
+parametri in più, come chiede la specifica OAuth.
+
+Entrambe le impostazioni fanno parte del fingerprint del binding. Quando ne cambi una, un
+accesso in corso ricomincia, e i collegamenti restano. Se il tuo
+`IExternalProviderSecretSource` confronta il fingerprint, salva la definizione con una
+nuova `Revision` e il suo secret per il nuovo binding, altrimenti gli accessi falliscono
+per mancanza del secret.
+
+Anche la riautenticazione OIDC richiede un'abilitazione del
 driver e della configurazione. OAuth non dimostra un'autenticazione recente.
 
 ## Adapter OAuth estendibili
