@@ -21,6 +21,13 @@ public sealed class AccessPolicyClaimTests
     private static DateTimeOffset Start => AccessPolicyTestSupport.Now;
 
     [Fact]
+    public Task ATenantIdIsComparedExactly() => ExactAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ATenantIdIsComparedExactlyOnTheTestServer() =>
+        ExactAsync(server: true);
+
+    [Fact]
     public async Task EachScopeClaimsItsOwnRow()
     {
         await using var f = new AccessStoreFixture(false);
@@ -542,5 +549,125 @@ public sealed class AccessPolicyClaimTests
             string tenantId,
             CancellationToken cancellationToken
         ) => read(tenantId, cancellationToken);
+    }
+
+    // Where the database ignores the case, a write that meets the rows of the
+    // other tenant is refused; elsewhere the two tenants have their own rows.
+    private static async Task ExactAsync(bool server)
+    {
+        const string other = "TENANT-1";
+        await using var f = new AccessStoreFixture(server)
+        {
+            IgnoreCase = !server,
+        };
+        await f.InitializeAsync();
+        EfAccessPolicyStore<AccessStoreContext> store = f.Store();
+        await store.PutZoneAsync(
+            Tenant,
+            TenantZone("office", "203.0.113.0/24"),
+            f.ByStaff,
+            default
+        );
+        await store.PutRuleAsync(
+            Tenant,
+            Rule("fresh", AccessOutcome.Deny, AccessPoint.StepUp),
+            f.ByStaff,
+            default
+        );
+        await store.PutCountriesAsync(
+            Tenant,
+            Countries(deny: ["DE"]),
+            f.ByStaff,
+            default
+        );
+        await store.PutTenantSettingsAsync(
+            Tenant,
+            new AccessTenantSettings(true),
+            f.ByStaff,
+            default
+        );
+        Assert.True(
+            await store.RecordSourceSnapshotAsync(Tenant, [], "hash", default)
+        );
+
+        AccessTenantPolicy read = await store.GetTenantPolicyAsync(
+            other,
+            default
+        );
+        Assert.Empty(read.Zones);
+        Assert.Empty(read.Rules);
+        Assert.Null(read.Countries);
+        Assert.False(read.AcceptRelaxations);
+        Assert.False(
+            (
+                await store.GetTenantSettingsAsync(other, default)
+            ).AcceptRelaxations
+        );
+
+        if (!server || TestServer.UsesSqlServer)
+        {
+            foreach (
+                Func<Task> write in (Func<Task>[])
+                    [
+                        () =>
+                            store.DeleteZoneAsync(
+                                other,
+                                "office",
+                                f.ByStaff,
+                                default
+                            ),
+                        () =>
+                            store.DeleteRuleAsync(
+                                other,
+                                "fresh",
+                                f.ByStaff,
+                                default
+                            ),
+                        () =>
+                            store.PutTenantSettingsAsync(
+                                other,
+                                new AccessTenantSettings(false),
+                                f.ByStaff,
+                                default
+                            ),
+                        () =>
+                            store.PutCountriesAsync(
+                                other,
+                                Countries(deny: ["FR"]),
+                                f.ByStaff,
+                                default
+                            ),
+                        () =>
+                            store.RecordSourceSnapshotAsync(
+                                other,
+                                [],
+                                "next",
+                                default
+                            ),
+                    ]
+            )
+            {
+                Assert.Equal(
+                    "Authentication.AccessPolicyUnavailable",
+                    (
+                        await Assert.ThrowsAsync<StrongAuthenticationException>(
+                            write
+                        )
+                    ).Code
+                );
+            }
+        }
+
+        AccessTenantPolicy kept = await store.GetTenantPolicyAsync(
+            Tenant,
+            default
+        );
+        Assert.Equal("office", Assert.Single(kept.Zones).Zone.Id);
+        Assert.Equal("fresh", Assert.Single(kept.Rules).Id);
+        Assert.Equal("DE", Assert.Single(kept.Countries!.DenyCountries));
+        Assert.True(kept.AcceptRelaxations);
+        Assert.False(
+            await store.RecordSourceSnapshotAsync(Tenant, [], "hash", default)
+        );
     }
 }

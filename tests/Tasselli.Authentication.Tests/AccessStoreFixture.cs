@@ -21,9 +21,13 @@ namespace Tasselli.Integrations.Tests;
 internal sealed class AccessStoreContext(
     DbContextOptions<AccessStoreContext> options,
     bool chain,
-    bool accessContext = false
+    bool accessContext = false,
+    bool ignoreCase = false
 ) : DbContext(options)
 {
+    // The tenant columns compare as on SQL Server, in SQLite.
+    public bool IgnoreCase { get; } = ignoreCase;
+
     public bool Chain { get; } = chain;
 
     public bool AccessContext { get; } = accessContext;
@@ -43,6 +47,17 @@ internal sealed class AccessStoreContext(
         modelBuilder.ApplyConfiguration(
             new AuthenticationAuditAccessSourceConfiguration()
         );
+        if (IgnoreCase)
+        {
+            modelBuilder
+                .Entity<NetworkZoneRecord>()
+                .Property(row => row.TenantId)
+                .UseCollation("NOCASE");
+            modelBuilder
+                .Entity<AccessRuleRecord>()
+                .Property(row => row.TenantId)
+                .UseCollation("NOCASE");
+        }
         if (Chain)
         {
             modelBuilder.ApplyTasselliAccessChainTables();
@@ -63,6 +78,7 @@ internal sealed class AccessStoreCacheKeyFactory : IModelCacheKeyFactory
             context.GetType(),
             context is AccessStoreContext { Chain: true },
             context is AccessStoreContext { AccessContext: true },
+            context is AccessStoreContext { IgnoreCase: true },
             designTime
         );
 }
@@ -99,6 +115,9 @@ internal sealed class AccessStoreFixture
 
     // Fails the commit of a transaction while FailCommit is set.
     public bool FailCommit { get; set; }
+
+    // Set before InitializeAsync.
+    public bool IgnoreCase { get; init; }
 
     public int CommitFailures { get; private set; }
 
@@ -185,7 +204,7 @@ internal sealed class AccessStoreFixture
         {
             throw failure;
         }
-        return new(_options, _chain, _accessContext);
+        return new(_options, _chain, _accessContext, IgnoreCase);
     }
 
     public async Task InitializeAsync()

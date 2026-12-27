@@ -14,9 +14,10 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 // A write of the tenant's policy through this node's store ends it when the
 // write does, a failed one included, since its commit may have landed; a load
 // that began before then is not kept. Other nodes wait for the 30 seconds.
-// A failed read of the Tasselli store fails the tenant closed at once (null),
-// as does a stored policy that does not validate, such as a rule that names
-// a zone that no longer resolves. With an IAccessZoneSource the zones come
+// A failed read of the Tasselli store fails the tenant closed at once (null)
+// and is remembered for two seconds, so the callers of a database that is down
+// do not wait one after another. A stored policy that does not validate, such
+// as a rule that names a zone that no longer resolves, fails it closed too. With an IAccessZoneSource the zones come
 // from the source, one second per call, and a failed refresh (an exception,
 // a timeout, a null or default answer, an invalid snapshot) keeps the last
 // good snapshot for 5 minutes; with no good snapshot yet the tenant fails
@@ -31,6 +32,7 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
     internal static readonly TimeSpan SourceRetryAfter = TimeSpan.FromSeconds(
         5
     );
+    internal static readonly TimeSpan StoreRetryAfter = TimeSpan.FromSeconds(2);
     private const int PruneAbove = 1024;
     private static readonly TimeSpan IdleFor = TimeSpan.FromMinutes(10);
 
@@ -121,9 +123,9 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
     }
 
     // As if the 30 seconds had passed: the last result stays only as the
-    // good snapshot a failing zone source falls back to. Ids that differ only
-    // in case are two entries here but the same rows under a case-insensitive
-    // collation, so a write of one ends them all; each reloads its own.
+    // good snapshot a failing zone source falls back to. A write of one id
+    // also ends the entries of the ids that differ from it only in case, which
+    // costs each of them one read.
     private void Evict(string tenantId)
     {
         foreach (KeyValuePair<string, Entry> pair in _entries)
@@ -170,7 +172,14 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
                 tenantId,
                 error.GetType().Name
             );
-            return new Result(null, now);
+            // From the end of the read, which can last as long as a command
+            // timeout: the callers that waited for it do not each try again.
+            return new Result(
+                null,
+                now,
+                null,
+                _time.GetUtcNow() + StoreRetryAfter
+            );
         }
         if (
             policy.Countries is { } countries

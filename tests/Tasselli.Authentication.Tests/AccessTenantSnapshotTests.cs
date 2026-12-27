@@ -138,6 +138,38 @@ public sealed class AccessTenantSnapshotTests
             );
     }
 
+    // The read fails after a command timeout. Who waited for it gets its
+    // answer, and the store is asked again two seconds after it failed.
+    [Fact]
+    public async Task AFailedStoreReadIsRememberedFromItsEnd()
+    {
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        var clock = new ManualClock { Now = Start };
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots = new(
+            f.Store(),
+            f.Host,
+            null,
+            clock
+        );
+        f.Failure = () =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(30));
+            return new TimeoutException();
+        };
+        int before = f.Creates;
+
+        Assert.Null(await snapshots.GetAsync(Tenant, default));
+        Assert.Null(await snapshots.GetAsync(Tenant, default));
+        clock.Advance(TimeSpan.FromTicks(TimeSpan.TicksPerSecond * 2 - 1));
+        Assert.Null(await snapshots.GetAsync(Tenant, default));
+        Assert.Equal(1, f.Creates - before);
+
+        f.Failure = null;
+        clock.Advance(TimeSpan.FromTicks(1));
+        Assert.NotNull(await snapshots.GetAsync(Tenant, default));
+    }
+
     // The load reads the stored policy, then waits for the source; a write
     // commits meanwhile. The caller that waited gets the policy it read, and
     // the next one does not.
@@ -534,6 +566,7 @@ public sealed class AccessTenantSnapshotTests
         f.Down = true;
 
         Assert.Null(await snapshots.GetAsync(Tenant, limit.Token));
+        f.Clock.Now = f.Clock.Now.AddSeconds(3);
         Assert.Null(await snapshots.GetAsync(Tenant, limit.Token));
     }
 
@@ -843,16 +876,18 @@ public sealed class AccessTenantSnapshotTests
         f.Down = true;
         Assert.Null(await snapshots.GetAsync(Tenant, default));
         f.Down = false;
+        f.Clock.Now = f.Clock.Now.AddSeconds(3);
         AccessTenantSnapshot? good = await snapshots.GetAsync(Tenant, default);
         Assert.NotNull(good);
 
         // A good snapshot is not served once its 30 seconds are over and the
         // store cannot be read: the tenant answers 503 until it can.
-        f.Clock.Now = Start.AddSeconds(31);
+        f.Clock.Now = Start.AddSeconds(34);
         f.Down = true;
         Assert.Null(await snapshots.GetAsync(Tenant, default));
         Assert.Null(await snapshots.GetAsync(Tenant, default));
         f.Down = false;
+        f.Clock.Now = f.Clock.Now.AddSeconds(3);
         Assert.NotNull(await snapshots.GetAsync(Tenant, default));
     }
 

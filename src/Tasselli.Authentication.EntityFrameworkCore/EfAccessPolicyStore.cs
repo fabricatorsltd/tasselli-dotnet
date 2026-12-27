@@ -155,6 +155,7 @@ internal sealed class EfAccessPolicyStore<TContext>
             )
             .OrderBy(row => row.ZoneId)
             .ToListAsync(cancellationToken);
+        zones.RemoveAll(row => !Same(row.TenantId, tenantId));
         List<AccessRuleRecord> rows = await context
             .Set<AccessRuleRecord>()
             .AsNoTracking()
@@ -169,6 +170,7 @@ internal sealed class EfAccessPolicyStore<TContext>
             )
             .OrderBy(row => row.RuleId)
             .ToListAsync(cancellationToken);
+        rows.RemoveAll(row => !Same(row.TenantId, tenantId));
         AccessRuleRecord? settings = rows.SingleOrDefault(row =>
             row.Kind == AccessRowKinds.Settings
         );
@@ -200,7 +202,7 @@ internal sealed class EfAccessPolicyStore<TContext>
         await using TContext context = await _factory.CreateDbContextAsync(
             cancellationToken
         );
-        string? json = await context
+        var stored = await context
             .Set<AccessRuleRecord>()
             .AsNoTracking()
             .Where(row =>
@@ -208,11 +210,11 @@ internal sealed class EfAccessPolicyStore<TContext>
                 && row.TenantId == tenantId
                 && row.RuleId == AccessRowKinds.SettingsId
             )
-            .Select(row => row.RuleJson)
+            .Select(row => new { row.TenantId, row.RuleJson })
             .SingleOrDefaultAsync(cancellationToken);
-        return json is null
+        return stored is null || !Same(stored.TenantId, tenantId)
             ? new AccessTenantSettings(false)
-            : AccessPolicyJson.ReadSettings(json);
+            : AccessPolicyJson.ReadSettings(stored.RuleJson);
     }
 
     public async Task PutTenantSettingsAsync(
@@ -241,6 +243,7 @@ internal sealed class EfAccessPolicyStore<TContext>
                             && value.RuleId == AccessRowKinds.SettingsId,
                         cancellationToken
                     );
+                RefuseOther(row?.TenantId, tenantId);
                 AccessTenantSettings old = row is null
                     ? new AccessTenantSettings(false)
                     : AccessPolicyJson.ReadSettings(row.RuleJson);
@@ -710,6 +713,7 @@ internal sealed class EfAccessPolicyStore<TContext>
                             && value.RuleId == AccessRowKinds.CountriesId,
                         cancellationToken
                     );
+                RefuseOther(row?.TenantId, tenantId);
                 if (row is null && !lists)
                 {
                     return false;
@@ -1263,6 +1267,7 @@ internal sealed class EfAccessPolicyStore<TContext>
                         cancellationToken
                     );
             }
+            RefuseOther(stored?.TenantId, tenantId);
             if (
                 stored is not null
                 && AccessPolicyJson.ReadSourceHash(stored.RuleJson) == hash
@@ -1488,6 +1493,18 @@ internal sealed class EfAccessPolicyStore<TContext>
                 );
             if (claimed == 1)
             {
+                RefuseOther(
+                    await context
+                        .Set<AccessRuleRecord>()
+                        .Where(row =>
+                            row.AuthorityHash == _authority
+                            && row.TenantId == tenantId
+                            && row.RuleId == id
+                        )
+                        .Select(row => row.TenantId)
+                        .SingleAsync(cancellationToken),
+                    tenantId
+                );
                 return;
             }
             IDbContextTransaction transaction = context
@@ -1825,12 +1842,29 @@ internal sealed class EfAccessPolicyStore<TContext>
         );
     }
 
-    private Task<List<NetworkZoneRecord>> TenantZonesAsync(
+    // Some databases compare ids without letter case or trailing spaces, so a
+    // row of a tenant is compared again: one of another tenant is not there for
+    // a read, and refuses a write.
+    private static bool Same(string stored, string tenantId) =>
+        string.Equals(stored, tenantId, StringComparison.Ordinal);
+
+    private static void RefuseOther(string? stored, string tenantId)
+    {
+        if (stored is not null && !Same(stored, tenantId))
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.AccessPolicyUnavailable"
+            );
+        }
+    }
+
+    private async Task<List<NetworkZoneRecord>> TenantZonesAsync(
         TContext context,
         string tenantId,
         CancellationToken cancellationToken
-    ) =>
-        context
+    )
+    {
+        List<NetworkZoneRecord> rows = await context
             .Set<NetworkZoneRecord>()
             .Where(row =>
                 row.AuthorityHash == _authority
@@ -1842,13 +1876,17 @@ internal sealed class EfAccessPolicyStore<TContext>
             )
             .OrderBy(row => row.ZoneId)
             .ToListAsync(cancellationToken);
+        rows.RemoveAll(row => !Same(row.TenantId, tenantId));
+        return rows;
+    }
 
-    private Task<List<AccessRuleRecord>> TenantRulesAsync(
+    private async Task<List<AccessRuleRecord>> TenantRulesAsync(
         TContext context,
         string tenantId,
         CancellationToken cancellationToken
-    ) =>
-        context
+    )
+    {
+        List<AccessRuleRecord> rows = await context
             .Set<AccessRuleRecord>()
             .Where(row =>
                 row.AuthorityHash == _authority
@@ -1857,6 +1895,9 @@ internal sealed class EfAccessPolicyStore<TContext>
             )
             .OrderBy(row => row.RuleId)
             .ToListAsync(cancellationToken);
+        rows.RemoveAll(row => !Same(row.TenantId, tenantId));
+        return rows;
+    }
 
     private Task<List<NetworkZoneRecord>> BlocksAsync(
         TContext context,
