@@ -303,4 +303,30 @@ public sealed class WorkflowManagementTests
             return true;
         });
     }
+
+    // The order of the first publication of a variant, or the two could wait for each other.
+    [Fact]
+    public async Task A_removal_holds_the_workflow_without_variant_first()
+    {
+        await using HelpdeskHost<MainDb> host =
+            await WorkflowManagementScenarios.StartAsync(server: false);
+        await WorkflowManagementScenarios.CreateAsync(host, "bug");
+        host.Commands.Clear();
+
+        await host.WithManagementAsync(async management =>
+        {
+            await management.RemoveScopeAsync(Helpdesk.Scope, default);
+            return true;
+        });
+
+        string[] held =
+        [
+            .. host.Commands.Where(command =>
+                command.Contains("UPDATE", StringComparison.Ordinal)
+            ),
+        ];
+        Assert.Equal(2, held.Length);
+        Assert.Contains("\"Variant\" = ''", held[0], StringComparison.Ordinal);
+        Assert.Contains("\"Variant\" <> ''", held[1], StringComparison.Ordinal);
+    }
 }

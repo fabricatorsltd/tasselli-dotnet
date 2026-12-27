@@ -77,19 +77,29 @@ internal sealed partial class EfWorkflowManagement(
                 await using IDbContextTransaction transaction = await context
                     .Database.BeginTransactionAsync(cancellationToken)
                     .ConfigureAwait(false);
-                // Held first, so that a publication is over or waits, and the entry names the last version.
-                await context
+                // Held first, so that a publication is over or waits, and the entry names the last version. The first
+                // publication of a variant holds the workflow without variant and then its own: the same order here.
+                IQueryable<WorkflowRecord> all = context
                     .Set<WorkflowRecord>()
-                    .Where(row => row.Scope == scope)
-                    .ExecuteUpdateAsync(
-                        update =>
-                            update.SetProperty(
-                                row => row.Version,
-                                row => row.Version
-                            ),
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
+                    .Where(row => row.Scope == scope);
+                foreach (
+                    IQueryable<WorkflowRecord> held in new[]
+                    {
+                        all.Where(row => row.Variant == ""),
+                        all.Where(row => row.Variant != ""),
+                    }
+                )
+                {
+                    await held.ExecuteUpdateAsync(
+                            update =>
+                                update.SetProperty(
+                                    row => row.Version,
+                                    row => row.Version
+                                ),
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false);
+                }
                 List<WorkflowRecord> found = await context
                     .Set<WorkflowRecord>()
                     .AsNoTracking()
