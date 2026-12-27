@@ -7,6 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.Internal;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Security.DataProtection;
 
 namespace Tasselli.Integrations.Tests;
@@ -126,6 +128,55 @@ public sealed class KeyRingHealthCheckTests : IDisposable
         Assert.Equal(HealthStatus.Degraded, (await CheckAsync(first)).Status);
     }
 
+    // A ring that was stored before the host had a certificate.
+    [Fact]
+    public async Task ACurrentKeyInClearDegradesUntilThereIsANewOne()
+    {
+        var store = new Store();
+        await using (ServiceProvider before = Services(store, null))
+        {
+            AddKey(before, days: -1, lifetime: 90);
+            Assert.Equal(
+                HealthStatus.Healthy,
+                (await CheckAsync(before)).Status
+            );
+        }
+        using var log = new Lines();
+        await using ServiceProvider services = Services(
+            store,
+            _certificate,
+            log: log
+        );
+
+        HealthReportEntry entry = await CheckAsync(services);
+        await StartAsync(services);
+
+        Assert.Equal(HealthStatus.Degraded, entry.Status);
+        Assert.Contains(
+            "stored in clear",
+            entry.Description,
+            StringComparison.Ordinal
+        );
+        Assert.Equal(
+            entry.Description,
+            await log.Warning.WaitAsync(TimeSpan.FromMinutes(1))
+        );
+
+        AddKey(services, days: 0, lifetime: 90);
+        Assert.Equal(HealthStatus.Healthy, (await CheckAsync(services)).Status);
+    }
+
+    [Fact]
+    public async Task StorageThatFailsDoesNotHoldTheStart()
+    {
+        await using ServiceProvider services = Services(
+            new Store { Fails = true },
+            _certificate
+        );
+
+        await StartAsync(services);
+    }
+
     [Fact]
     public async Task StorageThatHangsEndsAtTheTimeoutAndIsReadOnce()
     {
@@ -151,6 +202,13 @@ public sealed class KeyRingHealthCheckTests : IDisposable
         Assert.InRange(reads, 0, 1);
     }
 
+    private static Task StartAsync(ServiceProvider services) =>
+        services
+            .GetServices<IHostedService>()
+            .OfType<IHostedLifecycleService>()
+            .Single()
+            .StartedAsync(CancellationToken.None);
+
     private static void AddKey(ServiceProvider services, int days, int lifetime)
     {
         DateTimeOffset activation = DateTimeOffset.UtcNow.AddDays(days);
@@ -171,21 +229,31 @@ public sealed class KeyRingHealthCheckTests : IDisposable
 
     private static ServiceProvider Services(
         Store store,
-        X509Certificate2 certificate,
-        TimeSpan? timeout = null
+        X509Certificate2? certificate,
+        TimeSpan? timeout = null,
+        ILoggerProvider? log = null
     )
     {
         var services = new ServiceCollection();
-        services.AddLogging();
+        services.AddLogging(logging =>
+        {
+            if (log is not null)
+            {
+                logging.AddProvider(log);
+            }
+        });
         services.AddTasselliDataProtection(
             new HostingEnvironment
             {
-                EnvironmentName = Environments.Production,
+                EnvironmentName = certificate is null
+                    ? Environments.Development
+                    : Environments.Production,
             },
             options =>
             {
                 options.ApplicationName = "health";
                 options.KeyEncryptionCertificate = certificate;
+                options.AllowUnencryptedKeysInDevelopment = true;
             }
         );
         services.Configure<KeyManagementOptions>(options =>
@@ -209,6 +277,45 @@ public sealed class KeyRingHealthCheckTests : IDisposable
             DateTimeOffset.UtcNow.AddDays(-1),
             DateTimeOffset.UtcNow.AddDays(1)
         );
+    }
+
+    // The first warning of the start check.
+    private sealed class Lines : ILoggerProvider, ILogger
+    {
+        private readonly TaskCompletionSource<string> _warning = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        public Task<string> Warning => _warning.Task;
+
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName.EndsWith(
+                "KeyRingStartWarning",
+                StringComparison.Ordinal
+            )
+                ? this
+                : NullLogger.Instance;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        )
+        {
+            if (logLevel == LogLevel.Warning)
+            {
+                _warning.TrySetResult(formatter(state, exception));
+            }
+        }
+
+        public void Dispose() { }
     }
 
     private sealed class Store : IXmlRepository

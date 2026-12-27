@@ -350,7 +350,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 | --- | --- | --- |
 | `AddTasselliDatabases` connects to every database of the registered [`ITenantDatabaseRouter`](doc:tenant-databases) | The account database does not answer, or the router cannot list the databases; with `AddTasselliTenantDatabases`, also a catalog list older than `MaximumStaleness` | Only other databases do not answer; with `AddTasselliTenantDatabases`, also a catalog that cannot be read while its list is young enough |
 | `AddTasselliDbContext<TContext>` connects to the database of one registered EF context | The database does not answer, or the context cannot be created | Never, unless you pass `failureStatus` |
-| `AddTasselliKeyRing` reads the [Data Protection keys](doc:secret-protection) from their storage and decrypts the current one | The storage does not answer, there is no key, or this instance can decrypt no valid key | No key is valid now, or this instance can decrypt an older valid key but not the current one |
+| `AddTasselliKeyRing` reads the [Data Protection keys](doc:secret-protection) from their storage and decrypts the current one | The storage does not answer, there is no key, or this instance can decrypt no valid key | No key is valid now, this instance can decrypt an older valid key but not the current one, or the current key is [stored in clear](doc:secret-protection#a-key-ring-stored-in-clear) although new ones are encrypted |
 
 - ASP.NET Core answers 200 for Degraded, so one tenant database that is down
   does not take every instance out of rotation. The data of the entry names the

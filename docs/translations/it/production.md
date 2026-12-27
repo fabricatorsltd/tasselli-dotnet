@@ -365,7 +365,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 | --- | --- | --- |
 | `AddTasselliDatabases` si connette a ogni database dell'[`ITenantDatabaseRouter`](doc:tenant-databases) registrato | Il database degli account non risponde, o il router non riesce a elencare i database; con `AddTasselliTenantDatabases`, anche un elenco del catalogo più vecchio di `MaximumStaleness` | Non rispondono solo altri database; con `AddTasselliTenantDatabases`, anche un catalogo che non si riesce a leggere finché il suo elenco è abbastanza recente |
 | `AddTasselliDbContext<TContext>` si connette al database di un contesto EF registrato | Il database non risponde, o il contesto non può essere creato | Mai, se non passi `failureStatus` |
-| `AddTasselliKeyRing` legge le [chiavi di Data Protection](doc:secret-protection) dal loro archivio e decifra quella corrente | L'archivio non risponde, non c'è nessuna chiave, o questa istanza non riesce a decifrare nessuna chiave valida | Nessuna chiave è valida adesso, o questa istanza decifra una chiave valida più vecchia ma non quella corrente |
+| `AddTasselliKeyRing` legge le [chiavi di Data Protection](doc:secret-protection) dal loro archivio e decifra quella corrente | L'archivio non risponde, non c'è nessuna chiave, o questa istanza non riesce a decifrare nessuna chiave valida | Nessuna chiave è valida adesso, questa istanza decifra una chiave valida più vecchia ma non quella corrente, o la chiave corrente è [archiviata in chiaro](doc:secret-protection#a-key-ring-stored-in-clear) anche se quelle nuove vengono cifrate |
 
 - ASP.NET Core risponde 200 per Degraded, quindi il database di un solo tenant
   che non risponde non toglie dal traffico tutte le istanze. I dati della voce

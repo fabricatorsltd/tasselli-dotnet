@@ -729,6 +729,8 @@
   e avvisa quando finisce molto prima dell'arresto (RFC 0021).
 - `EfUpsertMap.Owner` rifiuta un batch la cui chiave trova una riga di un altro, e
   `EfRepositoryBase.AddAsync` restituisce un'entità salvata se un handler fallisce.
+- Un host con un certificato per le chiavi avvisa all'avvio, e `AddTasselliKeyRing` è
+  `Degraded`, finché la chiave corrente è archiviata in chiaro.
 
 ## 0.39.2 (2026-12-24)
 

@@ -138,6 +138,25 @@ re-encrypt all historical rows or migrate an existing filesystem key ring into
 the database. Preserve/import the existing ring and application name in a reviewed
 product deployment before changing an already deployed storage backend.
 
+### A key ring stored in clear
+
+A certificate encrypts only the keys that are created after you add it. A ring you
+import from a host without one keeps its keys in clear, and the current one goes on
+protecting new secrets until it expires, up to 90 days. The host then logs a warning
+when it starts, and [`AddTasselliKeyRing`](doc:production) is `Degraded`. Create a new
+key once, in a process that may write the ring:
+
+```csharp
+IKeyManager keys = app.Services.GetRequiredService<IKeyManager>();
+keys.CreateNewKey(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(90));
+```
+
+The other processes use it at their next refresh of the ring, within a day, or after a
+restart; restart them together, because one that has not read the new key cannot read
+what it protects. Do not delete or revoke the old key: what it protected needs it.
+Values that must no longer depend on it are read and protected again by your product,
+and old copies of the database still hold that key in clear.
+
 ## Verify and submit without restarting
 
 ```csharp

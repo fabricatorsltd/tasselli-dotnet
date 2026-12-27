@@ -94,6 +94,16 @@ public static class SecretProtectionRegistration
                 "Data Protection key encryption must remain enabled."
             )
             .ValidateOnStart();
+        if (encrypted)
+        {
+            services.AddKeyRingReader();
+            services.TryAddEnumerable(
+                ServiceDescriptor.Singleton<
+                    IHostedService,
+                    KeyRingStartWarning
+                >()
+            );
+        }
         services.TryAddSingleton<
             ISecretProtector,
             DataProtectionSecretProtector

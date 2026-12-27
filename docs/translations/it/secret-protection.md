@@ -160,6 +160,25 @@ backend di archiviazione già distribuito, conserva o importa il ring
 esistente e il nome applicativo con una distribuzione del prodotto
 sottoposta a verifica.
 
+### A key ring stored in clear
+
+Un certificato cifra solo le chiavi create dopo che lo aggiungi. Un key ring importato da
+un host che non lo aveva tiene le sue chiavi in chiaro, e quella corrente continua a
+proteggere i nuovi segreti finché non scade, fino a 90 giorni. L'host allora scrive un
+avviso nel log quando parte, e [`AddTasselliKeyRing`](doc:production) è `Degraded`. Crea
+una volta una chiave nuova, in un processo che può scrivere il ring:
+
+```csharp
+IKeyManager keys = app.Services.GetRequiredService<IKeyManager>();
+keys.CreateNewKey(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(90));
+```
+
+Gli altri processi la usano alla loro prossima lettura del ring, entro un giorno, o dopo
+un riavvio; riavviali insieme, perché uno che non ha letto la chiave nuova non legge ciò
+che protegge. Non eliminare e non revocare la chiave vecchia: serve a ciò che ha
+protetto. I valori che non devono più dipendere da lei vanno letti e protetti di nuovo
+dal prodotto, e le vecchie copie del database contengono ancora quella chiave in chiaro.
+
 ## Verificare e inviare senza riavvio
 
 ```csharp
