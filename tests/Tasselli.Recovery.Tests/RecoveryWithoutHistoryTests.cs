@@ -66,6 +66,93 @@ public sealed class RecoveryWithoutHistoryTests
         await repaired.StartAsync();
     }
 
+    // Two attempts die, the first without the history. It leaves the mark of a
+    // step, which the claim of the second takes away, or none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_attempt_that_dies_leaves_the_line_to_the_next(
+        bool marked
+    )
+    {
+        await using RecoveryFixture fixture =
+            await RecoveryFixture.CreateAsync();
+        await fixture.SeedAsync();
+        var step = new FakeStep("step", RecoveryStage.Product);
+        FakeStep[] steps = marked ? [new("other"), step] : [step];
+        foreach (bool history in new[] { false, true })
+        {
+            using var death = new CancellationTokenSource();
+            step.Work = async (_, token) =>
+            {
+                await death.CancelAsync();
+                token.ThrowIfCancellationRequested();
+                throw new InvalidOperationException();
+            };
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                (
+                    history
+                        ? fixture.Process(steps)
+                        : fixture.Process(steps, Without)
+                ).RunAsync(RecoveryFixture.Request(), death.Token)
+            );
+        }
+        step.Work = null;
+
+        RecoveryReport report = await fixture
+            .Process(steps)
+            .RunAsync(RecoveryFixture.Request());
+
+        Assert.True(report.Succeeded);
+        Assert.Contains(Again, report.ToText());
+        Assert.DoesNotContain(Keys, report.ToText());
+        Assert.All(await fixture.MarksAsync(), mark =>
+            Assert.False(mark.StartsWith(':'))
+        );
+    }
+
+    // The log is repaired and the operator begins again from another point.
+    [Theory]
+    [InlineData(RecoveryPurpose.Production, true)]
+    [InlineData(RecoveryPurpose.Copy, false)]
+    public async Task A_new_beginning_still_says_what_an_attempt_without_it_left(
+        RecoveryPurpose purpose,
+        bool says
+    )
+    {
+        await using RecoveryFixture fixture =
+            await RecoveryFixture.CreateAsync();
+        await fixture.SeedAsync();
+        FakeStep broken = Broken();
+        await fixture
+            .Process([broken], Without)
+            .RunAsync(RecoveryFixture.Request());
+        broken.Work = null;
+
+        RecoveryReport report = await fixture
+            .Process([broken], options =>
+            {
+                if (purpose == RecoveryPurpose.Copy)
+                {
+                    options.Environment = "copy";
+                }
+            })
+            .RunAsync(
+                RecoveryFixture.Request() with
+                {
+                    RestorePoint = RecoveryFixture.RestorePoint.AddMinutes(-1),
+                    Purpose = purpose,
+                    Restart = true,
+                }
+            );
+
+        Assert.True(report.Succeeded);
+        Assert.Equal(says, report.ToText().Contains(Again));
+        Assert.All(await fixture.MarksAsync(), mark =>
+            Assert.False(mark.StartsWith(':'))
+        );
+    }
+
     // What was done with the history is good for a process that has none.
     [Fact]
     public async Task An_attempt_without_the_history_keeps_what_one_with_it_did()

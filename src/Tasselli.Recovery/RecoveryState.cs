@@ -10,6 +10,11 @@ namespace Tasselli.Recovery;
 // somebody works on it now.
 internal sealed record RecoveryState
 {
+    // The mark of a run in progress that had an attempt without a history. It
+    // is there from the claim of that attempt to the end of the run, whatever
+    // happens to the marks of the steps. No step can have a blank name.
+    private const string WithoutHistory = "";
+
     private static readonly JsonSerializerOptions Json = new(
         JsonSerializerDefaults.Web
     )
@@ -43,6 +48,8 @@ internal sealed record RecoveryState
 
     public DateTimeOffset? LeaseExpires { get; init; }
 
+    public bool HadNoHistory => Marks().ContainsKey(WithoutHistory);
+
     public ImmutableSortedDictionary<string, RecoveryStepMark> Marks() =>
         JsonSerializer
             .Deserialize<Dictionary<string, RecoveryStepMark>>(Steps, Json)!
@@ -63,6 +70,12 @@ internal sealed record RecoveryState
             ),
         };
 
+    public RecoveryState NoteNoHistory() =>
+        Mark([WithoutHistory], new(RecoveryStepState.Done));
+
+    public RecoveryState DropNote() =>
+        HadNoHistory ? Without([WithoutHistory]) : this;
+
     // Leaves out what the run in progress did without a history. A mark of an
     // earlier run stays: that recovery is complete.
     public RecoveryState ForgetWithoutHistory()
@@ -76,18 +89,16 @@ internal sealed record RecoveryState
                 )
                 .Select(mark => mark.Key),
         ];
-        return names.Length == 0
-            ? this
-            : this with
-            {
-                Steps = JsonSerializer.Serialize(
-                    marks.RemoveRange(names),
-                    Json
-                ),
-            };
+        return names.Length == 0 ? this : Without(names);
     }
 
     public override string ToString() => "[recovery state]";
+
+    private RecoveryState Without(IEnumerable<string> names) =>
+        this with
+        {
+            Steps = JsonSerializer.Serialize(Marks().RemoveRange(names), Json),
+        };
 }
 
 internal enum RecoveryStepState

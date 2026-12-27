@@ -71,7 +71,13 @@ internal sealed class RecoveryRun(
         CancellationToken cancellationToken
     )
     {
-        RecoveryState taken = Row with
+        // Written before any step: an attempt can die after its work and before
+        // the mark of the step, and the next one still says what it left.
+        RecoveryState next =
+            WithoutHistory && Request.Purpose != RecoveryPurpose.Copy
+                ? Row.NoteNoHistory()
+                : Row;
+        RecoveryState taken = next with
         {
             LeaseToken = Guid.NewGuid(),
             LeaseExpires = clock.GetUtcNow() + LeaseTime,
@@ -112,7 +118,7 @@ internal sealed class RecoveryRun(
     // the host it is for.
     public Task CompleteAsync(CancellationToken cancellationToken) =>
         EndAsync(
-            Row with
+            Row.DropNote() with
             {
                 Generation =
                     Row.Environment == options.Environment

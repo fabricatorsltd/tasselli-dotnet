@@ -206,7 +206,11 @@ internal static class RecoveryRules
             RecoveryState next = options.WithoutHistory
                 ? state
                 : state.ForgetWithoutHistory();
-            return new(RecoveryKind.Resumed, next, next != state);
+            return new(
+                RecoveryKind.Resumed,
+                next,
+                !options.WithoutHistory && state.HadNoHistory
+            );
         }
         // The rest of a completed recovery takes no new values: hosts have
         // worked on the database since. A first recovery at the generation 0
@@ -217,7 +221,13 @@ internal static class RecoveryRules
                 )
             : reached && request.Purpose != state.Purpose
                 ? throw Different(state)
-            : Begin(RecoveryKind.Restarted, state, request, now);
+            : Begin(RecoveryKind.Restarted, state, request, now) with
+            {
+                Repeats =
+                    state.HadNoHistory
+                    && !options.WithoutHistory
+                    && request.Purpose != RecoveryPurpose.Copy,
+            };
     }
 
     // Whether to look for rows newer than the restore point. The rows that the
@@ -326,18 +336,19 @@ internal static class RecoveryRules
         RecoveryState state,
         RecoveryRequest request,
         DateTimeOffset now
-    ) =>
-        new(
-            kind,
-            state with
-            {
-                RestorePoint = request.RestorePoint,
-                StoppedAt = request.StoppedAt ?? now,
-                Purpose = request.Purpose,
-                Steps = "{}",
-                RunId = Guid.NewGuid(),
-            }
-        );
+    )
+    {
+        RecoveryState next = state with
+        {
+            RestorePoint = request.RestorePoint,
+            StoppedAt = request.StoppedAt ?? now,
+            Purpose = request.Purpose,
+            Steps = "{}",
+            RunId = Guid.NewGuid(),
+        };
+        // What an attempt without a history left is still there.
+        return new(kind, state.HadNoHistory ? next.NoteNoHistory() : next);
+    }
 
     // With every digit: an operator copies it into the next command.
     private static string Text(DateTimeOffset? instant) =>
