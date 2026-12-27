@@ -529,6 +529,17 @@
   and `GetSignedCallContext` a small typed record of the product. Only GET and HEAD
   are accepted. `AddTasselliAuditSignedCallActor` makes the person the audit actor. A
   host that does not call these methods sees no change. See the guide `signed-calls`.
+- Add the calling side of signed calls between services, opt-in (RFC 0025).
+  `AddTasselliSignedCallSigner` gives a service a name and a private key, and
+  `AddTasselliSignedCallClient` adds an `IHttpClientFactory` client that signs each
+  attempt of a `GET` or `HEAD` for the person of `SignFor`, whom `GetSignedCallPerson`
+  takes from the Tasselli session. It sends nothing for a request without a person, to
+  another address or with credentials, follows no redirect, and throws
+  `SignedCallException` for a 401. `TrustedRootsFile` replaces the system roots, and
+  key and roots are read again every minute without a restart. In an impersonation
+  `GetSignedCallPerson` answers `Impersonation.ActorRefused` with the action
+  `tasselli.signed-call`. `SignedCallTestClient` calls a receiver from your tests. See
+  the guide `signed-calls`.
 
 ## 0.39.2 (2026-12-24)
 

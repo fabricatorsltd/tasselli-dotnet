@@ -33,10 +33,127 @@ RFC 0025. A host that registers nothing sees no change.
 (umask 022; openssl pkey -in edge.pem -pubout > edge.pub.pem)
 ```
 
-`edge.pem` stays with the caller. Each receiver gets a copy of `edge.pub.pem`,
-which is no secret: a service can check a call with it and cannot make one.
-Whoever can write that file can sign for any person, so mount it read-only. A
-file that its group or others can write is refused.
+`edge.pem` stays with the caller. Each receiver gets a copy of `edge.pub.pem`, which
+is no secret: a service can check a call with it and cannot make one. Whoever can
+write that file can sign for any person, so mount it read-only. A file that its
+group or others can write is refused. One pair serves all the calls of a caller. Use
+it for nothing else.
+
+## Call another service
+
+The types are in `Tasselli.Authentication.AspNetCore`, and `SignedCallPerson` in
+`Tasselli.Application`.
+
+### Register the signer and its clients
+
+```csharp
+builder.Services.AddTasselliSignedCallSigner(options =>
+{
+    options.Name = "edge";
+    options.KeyFile = "/run/secrets/edge.pem";
+    options.Authority = "example";
+});
+builder.Services.AddTasselliSignedCallClient("orders-eu", options =>
+{
+    options.Receiver = "orders-eu";
+    options.BaseAddress = new Uri("https://orders-eu.example.internal");
+    options.TrustedRootsFile = "/run/config/internal-ca.pem";
+});
+```
+
+| Option | Value |
+| --- | --- |
+| `Name`, `Receiver` | 1 to 64 characters of `A-Z a-z 0-9 . _ -`. Both are signed, so choose names that stay, and another receiver name for each environment |
+| `KeyFile` | The path of the private key, a PEM file of 4 KiB at most |
+| `Authority` | The authority of your people, as in `AuthenticationSubject`. It is not sent: write the same one at the receiver |
+| `BaseAddress` | An absolute `https` address |
+| `TrustedRootsFile` | A PEM file with your internal root certificates, which replace those of the system for this client. `null`, the default, trusts the system roots |
+
+An option or a file with a fault stops the start, and so does a client without a
+signer. An empty `TrustedRootsFile` is a fault too, so a setting that is missing
+never means the system roots. Two clients with the same `Receiver` and different
+addresses log a warning: each of the two receivers accepts the calls for the
+other.
+
+### Make a call
+
+```csharp
+app.MapGet("/my-orders", async (
+    HttpContext http, IHttpClientFactory clients, CancellationToken ct) =>
+{
+    using var request = new HttpRequestMessage(HttpMethod.Get, "/orders?state=open");
+    request.SignFor(http.GetSignedCallPerson("acct-1042"),
+        new CallContext { Channel = "web" }, CallJson.Default.CallContext);
+    using HttpResponseMessage response =
+        await clients.CreateClient("orders-eu").SendAsync(request, ct);
+    response.EnsureSuccessStatusCode();
+    return Results.Text(await response.Content.ReadAsStringAsync(ct), "application/json");
+}).RequireAuthorization();
+```
+
+Check the account and the assurance level in your endpoint before the call. An
+account id has 1 to 128 characters of `A-Z a-z 0-9 . _ : -`, so it cannot be an
+email address. Escape a text from a person that becomes part of the path or the
+query: it is signed as you wrote it.
+
+`GetSignedCallPerson` takes the person from the Tasselli session and throws a
+`StrongAuthenticationException` when there is nobody to sign for:
+
+| Situation | Code | Answer with `UseTasselliExceptionHandler` |
+| --- | --- | --- |
+| No session | `Authentication.InvalidSession` | 500: require a session on the endpoint |
+| A [restricted session](doc:strong-authentication) | `Authentication.SessionRestricted` | 403 |
+| An impersonation | `Impersonation.ActorRefused`, action `tasselli.signed-call` | 409 |
+
+A signed call has no place for the staff member of an impersonation. Do not build
+a `SignedCallPerson` by hand to get around this; only a test does.
+
+The context is optional. It is a small, flat record of 4,096 bytes as JSON at most,
+written as [the receiver reads it](#read-the-context), and `SignFor` writes it at once.
+Each member is `required` or nullable, and is a string, a boolean, an integer, a
+`Guid` or a `DateTimeOffset`. The client does not check this: a receiver that reads
+the context refuses anything else. It ignores a member that it does not know, so you
+can send a new one at any time. Before you rely on a member that limits what a call
+may do, every receiver must read it.
+
+### What the client refuses
+
+The client sends nothing and throws `InvalidOperationException` when
+
+- the request has no person, or one of another authority;
+- the scheme, host or port is not that of `BaseAddress`;
+- the method is not `GET` or `HEAD`, in uppercase, or the request has a body;
+- the request, or `DefaultRequestHeaders`, has a `Host`, `Authorization` or
+  `Cookie` header;
+- the target has more than 4,096 characters, or ends with a `?` that starts no
+  query;
+- the account id or the context is over its limit.
+
+Send with the asynchronous methods: a synchronous `Send` throws
+`NotSupportedException`.
+
+The client uses no proxy, keeps no cookies and sends no trace headers such as
+`traceparent` or `baggage`. .NET makes the client span in the same step as these
+headers, so there is no client span either; start an activity around the call when
+you want one. A header that your code sets on a request is still sent, but a
+receiver can trust only what is signed.
+
+### Handle the answer
+
+A 401 or a redirect throws a `SignedCallException` with the `StatusCode`. A 401
+means that the receiver did not accept this service, for example because of a key
+or a clock. Never pass it on as your own 401: a browser reads that as the end of
+its session. The log of the receiver has the reason. Every other status, a 403
+included, comes back as an ordinary response.
+
+The signature is made after every handler that you add to the client. So a retry
+handler gets a new time and a new request id for each attempt, and a handler that
+changes the path has the new path signed. A primary handler that you set is not
+used. There is one exception: when a kept connection turns out to be closed, .NET
+can send the same attempt again by itself, with the same request id.
+
+A `SignedCallException` is not an `HttpRequestException`, so the usual retry
+handlers do not repeat it.
 
 ## Take signed calls
 
@@ -227,10 +344,10 @@ Nothing restarts and no call is lost:
 2. Put the new private key in the file of every instance of the caller.
 3. Remove the old public key at each receiver.
 
-After each step look at the log. Each service writes the ids of its keys at start,
-when they change and once a day. Go on only when the newest entry of every
-instance shows the ids that you expect. Look at them after a rollback too, which
-can bring an old file back.
+After each step look for the log entry `Signed calls use these keys`. Each service
+writes it with the ids of its keys at start, when they change and once a day. Go on
+only when the newest entry of every instance shows the ids that you expect. Look at
+them after a rollback too, which can bring an old file back.
 
 When the private key is stolen, do not wait between the steps: put the new public
 key alone at every receiver and the new private key at the caller. Calls are
@@ -245,7 +362,37 @@ At start the same fault stops the service, so repair it before the next restart.
 In a container mount the folder and replace the file with a rename, or mount the
 single file and write it in place. A `subPath` of Kubernetes receives no update.
 
+### Change the root certificates of a client
+
+`TrustedRootsFile` is read like a key file. To move to a new certificate
+authority, add its root certificate to the file before the first server
+certificate changes, and remove the old one at the end. New roots count from the
+next request, on a new connection. The log entry above has their thumbprints too.
+
 ## Test a receiver
 
 Run it on Kestrel with HTTPS. The in-memory `TestServer` leaves the raw target of
 a request empty, so a receiver answers every call through it with the 401.
+
+`SignedCallTestClient` signs like the client above, over a handler that your test
+gives, so the test of a receiver needs no second service:
+
+```csharp
+var signer = new SignedCallSignerOptions
+{
+    Name = "edge", KeyFile = testKeyPath, Authority = "example",
+};
+await File.WriteAllTextAsync(publicKeysPath, SignedCallTestClient.PublicKey(signer));
+
+// Start the receiver on Kestrel with TLS, then:
+using HttpClient client = SignedCallTestClient.Create(
+    signer,
+    new() { Receiver = "orders-eu", BaseAddress = receiverAddress },
+    new SocketsHttpHandler { AllowAutoRedirect = false },
+    TimeProvider.System);
+```
+
+Give the handler the root certificate of your test, because `TrustedRootsFile` is
+not read here. Turn redirects off, as above: a handler that follows them would send
+the signed headers on. With a clock of your own you can test a call that is too
+old.

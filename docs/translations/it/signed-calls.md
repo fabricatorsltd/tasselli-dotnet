@@ -37,8 +37,127 @@ non vede cambiamenti.
 `edge.pem` resta al chiamante. Ogni ricevente riceve una copia di `edge.pub.pem`,
 che non è un segreto: con quel file un servizio può controllare una chiamata e non
 può crearne una. Chi può scrivere quel file può firmare per qualsiasi persona,
-quindi montalo in sola lettura. Un file che il suo gruppo o altri possono scrivere
-è rifiutato.
+quindi montalo in sola lettura. Un file che il suo gruppo o altri possono scrivere è
+rifiutato. Una coppia serve per tutte le chiamate di un chiamante. Non usarla per
+altro.
+
+## Chiamare un altro servizio
+
+I tipi sono in `Tasselli.Authentication.AspNetCore`, e `SignedCallPerson` in
+`Tasselli.Application`.
+
+### Registrare chi firma e i suoi client
+
+```csharp
+builder.Services.AddTasselliSignedCallSigner(options =>
+{
+    options.Name = "edge";
+    options.KeyFile = "/run/secrets/edge.pem";
+    options.Authority = "example";
+});
+builder.Services.AddTasselliSignedCallClient("orders-eu", options =>
+{
+    options.Receiver = "orders-eu";
+    options.BaseAddress = new Uri("https://orders-eu.example.internal");
+    options.TrustedRootsFile = "/run/config/internal-ca.pem";
+});
+```
+
+| Opzione | Valore |
+| --- | --- |
+| `Name`, `Receiver` | Da 1 a 64 caratteri tra `A-Z a-z 0-9 . _ -`. Entrambi sono firmati, quindi scegli nomi che restano, e un nome di ricevente diverso per ogni ambiente |
+| `KeyFile` | Il percorso della chiave privata, un file PEM di 4 KiB al massimo |
+| `Authority` | L'autorità delle tue persone, come in `AuthenticationSubject`. Non viene inviata: scrivi la stessa nel ricevente |
+| `BaseAddress` | Un indirizzo `https` assoluto |
+| `TrustedRootsFile` | Un file PEM con i tuoi certificati radice interni, che per questo client sostituiscono quelli di sistema. `null`, il valore predefinito, si fida delle radici di sistema |
+
+Un'opzione o un file con un difetto ferma l'avvio, e così un client senza chi firma.
+Anche un `TrustedRootsFile` vuoto è un difetto, quindi un'impostazione mancante non
+significa mai le radici di sistema. Due client con lo stesso `Receiver` e indirizzi
+diversi scrivono un avviso nel log: ognuno dei due riceventi accetta le chiamate
+per l'altro.
+
+### Fare una chiamata
+
+```csharp
+app.MapGet("/my-orders", async (
+    HttpContext http, IHttpClientFactory clients, CancellationToken ct) =>
+{
+    using var request = new HttpRequestMessage(HttpMethod.Get, "/orders?state=open");
+    request.SignFor(http.GetSignedCallPerson("acct-1042"),
+        new CallContext { Channel = "web" }, CallJson.Default.CallContext);
+    using HttpResponseMessage response =
+        await clients.CreateClient("orders-eu").SendAsync(request, ct);
+    response.EnsureSuccessStatusCode();
+    return Results.Text(await response.Content.ReadAsStringAsync(ct), "application/json");
+}).RequireAuthorization();
+```
+
+Controlla l'account e il livello di garanzia nel tuo endpoint prima della chiamata.
+Un id di account ha da 1 a 128 caratteri tra `A-Z a-z 0-9 . _ : -`, quindi non può
+essere un indirizzo email. Applica l'escape a un testo di una persona che entra nel
+percorso o nella query: viene firmato come lo hai scritto.
+
+`GetSignedCallPerson` prende la persona dalla sessione Tasselli e lancia una
+`StrongAuthenticationException` quando non c'è nessuno per cui firmare:
+
+| Situazione | Codice | Risposta con `UseTasselliExceptionHandler` |
+| --- | --- | --- |
+| Nessuna sessione | `Authentication.InvalidSession` | 500: richiedi una sessione sull'endpoint |
+| Una [sessione con restrizioni](doc:strong-authentication) | `Authentication.SessionRestricted` | 403 |
+| Un'impersonificazione | `Impersonation.ActorRefused`, azione `tasselli.signed-call` | 409 |
+
+Una chiamata firmata non ha posto per il membro dello staff di
+un'impersonificazione. Non costruire a mano una `SignedCallPerson` per aggirare
+questo limite: lo fa solo un test.
+
+Il contesto è facoltativo. È un record piccolo e piatto di 4.096 byte al massimo come
+JSON, scritto come [lo legge il ricevente](#read-the-context), e `SignFor` lo scrive
+subito.
+Ogni membro è `required` o nullable, ed è una stringa, un booleano, un intero, un
+`Guid` o un `DateTimeOffset`. Il client non lo controlla: un ricevente che legge il
+contesto rifiuta tutto il resto. Ignora un membro che non conosce, quindi puoi
+inviarne uno nuovo in qualsiasi momento. Prima di affidarti a un membro che limita
+ciò che una chiamata può fare, tutti i riceventi devono leggerlo.
+
+### Cosa rifiuta il client
+
+Il client non invia nulla e lancia `InvalidOperationException` quando
+
+- la richiesta non ha una persona, o ne ha una di un'altra autorità;
+- lo schema, l'host o la porta non sono quelli di `BaseAddress`;
+- il metodo non è `GET` o `HEAD`, in maiuscolo, o la richiesta ha un body;
+- la richiesta, o `DefaultRequestHeaders`, ha un header `Host`, `Authorization` o
+  `Cookie`;
+- il target ha più di 4.096 caratteri, o finisce con un `?` che non inizia nessuna
+  query;
+- l'id dell'account o il contesto supera il suo limite.
+
+Invia con i metodi asincroni: un `Send` sincrono lancia `NotSupportedException`.
+
+Il client non usa proxy, non conserva cookie e non invia header di trace come
+`traceparent` o `baggage`. .NET crea lo span del client nello stesso passo di questi
+header, quindi non c'è nemmeno lo span del client; avvia un'activity attorno alla
+chiamata quando ne vuoi uno. Un header che il tuo codice imposta su una richiesta
+viene inviato comunque, ma un ricevente può fidarsi solo di ciò che è firmato.
+
+### Gestire la risposta
+
+Un 401 o un redirect lancia una `SignedCallException` con lo `StatusCode`. Un 401
+significa che il ricevente non ha accettato questo servizio, per esempio per una
+chiave o un orologio. Non passarlo mai come tuo 401: un browser lo legge come la
+fine della sua sessione. Il motivo è nel log del ricevente. Ogni altro stato,
+compreso un 403, torna come una risposta normale.
+
+La firma viene fatta dopo tutti gli handler che aggiungi al client. Quindi un
+handler che ripete ha un nuovo orario e un nuovo id di richiesta per ogni tentativo,
+e se un handler cambia il percorso viene firmato quello nuovo. Un handler primario
+che imposti tu non viene usato. C'è un'eccezione: quando una connessione conservata
+risulta chiusa, .NET può inviare di nuovo da solo lo stesso tentativo, con lo stesso
+id di richiesta.
+
+Una `SignedCallException` non è una `HttpRequestException`, quindi gli handler che
+ripetono di solito non la ripetono.
 
 ## Ricevere chiamate firmate
 
@@ -110,10 +229,10 @@ L'avvio si ferma per un endpoint
   ASP.NET Core la tralascia accanto a `RequireSignedCall`, quindi dai un nome a quella
   policy e usala sull'endpoint.
 
-Una policy con un nome e senza schema è controllata sulla chiamata. Il suo principal ha i claim di
-`SignedCallDefaults` e nessun ruolo, nessun claim di sessione e nessun name
-identifier. `RequireTasselliTenant` legge la sessione, quindi rifiuta una chiamata
-firmata: apri il tenant con `RunAsync` dopo il tuo controllo.
+Una policy con un nome e senza schema è controllata sulla chiamata. Il suo principal
+ha i claim di `SignedCallDefaults` e nessun ruolo, nessun claim di sessione e nessun
+name identifier. `RequireTasselliTenant` legge la sessione, quindi rifiuta una
+chiamata firmata: apri il tenant con `RunAsync` dopo il tuo controllo.
 
 Un middleware che risponde senza un endpoint, come i file statici, sta dietro la
 firma ma non ha un elenco di chiamanti: lo raggiunge ogni chiamante configurato. Un
@@ -234,10 +353,10 @@ Nulla si riavvia e nessuna chiamata va persa:
 2. Metti la nuova chiave privata nel file di ogni istanza del chiamante.
 3. Togli la vecchia chiave pubblica da ogni ricevente.
 
-Dopo ogni passo guarda il log. Ogni servizio scrive gli id delle sue chiavi
-all'avvio, quando cambiano e una volta al giorno. Vai avanti solo quando la voce più
-recente di ogni istanza mostra gli id che ti aspetti. Guardale anche dopo un
-rollback, che può riportare un file vecchio.
+Dopo ogni passo cerca nel log la voce `Signed calls use these keys`. Ogni servizio
+la scrive con gli id delle sue chiavi all'avvio, quando cambiano e una volta al
+giorno. Vai avanti solo quando la voce più recente di ogni istanza mostra gli id che
+ti aspetti. Guardale anche dopo un rollback, che può riportare un file vecchio.
 
 Quando la chiave privata è stata rubata, non aspettare tra un passo e l'altro: metti
 solo la nuova chiave pubblica in ogni ricevente e la nuova chiave privata nel
@@ -255,8 +374,39 @@ In un container monta la cartella e sostituisci il file con una rinomina, oppure
 monta il singolo file e scrivilo sul posto. Un `subPath` di Kubernetes non riceve
 aggiornamenti.
 
+### Cambiare i certificati radice di un client
+
+`TrustedRootsFile` si legge come un file di chiavi. Per passare a una nuova autorità di
+certificazione, aggiungi il suo certificato radice al file prima che cambi il primo
+certificato di un server, e togli il vecchio alla fine. Le nuove radici valgono dalla
+richiesta successiva, su una connessione nuova. La voce del log qui sopra ha anche le
+loro impronte.
+
 ## Provare un ricevente
 
 Eseguilo su Kestrel con HTTPS. Il `TestServer` in memoria lascia vuoto il target
 grezzo di una richiesta, quindi un ricevente risponde a ogni chiamata che passa di lì
 con il 401.
+
+`SignedCallTestClient` firma come il client qui sopra, su un handler dato dal tuo
+test, quindi il test di un ricevente non ha bisogno di un secondo servizio:
+
+```csharp
+var signer = new SignedCallSignerOptions
+{
+    Name = "edge", KeyFile = testKeyPath, Authority = "example",
+};
+await File.WriteAllTextAsync(publicKeysPath, SignedCallTestClient.PublicKey(signer));
+
+// Start the receiver on Kestrel with TLS, then:
+using HttpClient client = SignedCallTestClient.Create(
+    signer,
+    new() { Receiver = "orders-eu", BaseAddress = receiverAddress },
+    new SocketsHttpHandler { AllowAutoRedirect = false },
+    TimeProvider.System);
+```
+
+Dai all'handler il certificato radice del tuo test, perché qui `TrustedRootsFile`
+non viene letto. Disattiva i redirect, come sopra: un handler che li segue
+invierebbe altrove gli header firmati. Con un orologio tuo puoi provare una chiamata
+troppo vecchia.

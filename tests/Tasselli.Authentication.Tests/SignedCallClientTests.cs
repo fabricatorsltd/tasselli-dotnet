@@ -688,6 +688,8 @@ public sealed partial class SignedCallClientTests : IAsyncLifetime, IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             client.SendAsync(unsigned)
         );
+        using HttpRequestMessage late = Request("/orders");
+        Assert.Throws<NotSupportedException>(() => client.Send(late));
 
         SignedCallArrival arrival = Assert.Single(_server.Arrivals);
         SignedCallMessage call = arrival.Verify(

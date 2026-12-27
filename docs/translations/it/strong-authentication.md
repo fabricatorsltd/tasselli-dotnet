@@ -1738,6 +1738,7 @@ All'interno della sessione queste operazioni rispondono 409
 | `tasselli.session-listing` | `/auth/session/{profile}/sessions` |
 | `tasselli.login-provider-unlink` | Scollegamento |
 | `tasselli.login-provider-link` | L'avvio di un collegamento OIDC |
+| `tasselli.signed-call` | `GetSignedCallPerson`, per una chiamata a un altro servizio |
 | `tasselli.impersonation.nested` | Avvio di un'altra impersonificazione |
 
 Per uscire, invia un POST senza corpo a
