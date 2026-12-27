@@ -139,10 +139,11 @@ call failed, nothing more.
 isolated network. 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, ::/128, ::1/128,
 fe80::/10 and every other block of the table stay refused. Prefer `AllowList`
 with the exact endpoints, so a tenant cannot reach every private service.
-Some clouds serve their instance metadata inside the ranges `AllowPrivate`
-opens, such as `fd00:ec2::254` in fc00::/7 and `100.100.100.200` in
-100.64.0.0/10: with `AllowPrivate`, add `fd00:ec2::254/128` and
-`100.100.100.200/32` to `DeniedNetworks`.
+Some clouds offer their own services inside the ranges `AllowPrivate` opens. The
+client always refuses fd00:ec2::/32 (AWS), fd20:ce::254 (Google Cloud) and
+fd00:c1::a9fe:a9fe (Oracle Cloud), and the public address 168.63.129.16 (Azure).
+Another one, such as `100.100.100.200` in 100.64.0.0/10, needs an entry in
+`DeniedNetworks`: `100.100.100.200/32`.
 
 A host name needs a dot even then. `AllowSingleLabelNames = true` also accepts
 a single label such as `receiver`, a container or staging service name, and

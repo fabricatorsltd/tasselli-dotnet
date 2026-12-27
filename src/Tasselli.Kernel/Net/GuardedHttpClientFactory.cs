@@ -19,9 +19,15 @@ public static class GuardedHttpClientFactory
     // 2026-12-08 and the IPv6 one as of its update of 2025-10-09, with the
     // multicast and reserved ranges. Every IPv6 address outside 2000::/3 is
     // refused as well. Private marks the blocks AllowPrivate opens. The guide
-    // copies this table.
+    // copies this table and names the cloud services.
     private static readonly Block[] Blocks =
     [
+        // Services that clouds offer inside a machine's network. They come
+        // first, because AllowPrivate opens the block around three of them.
+        new("168.63.129.16/32"),
+        new("fd00:c1::a9fe:a9fe/128"),
+        new("fd00:ec2::/32"),
+        new("fd20:ce::254/128"),
         new("0.0.0.0/8"),
         new("10.0.0.0/8", isPrivate: true),
         new("100.64.0.0/10", isPrivate: true),

@@ -30,6 +30,10 @@ internal sealed record GuardedConnectSettings
         Task<IPAddress[]>
     > Resolve { get; init; } = Dns.GetHostAddressesAsync;
 
+    // Throws SocketException for a family the system does not have.
+    public Func<AddressFamily, Socket> CreateSocket { get; init; } =
+        family => new Socket(family, SocketType.Stream, ProtocolType.Tcp);
+
     public Func<
         Socket,
         IPEndPoint,
@@ -133,13 +137,10 @@ internal static class GuardedConnector
                 && candidate.IsIPv4MappedToIPv6
                     ? candidate.MapToIPv4()
                     : candidate;
-            var socket = new Socket(
-                address.AddressFamily,
-                SocketType.Stream,
-                ProtocolType.Tcp
-            );
+            Socket? socket = null;
             try
             {
+                socket = settings.CreateSocket(address.AddressFamily);
                 await ConnectCandidateAsync(
                     settings,
                     socket,
@@ -150,18 +151,18 @@ internal static class GuardedConnector
             }
             catch (SocketException)
             {
-                socket.Dispose();
+                socket?.Dispose();
             }
             catch (OperationCanceledException)
                 when (settings.ConnectTimeoutPerCandidate is not null
                     && !cancellationToken.IsCancellationRequested
                 )
             {
-                socket.Dispose();
+                socket?.Dispose();
             }
             catch
             {
-                socket.Dispose();
+                socket?.Dispose();
                 throw;
             }
         }

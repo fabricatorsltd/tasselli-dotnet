@@ -186,6 +186,14 @@ public sealed class GuardedHttpClientTests
     [InlineData("fe80::1", false)]
     [InlineData("192.0.2.1", false)]
     [InlineData("224.0.0.1", false)]
+    [InlineData("168.63.129.16", false)]
+    [InlineData("::ffff:168.63.129.16", false)]
+    [InlineData("fd00:c1::a9fe:a9fe", false)]
+    [InlineData("fd00:ec2::23", false)]
+    [InlineData("fd00:ec2::254", false)]
+    [InlineData("fd20:ce::254", false)]
+    [InlineData("fd20:ce::253", true)]
+    [InlineData("fd00:ec3::1", true)]
     public void AllowPrivate_opens_only_the_private_blocks(
         string address,
         bool expected
@@ -248,8 +256,7 @@ public sealed class GuardedHttpClientTests
             options => options.MaxConnectionsPerServer = 257,
             options => options.DeniedNetworks = default,
             options => options.DeniedNetworks = [default],
-            options =>
-                options.DeniedNetworks = [IPNetwork.Parse("0.0.0.0/0")],
+            options => options.DeniedNetworks = [IPNetwork.Parse("0.0.0.0/0")],
             options =>
                 options.DeniedNetworks = [
                     IPNetwork.Parse("::ffff:203.0.112.0/120"),
@@ -859,6 +866,46 @@ public sealed class GuardedHttpClientTests
             GuardedRefusal.NoAddress
         );
         Assert.Empty(none.Connects);
+    }
+
+    // A system without IPv6 has no socket for the first address.
+    [Fact]
+    public async Task An_address_of_a_family_the_system_lacks_is_passed_over()
+    {
+        var connected = new List<IPAddress>();
+        var settings = new GuardedConnectSettings
+        {
+            Refuse = reason => new GuardedDestinationException(reason),
+            Resolve = (_, _) =>
+                Task.FromResult<IPAddress[]>([
+                    IPAddress.Parse("2606:4700::1"),
+                    IPAddress.Loopback,
+                ]),
+            CreateSocket = family =>
+                family == AddressFamily.InterNetworkV6
+                    ? throw new SocketException(
+                        (int)SocketError.AddressFamilyNotSupported
+                    )
+                    : new Socket(family, SocketType.Stream, ProtocolType.Tcp),
+            Connect = (socket, endpoint, cancellationToken) =>
+            {
+                connected.Add(endpoint.Address);
+                return socket.ConnectAsync(endpoint, cancellationToken);
+            },
+        };
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+
+        await using Stream stream = await GuardedConnector.ConnectAsync(
+            settings,
+            new DnsEndPoint(
+                "hooks.example.com",
+                ((IPEndPoint)listener.LocalEndpoint).Port
+            ),
+            CancellationToken.None
+        );
+
+        Assert.Equal([IPAddress.Loopback], connected);
     }
 
     [Fact]

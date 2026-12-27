@@ -142,10 +142,11 @@ Mostra al tenant che la chiamata è fallita, niente di più.
 una rete isolata. 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, ::/128, ::1/128,
 fe80::/10 e ogni altro blocco della tabella restano rifiutati. Preferisci
 `AllowList` con gli endpoint esatti, così un tenant non può raggiungere ogni
-servizio privato. Alcuni cloud servono i metadati dell'istanza dentro le reti
-che `AllowPrivate` apre, come `fd00:ec2::254` in fc00::/7 e `100.100.100.200` in
-100.64.0.0/10: con `AllowPrivate`, aggiungi `fd00:ec2::254/128` e
-`100.100.100.200/32` a `DeniedNetworks`.
+servizio privato. Alcuni cloud offrono i propri servizi dentro le reti che
+`AllowPrivate` apre. Il client rifiuta sempre fd00:ec2::/32 (AWS), fd20:ce::254
+(Google Cloud) e fd00:c1::a9fe:a9fe (Oracle Cloud), e l'indirizzo pubblico
+168.63.129.16 (Azure). Un altro, come `100.100.100.200` in 100.64.0.0/10, richiede
+una voce in `DeniedNetworks`: `100.100.100.200/32`.
 
 Anche così un nome host deve contenere un punto. `AllowSingleLabelNames = true`
 accetta anche un'etichetta singola come `receiver`, il nome di un servizio in

@@ -614,6 +614,9 @@
 - A webhook id with a part after a dot that reads as a unix time, such as
   `order.1799999990`, is neither signed nor accepted. Upgrade note: a host or a sender
   that makes such ids changes their form; the ids of Tasselli are not affected.
+- The guarded HTTP client always refuses the addresses of cloud services
+  168.63.129.16, fd00:ec2::/32, fd20:ce::254 and fd00:c1::a9fe:a9fe, and tries the
+  next address when the system lacks the family of one.
 
 ## 0.39.2 (2026-12-24)
 

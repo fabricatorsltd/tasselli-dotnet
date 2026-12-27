@@ -671,6 +671,9 @@
   `order.1799999990`, non viene né firmato né accettato. Nota di aggiornamento: un
   host o un mittente che crea id così ne cambia la forma; quelli di Tasselli non sono
   coinvolti.
+- Il client HTTP protetto rifiuta sempre gli indirizzi di servizi cloud 168.63.129.16,
+  fd00:ec2::/32, fd20:ce::254 e fd00:c1::a9fe:a9fe, e prova l'indirizzo successivo
+  quando il sistema non ha la famiglia di uno.
 
 ## 0.39.2 (2026-12-24)
 
