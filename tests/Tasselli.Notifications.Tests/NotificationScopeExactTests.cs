@@ -210,6 +210,11 @@ public sealed class NotificationScopeExactTests
         var target = Guid.NewGuid();
         await using (DbContext context = fixture.Open(0))
         {
+            // The mail above left one where the two scopes are apart.
+            await context
+                .Set<NotificationUnsubscribeTargetRecord>()
+                .Where(row => row.Type == TicketType)
+                .ExecuteDeleteAsync();
             context.Add(
                 new NotificationUnsubscribeTargetRecord
                 {
