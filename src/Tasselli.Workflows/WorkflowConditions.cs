@@ -32,6 +32,10 @@ internal sealed class WorkflowActor
                 : null;
     }
 
+    // The person in the form of a notification, or null.
+    public AuthenticationSubject? Person =>
+        _userId is { } id ? new(Actor.Authority, id) : null;
+
     // Null when the two cannot be compared: a human whose subject is no user id. A workload is never a person.
     public bool? IsOneOf(IReadOnlyList<AuthenticationSubject> people)
     {

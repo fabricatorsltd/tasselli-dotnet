@@ -605,13 +605,22 @@
   contesto di chi chiama. Una mossa viene salvata con tutto il resto di quel contesto,
   e di due mosse nello stesso momento una riceve `Workflows.Changed`. Un salvataggio
   che imposta uno stato senza il suo workflow lancia un'eccezione. `SeedAsync`
-  pubblica la prima versione. Notifiche, mail, webhook e voci di audit di una mossa,
-  le bozze e le route non ci sono ancora: fino ad allora gli altri membri di
-  `IWorkflowManagement` lanciano `NotSupportedException`. Un host che non registra
-  nulla non vede cambiamenti. Note di aggiornamento, per un host che lo usa: mappa le
-  tabelle `workflows` e `workflow_versions` con `ApplyTasselliWorkflows` e ogni stato
-  con `HasWorkflowState`, e genera la migrazione. Lo stato diventa un token di
-  concorrenza, quindi ogni altro salvataggio dell'entità può incontrare
+  pubblica la prima versione. Una transizione può anche notificare persone e ruoli,
+  inviare una mail a un indirizzo dell'entità e pubblicare un webhook, quando il tipo
+  dichiara `Notifications`, `Mail` o `Webhook` e l'host ha registrato quella funzione;
+  ciò che aggiunge viene salvato con la mossa o per niente. La persona che ha fatto la
+  mossa non riceve nulla, e un destinatario vuoto viene saltato e contato in
+  `tasselli.workflows.recipients.skipped`. Quando il budget delle notifiche è
+  esaurito, una mossa che notifica viene rifiutata con un 429. Con l'audit trail ogni
+  mossa, avvio e collocazione aggiunge una voce con gli stati, la transizione, la
+  versione e ciò che l'ha ammessa; il contesto deve mappare le tabelle dell'audit.
+  Un'entità la cui chiave è creata dal database ha solo la voce catturata finché non
+  viene salvata. Le bozze e le route non ci sono ancora: fino ad allora gli altri
+  membri di `IWorkflowManagement` lanciano `NotSupportedException`. Un host che non
+  registra nulla non vede cambiamenti. Note di aggiornamento, per un host che lo usa:
+  mappa le tabelle `workflows` e `workflow_versions` con `ApplyTasselliWorkflows` e
+  ogni stato con `HasWorkflowState`, e genera la migrazione. Lo stato diventa un token
+  di concorrenza, quindi ogni altro salvataggio dell'entità può incontrare
   `DbUpdateConcurrencyException`. Chiama `AddTasselliWorkflowStore` prima di
   `AddTasselliTenantRows`.
 

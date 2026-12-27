@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -30,6 +31,9 @@ internal sealed record HelpdeskSetup
     public Action<IServiceCollection>? After { get; init; }
 
     public Action<WorkflowKindBuilder<Ticket>>? Ticket { get; init; }
+
+    // More kinds.
+    public Action<WorkflowsBuilder>? Kinds { get; init; }
 
     public Action<WorkflowOptions>? Options { get; init; }
 }
@@ -107,7 +111,11 @@ internal sealed class HelpdeskHost<TContext> : IAsyncDisposable
         services.AddSingleton<IWorkflowCustomFields>(Fields);
         services.AddSingleton<IWorkflowEffects>(Effects);
         services.AddTasselliWorkflows(
-            workflows => Helpdesk.Declare(workflows, setup.Ticket),
+            workflows =>
+            {
+                Helpdesk.Declare(workflows, setup.Ticket);
+                setup.Kinds?.Invoke(workflows);
+            },
             setup.Options
         );
         setup.Before?.Invoke(services);
@@ -527,7 +535,7 @@ internal sealed class TestEffects : IWorkflowEffects
 
     public Exception? Failure { get; set; }
 
-    public WorkflowKindInfo Offer(WorkflowKind kind) =>
+    public WorkflowKindInfo Offer(WorkflowKind kind, IModel model) =>
         kind.Info with
         {
             Notifications = true,

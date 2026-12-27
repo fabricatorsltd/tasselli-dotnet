@@ -647,6 +647,7 @@ meter o una sorgente di Tasselli esiste ma non è sottoscritto.
 | `Tasselli.Tenancy` | `tasselli.tenancy.identity_mismatch`: controlli che hanno trovato un database di un tenant senza l'identità indicata dal catalogo | |
 | `Tasselli.Usage` | `tasselli.usage.*` (vedi [osservabilità della ricerca](doc:search#observability)) | |
 | `Tasselli.Webhooks` | `tasselli.webhooks.*` (vedi [metriche dei webhook](doc:outbound-webhooks#audit-signals-and-metrics)) | |
+| `Tasselli.Workflows` | `tasselli.workflows.recipients.skipped`: campi destinatario vuoti quando una mossa è stata eseguita (tag `effect`: `notify` o `mail`) | |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
 | `Experimental.ModelContextProtocol` | le metriche dell'SDK MCP, con il testo del chiamante filtrato da span e metriche (vedi [telemetria MCP](doc:mcp#telemetry)) | sì |
 

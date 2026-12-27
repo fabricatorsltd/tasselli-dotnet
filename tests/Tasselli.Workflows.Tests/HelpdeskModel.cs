@@ -33,6 +33,7 @@ internal sealed class Ticket
     public Guid? AssigneeId { get; set; }
     public Guid? TeamId { get; set; }
     public string? RequesterEmail { get; set; }
+    public string? RequesterLocale { get; set; }
     public string? CategoryId { get; set; }
     public Guid? ParentId { get; set; }
     public Ticket? Parent { get; set; }
@@ -78,7 +79,8 @@ internal sealed class Invoice
 internal sealed record HelpdeskShape(
     bool Rows = false,
     bool Tables = true,
-    bool Token = true
+    bool Token = true,
+    bool Audit = true
 );
 
 internal class HelpdeskDb(DbContextOptions options, HelpdeskShape shape)
@@ -91,7 +93,10 @@ internal class HelpdeskDb(DbContextOptions options, HelpdeskShape shape)
         {
             modelBuilder.ApplyTasselliWorkflows();
         }
-        modelBuilder.ApplyTasselliAuditTables();
+        if (shape.Audit)
+        {
+            modelBuilder.ApplyTasselliAuditTables();
+        }
         modelBuilder.Entity<Ticket>(ticket =>
         {
             ticket.Property(row => row.Id).ValueGeneratedNever();

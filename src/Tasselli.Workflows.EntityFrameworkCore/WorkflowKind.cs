@@ -1,6 +1,8 @@
 using System.Collections.Frozen;
 using System.Reflection;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Workflows.EntityFrameworkCore;
@@ -40,6 +42,17 @@ internal sealed class WorkflowKind(
     public Func<object, string>? Link { get; init; }
 
     public Func<object, string?>? TimeZone { get; init; }
+
+    // What a transition can send, offered while its writer is registered.
+    public WorkflowNotificationSource? Notifications { get; init; }
+
+    public WorkflowMailSource? Mail { get; init; }
+
+    public FrozenDictionary<
+        string,
+        WorkflowWebhookSource
+    > Webhooks { get; init; } =
+        FrozenDictionary<string, WorkflowWebhookSource>.Empty;
 
     // Whether this is the first custom field of the kind that cannot be used, for one line in the log.
     public bool WarnsNow() => Interlocked.Exchange(ref _warned, 1) == 0;
@@ -84,6 +97,22 @@ internal sealed record WorkflowActionSource(
     Type Implementation,
     IReadOnlyDictionary<string, WorkflowOptionSource> Options,
     WorkflowActionRunner Run
+);
+
+internal sealed record WorkflowNotificationSource(
+    string PublisherApp,
+    string Type
+);
+
+internal sealed record WorkflowMailSource(
+    string AppId,
+    string Template,
+    Func<object, MailOutboxItem, MailOutboxItem>? Adjust
+);
+
+internal sealed record WorkflowWebhookSource(
+    Func<object, WorkflowMove, JsonElement> Data,
+    Func<object, IEnumerable<AuthenticationSubject>>? About
 );
 
 internal delegate Task WorkflowActionRunner(

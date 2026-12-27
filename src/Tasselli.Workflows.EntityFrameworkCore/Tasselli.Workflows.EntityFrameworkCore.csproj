@@ -1,11 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>EF Core storage and moves for workflows drawn at run time: the kinds a host declares, the tables of the versions, the moves that commit with the entity, and the check of every save.</Description>
+    <Description>EF Core storage and moves for workflows drawn at run time: the kinds a host declares, the tables of the versions, the moves that commit with the entity, their notifications, mails, webhooks and audit entries, and the check of every save.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Tasselli.Workflows/Tasselli.Workflows.csproj" />
     <ProjectReference Include="../Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
+    <ProjectReference Include="../Tasselli.Webhooks.EntityFrameworkCore/Tasselli.Webhooks.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
   </ItemGroup>

@@ -103,7 +103,7 @@ internal sealed class WorkflowModels(
                         != PropertySaveBehavior.Throw
                 ),
             new WorkflowCatalog(
-                effects.Offer(kind) with
+                effects.Offer(kind, type.Model) with
                 {
                     Languages = [.. options.Value.Languages],
                     StartEffects = !key.Properties.Any(property =>

@@ -4621,5 +4621,16 @@
   "Declares the entities that have a workflow, and what an administrator can use in it. Add the store with AddTasselliWorkflowStore. A wrong declaration throws here. Calling it twice throws InvalidOperationException.",
   "Declares the kinds.",
   "Registers IWorkflows and IWorkflowManagement as scoped services over the databases of the ITenantDatabaseRouter (a host with one database registers AddTasselliSingleTenantDatabase), and the check of every save of TContext, which refuses a state that was set without its workflow. Call it for each context that maps a kind, after AddTasselliWorkflows and before AddTasselliTenantRows. An interceptor registered after it can still change a state unseen. The host maps the tables with ApplyTasselliWorkflows and the state with HasWorkflowState; start fails when either is missing, when no such context maps a kind, and when a declared permission is not in the PermissionCatalog. It reads no database. A context that cannot be built at the start, such as the one of a tenant database, is checked when it is first used.",
-  "The context that holds the entities."
+  "The context that holds the entities.",
+  "Lets a transition notify persons and roles, with texts of the administrator. The type is registered with PublisherTexts and granted to the app; start fails otherwise. Without AddTasselliNotifications the editor does not offer it. The person who made the move is told nothing.",
+  "The app that publishes.",
+  "The notification type.",
+  "Lets a transition send mail to a field declared with Address. The template gets the values \"title\", \"text\" and \"link\", the last one as Link returns it or null. Without AddTasselliMailOutbox the editor does not offer it.",
+  "The app of the template.",
+  "The key of the template.",
+  "Changes each item before it is added, such as its sender.",
+  "Lets a transition publish a webhook type declared with AddTasselliWebhooks; start fails for another type. Without AddTasselliWebhookStore the editor does not offer it.",
+  "The webhook type.",
+  "Builds the data, a JSON object.",
+  "The people the data is about, at most 8, so that a subject erasure finds the message."
 ]

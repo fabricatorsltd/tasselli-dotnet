@@ -101,7 +101,7 @@ public static class WorkflowRegistration
         >();
         services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton<IWorkflowEffects, NoWorkflowEffects>();
+        services.TryAddSingleton<IWorkflowEffects, EfWorkflowEffects>();
         services.TryAddSingleton<WorkflowModels>();
         services.TryAddSingleton<WorkflowVersions>();
         services.TryAddSingleton<WorkflowSaveInterceptor>();

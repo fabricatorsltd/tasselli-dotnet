@@ -131,6 +131,43 @@
           "Tasselli.Kernel": "[0.39.2, )"
         }
       },
+      "tasselli.auditing": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.39.2, )"
+        }
+      },
+      "tasselli.auditing.entityframeworkcore": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
+          "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
+          "Tasselli.Auditing": "[0.39.2, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )"
+        }
+      },
+      "tasselli.caching.fusioncache": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.39.2, )",
+          "ZiggyCreatures.FusionCache": "[2.10.0, )"
+        }
+      },
+      "tasselli.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
+          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Caching.FusionCache": "[0.39.2, )",
+          "Tasselli.Kernel": "[0.39.2, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )",
+          "ZiggyCreatures.FusionCache": "[2.10.0, )",
+          "libsodium": "[1.0.22, )"
+        }
+      },
       "tasselli.kernel": {
         "type": "Project"
       },
@@ -144,11 +181,35 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )"
         }
       },
+      "tasselli.webhooks": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
+          "Tasselli.Application": "[0.39.2, )"
+        }
+      },
+      "tasselli.webhooks.entityframeworkcore": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
+          "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
+          "Tasselli.Auditing.EntityFrameworkCore": "[0.39.2, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )",
+          "Tasselli.Webhooks": "[0.39.2, )"
+        }
+      },
       "tasselli.workflows": {
         "type": "Project",
         "dependencies": {
           "Tasselli.Application": "[0.39.2, )"
         }
+      },
+      "libsodium": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.22, )",
+        "resolved": "1.0.22",
+        "contentHash": "KPD9SloJFclrsjnhABu7dzWrcyYkwPbvx5l1gRSPAX/0n+OBtSiVCKtGFv4n+ecWUHU0tCG9LSSwoZZx673zBQ=="
       },
       "Microsoft.EntityFrameworkCore": {
         "type": "CentralTransitive",
@@ -187,6 +248,15 @@
         "contentHash": "DBqfxE5p/mFWbrJECJHtSUL5PYVjcdFabCdhiolUiMAUNGAI56m2yxKKcpXvWczgNk0YECquO9lC5kh1T9nzig==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.16"
+        }
+      },
+      "ZiggyCreatures.FusionCache": {
+        "type": "CentralTransitive",
+        "requested": "[2.10.0, )",
+        "resolved": "2.10.0",
+        "contentHash": "XOfQsMwv1ftga+m9PoF1tJ7/rzjaFWL1jV0t0iX30LGF+y2jhg7j4FA1Hz211x7CXC0KZpU6RfajxVjUYxqFbg==",
+        "dependencies": {
+          "Microsoft.Extensions.Caching.Memory": "10.0.14"
         }
       }
     }

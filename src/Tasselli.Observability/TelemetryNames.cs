@@ -24,6 +24,7 @@ internal static class TelemetryNames
         "Tasselli.Tenancy",
         "Tasselli.Usage",
         "Tasselli.Webhooks",
+        "Tasselli.Workflows",
     ];
 
     public static IReadOnlyList<string> Meters { get; } = [.. Tasselli, McpSdk];

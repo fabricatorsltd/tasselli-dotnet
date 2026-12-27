@@ -1,9 +1,13 @@
 using System.Collections.Frozen;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Webhooks;
 
 namespace Tasselli.Workflows.EntityFrameworkCore;
 
@@ -89,6 +93,11 @@ public sealed class WorkflowKindBuilder<TEntity>
     private Func<TEntity, string>? _scope;
     private Func<TEntity, string>? _link;
     private Func<TEntity, string?>? _timeZone;
+    private WorkflowNotificationSource? _notifications;
+    private WorkflowMailSource? _mail;
+    private readonly Dictionary<string, WorkflowWebhookSource> _webhooks = new(
+        StringComparer.Ordinal
+    );
 
     internal WorkflowKindBuilder(string key) => _key = key;
 
@@ -345,6 +354,98 @@ public sealed class WorkflowKindBuilder<TEntity>
         return this;
     }
 
+    /// <summary>
+    /// Lets a transition notify persons and roles, with texts of the
+    /// administrator. The type is registered with PublisherTexts and granted
+    /// to the app; start fails otherwise. Without AddTasselliNotifications the
+    /// editor does not offer it. The person who made the move is told nothing.
+    /// </summary>
+    /// <param name="publisherApp">The app that publishes.</param>
+    /// <param name="type">The notification type.</param>
+    /// <returns>The builder.</returns>
+    public WorkflowKindBuilder<TEntity> Notifications(
+        string publisherApp,
+        string type
+    )
+    {
+        if (
+            _notifications is not null
+            || !NotificationKeys.IsPublisherApp(publisherApp)
+            || !NotificationKeys.IsType(type)
+        )
+        {
+            throw Refused("Notifications");
+        }
+        _notifications = new WorkflowNotificationSource(publisherApp, type);
+        return this;
+    }
+
+    /// <summary>
+    /// Lets a transition send mail to a field declared with Address. The
+    /// template gets the values "title", "text" and "link", the last one as
+    /// Link returns it or null. Without AddTasselliMailOutbox the editor does
+    /// not offer it.
+    /// </summary>
+    /// <param name="appId">The app of the template.</param>
+    /// <param name="template">The key of the template.</param>
+    /// <param name="adjust">Changes each item before it is added, such as its sender.</param>
+    /// <returns>The builder.</returns>
+    public WorkflowKindBuilder<TEntity> Mail(
+        string appId,
+        string template,
+        Func<TEntity, MailOutboxItem, MailOutboxItem>? adjust = null
+    )
+    {
+        if (
+            _mail is not null
+            || !LocalizedMailTemplates.IsIdentifier(appId)
+            || !LocalizedMailTemplates.IsIdentifier(template)
+        )
+        {
+            throw Refused("Mail");
+        }
+        _mail = new WorkflowMailSource(
+            appId,
+            template,
+            adjust is null
+                ? null
+                : (entity, item) => adjust((TEntity)entity, item)
+        );
+        return this;
+    }
+
+    /// <summary>
+    /// Lets a transition publish a webhook type declared with
+    /// AddTasselliWebhooks; start fails for another type. Without
+    /// AddTasselliWebhookStore the editor does not offer it.
+    /// </summary>
+    /// <param name="type">The webhook type.</param>
+    /// <param name="data">Builds the data, a JSON object.</param>
+    /// <param name="about">The people the data is about, at most 8, so that a subject erasure finds the message.</param>
+    /// <returns>The builder.</returns>
+    public WorkflowKindBuilder<TEntity> Webhook(
+        string type,
+        Func<TEntity, WorkflowMove, JsonElement> data,
+        Func<TEntity, IEnumerable<AuthenticationSubject>>? about = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (
+            !WebhookKeys.IsType(type)
+            || !_webhooks.TryAdd(
+                type,
+                new WorkflowWebhookSource(
+                    (entity, move) => data((TEntity)entity, move),
+                    about is null ? null : entity => about((TEntity)entity)
+                )
+            )
+        )
+        {
+            throw Refused("Webhook");
+        }
+        return this;
+    }
+
     internal WorkflowKind Build()
     {
         if (_state is null || _scope is not { } scope)
@@ -375,6 +476,9 @@ public sealed class WorkflowKindBuilder<TEntity>
             TimeZone = _timeZone is { } zone
                 ? entity => zone((TEntity)entity)
                 : null,
+            Notifications = _notifications,
+            Mail = _mail,
+            Webhooks = _webhooks.ToFrozenDictionary(StringComparer.Ordinal),
         };
     }
 
@@ -417,6 +521,15 @@ public sealed class WorkflowKindBuilder<TEntity>
             );
         }
     }
+
+    private InvalidOperationException Refused(string call) =>
+        new(
+            "The workflow kind '"
+                + _key
+                + "' calls "
+                + call
+                + " twice for one thing, or with a key that is not valid."
+        );
 
     // A related entity may not be loaded, and would read as empty.
     private PropertyInfo Property(LambdaExpression property)

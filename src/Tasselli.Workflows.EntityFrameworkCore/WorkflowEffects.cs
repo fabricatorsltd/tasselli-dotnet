@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Tasselli.Workflows.EntityFrameworkCore;
 
@@ -7,8 +8,9 @@ namespace Tasselli.Workflows.EntityFrameworkCore;
 // all of it: the notifications, the mails, the webhooks and the audit entry.
 internal interface IWorkflowEffects
 {
-    // What the code declares, with the effects whose writer is registered. Asked once for each model.
-    WorkflowKindInfo Offer(WorkflowKind kind);
+    // What the code declares, with the effects whose writer is registered. Asked once for each model; it throws when one
+    // of them could never work there.
+    WorkflowKindInfo Offer(WorkflowKind kind, IModel model);
 
     // Adds the rows of one effect that is no action. The columns of the entity were read again just before, so the
     // values hold what the earlier actions changed. An exception blocks the context.
@@ -36,19 +38,3 @@ internal sealed record WorkflowRun(
     WorkflowValues Values,
     WorkflowTextValues Texts
 );
-
-internal sealed class NoWorkflowEffects : IWorkflowEffects
-{
-    public WorkflowKindInfo Offer(WorkflowKind kind) => kind.Info;
-
-    public Task WriteAsync(
-        WorkflowRun run,
-        WorkflowEffect effect,
-        CancellationToken cancellationToken
-    ) => throw new WorkflowException(WorkflowErrors.Broken);
-
-    public Task MovedAsync(
-        WorkflowRun run,
-        CancellationToken cancellationToken
-    ) => Task.CompletedTask;
-}

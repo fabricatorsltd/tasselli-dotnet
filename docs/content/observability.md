@@ -596,6 +596,7 @@ exists but is not subscribed.
 | `Tasselli.Tenancy` | `tasselli.tenancy.identity_mismatch`: checks that found a tenant database without the identity the catalog names | |
 | `Tasselli.Usage` | `tasselli.usage.*` (see [search observability](doc:search#observability)) | |
 | `Tasselli.Webhooks` | `tasselli.webhooks.*` (see [webhook metrics](doc:outbound-webhooks#audit-signals-and-metrics)) | |
+| `Tasselli.Workflows` | `tasselli.workflows.recipients.skipped`: recipient fields that were empty when a move ran (tag `effect`: `notify` or `mail`) | |
 | `Tasselli.Mcp` | `tasselli.mcp.*` (see [MCP telemetry](doc:mcp#telemetry)) | yes |
 | `Experimental.ModelContextProtocol` | the MCP SDK's own metrics, with caller text filtered out of spans and metrics (see [MCP telemetry](doc:mcp#telemetry)) | yes |
 

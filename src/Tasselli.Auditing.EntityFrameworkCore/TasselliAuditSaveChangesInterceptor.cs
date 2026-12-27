@@ -144,6 +144,32 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         return Task.CompletedTask;
     }
 
+    // The entry of a workflow move takes the same key and values.
+    internal static string Key(EntityEntry entry)
+    {
+        string key = Array(
+            entry
+                .Metadata.FindPrimaryKey()!
+                .Properties.Select(property =>
+                    Provider(property, entry.Property(property).CurrentValue)
+                )
+        );
+        return key.Length > 256
+            ? throw new AuditException(AuditErrorCodes.InvalidValue)
+            : key;
+    }
+
+    internal static Dictionary<string, object?> Values(
+        EntityEntry entry,
+        bool original
+    ) =>
+        entry.Properties.ToDictionary(
+            property => property.Metadata.Name,
+            property =>
+                original ? property.OriginalValue : property.CurrentValue,
+            StringComparer.Ordinal
+        );
+
     private async Task CaptureAsync(
         DbContext context,
         bool sync,
@@ -1032,20 +1058,6 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         }
     }
 
-    private static string Key(EntityEntry entry)
-    {
-        string key = Array(
-            entry
-                .Metadata.FindPrimaryKey()!
-                .Properties.Select(property =>
-                    Provider(property, entry.Property(property).CurrentValue)
-                )
-        );
-        return key.Length > 256
-            ? throw new AuditException(AuditErrorCodes.InvalidValue)
-            : key;
-    }
-
     // Lookup only: the owner's key values as the owned row's FK holds them.
     private static string Index(IEnumerable<object?> values) =>
         string.Join(
@@ -1059,17 +1071,6 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         "["
         + string.Join(",", values.Select(value => value.GetRawText()))
         + "]";
-
-    private static Dictionary<string, object?> Values(
-        EntityEntry entry,
-        bool original
-    ) =>
-        entry.Properties.ToDictionary(
-            property => property.Metadata.Name,
-            property =>
-                original ? property.OriginalValue : property.CurrentValue,
-            StringComparer.Ordinal
-        );
 
     private static AuditPartitionRequest Request(
         Root root,
