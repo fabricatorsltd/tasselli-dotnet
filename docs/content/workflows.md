@@ -990,6 +990,8 @@ Conditions are groups of `all` and `any`, up to three levels:
 - A duration has weeks, days, hours and minutes (`P1W`, `P1DT12H`), not months.
 - `within` looks in both directions: due within three days, and answered within
   three days.
+- `contains` looks at the first 4,000 characters of the value. What comes later
+  does not meet the condition.
 - An enum is stored and compared by name, never by number.
 - Conditions read the values in memory, so a resolution sent with the same
   request counts. Only `actor` and `not-actor` read the loaded values.
@@ -1034,6 +1036,10 @@ in the order drawn.
 - **Mail.** `Mail` can adjust each item, for example to choose the sender. A
   `SupersedeKey` makes the move fail: it would replace an earlier mail even
   when the move does not commit.
+- **Repeated moves** run the effects each time, so with a transition and one back
+  a person can send the same notice or mail again and again. Put a rate limiting
+  policy on the route that moves, or take an
+  [action limit](doc:action-limits) for the entity before `MoveAsync`.
 - **Empty recipients** are skipped and counted, and so is a mail address that
   the outbox refuses.
 - **Order matters.** An action that sets the assignee before a `notify` reaches
@@ -1121,7 +1127,9 @@ operations. The service does no authorization: the routes ask
 - **Publishing** validates the draft whose revision the request names, so what
   a person looked at is what gets published. Each problem has a code and the
   JSON path of the place. Every node follows the new version at its next move:
-  each move reads the number with one query, and no message is needed.
+  each move reads the number with one query, and no message is needed. A process
+  keeps the definitions it read, up to 4 MiB of JSON for all scopes and for an
+  hour without use; one that it left is read again at the next move.
 - **Versions** never change. To go back, load an old version into the draft, add
   the states published since as retired, and publish a new number.
 
@@ -1139,6 +1147,9 @@ not count towards the limit.
   and answers `Workflows.OtherState`. `PlaceAsync` repairs it.
 - The first workflow of a variant must hold the states of the workflow without
   variant, because its entities are in them.
+- The variant chooses the rules. Whoever may change the variant of an entity
+  decides which workflow holds from then on, so ask for a permission there as you
+  would for a move.
 - When your code changes the variant of an entity, call `PlaceAsync` in the same
   save if the new workflow lacks the state. Until then the workflow of the
   loaded variant decides.
@@ -1217,6 +1228,10 @@ With the [audit trail](doc:audit-trail) registered:
 - A seed, a publication and `RemoveScopeAsync` write an entry of type
   `tasselli.workflow`. Your audit partition resolver gets `Scope`, `Kind` and
   `Variant` as values for these entries.
+- For a seed and a publication that entry has `definition-sha256`, the SHA-256 of
+  the definition as `workflow_versions` stores it, in UTF-8. Compare the two to
+  see whether something other than a publication changed a version. The JSON that
+  the routes answer can be written differently.
 - All of them need an actor. A job or an onboarding step opens
   `IAuditScope.RunAs`; without one the call fails.
 - The context must map the audit tables.
@@ -1236,7 +1251,9 @@ tagged `effect` (`notify` or `mail`).
 `MapTasselliWorkflows(prefix, authorizationPolicy, rateLimitPolicy)` maps these.
 Every route takes `?scope=`, asks `IWorkflowAccess.CanManageAsync` for the kind
 and answers 404 `Workflows.NotFound` when refused, the same as for an unknown
-id. Answers use the Tasselli result envelope with `Cache-Control: no-store`.
+id. Someone who may manage no kind in the scope gets it before the database of
+the scope is opened. Answers use the Tasselli result envelope with
+`Cache-Control: no-store`.
 
 | Route | Does |
 | --- | --- |
@@ -1252,7 +1269,9 @@ The call returns `WorkflowRoutes(Group, Publish)`. Add to `Publish` what a
 publication needs: a step-up, as in the example, or an
 [action confirmation](doc:action-confirmation), for which
 `WorkflowPublishInput.ResolveAsync` gives the revision and the name of what gets
-published.
+published. Every publication stores a version for good: where your customers
+draw, `Publish.RequireRateLimiting` with a stricter policy replaces the one of
+the group for this route.
 
 ## Limits and errors
 
@@ -1267,6 +1286,7 @@ published.
 | Entries of `who` | 20 |
 | Conditions of a transition, levels of groups | 20, 3 |
 | Options that one condition names | 256 |
+| Characters of a value that `contains` looks at | 4,000 |
 | Effects of a transition | 10 |
 | Recipients drawn in one `notify` | 20 |
 | Persons that one `notify` reaches | 1,000 |

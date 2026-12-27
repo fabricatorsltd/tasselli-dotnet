@@ -1001,6 +1001,8 @@ Le condizioni sono gruppi di `all` e `any`, fino a tre livelli:
 - Una durata ha settimane, giorni, ore e minuti (`P1W`, `P1DT12H`), non mesi.
 - `within` guarda in entrambe le direzioni: in scadenza entro tre giorni, e
   risposto negli ultimi tre giorni.
+- `contains` guarda i primi 4.000 caratteri del valore. Ciò che viene dopo non
+  soddisfa la condizione.
 - Un enum è conservato e confrontato per nome, mai per numero.
 - Le condizioni leggono i valori in memoria, quindi conta la risoluzione inviata
   con la stessa richiesta. Solo `actor` e `not-actor` leggono i valori caricati.
@@ -1045,6 +1047,11 @@ un'entità parte, nell'ordine disegnato.
 - **Mail.** `Mail` può adattare ogni elemento, per esempio per scegliere il
   mittente. Una `SupersedeKey` fa fallire la mossa: sostituirebbe una mail
   precedente anche quando la mossa non viene salvata.
+- **Le mosse ripetute** eseguono gli effetti ogni volta, quindi con una
+  transizione e una di ritorno una persona può inviare più volte lo stesso avviso
+  o la stessa mail. Metti una policy di rate limiting sulla route che muove, o
+  acquisisci un [limite di azione](doc:action-limits) per l'entità prima di
+  `MoveAsync`.
 - **I destinatari vuoti** vengono saltati e contati, e così un indirizzo mail che
   l'outbox rifiuta.
 - **L'ordine conta.** Un'azione che imposta l'assegnatario prima di un `notify`
@@ -1136,7 +1143,9 @@ operazioni. Il servizio non fa autorizzazione: le route chiedono a
   richiesta, così viene pubblicato ciò che una persona ha guardato. Ogni problema
   ha un codice e il percorso JSON del punto. Ogni nodo segue la nuova versione
   alla mossa successiva: ogni mossa legge il numero con una query, e non serve
-  nessun messaggio.
+  nessun messaggio. Un processo tiene le definizioni che ha letto, fino a 4 MiB
+  di JSON per tutti gli scope e per un'ora senza uso; una che ha lasciato viene
+  riletta alla mossa successiva.
 - **Le versioni** non cambiano mai. Per tornare indietro, carica una vecchia
   versione nella bozza, aggiungi come ritirati gli stati pubblicati da allora e
   pubblica un nuovo numero.
@@ -1155,6 +1164,9 @@ uscirne. Gli stati ritirati non contano per il limite.
   non ha pulsanti e risponde `Workflows.OtherState`. `PlaceAsync` la ripara.
 - Il primo workflow di una variante deve contenere gli stati del workflow senza
   variante, perché le sue entità vi si trovano.
+- La variante sceglie le regole. Chi può cambiare la variante di un'entità decide
+  quale workflow vale da lì in poi, quindi chiedi un permesso anche lì, come per
+  una mossa.
 - Quando il tuo codice cambia la variante di un'entità, chiama `PlaceAsync` nello
   stesso salvataggio se il nuovo workflow non ha lo stato. Fino ad allora decide
   il workflow della variante caricata.
@@ -1234,6 +1246,11 @@ Con l'[audit trail](doc:audit-trail) registrato:
 - Un seed, una pubblicazione e `RemoveScopeAsync` scrivono una voce di tipo
   `tasselli.workflow`. Il tuo risolutore di partizione dell'audit riceve `Scope`,
   `Kind` e `Variant` come valori per queste voci.
+- Per un seed e una pubblicazione quella voce ha `definition-sha256`, lo SHA-256
+  della definizione come la conserva `workflow_versions`, in UTF-8. Confronta i
+  due per vedere se qualcosa di diverso da una pubblicazione ha cambiato una
+  versione. Il JSON con cui rispondono le route può essere scritto in modo
+  diverso.
 - Tutte richiedono un attore. Un job o un passo di onboarding apre
   `IAuditScope.RunAs`; senza, la chiamata fallisce.
 - Il contesto deve mappare le tabelle dell'audit.
@@ -1254,8 +1271,9 @@ il tag `effect` (`notify` o `mail`).
 `MapTasselliWorkflows(prefix, authorizationPolicy, rateLimitPolicy)` mappa
 queste. Ogni route riceve `?scope=`, chiede `IWorkflowAccess.CanManageAsync` per
 il tipo e risponde 404 `Workflows.NotFound` quando è rifiutata, come per un id
-sconosciuto. Le risposte usano l'envelope dei risultati di Tasselli con
-`Cache-Control: no-store`.
+sconosciuto. Chi non può gestire nessun tipo nello scope lo riceve prima che il
+database dello scope venga aperto. Le risposte usano l'envelope dei risultati di
+Tasselli con `Cache-Control: no-store`.
 
 | Route | Fa |
 | --- | --- |
@@ -1271,7 +1289,9 @@ La chiamata restituisce `WorkflowRoutes(Group, Publish)`. Aggiungi a `Publish`
 ciò che serve a una pubblicazione: uno step-up, come nell'esempio, o una
 [conferma dell'azione](doc:action-confirmation), per la quale
 `WorkflowPublishInput.ResolveAsync` dà la revisione e il nome di ciò che viene
-pubblicato.
+pubblicato. Ogni pubblicazione conserva una versione per sempre: dove disegnano i
+tuoi clienti, `Publish.RequireRateLimiting` con una policy più stretta
+sostituisce quella del gruppo per questa route.
 
 ## Limiti ed errori
 
@@ -1286,6 +1306,7 @@ pubblicato.
 | Voci di `who` | 20 |
 | Condizioni di una transizione, livelli dei gruppi | 20, 3 |
 | Opzioni nominate da una condizione | 256 |
+| Caratteri di un valore guardati da `contains` | 4.000 |
 | Effetti di una transizione | 10 |
 | Destinatari disegnati in un `notify` | 20 |
 | Persone raggiunte da un `notify` | 1.000 |

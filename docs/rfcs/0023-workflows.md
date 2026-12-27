@@ -558,9 +558,12 @@ SQL; the guide says so.
 | `workflow_versions` | Workflow, number, a random id, definition as JSON, time. Never changed |
 
 Both live in the database of the entity and are read through the caller's context. A version
-never changes, so its parsed form is cached by the random id with no expiry, at most 1,024
-for each process. The number would not do: it comes back after a restore. Nodes need no
-message to follow a publication, because each move reads the number.
+never changes, so its parsed form is cached and found by the random id. The number would not
+do: it comes back after a restore. A process keeps the last version of each workflow it read,
+up to 4 MiB of JSON in all, with at least 4 KiB counted for each one, because a parsed
+definition takes up to 50 times its JSON. One without use for an hour leaves at the next read
+that adds another. When the cache is full, a scope with more than an eighth of it gives way
+first. Nodes need no message to follow a publication, because each move reads the number.
 
 A new tenant has no workflow, and a move without one gets `Workflows.NotConfigured`.
 `IWorkflowManagement.SeedAsync(scope, kind, variant, definition)` publishes version 1 when
@@ -575,7 +578,8 @@ leaves.
 
 `MapTasselliWorkflows(prefix, authorizationPolicy, rateLimitPolicy)` follows
 `MapTasselliWebhooks`: every route takes `?scope=`, asks `IWorkflowAccess`, and answers 404
-when access is refused. `IWorkflowManagement` offers the same in code.
+when access is refused, before the database of the scope is opened when the caller manages no
+kind there. `IWorkflowManagement` offers the same in code.
 
 | Route | Does |
 | --- | --- |
@@ -634,11 +638,11 @@ Preferences, digests, realtime and mail work as for any type.
   `AddTasselliWorkflowStore` goes before `AddTasselliTenantRows`, and the tenant column must be
   set before `StartAsync`, because the scope is read from it.
 - **Audit.** With the audit trail registered, publishing appends an entry with both version
-  numbers, and each move appends one of its own: transition, states, version, and what
-  admitted it, such as `permission:helpdesk.tickets.close`. So a parent and a subtask moved in
-  one save keep their own entries. The capture of an audited entity goes on as before, with
-  the reason that the host asks for. The actor of every entry comes from the audit, so a job
-  opens `RunAs`.
+  numbers and the SHA-256 of the stored definition, and each move appends one of its own:
+  transition, states, version, and what admitted it, such as
+  `permission:helpdesk.tickets.close`. So a parent and a subtask moved in one save keep their
+  own entries. The capture of an audited entity goes on as before, with the reason that the
+  host asks for. The actor of every entry comes from the audit, so a job opens `RunAs`.
 - **History.** There is no table of moves. It would copy the audit and need its own
   retention and erasure. A host without the audit trail can store the `WorkflowMove` it gets.
   `Since(t => t.StateSince)` keeps the time of the last move.
@@ -711,7 +715,7 @@ scope. The host has to give that right as it gives the management of users.
 | Fraud from a trusted sender | An administrator uses the mail of the application | No typed recipient, only declared fields and roles; plain text inside the template of the host |
 | Mail to a stranger | Someone opens a ticket with the address of another person, who then gets every text | The host confirms an address before it declares it with `Address`, or returns null until then |
 | Address in a value | The subject of a ticket holds a link, and a mail program makes it clickable | The guide tells hosts to keep text of outsiders out of titles |
-| A definition that costs too much | Thousands of conditions | The limits, no scripts, no regular expressions |
+| A definition that costs too much | Thousands of conditions, or many large workflows | The limits, no scripts, no regular expressions; `contains` looks at the first 4,000 characters of a value; the cache has a weight |
 | Publishing what nobody looked at | Someone saves another draft just before an administrator confirms | The request names the revision; a newer one is refused |
 
 - **When a dependency fails**, the move fails: a role port, permission authorizer or custom
