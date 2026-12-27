@@ -396,6 +396,67 @@ public sealed class NotificationDispatcherTests
     }
 
     [Fact]
+    public async Task AMandatoryMailGoesBeforeTheRestOfALargeGroup()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(2, 450).Select(Subject),
+        ];
+        fixture.Access.Members["team"] = members;
+        foreach (AuthenticationSubject member in members)
+        {
+            fixture.Directory.Addresses[member] = "member@example.com";
+        }
+        fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
+        await fixture.PublishAsync(
+            Publication("a/1", "s-1", InboxAudience.ForGroup("team"))
+        );
+        NotificationDispatcher dispatcher = Dispatcher(fixture);
+        Assert.True(await dispatcher.FanOutAsync(Database, default));
+        int first = fixture.Outbox.Items.Count;
+        Assert.InRange(first, 1, 449);
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await fixture.PublishAsync(
+            Publication("a/1", "s-2", type: MandatoryType)
+        );
+        Assert.True(await dispatcher.FanOutAsync(Database, default));
+
+        MailOutboxItem[] items = [.. fixture.Outbox.Items];
+        Assert.Equal("ada@example.com", items[first].Recipient);
+        // The group went on in the same pass.
+        Assert.True(items.Length > first + 1);
+        await DrainAsync(dispatcher);
+        Assert.Equal(451, fixture.Outbox.Keys.Count);
+    }
+
+    [Theory]
+    [InlineData(null, "tasselli.notification")]
+    [InlineData("app.urgent", "app.urgent")]
+    public async Task MandatoryMailMayHaveATemplateOfItsOwn(
+        string? option,
+        string expected
+    )
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            dispatch: options => options.MandatoryTemplateKey = option
+        );
+        fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
+        await fixture.PublishAsync(Publication("a/1", "s-1"));
+        await fixture.PublishAsync(
+            Publication("a/1", "s-2", type: MandatoryType)
+        );
+
+        await DrainAsync(Dispatcher(fixture));
+
+        Assert.Equal(
+            [expected, "tasselli.notification"],
+            fixture.Outbox.Items.Select(item => item.TemplateKey)
+        );
+    }
+
+    [Fact]
     public async Task TimeZoneIsReadInStepTwo()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();

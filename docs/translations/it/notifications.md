@@ -138,7 +138,7 @@ loro risposte.
 
 | Porta | Risponde con |
 | --- | --- |
-| `IInboxAccess` | Il lettore di uno scope (soggetto, gruppi con `JoinedAt`, locale), l'espansione dei gruppi, quali soggetti o elementi sono visibili ora (`VisibleToAsync`, `VisibleItemsAsync`), i locale dei gruppi, i tipi visibili e gli scope selezionabili |
+| `IInboxAccess` | Il lettore di uno scope (soggetto, gruppi con `JoinedAt`, locale), l'espansione dei gruppi, quali soggetti o elementi sono visibili ora (`VisibleToAsync`, `VisibleItemsAsync`, `VisibleDigestItemsAsync`), i locale dei gruppi, i tipi visibili e gli scope selezionabili |
 | `IInboxCatalogScope` | Il tenant del catalogo i cui override valgono per i tipi del prodotto in uno scope; null per i soli cataloghi di base |
 | `IInboxRecipientDirectory` | Indirizzo (null: nessuna mail), locale e fuso orario IANA per soggetto |
 
@@ -406,6 +406,9 @@ arrivano fino a loro. Dai loro queste indicazioni:
   testo mantiene gli a capo fino a 1000; un valore di parametro è tagliato a
   120 caratteri. Tieni markup e link fuori dal pattern: il link è un campo a
   parte.
+- Il valore di un parametro entra nel testo così com'è, anche nella posta. Controlla un
+  valore scritto da una persona, come un nome, dove la persona lo scrive: la lunghezza,
+  e che non contenga un indirizzo web. Oppure pubblica un valore tuo.
 - Fornisci le chiavi per ogni locale di `NotificationOptions.Locales`. Una
   chiave mancante ripiega sul locale padre, poi sul locale predefinito, e conta
   su `tasselli.notifications.text_fallbacks`.
@@ -604,7 +607,11 @@ conta (`tasselli.notifications.realtime.unsent`) senza inviarli.
 
 Un passaggio prende una consegna di posta (Pending, oppure Leased con il lease
 scaduto), aggiunge un tentativo ed esegue una pagina della sua espansione; il
-database viene ripassato subito finché l'espansione ha pagine. Una pagina:
+database viene ripassato subito finché l'espansione ha pagine. Una pagina di una
+notifica obbligatoria va per prima in ogni passaggio, anche mentre è in corso un
+gruppo numeroso. La mail attende poi nell'outbox con tutta l'altra posta: imposta
+`MandatoryTemplateKey`, salva un template con quella chiave per l'app `tasselli` e
+assegnale una [corsia](doc:background-work#keep-places-for-urgent-mail). Una pagina:
 
 1. Espande i destinatari fuori da ogni transazione: `IInboxAccess.ExpandAsync`
    a pagine di 200 per un gruppo, oppure il soggetto della pubblicazione, che
@@ -724,9 +731,11 @@ una mail per notifica. I tipi obbligatori non vanno mai in un digest.
   righe di destinatario, così ogni elemento agganciato prima della presa in
   carico è nella mail e nessuno può agganciarsi dopo.
 - **Invio.** Gli elementi che il soggetto ha letto (singolarmente o con un
-  watermark di lettura totale) o che sono scaduti vengono scartati, poi una
-  chiamata a `IInboxAccess.VisibleItemsAsync` tiene gli elementi che il
-  soggetto può vedere ora e una a `IInboxRecipientDirectory` fornisce
+  watermark di lettura totale) o che sono scaduti vengono scartati, come quelli il
+  cui tipo il soggetto ha intanto messo su Off per la posta. Poi una
+  chiamata a `IInboxAccess.VisibleDigestItemsAsync` tiene gli elementi che il
+  soggetto può vedere ora (ognuno arriva con tipo, origine e link; di base chiede a
+  `VisibleItemsAsync`) e una a `IInboxRecipientDirectory` fornisce
   indirizzo e lingua. Senza elementi rimasti, o senza indirizzo, il digest è
   Skipped. Altrimenti viene scritto il target di disiscrizione dal digest
   dello scope (vedi [Disiscrizione con un clic](doc:notifications#one-click-unsubscribe)), il lease viene rinnovato con
@@ -1155,6 +1164,12 @@ obbligatori: quando il prodotto li abilita partono su On, l'elenco delle
 preferenze li mostra in ogni scope e l'impostazione della persona è salvata
 una volta nello store dell'account e vale per ogni scope.
 
+**Stato di lettura.** Ogni sessione di una persona legge la stessa inbox e può
+segnare un avviso come letto, compresa la sessione a cui si riferisce l'avviso di
+accesso. Imposta `SignedInMail` quando la persona deve sapere di un accesso anche
+fuori dal prodotto; l'audit trail conserva l'evento qualunque cosa succeda
+all'avviso.
+
 **Testi.** Il catalogo incluso dell'app `tasselli` contiene titoli e testi in
 `en` e `it`, con le chiavi `<tipo>.title` e `<tipo>.text`. I testi sono letti
 con tenant null, quindi un catalogo di tenant non li cambia mai. Un operatore
@@ -1407,6 +1422,7 @@ L'host si ferma all'avvio quando un'opzione è fuori intervallo.
 | `PurgeBatchSize` | 500 | da 1 a 10 000 |
 | `PublicOrigin` | null: link relativi omessi dalla posta | un'origine `https` senza percorso né credenziali |
 | `ProductName` | vuoto | al massimo 100 caratteri |
+| `MandatoryTemplateKey` | null: `tasselli.notification` | una chiave di template; lo store dei template dell'host deve averla per l'app `tasselli` |
 | `PublicUnsubscribeOrigin` | null: `PublicOrigin` | un'origine `https` senza percorso né credenziali; una delle due è obbligatoria quando un tipo non obbligatorio consente la posta |
 | `UnsubscribePath` | `/notifications/unsubscribe/` | inizia e finisce con `/`, lettere, cifre, `-`, `.`, `_` e `~`, al massimo 128 caratteri; origine e percorso al massimo 430 caratteri |
 

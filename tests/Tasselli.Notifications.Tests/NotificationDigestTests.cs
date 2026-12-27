@@ -134,6 +134,69 @@ public sealed class NotificationDigestTests
     }
 
     [Fact]
+    public async Task ATypeTurnedOffSinceIsLeftOutOfTheDigest()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
+        await fixture.PublishAsync(Publication("a/1", "s-1", type: DigestType));
+        NotificationDispatcher dispatcher = Dispatcher(fixture);
+        await DrainAsync(dispatcher);
+        await using (DbContext context = fixture.Open(0))
+        {
+            context.Add(
+                new NotificationPreferenceRecord
+                {
+                    SubjectKey = Key(Subject(1)),
+                    Scope = "a/1",
+                    Type = DigestType,
+                    Channel = InboxChannel.Mail,
+                    Setting = InboxSetting.Off,
+                }
+            );
+            await context.SaveChangesAsync();
+        }
+
+        fixture.Clock.Now = new(2026, 12, 4, 8, 0, 0, TimeSpan.Zero);
+        await DrainAsync(dispatcher);
+
+        Assert.Empty(fixture.Outbox.Items);
+        Assert.Equal(
+            NotificationDigestState.Skipped,
+            Assert.Single(await Digests(fixture)).State
+        );
+    }
+
+    [Fact]
+    public async Task TheProductDecidesADigestItemByWhatItIsAbout()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            extra: services =>
+                services.AddSingleton<IInboxAccess, AccessBySource>()
+        );
+        fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
+        await fixture.PublishAsync(
+            Publication("a/1", "closed", type: DigestType)
+        );
+        await fixture.PublishAsync(
+            Publication("a/1", "open", type: DigestType)
+        );
+        NotificationDispatcher dispatcher = Dispatcher(fixture);
+        await DrainAsync(dispatcher);
+
+        fixture.Clock.Now = new(2026, 12, 4, 8, 0, 0, TimeSpan.Zero);
+        await DrainAsync(dispatcher);
+
+        Assert.Single(fixture.Outbox.Items);
+        Assert.Equal(
+            [
+                NotificationRecipientState.Done,
+                NotificationRecipientState.Skipped,
+            ],
+            (await Recipients(fixture)).Select(row => row.State).Order()
+        );
+    }
+
+    [Fact]
     public async Task ADigestShowsFiftyItemsAndCountsTheRest()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
@@ -1005,6 +1068,29 @@ public sealed class NotificationDigestTests
             ),
             row => Assert.Equal(NotificationDeliveryState.Done, row.State)
         );
+    }
+
+    private sealed class AccessBySource : FakeAccess, IInboxAccess
+    {
+        public ValueTask<IReadOnlySet<int>> VisibleDigestItemsAsync(
+            AuthenticationSubject subject,
+            string scope,
+            IReadOnlyList<InboxDigestItem> items,
+            CancellationToken cancellationToken
+        ) =>
+            ValueTask.FromResult<IReadOnlySet<int>>(
+                Enumerable
+                    .Range(0, items.Count)
+                    .Where(index =>
+                        items[index]
+                            is {
+                                SourceKey: "open",
+                                Type: DigestType,
+                                PublisherApp.Length: > 0,
+                            }
+                    )
+                    .ToHashSet()
+            );
     }
 
     private static NotificationDispatcher Dispatcher(

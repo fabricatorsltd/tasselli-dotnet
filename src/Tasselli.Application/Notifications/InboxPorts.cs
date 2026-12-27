@@ -43,6 +43,27 @@ public interface IInboxAccess
         CancellationToken cancellationToken
     );
 
+    /// <summary>
+    /// VisibleItemsAsync with the type, source and link of each item, for a
+    /// product that decides by the resource an item is about. The digest send
+    /// calls this one; by default it answers what VisibleItemsAsync answers.
+    /// </summary>
+    ValueTask<IReadOnlySet<int>> VisibleDigestItemsAsync(
+        AuthenticationSubject subject,
+        string scope,
+        IReadOnlyList<InboxDigestItem> items,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        return VisibleItemsAsync(
+            subject,
+            scope,
+            [.. items.Select(item => (item.Audience, item.CreatedAt))],
+            cancellationToken
+        );
+    }
+
     /// <summary>The locales of the group's members, for the texts stored at publish.</summary>
     ValueTask<IReadOnlySet<string>> GroupLocalesAsync(
         string scope,
@@ -63,6 +84,19 @@ public interface IInboxAccess
         ClaimsPrincipal principal,
         CancellationToken cancellationToken
     );
+}
+
+/// <summary>One notification of a digest about to be sent. SourceKey is unique for its publisher app in the scope.</summary>
+public sealed record InboxDigestItem(
+    InboxAudience Audience,
+    DateTimeOffset CreatedAt,
+    string Type,
+    string PublisherApp,
+    string SourceKey,
+    string? Link
+)
+{
+    public override string ToString() => "[inbox digest item]";
 }
 
 public interface IInboxCatalogScope

@@ -33,7 +33,8 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     private static readonly TimeSpan DigestRetention = TimeSpan.FromDays(30);
 
     private readonly Lock _gate = new();
-    private readonly Dictionary<short, Lease> _held = [];
+    private readonly Dictionary<(short Index, bool Mandatory), Lease> _held =
+    [];
     private readonly Dictionary<short, long> _maintenanceDue = [];
     private readonly Dictionary<short, long> _readPurgeDue = [];
     private readonly ITenantDatabaseRouter _router;
@@ -316,72 +317,17 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     // Runs one page of the mail fan-out this database holds, or of one it
     // claims. A failure is logged and the lease left to expire, so the
     // fan-out is retried up to MaxAttempts and the database keeps passing.
+    // A page of a mandatory notification goes before it, in the same pass:
+    // a large group never holds back a security notice, and no number of
+    // those stops the group.
     internal async Task<bool> FanOutAsync(
         TenantDatabase database,
         CancellationToken cancellationToken
     )
     {
-        Lease? lease;
-        lock (_gate)
-        {
-            _held.Remove(database.Index, out lease);
-        }
-        // Started once a lease is held, so an idle pass leaves no span.
-        Activity? activity = null;
-        try
-        {
-            await using DbContext context = await _router.OpenAsync(
-                database,
-                TenantDatabaseAccess.Application,
-                cancellationToken
-            );
-            lease ??= await ClaimMailAsync(context, cancellationToken);
-            if (lease is null)
-            {
-                return false;
-            }
-            activity = NotificationActivities.Source.StartActivity(
-                NotificationActivities.MailFanOut
-            );
-            await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
-            (bool found, bool keep) = await PageAsync(
-                scope.ServiceProvider,
-                context,
-                database.Index,
-                lease,
-                cancellationToken
-            );
-            if (keep)
-            {
-                lock (_gate)
-                {
-                    _held[database.Index] = lease;
-                }
-            }
-            activity?.SetTag("tasselli.notifications.found", found);
-            return found;
-        }
-        catch (Exception error)
-            when (error is not OperationCanceledException
-                || !cancellationToken.IsCancellationRequested
-            )
-        {
-            NotificationActivities.Fail(activity, error);
-            NotificationTelemetry.FanOutErrors.Add(
-                1,
-                new KeyValuePair<string, object?>("error", error.GetType().Name)
-            );
-            _logger.LogError(
-                "A notification mail fan-out of database {Index} failed with {ErrorType}; it is retried after its lease.",
-                database.Index,
-                error.GetType().Name
-            );
-            return false;
-        }
-        finally
-        {
-            activity?.Dispose();
-        }
+        bool found = await FanOutStepAsync(database, true, cancellationToken);
+        return await FanOutStepAsync(database, false, cancellationToken)
+            || found;
     }
 
     // Retention of one database: expired notifications with everything that
@@ -840,17 +786,101 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         }
     }
 
+    private async Task<bool> FanOutStepAsync(
+        TenantDatabase database,
+        bool mandatory,
+        CancellationToken cancellationToken
+    )
+    {
+        Lease? lease;
+        lock (_gate)
+        {
+            _held.Remove((database.Index, mandatory), out lease);
+        }
+        // Started once a lease is held, so an idle pass leaves no span.
+        Activity? activity = null;
+        try
+        {
+            await using DbContext context = await _router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Application,
+                cancellationToken
+            );
+            lease ??= await ClaimMailAsync(
+                context,
+                mandatory,
+                cancellationToken
+            );
+            if (lease is null)
+            {
+                return false;
+            }
+            activity = NotificationActivities.Source.StartActivity(
+                NotificationActivities.MailFanOut
+            );
+            await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
+            (bool found, bool keep) = await PageAsync(
+                scope.ServiceProvider,
+                context,
+                database.Index,
+                lease,
+                cancellationToken
+            );
+            if (keep)
+            {
+                lock (_gate)
+                {
+                    _held[(database.Index, mandatory)] = lease;
+                }
+            }
+            activity?.SetTag("tasselli.notifications.found", found);
+            return found;
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
+        {
+            NotificationActivities.Fail(activity, error);
+            NotificationTelemetry.FanOutErrors.Add(
+                1,
+                new KeyValuePair<string, object?>("error", error.GetType().Name)
+            );
+            _logger.LogError(
+                "A notification mail fan-out of database {Index} failed with {ErrorType}; it is retried after its lease.",
+                database.Index,
+                error.GetType().Name
+            );
+            return false;
+        }
+        finally
+        {
+            activity?.Dispose();
+        }
+    }
+
     private async Task<Lease?> ClaimMailAsync(
         DbContext context,
+        bool mandatory,
         CancellationToken cancellationToken
     )
     {
         long now = Now();
         DbSet<NotificationDeliveryRecord> set =
             context.Set<NotificationDeliveryRecord>();
-        Guid[] candidates = await set.AsNoTracking()
-            .Where(Claimable(now))
-            .OrderBy(row => row.DueUtcTicks)
+        IQueryable<NotificationDeliveryRecord> due = set.AsNoTracking()
+            .Where(Claimable(now));
+        if (mandatory)
+        {
+            due = due.Where(row =>
+                context
+                    .Set<NotificationRecord>()
+                    .Any(item =>
+                        item.Id == row.NotificationId && item.Mandatory
+                    )
+            );
+        }
+        Guid[] candidates = await due.OrderBy(row => row.DueUtcTicks)
             .ThenBy(row => row.Id)
             .Select(row => row.Id)
             .Take(8)
@@ -1484,7 +1514,9 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         );
         return new MailOutboxItem(
             NotificationMailTemplates.AppId,
-            NotificationMailTemplates.NotificationKey,
+            notification.Mandatory && _options.MandatoryTemplateKey is { } key
+                ? key
+                : NotificationMailTemplates.NotificationKey,
             plan.Address!,
             model
         )

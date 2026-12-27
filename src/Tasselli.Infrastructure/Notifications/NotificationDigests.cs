@@ -260,13 +260,31 @@ internal sealed partial class NotificationDispatcher
             await SkipDigestAsync(context, lease, cancellationToken);
             return;
         }
+        // Nor is an item whose type the subject has turned off since.
+        Dictionary<string, InboxSetting> settings = (
+            await context
+                .Set<NotificationPreferenceRecord>()
+                .AsNoTracking()
+                .Where(row =>
+                    row.SubjectKey == key
+                    && row.Scope == digestScope
+                    && row.Channel == InboxChannel.Mail
+                )
+                .Select(row => new { row.Type, row.Setting })
+                .ToArrayAsync(cancellationToken)
+        ).ToDictionary(row => row.Type, row => row.Setting);
         DigestItem[] items =
         [
             .. (await LoadDigestAsync(context, digest, cancellationToken))
                 .Where(item =>
                     !item.Read
                     && item.ExpiresUtcTicks > now
-                    && _registry.Find(item.Type) is { Mandatory: false }
+                    && _registry.Find(item.Type) is { Mandatory: false } type
+                    && type.Allows(InboxChannel.Mail)
+                    && settings.GetValueOrDefault(
+                        item.Type,
+                        type.Default(InboxChannel.Mail)
+                    ) != InboxSetting.Off
                 )
                 .OrderByDescending(item => item.CreatedUtcTicks)
                 .ThenByDescending(item => item.NotificationId),
@@ -275,21 +293,23 @@ internal sealed partial class NotificationDispatcher
         {
             IReadOnlySet<int> visible = await services
                 .GetRequiredService<IInboxAccess>()
-                .VisibleItemsAsync(
+                .VisibleDigestItemsAsync(
                     subject!,
                     digest.Scope,
                     [
-                        .. items.Select(item =>
-                            (
-                                item.AudienceKind == InboxAudienceKind.Subject
-                                    ? InboxAudience.ForSubject(subject!)
-                                    : InboxAudience.ForGroup(item.AudienceKey),
-                                new DateTimeOffset(
-                                    item.CreatedUtcTicks,
-                                    TimeSpan.Zero
-                                )
-                            )
-                        ),
+                        .. items.Select(item => new InboxDigestItem(
+                            item.AudienceKind == InboxAudienceKind.Subject
+                                ? InboxAudience.ForSubject(subject!)
+                                : InboxAudience.ForGroup(item.AudienceKey),
+                            new DateTimeOffset(
+                                item.CreatedUtcTicks,
+                                TimeSpan.Zero
+                            ),
+                            item.Type,
+                            item.PublisherApp,
+                            item.SourceKey,
+                            item.Link
+                        )),
                     ],
                     cancellationToken
                 );
@@ -992,6 +1012,8 @@ internal sealed partial class NotificationDispatcher
                 recipient.Id,
                 notification.Id,
                 notification.Type,
+                notification.PublisherApp,
+                notification.SourceKey,
                 notification.AudienceKind,
                 notification.AudienceKey,
                 notification.CreatedUtcTicks,
@@ -1282,6 +1304,8 @@ internal sealed partial class NotificationDispatcher
         Guid RecipientId,
         Guid NotificationId,
         string Type,
+        string PublisherApp,
+        string SourceKey,
         InboxAudienceKind AudienceKind,
         string AudienceKey,
         long CreatedUtcTicks,

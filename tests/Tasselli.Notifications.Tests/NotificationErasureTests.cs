@@ -295,6 +295,34 @@ public sealed class NotificationErasureTests
         }
     }
 
+    // The formatter stores a parameter without the characters nobody sees,
+    // and cuts a long one.
+    [Fact]
+    public void ANameIsFoundInTheFormTheNotificationStoresIt()
+    {
+        string name = "\u0645\u06CC\u200C\u0631\u0627";
+        string wide = new('n', 200);
+        System.Text.RegularExpressions.Regex[] texts =
+        [
+            .. EfNotificationErasure
+                .Stored([name, wide, "\u200C\u200Cab"])
+                .Select(EfNotificationErasure.Word),
+        ];
+
+        // The last one keeps its own form only: two letters are too short.
+        Assert.Equal(5, texts.Length);
+        foreach (string written in new[] { name, wide })
+        {
+            string stored = InboxText.CleanValue(written);
+            Assert.NotEqual(written, stored);
+            Assert.DoesNotContain(
+                stored,
+                EfNotificationErasure.Redact(stored + " wrote", texts, [], 160),
+                StringComparison.Ordinal
+            );
+        }
+    }
+
     [Fact]
     public void RedactionKeepsTheTextWithinItsColumn()
     {

@@ -132,7 +132,7 @@ The product implements three ports. Tasselli caches none of their answers.
 
 | Port | Answers |
 | --- | --- |
-| `IInboxAccess` | The reader of a scope (subject, groups with `JoinedAt`, locale), group expansion, which subjects or items are visible now (`VisibleToAsync`, `VisibleItemsAsync`), group locales, visible types and the scope choices |
+| `IInboxAccess` | The reader of a scope (subject, groups with `JoinedAt`, locale), group expansion, which subjects or items are visible now (`VisibleToAsync`, `VisibleItemsAsync`, `VisibleDigestItemsAsync`), group locales, visible types and the scope choices |
 | `IInboxCatalogScope` | The catalog tenant whose overrides apply to product types in a scope; null for base catalogs only |
 | `IInboxRecipientDirectory` | Address (null: no mail), locale and IANA time zone per subject |
 
@@ -383,6 +383,9 @@ reach them. Give them these:
   them for HTML. A title is one line of at most 160 characters and a text keeps
   its newlines up to 1000; a parameter value is cut at 120 characters. Keep
   markup and links out of the pattern: the link is its own field.
+- A parameter value goes into the text as it is, also in mail. Check a value that a
+  person writes, such as a name, where the person writes it: its length, and that it
+  holds no web address. Or publish a value of yours.
 - Provide the keys for every locale in `NotificationOptions.Locales`. A
   missing key falls back to the parent locale, then to the default locale, and
   counts on `tasselli.notifications.text_fallbacks`.
@@ -572,7 +575,11 @@ and counts them (`tasselli.notifications.realtime.unsent`) without a send.
 
 A pass claims one mail delivery (Pending, or Leased with an expired lease),
 adding one attempt, and runs one page of its fan-out; the database is passed
-again at once while the fan-out has pages left. A page:
+again at once while the fan-out has pages left. A page of a mandatory
+notification goes first in every pass, also while a large group is under way. The
+mail then waits in the outbox with all the other mail: set
+`MandatoryTemplateKey`, store a template with that key for app `tasselli`, and give
+it a [lane](doc:background-work#keep-places-for-urgent-mail). A page:
 
 1. Expands the audience outside any transaction: `IInboxAccess.ExpandAsync`
    with pages of 200 for a group, or the publication's subject, which the
@@ -680,8 +687,10 @@ mail per notification. Mandatory types never go to a digest.
   only then are its recipient rows read, so every item attached before the
   claim is in the mail and none can attach after it.
 - **Send.** Items the subject read (singly or by a read-all watermark) or
-  that expired are dropped, then one `IInboxAccess.VisibleItemsAsync` call
-  keeps the items the subject may see now and one `IInboxRecipientDirectory`
+  that expired are dropped, and so are those whose type the subject has turned Off
+  for mail since. Then one `IInboxAccess.VisibleDigestItemsAsync` call
+  keeps the items the subject may see now (each comes with its type, source and
+  link; by default it asks `VisibleItemsAsync`) and one `IInboxRecipientDirectory`
   call gives the address and locale. With nothing left, or no address, the
   digest is Skipped. Otherwise the scope's digest unsubscribe target is
   written (see [One-click unsubscribe](doc:notifications#one-click-unsubscribe)), the lease is renewed under its token (a
@@ -1082,6 +1091,11 @@ once the product enables them they start On, the preference list shows them
 in every scope, and a person's setting is stored once in the account store
 and applies to every scope.
 
+**Read state.** Every session of a person reads the same inbox and may mark a
+notice as read, the session that a signed-in notice is about included. Set
+`SignedInMail` when a person must learn of a sign-in outside the product; the audit
+trail keeps the event whatever happens to the notice.
+
 **Texts.** The packaged catalog of app `tasselli` holds the titles and texts
 in `en` and `it`, under the keys `<type>.title` and `<type>.text`. The texts
 are read with a null tenant, so a tenant catalog never changes them. An
@@ -1315,6 +1329,7 @@ The host stops at start when an option is out of range.
 | `PurgeBatchSize` | 500 | 1 to 10 000 |
 | `PublicOrigin` | null: relative links left out of mail | an `https` origin without path or user info |
 | `ProductName` | empty | at most 100 characters |
+| `MandatoryTemplateKey` | null: `tasselli.notification` | a template key; the host's template store must hold it for app `tasselli` |
 | `PublicUnsubscribeOrigin` | null: `PublicOrigin` | an `https` origin without path or user info; one of the two is required when a type that is not mandatory allows mail |
 | `UnsubscribePath` | `/notifications/unsubscribe/` | starts and ends with `/`, letters, digits, `-`, `.`, `_` and `~`, at most 128 characters; origin and path at most 430 characters |
 

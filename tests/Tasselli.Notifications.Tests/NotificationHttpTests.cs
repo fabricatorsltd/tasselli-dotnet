@@ -377,6 +377,29 @@ public sealed class NotificationHttpTests
             );
         }
         foreach (
+            string body in new[]
+            {
+                // Half a character, in a value and in a name.
+                """{"channel":"mail","setting":"\ud800ff"}""",
+                """{"channel":"mail","\ud800etting":"off"}""",
+            }
+        )
+        {
+            using StringContent content = new(
+                body,
+                Encoding.UTF8,
+                "application/json"
+            );
+            await FailsAsync(
+                await ada.PutAsync(
+                    $"/notifications/preferences/{TicketType}?scope=a/1",
+                    content
+                ),
+                HttpStatusCode.BadRequest,
+                NotificationErrors.InvalidSetting
+            );
+        }
+        foreach (
             object body in new object[]
             {
                 new

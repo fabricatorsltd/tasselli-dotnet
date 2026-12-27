@@ -759,7 +759,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         }
     }
 
-    internal sealed class FakeAccess : IInboxAccess
+    internal class FakeAccess : IInboxAccess
     {
         private int _expanded;
 

@@ -1,3 +1,5 @@
+using Tasselli.Application.Mailing;
+
 namespace Tasselli.Infrastructure.Notifications;
 
 /// <summary>
@@ -50,6 +52,13 @@ public sealed class NotificationDispatcherOptions
     public string ProductName { get; set; } = "";
 
     /// <summary>
+    /// The template of app "tasselli" for the mail of mandatory types, which
+    /// the host's template store must hold; it lets a mail outbox lane name
+    /// that mail. Null, the default, uses tasselli.notification.
+    /// </summary>
+    public string? MandatoryTemplateKey { get; set; }
+
+    /// <summary>
     /// The https origin of the one-click unsubscribe URL in mail, such as
     /// "https://app.example.com"; null, the default, uses PublicOrigin. The
     /// URL must reach MapTasselliNotificationUnsubscribe through the kit's
@@ -81,6 +90,10 @@ public sealed class NotificationDispatcherOptions
         && MaintenanceInterval <= TimeSpan.FromDays(1)
         && PurgeBatchSize is >= 1 and <= 10_000
         && (PublicOrigin is null || IsOrigin(PublicOrigin))
+        && (
+            MandatoryTemplateKey is null
+            || LocalizedMailTemplates.IsIdentifier(MandatoryTemplateKey)
+        )
         && ProductName is { Length: <= 100 }
         && !ProductName.Any(char.IsControl)
         && (

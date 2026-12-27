@@ -76,6 +76,9 @@ internal sealed class EfNotificationErasure(
     private const string Placeholder = "erased@erased.invalid";
     private const int Batch = 100;
 
+    // SubjectEraser.ShortestPreview.
+    private const int ShortestText = 3;
+
     string ISubjectErasureStore.Name => Name;
 
     public SubjectErasureStage Stage => SubjectErasureStage.Notifications;
@@ -92,7 +95,7 @@ internal sealed class EfNotificationErasure(
                 .Concat(scope.Request is null ? [] : scope.ActorKeys)
                 .Distinct(StringComparer.Ordinal),
         ];
-        Regex[] texts = [.. scope.PreviewTexts.Select(Word)];
+        Regex[] texts = [.. Stored(scope.PreviewTexts).Select(Word)];
         ImmutableArray<SubjectErasureStoreReport>.Builder reports =
             ImmutableArray.CreateBuilder<SubjectErasureStoreReport>();
         await foreach (
@@ -201,6 +204,15 @@ internal sealed class EfNotificationErasure(
     internal static bool Named(string? actorKey, string[] actors) =>
         actorKey is not null
         && actors.Contains(actorKey, StringComparer.OrdinalIgnoreCase);
+
+    // Each text as given and as the formatter stores a parameter, without
+    // the characters nobody sees and cut at its length. A form too short to
+    // look for is left out, as the scope does.
+    internal static IEnumerable<string> Stored(IEnumerable<string> texts) =>
+        texts
+            .SelectMany(text => new[] { text, InboxText.CleanValue(text) })
+            .Where(text => text.Trim().Length >= ShortestText)
+            .Distinct(StringComparer.Ordinal);
 
     // The staff key a security notice derives from an actor key.
     internal static string Hash(string actorKey) =>
