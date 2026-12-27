@@ -1185,9 +1185,13 @@ che riceve `Method = EmailLink`, segna l'indirizzo che conservi per il soggetto.
 `EmailLinkLogin` è solo il login digitato nella richiesta: può essere un altro
 login dell'account o un'altra grafia, quindi non prova alcun indirizzo. Per un
 account con più indirizzi, segna quello che il tuo resolver dà per quel login.
-Quando l'indirizzo di un account cambia, revoca i suoi link aperti con
-`RevokeForSubjectAsync(subject, EmailLinkLoginService.Purpose)`, altrimenti un link
-inviato al vecchio indirizzo segnerebbe quello nuovo.
+Un indirizzo nuovo confermato con
+[`EmailConfirmationReason.NewAddress`](doc:one-time-intents#confirm-a-new-address)
+revoca i link di accesso e di reset inviati prima. Quando il tuo codice toglie o
+sostituisce un indirizzo in qualsiasi altro modo, chiama
+`OneTimeIntentService.RevokeForSubjectAsync(subject)` dopo aver salvato il
+cambio, senza scopo. Altrimenti un link inviato al vecchio indirizzo permette
+ancora di accedere, e segnerebbe come verificato quello nuovo.
 
 ## Conferma un indirizzo email
 
@@ -1219,7 +1223,7 @@ Per confermare un indirizzo a cui l'account chiede di passare, imposta
 `SupportsNewAddress` e indica il [motivo](doc:one-time-intents#confirm-a-new-address):
 
 ```csharp
-public sealed class PendingEmails(ProductUsers users) : IEmailConfirmationTarget
+public sealed class PendingEmails(ProductUsers users, OneTimeIntentService intents) : IEmailConfirmationTarget
 {
     public bool SupportsNewAddress => true;
 
@@ -1232,11 +1236,18 @@ public sealed class PendingEmails(ProductUsers users) : IEmailConfirmationTarget
                 ? new(current, EmailConfirmationReason.CurrentAddress)
                 : null;
 
-    public Task ConfirmedAsync(AuthenticationSubject subject, string address, EmailConfirmationReason reason, CancellationToken cancellationToken) =>
-        reason == EmailConfirmationReason.NewAddress
-            // Idempotente; ignora un indirizzo che non è più quello nuovo.
-            ? users.MoveToEmailAsync(subject.UserId, address, cancellationToken)
-            : ConfirmedAsync(subject, address, cancellationToken);
+    public async Task ConfirmedAsync(AuthenticationSubject subject, string address, EmailConfirmationReason reason, CancellationToken cancellationToken)
+    {
+        if (reason != EmailConfirmationReason.NewAddress)
+        {
+            await ConfirmedAsync(subject, address, cancellationToken);
+            return;
+        }
+        // Idempotente; ignora un indirizzo che non è più quello nuovo.
+        await users.MoveToEmailAsync(subject.UserId, address, cancellationToken);
+        // Dopo il cambio: da qui nessun link nella vecchia casella funziona più.
+        await intents.RevokeForSubjectAsync(subject, cancellationToken: cancellationToken);
+    }
 }
 ```
 

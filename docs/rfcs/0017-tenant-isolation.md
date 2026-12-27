@@ -563,7 +563,8 @@ delegate, like a tenant does.
   it writes for such a query does not build.
 - A context built from options made by hand, or a model with the marks and no
   `AddTasselliTenantRows`, has the filter and neither the save check nor the
-  start check.
+  start check. The first query of an owned row on it throws, unless the options say
+  that the context only reads.
 
 ### The router
 

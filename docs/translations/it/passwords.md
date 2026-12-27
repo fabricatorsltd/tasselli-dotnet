@@ -425,6 +425,10 @@ budget; un successo non azzera nient'altro:
 | `password.reset.account` | l'account a cui risolve il login | 10 all'ora e 30 al giorno | `ResetAccountLimits` |
 | `password.reset.network` | rete | 20 all'ora | `ResetNetworkLimit` |
 
+Un login rifiutato perché ogni verifica è occupata non ha controllato alcuna
+password, quindi restituisce i suoi tentativi sul nome, sulla coppia e
+sull'account. Quello della rete resta consumato.
+
 La chiave della coppia impedisce a un indirizzo di indovinare un login senza
 permettere a una terza parte con un altro indirizzo di bloccare la vittima. La
 chiave del nome è il tetto per i tentativi online, con un costo residuo: una
@@ -793,6 +797,14 @@ recapito terminano in silenzio. Poiché `password.reset.login` conta da qualsias
 rete, una terza parte che invia 30 richieste per un login in un giorno lo
 riempie e sopprime le email di reset di quell'account fino a un giorno, in
 silenzio per entrambi.
+
+Per impostazione predefinita un reset dà una password anche a un account che non
+ne ha, per esempio uno che accede solo tramite il provider di un'azienda. Imposta
+`PasswordCredentialOptions.ResetRequiresPassword` per non inviare alcun link a
+questi account: la richiesta termina in silenzio, e i link emessi dallo staff
+funzionano ancora. Lasciala spenta se i nuovi utenti impostano la prima password
+con un reset. Consulta
+[i link di reset della password](doc:one-time-intents#password-reset-links).
 
 `ResetAccountLimits` (e `TasselliEmailLinkOptions.AccountLimits`
 per i link di login via email) limita anche le email per l'account a cui

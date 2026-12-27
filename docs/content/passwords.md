@@ -401,6 +401,10 @@ failed verifications spend those budgets; nothing else is reset on a success:
 | `password.reset.account` | the account the login resolves to | 10 per hour and 30 per day | `ResetAccountLimits` |
 | `password.reset.network` | network | 20 per hour | `ResetNetworkLimit` |
 
+A login that is refused because every verification is busy checked no password, so
+it gives back its name, pair and account attempts. The network attempt stays
+spent.
+
 The pair key stops one address from guessing one login without letting a
 third party at another address lock the victim out. The name key is the
 online-guessing ceiling, and it has a residual cost: a third party who spends
@@ -737,6 +741,13 @@ login limit, an unknown login and a delivery failure end silently. Because
 `password.reset.login` counts from any network, a third party who sends 30
 requests for a login in a day fills it and suppresses that account's reset mail
 for up to a day, silently for both of them.
+
+By default a reset also gives a password to an account that has none, for example
+one that signs in only through a company's provider. Set
+`PasswordCredentialOptions.ResetRequiresPassword` to send such an account no link:
+the request ends silently, and links issued by staff still work. Leave it off when
+new users set their first password through a reset. See
+[password reset links](doc:one-time-intents#password-reset-links).
 
 `ResetAccountLimits` (and `TasselliEmailLinkOptions.AccountLimits`
 for email login links) also limits mail by the account a login resolves to, so
