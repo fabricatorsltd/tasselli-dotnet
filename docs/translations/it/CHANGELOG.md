@@ -485,6 +485,13 @@
   `UseTasselliExceptionHandler` una route dell'host che ne lascia passare uno, come una
   route di registrazione esterna, risponde 403 invece di 500, e non ha bisogno di un
   filtro proprio. Un host che intercetta da sé questi codici non vede differenze.
+- `MapTasselliImpersonation` mappa anche `POST /impersonation/{browser|native}/end`,
+  un'uscita con un nome per il membro dello staff. Termina l'impersonificazione della
+  sessione chiamante con le righe di audit, l'evento e la fine della sessione di una
+  revoca, cancella i cookie del browser e risponde `{ "signInRequired": true }`. Il
+  membro dello staff accede di nuovo: la sua sessione è stata revocata all'avvio e non
+  viene restituita. Ogni altra sessione riceve 409 `Impersonation.NotActive` e resta
+  connessa. Il logout funziona come prima.
 
 ## 0.39.2 (2026-12-24)
 

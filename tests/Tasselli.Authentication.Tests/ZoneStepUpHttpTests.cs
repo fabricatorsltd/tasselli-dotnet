@@ -513,6 +513,10 @@ public sealed partial class ZoneStepUpHttpTests
                         "/impersonation/",
                         StringComparison.Ordinal
                     )
+                    && !endpoint.RoutePattern.RawText.EndsWith(
+                        "/end",
+                        StringComparison.Ordinal
+                    )
                 ),
         ];
         Assert.Equal(2, starts.Length);

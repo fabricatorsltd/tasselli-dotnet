@@ -1364,6 +1364,25 @@ public sealed partial class SessionHttpTests
                     method: HttpMethod.Delete
                 );
 
+        // A write of this browser whose CSRF token the other site cannot
+        // know: none, or one it made up.
+        public async Task<HttpResponseMessage> ForgedAsync(
+            string path,
+            string? csrf
+        )
+        {
+            string own = _browser!.Csrf;
+            _browser.Csrf = csrf ?? "";
+            try
+            {
+                return await _browser.SendAsync(path, new { });
+            }
+            finally
+            {
+                _browser.Csrf = own;
+            }
+        }
+
         public Task<HttpResponseMessage> SendRefreshAsync() =>
             _browser is not null
                 ? _browser.SendAsync(

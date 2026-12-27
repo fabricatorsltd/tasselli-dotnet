@@ -1580,7 +1580,8 @@ recovers it.
 Two more calls map routes. `MapTasselliSessionContext()` maps `POST
 /session-context`, `GET /jwks` and `GET /session` for
 [session assertions](doc:bff-authentication#verify-the-session-assertion-in-the-bff).
-`MapTasselliImpersonation()` maps `POST /impersonation/{profile}` for
+`MapTasselliImpersonation()` maps `POST /impersonation/{profile}` and
+`POST /impersonation/{profile}/end` for
 [staff impersonation](doc:strong-authentication#impersonate-a-user-as-staff).
 `MapTasselliAccess()` maps the
 [access administration routes](doc:conditional-access#administer-the-policy-over-http).

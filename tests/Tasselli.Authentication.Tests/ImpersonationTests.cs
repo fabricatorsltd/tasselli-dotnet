@@ -1559,6 +1559,16 @@ public sealed partial class ImpersonationTests
             );
             Assert.Contains("Authentication.SessionRevoked", codes);
         }
+        // The start replayed after the end, inside the retry window, does
+        // not give the ended impersonation back.
+        StrongAuthenticationException ended =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                store.StartImpersonationAsync(
+                    Start(f, staff.Session, client, request),
+                    CancellationToken.None
+                )
+            );
+        Assert.Equal("Authentication.InvalidSession", ended.Code);
 
         // Staff revoke-all and a staff credential reset end it.
         staff = await LoginAsync(f, Staff, 10);

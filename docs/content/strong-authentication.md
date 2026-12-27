@@ -1571,16 +1571,17 @@ the response signs in again. The impersonation session:
 The session stays valid only while all of these hold, checked on every request:
 the staff account keeps its security and session versions, the staff principal
 still resolves in `ISessionPrincipalSource`, and the target session is not
-revoked. So an impersonation ends on the staff member's logout of it, expiry, a
-staff revoke-all or revoke-others from any device, any staff password change
-(sessions preserved or not), a staff factor reset, the product deactivating the
-staff principal, the authorizer refusing at refresh, the target revoking it or
-a reset of the target's credentials with `RevokeAll`. The staff member signing
-out one other device does not end it. A logout, a refresh refusal, a store
-cascade or an `InvalidateSubjectAsync` writes `Authentication.ImpersonationEnded`
-on both accounts and emits the `ImpersonationEnded` event (see the
-security events above); expiry, a staff factor reset and a target reset with
-`RevokeAll` end it through the account versions, with neither row nor event.
+revoked. So an impersonation ends on the staff member leaving it (the end route
+below, or a logout), expiry, a staff revoke-all or revoke-others from any device,
+any staff password change (sessions preserved or not), a staff factor reset, the
+product deactivating the staff principal, the authorizer refusing at refresh, the
+target revoking it or a reset of the target's credentials with `RevokeAll`. The
+staff member signing out one other device does not end it. The end route, a
+logout, a refresh refusal, a store cascade or an `InvalidateSubjectAsync` writes
+`Authentication.ImpersonationEnded` on both accounts and emits the
+`ImpersonationEnded` event (see the security events above); expiry, a staff factor
+reset and a target reset with `RevokeAll` end it through the account versions,
+with neither row nor event.
 
 Inside the session these operations answer 409 `Impersonation.ActorRefused`,
 and the error names the action from `ImpersonationActions`:
@@ -1598,8 +1599,26 @@ and the error names the action from `ImpersonationActions`:
 | `tasselli.login-provider-link` | An OIDC link begin |
 | `tasselli.impersonation.nested` | Starting another impersonation |
 
-Logout and revoking the impersonation session itself are allowed. The 409 body
-is the `ResultEnvelope` on the identity routes and the flat `{code, traceId}` on
+To leave, post without a body to
+`/auth/identity/impersonation/{browser|native}/end`, with CSRF in a browser:
+
+| Condition | Answer |
+| --- | --- |
+| The session is an impersonation | 200 with the value `{ "signInRequired": true }`; the impersonation has ended and the browser cookies are cleared |
+| The session is any other | 409 `Impersonation.NotActive`; nothing ends |
+| The impersonation has already ended or expired | 401 `Authentication.InvalidSession` |
+
+The route ends only the session that calls it, also when a product restriction of
+the target applies. The staff member then signs in again. The staff session does
+not come back: it was revoked at the start, and nothing inside an impersonation
+can prove the staff member again, so a stolen impersonation credential never
+becomes a staff session. The staff member's other sessions stay.
+
+Logout and revoking the impersonation session itself are allowed too. Logout takes
+the refresh token, so it is the exit for a client whose access token has expired
+or whose requests the access policy refuses.
+
+The 409 body is the `ResultEnvelope` on the identity routes and the flat `{code, traceId}` on
 `/auth/session/*`.
 
 ## Related integration guides

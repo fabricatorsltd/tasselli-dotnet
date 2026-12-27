@@ -1675,7 +1675,8 @@ e del prodotto. Il reset della password o il percorso dello staff lo recuperano.
 Altre due chiamate mappano route. `MapTasselliSessionContext()` mappa `POST
 /session-context`, `GET /jwks` e `GET /session` per le
 [asserzioni di sessione](doc:bff-authentication#verify-the-session-assertion-in-the-bff).
-`MapTasselliImpersonation()` mappa `POST /impersonation/{profile}` per
+`MapTasselliImpersonation()` mappa `POST /impersonation/{profile}` e
+`POST /impersonation/{profile}/end` per
 l'[impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-as-staff).
 `MapTasselliAccess()` mappa le
 [route di amministrazione degli accessi](doc:conditional-access#administer-the-policy-over-http).

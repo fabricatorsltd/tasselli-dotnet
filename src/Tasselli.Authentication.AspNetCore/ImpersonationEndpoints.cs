@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Authentication.AspNetCore;
 
@@ -25,8 +26,12 @@ public static partial class IdentityEndpoints
     /// session: a Deny is 403 Authentication.AccessDenied, a factor the staff
     /// authentication does not meet 401 Authentication.StepUpRequired, and an
     /// unreadable policy or an access row that cannot be written 503
-    /// Authentication.AccessPolicyUnavailable. Same group conventions as
-    /// MapTasselliIdentity. Requires AddTasselliIdentity,
+    /// Authentication.AccessPolicyUnavailable. Maps also POST
+    /// /impersonation/{browser|native}/end, without a body: it ends the
+    /// impersonation of the calling session, clears its browser cookies and
+    /// answers signInRequired, because the staff session is never given back;
+    /// any other session gets 409 Impersonation.NotActive and stays. Same
+    /// group conventions as MapTasselliIdentity. Requires AddTasselliIdentity,
     /// TasselliIdentityOptions.Impersonation.Enabled and an
     /// IImpersonationAuthorizer; otherwise throws InvalidOperationException
     /// here.
@@ -109,6 +114,27 @@ public static partial class IdentityEndpoints
                 // The start asks a fresh authentication: never the longer
                 // step-up age of a zone.
                 .WithMetadata(NoZoneStepUp.Instance);
+            group
+                .MapPost(
+                    "/impersonation/" + path + "/end",
+                    (
+                        HttpContext http,
+                        InteractiveSessionService sessions,
+                        SessionHttpTransport transport
+                    ) =>
+                        HandleAsync(http, () =>
+                            EndImpersonationAsync(
+                                http,
+                                sessions,
+                                transport,
+                                profile
+                            )
+                        )
+                )
+                .RequireAuthorization(SessionScheme)
+                // A product restriction of the target applies inside the
+                // impersonation and must not close the exit.
+                .AllowRestrictedSession();
         }
         return group;
     }
@@ -232,6 +258,47 @@ public static partial class IdentityEndpoints
             cancellationToken
         );
         return Ok(await SessionEndpoints.GrantAsync(http, transport, started));
+    }
+
+    // The exit of an impersonation. The staff session was revoked at the start
+    // and published as ended, and nothing inside an impersonation can prove
+    // the staff member again, so the client is signed out: a credential that
+    // may only act as the target never becomes a staff session.
+    private static async Task<IResult> EndImpersonationAsync(
+        HttpContext http,
+        InteractiveSessionService sessions,
+        SessionHttpTransport transport,
+        SessionProfile profile
+    )
+    {
+        SessionHttpIdentityFeature feature = Feature(http);
+        if (feature.Client.Profile != profile)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.ClientRejected"
+            );
+        }
+        // Checked before the revoke, which would end an ordinary session.
+        if (feature.Identity.Session.Actor is null)
+        {
+            return Failure(
+                http,
+                Error.Conflict(
+                    "Impersonation.NotActive",
+                    "The session is not an impersonation."
+                )
+            );
+        }
+        await sessions.RevokeAsync(
+            transport.AccessToken(http, feature.Client),
+            feature.Client,
+            cancellationToken: http.RequestAborted
+        );
+        if (profile == SessionProfile.Browser)
+        {
+            SessionEndpoints.ClearBrowser(http, transport);
+        }
+        return Ok(new { signInRequired = true });
     }
 
     // The staff authentication the impersonation copies: the step-up proof

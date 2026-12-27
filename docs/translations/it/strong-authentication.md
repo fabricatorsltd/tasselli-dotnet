@@ -1710,19 +1710,19 @@ La sessione resta valida solo finché tutte queste condizioni valgono, verificat
 a ogni richiesta: l'account dello staff mantiene le versioni di sicurezza e di
 sessione, il principal dello staff viene ancora risolto in
 `ISessionPrincipalSource` e la sessione del destinatario non è revocata.
-Un'impersonificazione termina quindi con il logout dello staff da essa, la
-scadenza, un revoke-all o un revoke-others dello staff da qualsiasi dispositivo,
-qualsiasi cambio di password dello staff (sessioni preservate o no), un reset dei
-fattori dello staff, la disattivazione del principal dello staff da parte del
-prodotto, il rifiuto dell'authorizer al rinnovo, la revoca da parte del
-destinatario o un reset delle credenziali del destinatario con `RevokeAll`. Il
-fatto che il membro dello staff esca da un altro dispositivo non la termina. Un
-logout, un rifiuto al rinnovo, una cascata dello store o un
-`InvalidateSubjectAsync` scrivono `Authentication.ImpersonationEnded` su entrambi
-gli account ed emettono l'evento `ImpersonationEnded` (vedi gli
-eventi di sicurezza sopra); la scadenza, un reset dei fattori dello staff e un
-reset del destinatario con `RevokeAll` la terminano tramite le versioni
-dell'account, senza riga né evento.
+Un'impersonificazione termina quindi quando il membro dello staff ne esce (con la
+route di fine qui sotto o con un logout), con la scadenza, un revoke-all o un
+revoke-others dello staff da qualsiasi dispositivo, qualsiasi cambio di password
+dello staff (sessioni preservate o no), un reset dei fattori dello staff, la
+disattivazione del principal dello staff da parte del prodotto, il rifiuto
+dell'authorizer al rinnovo, la revoca da parte del destinatario o un reset delle
+credenziali del destinatario con `RevokeAll`. Il fatto che il membro dello staff
+esca da un altro dispositivo non la termina. La route di fine, un logout, un
+rifiuto al rinnovo, una cascata dello store o un `InvalidateSubjectAsync` scrivono
+`Authentication.ImpersonationEnded` su entrambi gli account ed emettono l'evento
+`ImpersonationEnded` (vedi gli eventi di sicurezza sopra); la scadenza, un reset
+dei fattori dello staff e un reset del destinatario con `RevokeAll` la terminano
+tramite le versioni dell'account, senza riga né evento.
 
 All'interno della sessione queste operazioni rispondono 409
 `Impersonation.ActorRefused`, e l'errore indica l'azione di `ImpersonationActions`:
@@ -1740,8 +1740,28 @@ All'interno della sessione queste operazioni rispondono 409
 | `tasselli.login-provider-link` | L'avvio di un collegamento OIDC |
 | `tasselli.impersonation.nested` | Avvio di un'altra impersonificazione |
 
-Il logout e la revoca della sessione di impersonificazione stessa sono
-consentiti. Il corpo 409 è il `ResultEnvelope` sulle route di identità e il
+Per uscire, invia un POST senza corpo a
+`/auth/identity/impersonation/{browser|native}/end`, con CSRF in un browser:
+
+| Condizione | Risposta |
+| --- | --- |
+| La sessione è un'impersonificazione | 200 con il valore `{ "signInRequired": true }`; l'impersonificazione è terminata e i cookie del browser sono cancellati |
+| La sessione è un'altra qualsiasi | 409 `Impersonation.NotActive`; non termina nulla |
+| L'impersonificazione è già terminata o scaduta | 401 `Authentication.InvalidSession` |
+
+La route termina solo la sessione che la chiama, anche quando si applica una
+restrizione di prodotto del destinatario. Il membro dello staff poi accede di
+nuovo. La sessione dello staff non torna: è stata revocata all'avvio, e nulla
+all'interno di un'impersonificazione può provare di nuovo chi è il membro dello
+staff, quindi una credenziale di impersonificazione rubata non diventa mai una
+sessione dello staff. Le altre sessioni del membro dello staff restano.
+
+Anche il logout e la revoca della sessione di impersonificazione stessa sono
+consentiti. Il logout usa il token di rinnovo, quindi è l'uscita per un client il
+cui token di accesso è scaduto o le cui richieste sono rifiutate dalla policy di
+accesso.
+
+Il corpo 409 è il `ResultEnvelope` sulle route di identità e il
 `{code, traceId}` piatto su `/auth/session/*`.
 
 ## Guide di integrazione correlate
