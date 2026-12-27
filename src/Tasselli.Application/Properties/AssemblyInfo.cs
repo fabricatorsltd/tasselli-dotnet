@@ -16,6 +16,7 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Tasselli.Presence.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Presence.AspNetCore")]
 [assembly: InternalsVisibleTo("Tasselli.Webhooks.EntityFrameworkCore")]
+[assembly: InternalsVisibleTo("Tasselli.Tenancy.EntityFrameworkCore")]
 [assembly: InternalsVisibleTo("Tasselli.Tenancy.Catalog.EntityFrameworkCore")]
 [assembly: InternalsVisibleTo("Tasselli.Tenancy.Catalog.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Tenancy.Rows.EntityFrameworkCore")]

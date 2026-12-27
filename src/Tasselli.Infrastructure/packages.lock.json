@@ -172,7 +172,8 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Diagnostics.HealthChecks": "[10.0.16, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )"
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "Microsoft.EntityFrameworkCore.Relational": {

@@ -65,7 +65,7 @@ public static class TenantDatabaseRegistration
     /// Declares that a feature opens databases with this access role. At
     /// start the host checks the router (non-negative, unique indexes, the
     /// account database listed) and refuses Retention without a principal of
-    /// its own, and with AddTasselliTenantDatabases the Sealer too.
+    /// its own, and with a database for each tenant the Sealer too.
     /// </summary>
     public static IServiceCollection RequireTenantDatabaseAccess(
         this IServiceCollection services,

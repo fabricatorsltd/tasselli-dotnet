@@ -464,7 +464,8 @@
       "tasselli.tenancy.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )"
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
+          "Tasselli.Application": "[0.39.2, )"
         }
       },
       "tasselli.testing": {

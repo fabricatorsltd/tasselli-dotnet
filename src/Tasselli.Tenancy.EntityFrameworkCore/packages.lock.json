@@ -152,6 +152,15 @@
         "resolved": "10.0.16",
         "contentHash": "AsbSnJ2d+0jNwsFl5ifd1L69l0NHk7vyT7cE1nANIblfny2+RRftIoCGEQ7ZmPchgVWKgNbzPa1nPGXO5/AYGA=="
       },
+      "tasselli.application": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Kernel": "[0.39.2, )"
+        }
+      },
+      "tasselli.kernel": {
+        "type": "Project"
+      },
       "Microsoft.EntityFrameworkCore": {
         "type": "CentralTransitive",
         "requested": "[10.0.16, )",

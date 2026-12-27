@@ -17,7 +17,7 @@ internal sealed class TenantDatabaseStartCheck(IServiceProvider services)
         ITenantDatabaseRouter router =
             services.GetService<ITenantDatabaseRouter>()
             ?? throw new InvalidOperationException(
-                "No ITenantDatabaseRouter is registered; call AddTasselliSingleTenantDatabase."
+                "No ITenantDatabaseRouter is registered; call AddTasselliSingleTenantDatabase, AddTasselliTenantDatabases or AddTasselliTenantDatabaseSource."
             );
         await CheckAsync(router, cancellationToken);
         foreach (
@@ -33,7 +33,7 @@ internal sealed class TenantDatabaseStartCheck(IServiceProvider services)
             )
             {
                 throw new InvalidOperationException(
-                    "Retention is registered without a retention database principal; pass a retention context factory to AddTasselliSingleTenantDatabase, or set AccountRetentionContextFactory with AddTasselliTenantDatabases."
+                    "Retention is registered without a retention database principal; pass a retention context factory to AddTasselliSingleTenantDatabase, or set AccountRetentionContextFactory with AddTasselliTenantDatabases, or with AddTasselliTenantDatabaseSource together with the Retention role."
                 );
             }
             // The router of one database falls back to the application.
@@ -44,7 +44,7 @@ internal sealed class TenantDatabaseStartCheck(IServiceProvider services)
             )
             {
                 throw new InvalidOperationException(
-                    "The audit sealer is registered without a sealer database principal; set AccountSealerContextFactory with AddTasselliTenantDatabases."
+                    "The audit sealer is registered without a sealer database principal; set AccountSealerContextFactory with AddTasselliTenantDatabases, or with AddTasselliTenantDatabaseSource together with the Sealer role."
                 );
             }
         }

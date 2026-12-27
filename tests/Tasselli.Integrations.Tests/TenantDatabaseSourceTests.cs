@@ -1,0 +1,1083 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Idempotency;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Scoping;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Infrastructure.Idempotency;
+using Tasselli.Infrastructure.Mailing;
+using Tasselli.Mailing;
+using Tasselli.Security.DataProtection;
+using Tasselli.Templating.Scriban;
+using Tasselli.Tenancy;
+
+namespace Tasselli.Integrations.Tests;
+
+// The router over the list and the contexts of the host (RFC 0017).
+public sealed class TenantDatabaseSourceTests
+{
+    private static readonly CancellationToken None = CancellationToken.None;
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+
+    [Fact]
+    public Task Every_member_answers_from_the_host() => MembersAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task Every_member_answers_from_the_host_on_the_test_server() =>
+        MembersAsync(true);
+
+    [Fact]
+    public Task Mail_leaves_with_the_transaction_of_a_host_context() =>
+        MailAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task Mail_leaves_with_the_transaction_of_a_host_context_on_the_test_server() =>
+        MailAsync(true);
+
+    [Fact]
+    public Task A_refused_opening_stops_one_database_until_the_next_pass() =>
+        RefusalAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task A_refused_opening_stops_one_database_until_the_next_pass_on_the_test_server() =>
+        RefusalAsync(true);
+
+    [Fact]
+    public Task A_suspended_tenant_keeps_erasure_and_stops_dispatch() =>
+        SuspendedAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task A_suspended_tenant_keeps_erasure_and_stops_dispatch_on_the_test_server() =>
+        SuspendedAsync(true);
+
+    [Fact]
+    public async Task A_tenant_added_after_the_read_is_found_with_one_more()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+        await host.AddAsync("b");
+        int reads = host.Reads;
+
+        await using (SessionDb session = host.Session("b"))
+        {
+            Assert.Equal((short)2, await router.IndexOfAsync(session, None));
+        }
+        Assert.Equal(reads + 1, host.Reads);
+        Assert.Equal((short)2, (await router.ForScopeAsync("b", None))?.Index);
+        Assert.Equal(reads + 1, host.Reads);
+
+        // Unknown is an answer of a new read too.
+        host.Clock.Advance(HostTenantList.ExtraGap);
+        host.Pools["c"] = host.Pools["a"];
+        await using (SessionDb unknown = host.Session("c"))
+        {
+            Assert.Null(await router.IndexOfAsync(unknown, None));
+        }
+        Assert.Equal(reads + 2, host.Reads);
+
+        // An erasure never works on an older list.
+        await host.AddAsync("d");
+        Assert.Equal([0, 1, 2, 4], await IndexesAsync(router));
+    }
+
+    [Fact]
+    public async Task An_unreadable_list_throws_and_known_tenants_go_on()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        IHost app = await host.StartAsync();
+        ITenantDatabaseRouter router = Router(app);
+        ITenantScope scope = app.Services.GetRequiredService<ITenantScope>();
+        host.Reading = _ => throw new IOException("Host=secret-host");
+        host.Pools["new"] = host.Pools["a"];
+        await using SessionDb known = host.Session("a");
+        await using SessionDb unknown = host.Session("new");
+
+        // Null would say that the scope or the context is wrong.
+        await ThrowsUnavailableAsync(() =>
+            router.IndexOfAsync(unknown, None).AsTask()
+        );
+        await ThrowsUnavailableAsync(() =>
+            router.ForScopeAsync("new", None).AsTask()
+        );
+        await ThrowsUnavailableAsync(() =>
+            router.ForTenantAsync("new", None).AsTask()
+        );
+        await ThrowsUnavailableAsync(() =>
+            router.ForIndexAsync(9, None).AsTask()
+        );
+        await ThrowsUnavailableAsync(() => IndexesAsync(router));
+        Assert.Equal(TenantListState.Unread, router.ListState);
+        ValueTask<short?> index = router.IndexOfAsync(known, None);
+        Assert.True(index.IsCompletedSuccessfully);
+        Assert.Equal((short)1, await index);
+        await scope.RunAsync("a", _ => Task.CompletedTask, None);
+
+        host.Clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.Equal(TenantListState.TooOld, router.ListState);
+        await ThrowsUnavailableAsync(() =>
+            router.IndexOfAsync(known, None).AsTask()
+        );
+        await ThrowsUnavailableAsync(() =>
+            router.OpenAsync(new(1), default, None).AsTask()
+        );
+        await ThrowsUnavailableAsync(() => router.SnapshotAsync(None).AsTask());
+        await ThrowsUnavailableAsync(() =>
+            scope.RunAsync("a", _ => Task.CompletedTask, None)
+        );
+        // An outage does not look like a suspension.
+        Assert.True(router.AcceptsDispatch(new(1)));
+        Assert.DoesNotContain(host.Logs, line =>
+            line.Contains("secret", StringComparison.Ordinal)
+        );
+
+        host.Reading = null;
+        host.Clock.Advance(HostTenantList.ExtraGap);
+        Assert.Equal((short)1, await router.IndexOfAsync(known, None));
+        Assert.Equal(TenantListState.Current, router.ListState);
+    }
+
+    [Fact]
+    public async Task A_host_without_its_list_does_not_start()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(false);
+        host.Reading = _ => throw new IOException("down");
+        await ThrowsUnavailableAsync(() => host.StartAsync());
+    }
+
+    public static TheoryData<string, string> BrokenLists =>
+        new()
+        {
+            { "null", "The list is null" },
+            { "null entry", "is null" },
+            { "zero", "index 0" },
+            { "negative", "Index -3 is negative" },
+            { "index twice", "Index 2 is listed twice" },
+            { "id twice", "of index 3 is listed twice" },
+            { "case", "of index 3 is listed twice" },
+            { "trailing space", "of index 3 is listed twice" },
+            { "blank", "of index 3 is not valid" },
+            { "control", "of index 3 is not valid" },
+            { "long", "of index 3 is not valid" },
+            { "null id", "of index 3 is not valid" },
+        };
+
+    [Theory]
+    [MemberData(nameof(BrokenLists))]
+    public async Task A_list_that_breaks_a_rule_is_refused_at_every_read(
+        string kind,
+        string reason
+    )
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(false);
+        TenantDatabaseEntry good = new("Secret", 2);
+        TenantDatabaseEntry?[]? broken = kind switch
+        {
+            "null" => null,
+            "null entry" => [good, null],
+            "zero" => [good, new("b", 0)],
+            "negative" => [good, new("b", -3)],
+            "index twice" => [good, new("b", 2)],
+            "id twice" => [good, new("Secret", 3)],
+            "case" => [good, new("sECRET", 3)],
+            "trailing space" => [good, new("Secret ", 3)],
+            "blank" => [good, new(" ", 3)],
+            "control" => [good, new("a\n", 3)],
+            "long" => [good, new(new string('x', 129), 3)],
+            "null id" => [good, new(null!, 3)],
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+        host.Listed = () => broken!;
+        AssertReason(
+            await Assert.ThrowsAsync<HostTenantListException>(() =>
+                host.StartAsync()
+            )
+        );
+
+        // The same after the start, in every way to read.
+        host.Listed = () => [good];
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+        host.Listed = () => broken!;
+        AssertReason(
+            await Assert.ThrowsAsync<HostTenantListException>(() =>
+                IndexesAsync(router)
+            )
+        );
+        await ThrowsUnavailableAsync(() =>
+            router.ForTenantAsync("other", None).AsTask()
+        );
+        Assert.Equal(TenantListState.Unread, router.ListState);
+        Assert.Equal(
+            (short)2,
+            (await router.ForTenantAsync("Secret", None))?.Index
+        );
+
+        // A refused list leaves no trace: its indexes are still free.
+        host.Listed = () => [good, new("c", 3)];
+        Assert.Equal([0, 2, 3], await IndexesAsync(router));
+
+        void AssertReason(HostTenantListException error)
+        {
+            Assert.Contains(reason, error.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(
+                "secret",
+                error.Message,
+                StringComparison.OrdinalIgnoreCase
+            );
+        }
+    }
+
+    [Fact]
+    public async Task An_index_never_goes_to_a_second_tenant()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(false);
+        host.Listed = () => [new("a", 1), new("b", 2)];
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+
+        // Not only against the last list: the first tenant left long ago.
+        host.Listed = () => [new("a", 1)];
+        Assert.Equal([0, 1], await IndexesAsync(router));
+        Assert.Equal([0, 1], await IndexesAsync(router));
+        foreach (string second in new[] { "c", "B" })
+        {
+            host.Listed = () => [new("a", 1), new(second, 2)];
+            HostTenantListException refused =
+                await Assert.ThrowsAsync<HostTenantListException>(() =>
+                    IndexesAsync(router)
+                );
+            Assert.Contains(
+                "Index 2 belonged to another tenant",
+                refused.Message,
+                StringComparison.Ordinal
+            );
+        }
+        host.Listed = () => [new("a", 1), new("b", 2)];
+        Assert.Equal([0, 1, 2], await IndexesAsync(router));
+    }
+
+    [Fact]
+    public async Task A_role_the_host_did_not_declare_is_never_opened()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+
+        Assert.True(router.HasPrincipal(TenantDatabaseAccess.Application));
+        foreach (
+            TenantDatabaseAccess access in new[]
+            {
+                TenantDatabaseAccess.Sealer,
+                TenantDatabaseAccess.Retention,
+            }
+        )
+        {
+            Assert.False(router.HasPrincipal(access));
+            foreach (short index in new short[] { 0, 1 })
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    router.OpenAsync(new(index), access, None).AsTask()
+                );
+            }
+            // The start check: the sealer has no fallback here.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.StartAsync(after: services =>
+                    services.RequireTenantDatabaseAccess(access)
+                )
+            );
+        }
+        Assert.Empty(host.Openings);
+    }
+
+    [Fact]
+    public async Task A_declared_role_opens_both_kinds_of_database()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        var sealer = new Accounts(host);
+        ITenantDatabaseRouter router = Router(
+            await host.StartAsync(
+                options =>
+                {
+                    options.Roles.Add(TenantDatabaseAccess.Sealer);
+                    options.AccountSealerContextFactory = _ => sealer;
+                },
+                services =>
+                    services.RequireTenantDatabaseAccess(
+                        TenantDatabaseAccess.Sealer
+                    )
+            )
+        );
+
+        Assert.True(router.HasPrincipal(TenantDatabaseAccess.Sealer));
+        Assert.Empty(host.Openings);
+        await (
+            await router.OpenAsync(new(0), TenantDatabaseAccess.Sealer, None)
+        ).DisposeAsync();
+        Assert.Equal(1, sealer.Created);
+        await (
+            await router.OpenAsync(new(1), TenantDatabaseAccess.Sealer, None)
+        ).DisposeAsync();
+        Assert.Equal(
+            ("a", TenantDatabaseAccess.Sealer, null),
+            Assert.Single(host.Openings)
+        );
+    }
+
+    [Fact]
+    public async Task Options_that_break_a_rule_stop_the_start()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(false);
+        foreach (
+            Action<TenantDatabaseSourceOptions<ControlDb>> wrong in new Action<
+                TenantDatabaseSourceOptions<ControlDb>
+            >[]
+            {
+                options => options.Roles.Clear(),
+                options => options.Roles.Add((TenantDatabaseAccess)9),
+                options => options.Roles.Add(TenantDatabaseAccess.Sealer),
+                options => options.Roles.Add(TenantDatabaseAccess.Retention),
+                options =>
+                    options.AccountSealerContextFactory = _ => new Accounts(
+                        host
+                    ),
+                options =>
+                    options.AccountRetentionContextFactory = _ => new Accounts(
+                        host
+                    ),
+                options => options.RefreshInterval = TimeSpan.Zero,
+                options => options.RefreshInterval = TimeSpan.FromMinutes(6),
+                options => options.MaximumStaleness = TimeSpan.FromSeconds(59),
+                options => options.MaximumStaleness = TimeSpan.FromHours(2),
+            }
+        )
+        {
+            await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                host.StartAsync(wrong)
+            );
+        }
+        Assert.Equal(0, host.Reads);
+    }
+
+    [Fact]
+    public async Task Work_runs_in_the_frame_of_its_tenant_and_no_other()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a",
+            "b"
+        );
+        IHost app = await host.StartAsync();
+        ITenantDatabaseRouter router = Router(app);
+        ITenantScope scope = app.Services.GetRequiredService<ITenantScope>();
+        host.RunningTenant = () => scope.Current;
+
+        Assert.Null(await CurrentAsync(0));
+        Assert.Equal("a", await CurrentAsync(1));
+        await Assert.ThrowsAsync<TenantUnknownException>(() => CurrentAsync(9));
+        // A frame alone takes no connection and no lock of the host.
+        Assert.Empty(host.Openings);
+
+        await router.RunAsync(
+            new(1),
+            async (database, token) =>
+            {
+                await (
+                    await router.OpenAsync(database, default, token)
+                ).DisposeAsync();
+                await using (
+                    DbContext account = await router.OpenAsync(
+                        router.AccountDatabase,
+                        default,
+                        token
+                    )
+                )
+                {
+                    Assert.IsType<ControlDb>(account);
+                }
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    router.OpenAsync(new(2), default, token).AsTask()
+                );
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    CurrentAsync(2)
+                );
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    CurrentAsync(0)
+                );
+                return true;
+            },
+            None
+        );
+        Assert.Equal(("a", default, "a"), Assert.Single(host.Openings));
+        await TenantFrame.RunAcrossAsync(
+            async token =>
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    router.OpenAsync(new(1), default, token).AsTask()
+                ),
+            None
+        );
+        Assert.Single(host.Openings);
+
+        async Task<string?> CurrentAsync(short index) =>
+            await router.RunAsync(
+                new(index),
+                (_, _) => ValueTask.FromResult(scope.Current),
+                None
+            );
+    }
+
+    [Fact]
+    public async Task A_context_that_breaks_a_rule_is_refused_and_disposed()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a",
+            "b"
+        );
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+
+        host.Opens = _ => null;
+        await RefusedAsync();
+        foreach (
+            DbContext wrong in new DbContext[]
+            {
+                host.Control(),
+                host.Session("b"),
+            }
+        )
+        {
+            host.Opens = _ => wrong;
+            await RefusedAsync();
+            Assert.Throws<ObjectDisposedException>(() => wrong.Model);
+        }
+
+        // Given twice, it is still in use by the first caller.
+        await using WorkerDb once = host.Worker("a");
+        host.Opens = _ => once;
+        Assert.Same(once, await router.OpenAsync(new(1), default, None));
+        await RefusedAsync();
+        _ = once.Model;
+        Assert.Equal((short)1, await router.IndexOfAsync(once, None));
+
+        Task RefusedAsync() =>
+            Assert.ThrowsAsync<InvalidOperationException>(() =>
+                router.OpenAsync(new(1), default, None).AsTask()
+            );
+    }
+
+    [Fact]
+    public async Task A_pooled_context_loses_the_tag_with_its_lease()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a",
+            "b"
+        );
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+        await using ServiceProvider pool = new ServiceCollection()
+            .AddPooledDbContextFactory<OutboxPool>(options =>
+                options.UseSqlite("Data Source=:memory:")
+            )
+            .BuildServiceProvider();
+        IDbContextFactory<OutboxPool> factory = pool.GetRequiredService<
+            IDbContextFactory<OutboxPool>
+        >();
+        host.Opens = _ => factory.CreateDbContext();
+
+        DbContext first = await router.OpenAsync(new(1), default, None);
+        Assert.Equal((short)1, await router.IndexOfAsync(first, None));
+        await first.DisposeAsync();
+
+        // The host takes the same instance for work of its own.
+        await using (OutboxPool own = factory.CreateDbContext())
+        {
+            Assert.Same(first, own);
+            Assert.Null(await router.IndexOfAsync(own, None));
+        }
+        await using DbContext second = await router.OpenAsync(
+            new(2),
+            default,
+            None
+        );
+        Assert.Same(first, second);
+        Assert.Equal((short)2, await router.IndexOfAsync(second, None));
+    }
+
+    [Fact]
+    public async Task A_synchronous_save_of_a_host_context_sends_the_hint()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+        int passed = 0;
+        var passes = new TenantDatabasePasses(
+            router,
+            new(),
+            (database, _) =>
+            {
+                passed += database.Index;
+                return ValueTask.FromResult(false);
+            },
+            NullLogger.Instance,
+            host.Clock
+        );
+        await RunDueAsync(passes, 2);
+        await RunDueAsync(passes, 0);
+
+        await using SessionDb session = host.Session(
+            "a",
+            new TenantDatabaseWorkHintInterceptor<OutboxNote>(router, passes)
+        );
+        session.Add(new OutboxNote());
+#pragma warning disable CA1849 // The synchronous save is what the test is about.
+        session.SaveChanges();
+#pragma warning restore CA1849
+
+        await RunDueAsync(passes, 1);
+        Assert.Equal(2, passed);
+    }
+
+    [Fact]
+    public async Task The_health_check_names_the_list_and_the_failure()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a",
+            "b",
+            "c"
+        );
+        IHost app = await host.StartAsync(after: services =>
+            services.AddHealthChecks().AddTasselliDatabases()
+        );
+        Assert.Equal(HealthStatus.Healthy, (await CheckAsync()).Status);
+
+        host.Opens = entry =>
+            entry.TenantId switch
+            {
+                "a" => throw new DatabaseBusyException(),
+                "b" => throw new InvalidOperationException(
+                    "secret",
+                    new IOException("secret")
+                ),
+                _ => throw new TimeoutException("secret"),
+            };
+        HealthReportEntry failed = await CheckAsync();
+        Assert.Equal(HealthStatus.Degraded, failed.Status);
+        Assert.Equal(
+            new Dictionary<string, object>
+            {
+                ["database:1"] = "refused",
+                ["database:2"] = "unreachable",
+                ["database:3"] = "timeout",
+            },
+            failed.Data
+        );
+
+        host.Opens = Worker;
+        host.Reading = _ => throw new IOException("secret");
+        await ThrowsUnavailableAsync(() => IndexesAsync(Router(app)));
+        HealthReportEntry unread = await CheckAsync();
+        Assert.Equal(HealthStatus.Degraded, unread.Status);
+        Assert.Equal("unread", Assert.Single(unread.Data).Value);
+
+        host.Clock.Advance(TimeSpan.FromMinutes(6));
+        HealthReportEntry old = await CheckAsync();
+        Assert.Equal(HealthStatus.Unhealthy, old.Status);
+        Assert.DoesNotContain(
+            "secret",
+            failed.Description + unread.Description + old.Description,
+            StringComparison.Ordinal
+        );
+
+        DbContext Worker(TenantDatabaseEntry entry) =>
+            host.Worker(entry.TenantId);
+
+        async Task<HealthReportEntry> CheckAsync() =>
+            Assert
+                .Single(
+                    (
+                        await app
+                            .Services.GetRequiredService<HealthCheckService>()
+                            .CheckHealthAsync()
+                    ).Entries
+                )
+                .Value;
+    }
+
+    [Fact]
+    public async Task An_idempotency_key_finds_the_tenant_without_a_scope()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        // As a host that uses no product scope.
+        host.ScopeMap = _ => null;
+        IHost app = host.Build(after: services =>
+        {
+            services.AddSingleton<IBinarySecretProtector>(
+                new DataProtectionSecretProtector(MailOutboxFixture.Keys)
+            );
+            services.AddTasselliIdempotencyStore<ControlDb>();
+        });
+        Assert.Null(await Router(app).ForScopeAsync("a", None));
+
+        IdempotencyClaim claim = await app
+            .Services.GetRequiredService<IIdempotencyStore>()
+            .ClaimAsync(
+                new(new string('0', 64), new string('1', 64), "test")
+                {
+                    TenantId = "a",
+                },
+                TimeSpan.FromMinutes(1),
+                None
+            );
+
+        Assert.Equal(IdempotencyOutcome.Claimed, claim.Outcome);
+        await using SessionDb session = host.Session("a");
+        Assert.Equal(1, await session.Set<IdempotencyRecord>().CountAsync());
+        await using ControlDb control = host.Control();
+        Assert.Equal(0, await control.Set<IdempotencyRecord>().CountAsync());
+    }
+
+    [Fact]
+    public async Task The_scope_refuses_an_unknown_tenant()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        IHost app = await host.StartAsync(after: services =>
+            services.AddTasselliTenantScope()
+        );
+        ITenantScope scope = app.Services.GetRequiredService<ITenantScope>();
+
+        await Assert.ThrowsAsync<TenantUnknownException>(() =>
+            scope.RunAsync("b", _ => Task.CompletedTask, None)
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            scope.RunAsync(" ", _ => Task.CompletedTask, None)
+        );
+        string? inside = null;
+        await scope.RunAsync(
+            "a",
+            _ =>
+            {
+                inside = scope.Current;
+                return Task.CompletedTask;
+            },
+            None
+        );
+        Assert.Equal("a", inside);
+        Assert.Empty(host.Openings);
+    }
+
+    [Fact]
+    public async Task One_registration_owns_the_router_and_the_scope()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(false);
+        Assert.Throws<InvalidOperationException>(() =>
+            new ServiceCollection()
+                .AddTasselliSingleTenantDatabase<ControlDb>()
+                .AddTasselliTenantDatabaseSource<
+                    ControlDb,
+                    HostTenantDirectory
+                >()
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            host.StartAsync(after: services =>
+                services.AddSingleton<ITenantDatabaseRouter>(
+                    new FakeTenantRouter(0)
+                )
+            )
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            host.StartAsync(after: services =>
+                services.AddSingleton<ITenantScope>(new OtherScope())
+            )
+        );
+    }
+
+    // The branches written for the catalog: partitions name databases, and
+    // the sealer of one database refuses to start.
+    [Fact]
+    public async Task The_audit_trail_takes_it_for_a_router_of_several()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+
+        Assert.False(router is ISingleTenantDatabaseRouter);
+        OptionsValidationException refused =
+            await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                host.StartAsync(after: services =>
+                    services.AddTasselliAuditSealer<ControlDb>(_ => { })
+                )
+            );
+        Assert.Contains(
+            "AddTasselliAuditTenantSealer",
+            refused.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    private static async Task MembersAsync(bool server)
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            server,
+            "b",
+            "a",
+            "gone"
+        );
+        await host.ChangeAsync("gone", row => row.Ready = false);
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+
+        Assert.Equal(0, router.AccountDatabase.Index);
+        Assert.Equal([0, 1, 2], await IndexesAsync(router));
+        Assert.Equal((short)1, (await router.ForIndexAsync(1, None))?.Index);
+        Assert.Equal((short)0, (await router.ForIndexAsync(0, None))?.Index);
+        Assert.Null(await router.ForIndexAsync(-1, None));
+        Assert.Null(await router.ForIndexAsync(3, None));
+        Assert.Equal((short)2, (await router.ForScopeAsync("a", None))?.Index);
+        Assert.Equal((short)2, (await router.ForTenantAsync("a", None))?.Index);
+        Assert.Null(await router.ForScopeAsync("\n", None));
+
+        // Two context types on one database, each with an answer at once.
+        await using (
+            DbContext worker = await router.OpenAsync(new(2), default, None)
+        )
+        await using (SessionDb session = host.Session("a"))
+        await using (ControlDb control = host.Control())
+        await using (var foreign = OutboxPool.Create())
+        {
+            Assert.IsType<WorkerDb>(worker);
+            Assert.Equal(1, host.Pools["a"].Rented);
+            Assert.Equal((short)2, Now(router.IndexOfAsync(worker, None)));
+            Assert.Equal((short)2, Now(router.IndexOfAsync(session, None)));
+            Assert.Equal((short)0, Now(router.IndexOfAsync(control, None)));
+            Assert.Null(Now(router.IndexOfAsync(foreign, None)));
+            worker.Add(new OutboxNote());
+            await worker.SaveChangesAsync();
+            Assert.Equal(1, await session.Set<OutboxNote>().CountAsync());
+        }
+        // Disposing the context gave the lease back.
+        Assert.Equal(0, host.Pools["a"].Rented);
+
+        static short? Now(ValueTask<short?> answer)
+        {
+            Assert.True(answer.IsCompletedSuccessfully);
+            return answer.Result;
+        }
+    }
+
+    private static async Task MailAsync(bool server)
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            server,
+            "a",
+            "b"
+        );
+        var transport = new RecordingTransport();
+        IHost app = await MailHostAsync(host, transport);
+        MailOutboxTenantDispatcher dispatcher =
+            app.Services.GetRequiredService<MailOutboxTenantDispatcher>();
+        IMailOutboxWriter writer =
+            app.Services.GetRequiredService<IMailOutboxWriter>();
+        await RunDueAsync(dispatcher.Passes, 3);
+        await RunDueAsync(dispatcher.Passes, 0);
+
+        foreach (bool commit in new[] { false, true })
+        {
+            await using SessionDb session = host.Session(
+                "b",
+                app.Services.GetRequiredService<MailOutboxWorkHintForwarder>()
+            );
+            await using IDbContextTransaction transaction =
+                await session.Database.BeginTransactionAsync();
+            session.Add(new OutboxNote());
+            await writer.EnqueueAsync(
+                MailOutboxFixture.Item("ada@example.test"),
+                session
+            );
+            await session.SaveChangesAsync();
+            if (commit)
+            {
+                await transaction.CommitAsync();
+            }
+            else
+            {
+                await transaction.RollbackAsync();
+            }
+            // The commit alone wakes the database, and only that one.
+            await RunDueAsync(dispatcher.Passes, commit ? 1 : 0);
+            Assert.Equal(commit ? 1 : 0, transport.Sent.Count);
+        }
+
+        Assert.Equal(
+            "ada@example.test",
+            Assert.Single(transport.Sent).To.Single()
+        );
+        await using SessionDb after = host.Session("b");
+        Assert.Equal(1, await after.Set<OutboxNote>().CountAsync());
+        Assert.Equal(1, await after.Set<MailOutboxRecord>().CountAsync());
+        Assert.All(host.Pools.Values, pool => Assert.Equal(0, pool.Rented));
+
+        // A context of a tenant that is not listed writes nothing.
+        host.Pools["x"] = host.Pools["b"];
+        host.Clock.Advance(HostTenantList.ExtraGap);
+        await using SessionDb stranger = host.Session("x");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            writer.EnqueueAsync(
+                MailOutboxFixture.Item("eve@example.test"),
+                stranger
+            )
+        );
+        host.Pools.TryRemove("x", out _);
+    }
+
+    private static async Task RefusalAsync(bool server)
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            server,
+            "a",
+            "b"
+        );
+        var transport = new RecordingTransport();
+        IHost app = await MailHostAsync(host, transport);
+        ITenantMailOutbox outbox =
+            app.Services.GetRequiredService<ITenantMailOutbox>();
+        foreach (short index in new short[] { 1, 2 })
+        {
+            await outbox
+                .For(new(index))
+                .EnqueueAndSaveAsync(
+                    MailOutboxFixture.Item($"u{index}@example.test")
+                );
+        }
+        host.Pools["a"].Busy = true;
+        TenantDatabasePasses passes = app
+            .Services.GetRequiredService<MailOutboxTenantDispatcher>()
+            .Passes;
+
+        await RunDueAsync(passes, 3);
+        Assert.Equal(
+            "u2@example.test",
+            Assert.Single(transport.Sent).To.Single()
+        );
+        Assert.Contains(host.Logs, line =>
+            line.Contains(
+                "tenant database 1 failed with DatabaseBusyException",
+                StringComparison.Ordinal
+            )
+        );
+        Assert.DoesNotContain(host.Logs, line =>
+            line.Contains("secret", StringComparison.Ordinal)
+        );
+        Assert.Equal(0, host.Pools["a"].Rented);
+
+        // The exception of the host reaches a caller as it is.
+        await Assert.ThrowsAsync<DatabaseBusyException>(() =>
+            Router(app).OpenAsync(new(1), default, None).AsTask()
+        );
+
+        host.Pools["a"].Busy = false;
+        host.Clock.Advance(new TenantDatabasePassesOptions().FailureDelay);
+        await Task.WhenAll(await passes.StartDueAsync(None)).WaitAsync(Wait);
+        Assert.Contains(transport.Sent, mail =>
+            mail.To.Single() == "u1@example.test"
+        );
+        Assert.Equal(0, host.Pools["a"].Rented);
+    }
+
+    private static async Task SuspendedAsync(bool server)
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            server,
+            "a",
+            "b"
+        );
+        await host.ChangeAsync("a", row => row.Enabled = false);
+        var transport = new RecordingTransport();
+        IHost app = await MailHostAsync(host, transport, services =>
+            services.AddTasselliTenantMailErasure()
+        );
+        ITenantDatabaseRouter router = Router(app);
+        ITenantScope scope = app.Services.GetRequiredService<ITenantScope>();
+        Assert.Equal([0, 1, 2], await IndexesAsync(router));
+        Assert.Equal(
+            [true, false, true],
+            new short[] { 0, 1, 2 }.Select(index =>
+                router.AcceptsDispatch(new(index))
+            )
+        );
+        await app
+            .Services.GetRequiredService<ITenantMailOutbox>()
+            .For(new(1))
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item("ada@example.test"));
+        TenantDatabasePasses passes = app
+            .Services.GetRequiredService<MailOutboxTenantDispatcher>()
+            .Passes;
+        await RunDueAsync(passes, 3);
+        Assert.Empty(transport.Sent);
+        await Assert.ThrowsAsync<TenantSuspendedException>(() =>
+            scope.RunAsync("a", _ => Task.CompletedTask, None)
+        );
+
+        // Erasure, sealing and retention go through RunAsync, and host code
+        // called from there can name the open tenant again.
+        int deleted = await router.RunAsync(
+            new(1),
+            async (database, token) =>
+            {
+                await scope.RunAsync("a", _ => Task.CompletedTask, token);
+                await using DbContext context = await router.OpenAsync(
+                    database,
+                    default,
+                    token
+                );
+                return await context
+                    .Set<MailOutboxRecord>()
+                    .ExecuteDeleteAsync(token);
+            },
+            None
+        );
+        Assert.Equal(1, deleted);
+
+        await host.ChangeAsync("a", row => row.Enabled = true);
+        await IndexesAsync(router);
+        Assert.True(router.AcceptsDispatch(new(1)));
+        await scope.RunAsync("a", _ => Task.CompletedTask, None);
+    }
+
+    // Not started: the test runs the passes itself.
+    private static async Task<IHost> MailHostAsync(
+        HostTenants host,
+        RecordingTransport transport,
+        Action<IServiceCollection>? extra = null
+    )
+    {
+        IHost app = host.Build(after: services =>
+        {
+            services.AddTasselliMailTemplates(options =>
+            {
+                options.Locales.Add("en");
+                options.DefaultLocale = "en";
+            });
+            services.AddTasselliMailTemplateStore<ControlDb>();
+            services.AddSingleton<IMailTextDeriver, HtmlMailTextDeriver>();
+            services.AddSingleton<IBinarySecretProtector>(
+                new DataProtectionSecretProtector(MailOutboxFixture.Keys)
+            );
+            services.AddSingleton<IMailTransport>(transport);
+            services.AddTasselliMailOutbox<ControlDb>(options =>
+            {
+                options.MessageIdDomain = "mail.test";
+                options.DefaultFrom = "noreply@app.test";
+            });
+            services.AddTasselliTenantMailOutboxDispatcher<WorkerDb>();
+            extra?.Invoke(services);
+        });
+        await new EfMailTemplateStore<ControlDb>(
+            app.Services.GetRequiredService<IDbContextFactory<ControlDb>>()
+        ).SaveAsync(
+            "qa",
+            "welcome",
+            "en",
+            new MailTemplateContent(
+                "Welcome {{ Name }}",
+                "Hello {{ Name }}",
+                "<p>Hello {{ html.escape Name }}</p>"
+            )
+            {
+                HtmlKind = TemplateOutputKind.HtmlExplicitEscaping,
+            },
+            null,
+            host.Clock.Now,
+            default
+        );
+        return app;
+    }
+
+    private static async Task RunDueAsync(
+        TenantDatabasePasses passes,
+        int expected
+    )
+    {
+        IReadOnlyList<Task> started = await passes.StartDueAsync(None);
+        Assert.Equal(expected, started.Count);
+        await Task.WhenAll(started).WaitAsync(Wait);
+    }
+
+    private static ITenantDatabaseRouter Router(IHost host) =>
+        host.Services.GetRequiredService<ITenantDatabaseRouter>();
+
+    private static async Task<short[]> IndexesAsync(
+        ITenantDatabaseRouter router
+    )
+    {
+        var indexes = new List<short>();
+        await foreach (TenantDatabase database in router.AllAsync(None))
+        {
+            indexes.Add(database.Index);
+        }
+        return [.. indexes];
+    }
+
+    private static Task<TenantUnavailableException> ThrowsUnavailableAsync(
+        Func<Task> call
+    ) => Assert.ThrowsAsync<TenantUnavailableException>(call);
+
+    private sealed class Accounts(HostTenants host)
+        : IDbContextFactory<ControlDb>
+    {
+        public int Created { get; private set; }
+
+        public ControlDb CreateDbContext()
+        {
+            Created++;
+            return host.Control();
+        }
+    }
+
+    private sealed class OtherScope : ITenantScope
+    {
+        public string? Current => null;
+
+        public Task RunAsync(
+            string tenantId,
+            Func<CancellationToken, Task> work,
+            CancellationToken cancellationToken
+        ) => work(cancellationToken);
+    }
+
+    // A context that says nothing about its tenant.
+    private sealed class OutboxPool(DbContextOptions<OutboxPool> options)
+        : DbContext(options)
+    {
+        public static OutboxPool Create() =>
+            new(
+                new DbContextOptionsBuilder<OutboxPool>()
+                    .UseSqlite("Data Source=:memory:")
+                    .Options
+            );
+    }
+}

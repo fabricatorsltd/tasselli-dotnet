@@ -5,6 +5,8 @@
     <Description>Shared per-tenant database contract: router, database index, access roles and per-database passes.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The frame of the running tenant, which every feature shares. -->
+    <ProjectReference Include="../Tasselli.Application/Tasselli.Application.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />

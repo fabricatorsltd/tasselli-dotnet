@@ -24,8 +24,10 @@ public static class TenantDatabaseHealthRegistration
     /// catalog, and the result is also Degraded while the catalog cannot be
     /// read and failureStatus once the list is older than MaximumStaleness;
     /// the data then names each index with unreachable, timeout, identity,
-    /// schema or credential. The tag is "ready" and the timeout 5 seconds
-    /// unless you pass others.
+    /// schema or credential. AddTasselliTenantDatabaseSource does the same
+    /// with the list of the host, and names unreachable, timeout or refused,
+    /// for an exception of the host's own. The tag is "ready" and the timeout
+    /// 5 seconds unless you pass others.
     /// </summary>
     public static IHealthChecksBuilder AddTasselliDatabases(
         this IHealthChecksBuilder builder,
@@ -130,7 +132,7 @@ internal sealed class TenantDatabaseHealthCheck(
         {
             return new HealthCheckResult(
                 failure,
-                "The tenant catalog could not be read for too long."
+                "The list of tenants could not be read for too long."
             );
         }
         var unreachable = new ConcurrentDictionary<string, object>();
@@ -177,7 +179,7 @@ internal sealed class TenantDatabaseHealthCheck(
         if (list == TenantListState.Unread)
         {
             data["catalog"] = "unread";
-            found.Add("The tenant catalog could not be read.");
+            found.Add("The list of tenants could not be read.");
         }
         if (!unreachable.IsEmpty)
         {

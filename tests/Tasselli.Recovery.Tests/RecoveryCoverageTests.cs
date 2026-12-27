@@ -234,6 +234,7 @@ public sealed partial class RecoveryCoverageTests
         ["WorkflowStartCheck"] = Checks,
         ["RecoveryStartCheck"] = "The check itself.",
         ["TenantCatalogRefresher"] = Catalog,
+        ["HostTenantListRefresher"] = Catalog,
     };
 
     [Fact]

@@ -4,8 +4,10 @@ namespace Tasselli.Tenancy;
 
 /// <summary>
 /// Maps scopes, indexes and contexts to the databases of a host. Tasselli
-/// implements it and a host cannot: a host with one database registers it with
-/// AddTasselliSingleTenantDatabase, also in its tests.
+/// implements it and a host cannot. A host with one database registers it with
+/// AddTasselliSingleTenantDatabase, also in its tests; one with a database for
+/// each tenant with AddTasselliTenantDatabases, or with
+/// AddTasselliTenantDatabaseSource when it keeps its own list of tenants.
 /// </summary>
 public interface ITenantDatabaseRouter
 {

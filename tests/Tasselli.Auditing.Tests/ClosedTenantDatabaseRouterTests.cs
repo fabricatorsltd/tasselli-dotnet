@@ -26,6 +26,25 @@ public sealed class ClosedTenantDatabaseRouterTests
         }
         """;
 
+    // What a host with its own list of tenants writes instead.
+    private const string Source = """
+        using System;
+        using System.Collections.Generic;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Microsoft.EntityFrameworkCore;
+        using Tasselli.Tenancy;
+        public sealed class HostSource : ITenantDatabaseSource
+        {
+            public ValueTask<IReadOnlyList<TenantDatabaseEntry>> ListAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+            public ValueTask<DbContext> OpenAsync(TenantDatabaseEntry tenant, TenantDatabaseAccess access, CancellationToken cancellationToken) => throw new NotSupportedException();
+        }
+        """;
+
+    [Fact]
+    public void AHostImplementsTheSourceWithTwoMembers() =>
+        Assert.Empty(Errors(Source));
+
     [Fact]
     public void AHostCannotImplementTheRouter()
     {
@@ -52,23 +71,7 @@ public sealed class ClosedTenantDatabaseRouterTests
             missing
         );
 
-        Diagnostic[] errors =
-        [
-            .. CSharpCompilation
-                .Create(
-                    "Host",
-                    [CSharpSyntaxTree.ParseText(Router)],
-                    ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-                        .Split(Path.PathSeparator)
-                        .Select(path => MetadataReference.CreateFromFile(path)),
-                    new CSharpCompilationOptions(
-                        OutputKind.DynamicallyLinkedLibrary,
-                        nullableContextOptions: NullableContextOptions.Enable
-                    )
-                )
-                .GetDiagnostics()
-                .Where(item => item.Severity == DiagnosticSeverity.Error),
-        ];
+        Diagnostic[] errors = Errors(Router);
 
         // CS0535: the class does not implement an interface member. One error
         // for each internal member and nothing else, so the source is a full
@@ -88,4 +91,22 @@ public sealed class ClosedTenantDatabaseRouterTests
             )
         );
     }
+
+    private static Diagnostic[] Errors(string source) =>
+        [
+            .. CSharpCompilation
+                .Create(
+                    "Host",
+                    [CSharpSyntaxTree.ParseText(source)],
+                    ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+                        .Split(Path.PathSeparator)
+                        .Select(path => MetadataReference.CreateFromFile(path)),
+                    new CSharpCompilationOptions(
+                        OutputKind.DynamicallyLinkedLibrary,
+                        nullableContextOptions: NullableContextOptions.Enable
+                    )
+                )
+                .GetDiagnostics()
+                .Where(item => item.Severity == DiagnosticSeverity.Error),
+        ];
 }
