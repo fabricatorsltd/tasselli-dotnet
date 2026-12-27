@@ -442,6 +442,68 @@ public sealed class StandardWebhookSignerTests
             Verify(VectorSignature, timestamp: timestamp)
         );
 
+    [Theory]
+    [InlineData("order.1799999990")]
+    [InlineData("order.1799999990.part")]
+    [InlineData("order.001799999990")]
+    [InlineData(".1000000000")]
+    [InlineData("order.9999999999")]
+    public void An_id_with_a_time_after_a_dot_is_neither_signed_nor_accepted(
+        string id
+    )
+    {
+        Assert.Throws<ArgumentException>(() =>
+            StandardWebhookSigner.Sign(VectorKey, id, VectorTimestamp, Body)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            StandardWebhookSigner.SignatureHeader(
+                [VectorKey],
+                id,
+                VectorTimestamp,
+                Body
+            )
+        );
+        byte[] signed =
+        [
+            .. Encoding.UTF8.GetBytes(
+                id
+                    + "."
+                    + VectorTimestamp.ToString(CultureInfo.InvariantCulture)
+                    + "."
+            ),
+            .. Body,
+        ];
+        byte[] mac = HMACSHA256.HashData(VectorKey, signed);
+        Assert.Equal(
+            WebhookVerification.Malformed,
+            Verify("v1," + Convert.ToBase64String(mac), id: id)
+        );
+    }
+
+    [Theory]
+    [InlineData("order.42")]
+    [InlineData("order.999999999")]
+    [InlineData("order.10000000000")]
+    [InlineData("1799999990")]
+    [InlineData("1799999990.order")]
+    [InlineData("order.1799999990a")]
+    [InlineData("order.")]
+    public void Any_other_id_with_dots_or_digits_is_signed_and_accepted(
+        string id
+    ) =>
+        Assert.Equal(
+            WebhookVerification.Valid,
+            Verify(
+                StandardWebhookSigner.Sign(
+                    VectorKey,
+                    id,
+                    VectorTimestamp,
+                    Body
+                ),
+                id: id
+            )
+        );
+
     [Fact]
     public void An_id_over_256_characters_is_malformed()
     {

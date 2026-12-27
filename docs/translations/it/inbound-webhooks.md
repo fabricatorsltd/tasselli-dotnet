@@ -119,7 +119,9 @@ eseguire l'handler e senza registrare un errore nei log.
 
 `WebhookScheme.Standard` legge `webhook-id`, `webhook-timestamp` e
 `webhook-signature` e li verifica con `StandardWebhookSigner.Verify`. L'id del
-messaggio deve avere da 1 a 256 caratteri ASCII stampabili.
+messaggio deve avere da 1 a 256 caratteri ASCII stampabili. Con questo schema, e
+con `HmacSignedContent.IdDotTimestampDotBody`, un id con una parte dopo un punto
+che [si legge come un tempo unix](doc:webhook-signing#sign-a-message) è malformato.
 
 `WebhookScheme.Hmac` descrive il formato proprio di un provider. Le
 impostazioni vengono copiate quando lo schema viene costruito.

@@ -47,6 +47,11 @@ nuova, aggiorna il ricevente, poi togli la chiave vecchia. Un nuovo tentativo
 dello stesso messaggio mantiene l'id e prende un nuovo timestamp e una nuova
 firma.
 
+Un id può contenere punti, ma nessuna parte dopo un punto può leggersi come un
+tempo unix, un numero da 1000000000 a 9999999999: `order.42` va bene,
+`order.1799999990` no. `SignatureHeader` lancia `ArgumentException` per un id
+così, e `Verify` risponde `Malformed`.
+
 ## Verificare un messaggio
 
 ```csharp
@@ -61,7 +66,7 @@ if (result != WebhookVerification.Valid) return Results.Unauthorized();
 | --- | --- |
 | `Valid` | Una firma `v1` corrisponde a una delle chiavi e il timestamp è entro la tolleranza |
 | `MissingHeader` | L'id, il timestamp o la firma manca o è vuoto |
-| `Malformed` | L'id supera i 256 caratteri, il timestamp non è fatto di sole cifre, o l'header della firma supera 8 KiB o ha più di 16 voci |
+| `Malformed` | L'id supera i 256 caratteri o ha una parte dopo un punto che si legge come un tempo unix, il timestamp non è fatto di sole cifre, o l'header della firma supera 8 KiB o ha più di 16 voci |
 | `NoMatch` | Nessuna firma `v1` corrisponde a una chiave |
 | `OutsideTolerance` | Una firma corrisponde, ma il timestamp dista da adesso più della tolleranza |
 

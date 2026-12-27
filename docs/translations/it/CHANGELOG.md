@@ -667,6 +667,10 @@
 - Una frase di conferma digitata si confronta senza i caratteri che nessuno vede, come
   quelli a larghezza zero e i trattini morbidi. Note di aggiornamento: nessuna
   modifica da fare.
+- Un id di webhook con una parte dopo un punto che si legge come un tempo unix, come
+  `order.1799999990`, non viene né firmato né accettato. Nota di aggiornamento: un
+  host o un mittente che crea id così ne cambia la forma; quelli di Tasselli non sono
+  coinvolti.
 
 ## 0.39.2 (2026-12-24)
 

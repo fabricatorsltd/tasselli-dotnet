@@ -308,6 +308,19 @@ public sealed class WebhookReceiverVerifierTests
             WebhookVerification.NoMatch,
             Verify(scheme, [Key(HmacSecret)], headers).Verification
         );
+        // No part of an id after a dot reads as a timestamp.
+        headers["Provider-Id"] = "evt." + timestamp;
+        headers["Provider-Signature"] = Convert.ToBase64String(
+            Mac(
+                HmacAlgorithm.Sha256,
+                HmacSecret,
+                Signed("evt." + timestamp + "." + timestamp + ".")
+            )
+        );
+        Assert.Equal(
+            WebhookVerification.Malformed,
+            Verify(scheme, [Key(HmacSecret)], headers).Verification
+        );
     }
 
     [Fact]

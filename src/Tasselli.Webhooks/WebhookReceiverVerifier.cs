@@ -213,7 +213,12 @@ internal static class WebhookReceiverVerifier
             {
                 return Refused(WebhookVerification.MissingHeader);
             }
-            if (!WebhookReceiverText.IsId(id))
+            if (
+                !WebhookReceiverText.IsId(id)
+                || scheme.SignedContent
+                    == HmacSignedContent.IdDotTimestampDotBody
+                    && StandardWebhookSigner.HoldsTimestamp(id)
+            )
             {
                 return Refused(WebhookVerification.Malformed);
             }

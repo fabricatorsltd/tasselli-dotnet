@@ -45,6 +45,11 @@ by spaces. To rotate a secret, sign with the old and the new key, update the
 receiver, then drop the old key. A retry of the same message keeps the id and
 takes a new timestamp and signature.
 
+An id can hold dots, but no part after a dot can read as a unix time, a number
+from 1000000000 to 9999999999: `order.42` is fine, `order.1799999990` is not.
+`SignatureHeader` throws `ArgumentException` for such an id, and `Verify` answers
+`Malformed`.
+
 ## Verify a message
 
 ```csharp
@@ -59,7 +64,7 @@ if (result != WebhookVerification.Valid) return Results.Unauthorized();
 | --- | --- |
 | `Valid` | A `v1` signature matched one of the keys and the timestamp is within the tolerance |
 | `MissingHeader` | The id, the timestamp or the signature is absent or empty |
-| `Malformed` | The id is over 256 characters, the timestamp is not plain digits, or the signature header is over 8 KiB or has more than 16 entries |
+| `Malformed` | The id is over 256 characters or has a part after a dot that reads as a unix time, the timestamp is not plain digits, or the signature header is over 8 KiB or has more than 16 entries |
 | `NoMatch` | No `v1` signature matched any key |
 | `OutsideTolerance` | A signature matched, but the timestamp is further from now than the tolerance |
 

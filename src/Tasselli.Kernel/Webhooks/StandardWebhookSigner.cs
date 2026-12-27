@@ -13,7 +13,7 @@ public enum WebhookVerification
     /// <summary>The id, the timestamp or the signature header is absent or empty.</summary>
     MissingHeader = 1,
 
-    /// <summary>The id is over 256 characters, the timestamp is not plain digits, or the signature header is over 8 KiB or has more than 16 entries.</summary>
+    /// <summary>The id is over 256 characters or one that Sign refuses, the timestamp is not plain digits, or the signature header is over 8 KiB or has more than 16 entries.</summary>
     Malformed = 2,
 
     /// <summary>No v1 signature matched any key.</summary>
@@ -46,6 +46,10 @@ public static class StandardWebhookSigner
     public const int MaximumSecrets = 3;
 
     private const int MaximumIdLength = 256;
+
+    // The times of ten digits.
+    private const long FirstTimestamp = 1_000_000_000;
+    private const long LastTimestamp = 9_999_999_999;
     private const int MaximumHeaderBytes = 8192;
     private const int MaximumEntries = 16;
 
@@ -107,7 +111,7 @@ public static class StandardWebhookSigner
             RandomNumberGenerator.GetBytes(GeneratedSecretBytes)
         );
 
-    /// <summary>"v1," and the base64 HMAC-SHA256 of id, ".", timestamp, "." and body under one key. Any key length but zero works here; TryParseSecret enforces 24 to 64 bytes. Throws ArgumentException for an empty key.</summary>
+    /// <summary>"v1," and the base64 HMAC-SHA256 of id, ".", timestamp, "." and body under one key. Any key length but zero works here; TryParseSecret enforces 24 to 64 bytes. Throws ArgumentException for an empty key, and for an id with a part after a dot that reads as a unix time, 1000000000 to 9999999999.</summary>
     /// <param name="key">The signing key.</param>
     /// <param name="id">The webhook-id value.</param>
     /// <param name="timestamp">The webhook-timestamp value, unix seconds.</param>
@@ -121,6 +125,13 @@ public static class StandardWebhookSigner
     )
     {
         ArgumentNullException.ThrowIfNull(id);
+        if (HoldsTimestamp(id))
+        {
+            throw new ArgumentException(
+                "A part of a webhook id after a dot is not a unix time.",
+                nameof(id)
+            );
+        }
         if (key.IsEmpty)
         {
             throw new ArgumentException(
@@ -133,7 +144,7 @@ public static class StandardWebhookSigner
         return "v1," + Convert.ToBase64String(mac);
     }
 
-    /// <summary>The webhook-signature value: one signature per key, in order, separated by spaces. Throws ArgumentException for no key, an empty key or more than 3.</summary>
+    /// <summary>The webhook-signature value: one signature per key, in order, separated by spaces. Throws ArgumentException for no key, an empty key or more than 3, and for an id that Sign refuses.</summary>
     /// <param name="keys">1 to 3 signing keys.</param>
     /// <param name="id">The webhook-id value.</param>
     /// <param name="timestamp">The webhook-timestamp value, unix seconds.</param>
@@ -199,6 +210,7 @@ public static class StandardWebhookSigner
         }
         if (
             id.Length > MaximumIdLength
+            || HoldsTimestamp(id)
             || !long.TryParse(
                 timestamp,
                 NumberStyles.None,
@@ -260,6 +272,35 @@ public static class StandardWebhookSigner
         return seconds > current + window || seconds < current - window
             ? WebhookVerification.OutsideTolerance
             : WebhookVerification.Valid;
+    }
+
+    /// <summary>
+    /// Whether a part of the id after a dot reads as a time of the years 2001
+    /// to 2286. No id holds one, so a signed text has one reading only.
+    /// </summary>
+    internal static bool HoldsTimestamp(string id)
+    {
+        int dot = id.IndexOf('.', StringComparison.Ordinal);
+        if (dot < 0)
+        {
+            return false;
+        }
+        ReadOnlySpan<char> rest = id.AsSpan(dot + 1);
+        foreach (Range part in rest.Split('.'))
+        {
+            if (
+                long.TryParse(
+                    rest[part],
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out long seconds
+                ) && seconds is >= FirstTimestamp and <= LastTimestamp
+            )
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void CheckKeys(IReadOnlyList<byte[]> keys)

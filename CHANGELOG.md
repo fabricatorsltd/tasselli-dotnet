@@ -611,6 +611,9 @@
   an hour on each node. Upgrade notes: no change to make.
 - A typed confirmation phrase is compared without the characters that nobody sees,
   such as zero-width ones and soft hyphens. Upgrade notes: no change to make.
+- A webhook id with a part after a dot that reads as a unix time, such as
+  `order.1799999990`, is neither signed nor accepted. Upgrade note: a host or a sender
+  that makes such ids changes their form; the ids of Tasselli are not affected.
 
 ## 0.39.2 (2026-12-24)
 

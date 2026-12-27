@@ -112,7 +112,9 @@ logging an error. `WebhookReceiverKeys.ToString()` writes no key.
 
 `WebhookScheme.Standard` reads `webhook-id`, `webhook-timestamp` and
 `webhook-signature` and verifies them with `StandardWebhookSigner.Verify`. The
-message id must be 1 to 256 printable ASCII characters.
+message id must be 1 to 256 printable ASCII characters. With it, and with
+`HmacSignedContent.IdDotTimestampDotBody`, an id with a part after a dot that
+[reads as a unix time](doc:webhook-signing#sign-a-message) is malformed.
 
 `WebhookScheme.Hmac` describes a provider's own format. The settings are
 copied when the scheme is built.
