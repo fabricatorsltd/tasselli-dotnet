@@ -399,6 +399,181 @@ public sealed class EmailConfirmationHttpTests
         );
     }
 
+    // The target names a new address: the mail carries the reason, and the
+    // target gets it back from the confirmation. The wire does not change.
+    [Theory]
+    [InlineData(EmailConfirmationMode.Code)]
+    [InlineData(EmailConfirmationMode.Link)]
+    public async Task ATargetThatSupportsANewAddressConfirmsBothReasons(
+        EmailConfirmationMode mode
+    )
+    {
+        var target = new ChangeTarget();
+        await using Confirmation c = await Confirmation.StartAsync(
+            options => options.Mode = mode,
+            target: target
+        );
+        LoginClient client = await c.SignInAsync(SessionProfile.Browser);
+
+        foreach (
+            EmailConfirmationReason reason in new[]
+            {
+                EmailConfirmationReason.CurrentAddress,
+                EmailConfirmationReason.NewAddress,
+            }
+        )
+        {
+            target.Reason = reason;
+            JsonElement requested = await LoginHost.ValueAsync(
+                await client.PostAsync(Confirmation.Path("/request"), new { })
+            );
+            EmailConfirmationMessage mail = c.Mailer.Sent[^1];
+            Assert.Equal(reason, mail.Reason);
+
+            JsonElement confirmed = await LoginHost.ValueAsync(
+                mode == EmailConfirmationMode.Code
+                    ? await client.PostAsync(
+                        Confirmation.Path("/code"),
+                        new
+                        {
+                            challengeId = requested
+                                .GetProperty("challengeId")
+                                .GetString(),
+                            code = mail.Code,
+                        }
+                    )
+                    : await client.PostAsync(
+                        Confirmation.Path("/link"),
+                        new { token = mail.Token }
+                    )
+            );
+
+            Assert.Equal(
+                ["confirmed", "address"],
+                confirmed.EnumerateObject().Select(property => property.Name)
+            );
+        }
+        Assert.Equal(
+            [
+                (Address, EmailConfirmationReason.CurrentAddress),
+                (Address, EmailConfirmationReason.NewAddress),
+            ],
+            target.Reasons.ToArray()
+        );
+        Assert.Empty(target.Confirmed);
+    }
+
+    // The host asked for the new address through the service; its target does
+    // not know the reason.
+    [Theory]
+    [InlineData(EmailConfirmationMode.Code)]
+    [InlineData(EmailConfirmationMode.Link)]
+    public async Task ATargetWithoutSupportLeavesANewAddressUnspent(
+        EmailConfirmationMode mode
+    )
+    {
+        await using Confirmation c = await Confirmation.StartAsync(options =>
+            options.Mode = mode
+        );
+        LoginClient client = await c.SignInAsync(SessionProfile.Browser);
+        await using AsyncServiceScope scope =
+            c.Host.App.Services.CreateAsyncScope();
+        EmailConfirmationService service =
+            scope.ServiceProvider.GetRequiredService<EmailConfirmationService>();
+        AuthenticationSubject subject = c.Host.F.Subject;
+        EmailConfirmationChallenge challenge = await service.RequestAsync(
+            subject,
+            "new@example.com",
+            EmailConfirmationReason.NewAddress
+        );
+        EmailConfirmationMessage mail = Assert.Single(c.Mailer.Sent);
+        bool code = mode == EmailConfirmationMode.Code;
+
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await c.FailAsync(
+                client,
+                code ? "/code" : "/link",
+                code
+                    ? new
+                    {
+                        challengeId = challenge.ChallengeId,
+                        code = mail.Code,
+                    }
+                    : new { token = mail.Token },
+                HttpStatusCode.BadRequest
+            )
+        );
+
+        Assert.Empty(c.Target.Confirmed);
+        EmailConfirmationResult confirmed = code
+            ? await service.ConfirmCodeAsync(
+                subject,
+                challenge.ChallengeId!,
+                mail.Code!,
+                EmailConfirmationReason.NewAddress
+            )
+            : await service.ConfirmLinkAsync(
+                mail.Token!,
+                subject,
+                EmailConfirmationReason.NewAddress
+            );
+        Assert.Equal(EmailConfirmationStatus.Confirmed, confirmed.Status);
+    }
+
+    [Fact]
+    public async Task ANewAddressFromATargetWithoutSupportThrowsAndMailsNothing()
+    {
+        var target = new ChangeTarget
+        {
+            Supported = false,
+            Reason = EmailConfirmationReason.NewAddress,
+        };
+        await using Confirmation c = await Confirmation.StartAsync(
+            target: target
+        );
+        LoginClient client = await c.SignInAsync(SessionProfile.Browser);
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                client.PostAsync(Confirmation.Path("/request"), new { })
+            );
+
+        Assert.Contains("SupportsNewAddress", error.Message);
+        Assert.Empty(c.Mailer.Sent);
+    }
+
+    [Fact]
+    public async Task ATargetWithoutTheNewMembersKnowsOnlyTheCurrentAddress()
+    {
+        var target = new Target();
+        IEmailConfirmationTarget port = target;
+        AuthenticationSubject subject = new("cloud", TestUserIds.Of("user-1"));
+
+        Assert.False(port.SupportsNewAddress);
+        Assert.Null(await port.PendingAsync(subject, default));
+        target.Pending[subject] = Address;
+        Assert.Equal(
+            new(Address, EmailConfirmationReason.CurrentAddress),
+            await port.PendingAsync(subject, default)
+        );
+        await port.ConfirmedAsync(
+            subject,
+            Address,
+            EmailConfirmationReason.CurrentAddress,
+            default
+        );
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            port.ConfirmedAsync(
+                subject,
+                Address,
+                EmailConfirmationReason.NewAddress,
+                default
+            )
+        );
+        Assert.Equal([(subject, Address)], target.Confirmed.ToArray());
+    }
+
     [Fact]
     public async Task TheRoutesNeedASession()
     {
@@ -543,11 +718,12 @@ public sealed class EmailConfirmationHttpTests
 
         public static async Task<Confirmation> StartAsync(
             Action<TasselliEmailConfirmationOptions>? configure = null,
-            Action<TasselliIdentityOptions>? identity = null
+            Action<TasselliIdentityOptions>? identity = null,
+            Target? target = null
         )
         {
             var mailer = new ConfirmationMailer();
-            var target = new Target();
+            target ??= new Target();
             var confirmation = new Confirmation(mailer, target);
             await confirmation.HostAsync(
                 services: services =>
@@ -643,7 +819,40 @@ public sealed class EmailConfirmationHttpTests
         }
     }
 
-    private sealed class Target : IEmailConfirmationTarget
+    // Knows the reasons: names the pending address with the one set here.
+    private sealed class ChangeTarget : Target, IEmailConfirmationTarget
+    {
+        public bool Supported { get; init; } = true;
+        public EmailConfirmationReason Reason { get; set; }
+
+        public ConcurrentQueue<(
+            string,
+            EmailConfirmationReason
+        )> Reasons { get; } = new();
+
+        public bool SupportsNewAddress => Supported;
+
+        public async Task<PendingEmailAddress?> PendingAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) =>
+            await PendingAddressAsync(subject, cancellationToken) is { } address
+                ? new(address, Reason)
+                : null;
+
+        public Task ConfirmedAsync(
+            AuthenticationSubject subject,
+            string address,
+            EmailConfirmationReason reason,
+            CancellationToken cancellationToken
+        )
+        {
+            Reasons.Enqueue((address, reason));
+            return Task.CompletedTask;
+        }
+    }
+
+    private class Target : IEmailConfirmationTarget
     {
         public ConcurrentDictionary<
             AuthenticationSubject,

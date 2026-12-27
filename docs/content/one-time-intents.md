@@ -258,8 +258,10 @@ rows of `action_limits`.
 | `CodeLifetime` | 10 minutes | 2 to 30 minutes |
 | `LinkLifetime` | 1 day | 5 minutes to 7 days |
 | `MaxAttempts` | 5 | 1 to 10 code attempts per challenge |
-| `AccountLimits` | 10 per hour, 30 per day | key `email-confirmation.account`; empty disables it |
-| `AddressLimits` | 5 per hour, 10 per day | key `email-confirmation.address`, on top of the account key; empty disables it |
+| `AccountLimits` | 10 per hour, 30 per day | requests for the current address, key `email-confirmation.account`; empty disables it |
+| `AddressLimits` | 5 per hour, 10 per day | requests for the current address, key `email-confirmation.address`, on top of the account key; empty disables it |
+| `NewAddressAccountLimits` | 5 per hour, 10 per day | requests for a new address, key `email-change.account`: the account that asks; empty disables it |
+| `NewAddressLimits` | 3 per hour, 5 per day | requests for a new address, key `email-change.address`: the new address, from any account; empty disables it |
 | `MinimumDuration` | 400 ms | 0 to 2 seconds per request |
 | `CodeKey` | empty | host secret of at least 32 bytes; required in Code mode, ignored in Link mode |
 
@@ -298,8 +300,8 @@ challenge id all answer `Invalid` without spending an attempt.
 
 | Status | Meaning |
 | --- | --- |
-| `Confirmed` | This call consumed the confirmation; `Subject` and `Address` are set |
-| `Invalid` | Malformed input, unknown, revoked or burned challenge, another subject or purpose, or credentials changed since the request |
+| `Confirmed` | This call consumed the confirmation; `Subject`, `Address` and `Reason` are set |
+| `Invalid` | Malformed input, unknown, revoked or burned challenge, another subject, reason or purpose, or credentials changed since the request |
 | `WrongCode` | The challenge matched and the code did not; one attempt was spent |
 | `Expired` | The challenge matched but it expired |
 | `AlreadyUsed` | The challenge matched but it was consumed before |
@@ -338,9 +340,60 @@ without a subject is the exception for products that must confirm on another dev
 without a session: the token carries the subject, so anyone who opens the link
 confirms the address for the account that requested it.
 
+### Confirm a new address
+
+A person who changes the address of the account confirms the new one before the
+account moves to it. Say so with a reason, in the request and in the redemption:
+
+```csharp
+await confirmations.RequestAsync(
+    session.Subject,
+    newAddress,
+    EmailConfirmationReason.NewAddress,
+    cancellationToken
+);
+
+EmailConfirmationResult result = await confirmations.ConfirmLinkAsync(
+    token,
+    session.Subject,
+    EmailConfirmationReason.NewAddress,
+    cancellationToken
+);
+if (result.Status == EmailConfirmationStatus.Confirmed)
+{
+    // Only while result.Address is still the address the person asked for.
+    await users.MoveToEmailAsync(result.Subject!.UserId, result.Address!);
+}
+```
+
+`ConfirmCodeAsync` takes the reason in the same place, before the cancellation
+token. A call without a reason means `CurrentAddress`, the address the account
+already has. The two reasons are apart in everything:
+
+- Each has its own limits, so requests for a new address never use up those of the
+  current one.
+- A link or a code of one reason answers `Invalid` where the other is expected. The
+  link stays unspent and the code spends no attempt.
+- A request revokes only the outstanding confirmation of its own reason.
+  `RevokeAsync(subject)` revokes both, and `RevokeAsync(subject, reason)` one, for
+  example when the person gives up the change.
+
+A confirmed new address also revokes the outstanding confirmations of the current
+one, because the account leaves that address. This runs after the confirmation is
+spent. When it fails, or the intent store cannot revoke, the answer is still
+`Confirmed` and the failure is counted on
+`tasselli.email_confirmation.revocation_failures`. A confirmation that survives in
+this way changes nothing as long as you compare its address with the one the account
+has now, as you should on every `Confirmed`.
+
+`ConfirmLinkAsync` for a new address always takes the subject: a link that moves an
+account redeems only for the person who asked for it.
+
 ### Send the mail
 
-`EmailConfirmationMessage` carries `Code` (`482913`) and `DisplayCode`
+`EmailConfirmationMessage` carries `Reason`, so that the mail for a new address can
+say that the account moves to it: "confirm that you want to use this address for
+your account". It also carries `Code` (`482913`) and `DisplayCode`
 (`482 913`) in Code mode, and `Token` in Link mode. Show `DisplayCode` in both
 the plain text and the HTML body, derive the remaining time from `ExpiresAt`,
 and put a link token in the URL fragment. Name the product and tell readers who
@@ -377,12 +430,13 @@ exception is swallowed and counted on
 
 ### Resend, limits and uniform answers
 
-A new request revokes the subject's outstanding confirmations in the same
-store transaction that adds the new one, so after a resend the previous code,
-challenge id or link answers `Invalid`. Requests sent at the same time run one
-after the other and leave one confirmation outstanding, the one of the request
-that ran last; every request still sends its mail. `RevokeAsync(subject)`
-revokes without sending, for example when the address changes.
+A new request revokes the subject's outstanding confirmations for the same
+reason in the same store transaction that adds the new one, so after a resend
+the previous code, challenge id or link answers `Invalid`. Requests sent at the
+same time run one after the other and leave one confirmation outstanding, the
+one of the request that ran last; every request still sends its mail.
+`RevokeAsync(subject)` revokes without sending, for example when the address
+changes.
 
 A confirmation is bound to the credential version of its account, as reset and
 email login links are. A password set, change or reset, or a factor change,
@@ -401,12 +455,20 @@ guesses, so the keys bound how many guesses reach codes:
 | --- | --- | --- | --- |
 | One challenge | 5 | 5.0e-6 | 2.3e-9 |
 | One target address (address key, 10 per day) | 50 | 5.0e-5 per day, about 1.8% per year | 2.3e-8 per day |
+| One target address, current and new together (10 and 5 per day) | 75 | 7.5e-5 per day, about 2.7% per year | 3.4e-8 per day |
 | One account spreading requests over many addresses (account key, 30 per day) | 150 | 1.5e-4 per day | 6.9e-8 per day |
+| One account, current and new together (30 and 10 per day) | 200 | 2.0e-4 per day | 9.2e-8 per day |
+
+The rows with both reasons apply to a product that also confirms new addresses: the
+keys are separate, so their totals add up. Everyone who asks for the same new
+address shares its key, so a full one can delay a person who wants to move there by
+up to a day.
 
 The keys bound guessing per account and per address. They do not bound a
 distributed attacker: 1,000 accounts aimed at distinct addresses make 150,000
 guesses a day, about one confirmed numeric code a week (0.14 per day), against
-6.9e-5 per day for alphanumeric codes. Where a verified address or domain
+6.9e-5 per day for alphanumeric codes. With both reasons they make 200,000, which is
+0.18 per day against 9.2e-5. Where a verified address or domain
 grants trust, for example joining an organisation by its mail domain, use
 `Alphanumeric` and add a product key per network or per domain with an
 [action limit](doc:action-limits).
@@ -430,21 +492,26 @@ code offline and skip the attempt limits; `CodeKey` is required in Code mode
 for that reason. The address is kept in the row until consumption, as for
 email login links. The subject erasure deletes the subject's rows and the limit
 keys of the addresses it is given: pass a pending, unconfirmed address among
-the erasure's logins too.
+the erasure's logins too, and also a new address the account asked to move to.
 
 With an `IStrongAuthenticationStore` registered, a redemption writes
 `Authentication.EmailConfirmed` and a burned challenge
-`Authentication.EmailConfirmationExhausted` through the new default member
-`RecordSubjectEventAsync`; the rows carry the account key and the event code,
+`Authentication.EmailConfirmationExhausted` through the default member
+`RecordSubjectEventAsync`. For a new address the events are
+`Authentication.EmailChangeConfirmed` and
+`Authentication.EmailChangeConfirmationExhausted`. The rows carry the account key and the event code,
 never the address, code or challenge id. A third-party store that does not
 implement it writes nothing. An exception from it after `Confirmed` leaves the
 confirmation spent. Burned challenges are counted on
 `tasselli.email_confirmation.exhausted`.
 
 Do not issue intents with the purposes `EmailConfirmationService.Purpose`
-(`tasselli.email-confirmation`) or `EmailConfirmationService.CodePurpose` from
-product code. `RevokeForSubjectAsync(subject, EmailConfirmationService.Purpose)`
-revokes both; the email login and reset purposes do not cover them.
+(`tasselli.email-confirmation`), `EmailConfirmationService.NewAddressPurpose`
+(`tasselli.email-change`), or the `.code` purpose below each of them, from product
+code. `RevokeForSubjectAsync(subject, EmailConfirmationService.Purpose)` revokes the
+links and codes of the current address and none of a new one: use
+`RevokeAsync(subject)` for all of them. The email login and reset purposes do not
+cover them.
 
 ## What stays product-owned
 

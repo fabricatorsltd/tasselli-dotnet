@@ -12,6 +12,16 @@ public enum EmailConfirmationMode
     Code = 1,
 }
 
+/// <summary>Which address of the account a confirmation is for. Each reason has its own limits, and a confirmation of one never redeems as the other.</summary>
+public enum EmailConfirmationReason
+{
+    /// <summary>The address the account already has.</summary>
+    CurrentAddress = 0,
+
+    /// <summary>An address the account asks to move to.</summary>
+    NewAddress = 1,
+}
+
 /// <summary>The characters of a six-character one-time code.</summary>
 public enum OneTimeCodeFormat
 {
@@ -34,6 +44,9 @@ public sealed record EmailConfirmationMessage(
     DateTimeOffset ExpiresAt
 )
 {
+    /// <summary>Why the address is confirmed, so the mail can say whether the account moves to it; CurrentAddress unless the request named another reason.</summary>
+    public EmailConfirmationReason Reason { get; init; }
+
     /// <summary>Link mode: the token to put in the URL fragment of the confirmation link.</summary>
     public string? Token { get; init; }
 
@@ -59,6 +72,15 @@ public interface IEmailConfirmationMailer
     );
 }
 
+/// <summary>The address a subject is confirming and why.</summary>
+public sealed record PendingEmailAddress(
+    string Address,
+    EmailConfirmationReason Reason
+)
+{
+    public override string ToString() => "[pending email address]";
+}
+
 /// <summary>
 /// Product port of the email confirmation routes: which address the signed-in
 /// subject is confirming, and the record of a confirmed one. The client never
@@ -66,6 +88,9 @@ public interface IEmailConfirmationMailer
 /// </summary>
 public interface IEmailConfirmationTarget
 {
+    /// <summary>True when this target handles NewAddress in PendingAsync and in ConfirmedAsync with a reason. While it is false, the default, the routes answer a confirmation of a new address as an invalid one and leave it unspent.</summary>
+    bool SupportsNewAddress => false;
+
     /// <summary>The subject's pending address, or null when there is none; the request route then answers as for a sent mail and mails nothing.</summary>
     Task<string?> PendingAddressAsync(
         AuthenticationSubject subject,
@@ -78,4 +103,26 @@ public interface IEmailConfirmationTarget
         string address,
         CancellationToken cancellationToken
     );
+
+    /// <summary>The address the subject is confirming and why, or null when there is none. The routes call this member; the default answers PendingAddressAsync as CurrentAddress. Naming NewAddress while SupportsNewAddress is false makes the request route throw InvalidOperationException and mail nothing.</summary>
+    async Task<PendingEmailAddress?> PendingAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    ) =>
+        await PendingAddressAsync(subject, cancellationToken) is { } address
+            ? new(address, EmailConfirmationReason.CurrentAddress)
+            : null;
+
+    /// <summary>As ConfirmedAsync without a reason, which the default calls for CurrentAddress; for NewAddress the default throws NotSupportedException. The routes call this member. For NewAddress, move the account to address only while it is still the one the subject asked for.</summary>
+    Task ConfirmedAsync(
+        AuthenticationSubject subject,
+        string address,
+        EmailConfirmationReason reason,
+        CancellationToken cancellationToken
+    ) =>
+        reason == EmailConfirmationReason.CurrentAddress
+            ? ConfirmedAsync(subject, address, cancellationToken)
+            : throw new NotSupportedException(
+                "The target must implement the confirmation of a new address."
+            );
 }

@@ -1118,6 +1118,39 @@ services.AddScoped<IEmailConfirmationTarget, PendingEmails>();
 app.MapTasselliEmailConfirmation();
 ```
 
+To confirm an address the account asks to move to, set `SupportsNewAddress` and name
+the [reason](doc:one-time-intents#confirm-a-new-address):
+
+```csharp
+public sealed class PendingEmails(ProductUsers users) : IEmailConfirmationTarget
+{
+    public bool SupportsNewAddress => true;
+
+    // PendingAddressAsync and ConfirmedAsync without a reason stay as above.
+
+    public async Task<PendingEmailAddress?> PendingAsync(AuthenticationSubject subject, CancellationToken cancellationToken) =>
+        await users.NewEmailAsync(subject.UserId, cancellationToken) is { } address
+            ? new(address, EmailConfirmationReason.NewAddress)
+            : await PendingAddressAsync(subject, cancellationToken) is { } current
+                ? new(current, EmailConfirmationReason.CurrentAddress)
+                : null;
+
+    public Task ConfirmedAsync(AuthenticationSubject subject, string address, EmailConfirmationReason reason, CancellationToken cancellationToken) =>
+        reason == EmailConfirmationReason.NewAddress
+            // Idempotent; ignore an address that is no longer the new one.
+            ? users.MoveToEmailAsync(subject.UserId, address, cancellationToken)
+            : ConfirmedAsync(subject, address, cancellationToken);
+}
+```
+
+The routes ask `PendingAsync` which address waits and why, and `/code` and `/link`
+read the reason from the confirmation, so the client never names it and the
+requests and answers stay the same. They handle the one address `PendingAsync`
+names; a page that offers both at once calls `EmailConfirmationService` itself. While
+`SupportsNewAddress` is false, the default, a confirmation of a new address answers
+`Authentication.InvalidProof` and stays unspent, and `/request` throws
+`InvalidOperationException` and mails nothing when `PendingAsync` names a new address.
+
 The client never sends an address: the product stores the pending one with its
 own profile route, so the routes cannot be used to probe addresses. Every route
 needs a full session (browsers send `X-Session-CSRF`, native clients the
@@ -1146,7 +1179,7 @@ dots and lowercase letters.
 | `Authentication.EmailConfirmationExhausted` | 400 | Attempts spent; this call deleted the challenge, request a new one |
 | `Authentication.EmailConfirmationExpired` | 400 | Expired; request a new one |
 | `Authentication.EmailConfirmationUsed` | 409 | Already confirmed |
-| `Authentication.InvalidProof` | 400 | Unknown, malformed, revoked or burned challenge or link, one of another subject, or one requested before a password or factor change |
+| `Authentication.InvalidProof` | 400 | Unknown, malformed, revoked or burned challenge or link, one of another subject, one for a new address while `SupportsNewAddress` is false, or one requested before a password or factor change |
 
 The specific codes appear only after the challenge id or link matched a
 confirmation of the session subject.

@@ -134,7 +134,7 @@ public interface IStrongAuthenticationStore
         CancellationToken cancellationToken
     ) => Task.CompletedTask;
 
-    /// <summary>One audit row for a subject event that carries no secret and no address (Authentication.EmailConfirmed, Authentication.EmailConfirmationExhausted). The default writes nothing.</summary>
+    /// <summary>One audit row for a subject event that carries no secret and no address (Authentication.EmailConfirmed, Authentication.EmailConfirmationExhausted, Authentication.EmailChangeConfirmed, Authentication.EmailChangeConfirmationExhausted). The default writes nothing.</summary>
     Task RecordSubjectEventAsync(
         string authority,
         AuthenticationSubject subject,

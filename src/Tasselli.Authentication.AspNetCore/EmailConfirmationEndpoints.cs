@@ -17,10 +17,11 @@ public static partial class IdentityEndpoints
     /// 202 with the mode, the expiry and, in Code mode, the code format and
     /// the challenge id; POST /code takes that challenge id and the code;
     /// POST /link takes a link token the client read from the confirmation
-    /// page. The request answers alike whether a mail was sent, throttled,
-    /// failed or had no address. Full sessions only (browsers send
-    /// X-Session-CSRF), impersonation refused. Same group conventions as
-    /// MapTasselliIdentity. Requires AddTasselliIdentity,
+    /// page. The reason, the current or a new address, comes from the target
+    /// and from the confirmation, never from the client. The request answers
+    /// alike whether a mail was sent, throttled, failed or had no address.
+    /// Full sessions only (browsers send X-Session-CSRF), impersonation
+    /// refused. Same group conventions as MapTasselliIdentity. Requires AddTasselliIdentity,
     /// AddTasselliEmailConfirmation and an IEmailConfirmationTarget; a missing
     /// dependency throws InvalidOperationException here.
     /// </summary>
@@ -55,13 +56,25 @@ public static partial class IdentityEndpoints
                     {
                         AuthenticationSubject subject = ConfirmingSubject(http);
                         await SessionEndpoints.ReadAsync<EmptyInput>(http);
+                        PendingEmailAddress? pending =
+                            await target.PendingAsync(
+                                subject,
+                                http.RequestAborted
+                            );
+                        if (
+                            pending?.Reason
+                                == EmailConfirmationReason.NewAddress
+                            && !target.SupportsNewAddress
+                        )
+                        {
+                            throw new InvalidOperationException(
+                                "The IEmailConfirmationTarget names a new address and its SupportsNewAddress is false."
+                            );
+                        }
                         EmailConfirmationChallenge challenge =
                             await service.RequestPendingAsync(
                                 subject,
-                                await target.PendingAddressAsync(
-                                    subject,
-                                    http.RequestAborted
-                                ),
+                                pending,
                                 http.RequestAborted
                             );
                         bool code =
@@ -105,10 +118,11 @@ public static partial class IdentityEndpoints
                             http,
                             target,
                             subject,
-                            await service.ConfirmCodeAsync(
+                            await service.ConfirmCodeCoreAsync(
                                 subject,
                                 input.ChallengeId ?? "",
                                 input.Code ?? "",
+                                Expected(target),
                                 http.RequestAborted
                             )
                         );
@@ -134,9 +148,10 @@ public static partial class IdentityEndpoints
                             http,
                             target,
                             subject,
-                            await service.ConfirmLinkAsync(
+                            await service.ConfirmLinkCoreAsync(
                                 input.Token ?? "",
                                 subject,
+                                Expected(target),
                                 http.RequestAborted
                             )
                         );
@@ -154,6 +169,16 @@ public static partial class IdentityEndpoints
         return feature.Identity.Session.Authentication.Subject;
     }
 
+    // Null takes either reason. A target that does not know NewAddress would
+    // record it as the current address, so such a confirmation is refused
+    // before it is spent.
+    private static EmailConfirmationReason? Expected(
+        IEmailConfirmationTarget target
+    ) =>
+        target.SupportsNewAddress
+            ? null
+            : EmailConfirmationReason.CurrentAddress;
+
     // Only Confirmed reaches the product; every other status was decided
     // after the challenge or link matched this subject, except Invalid,
     // which tells nothing.
@@ -166,10 +191,19 @@ public static partial class IdentityEndpoints
     {
         if (
             result is
-            { Status: EmailConfirmationStatus.Confirmed, Address: { } address }
+            {
+                Status: EmailConfirmationStatus.Confirmed,
+                Address: { } address,
+                Reason: { } reason
+            }
         )
         {
-            await target.ConfirmedAsync(subject, address, http.RequestAborted);
+            await target.ConfirmedAsync(
+                subject,
+                address,
+                reason,
+                http.RequestAborted
+            );
             return Ok(new { confirmed = true, address });
         }
         return Failure(

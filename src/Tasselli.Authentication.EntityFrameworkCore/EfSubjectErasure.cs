@@ -935,6 +935,11 @@ internal static class ActionLimitDigest
             accountKey,
             confirmation.AccountLimits
         );
+        Add(
+            EmailConfirmationService.NewAddressAccountKey,
+            accountKey,
+            confirmation.NewAddressAccountLimits
+        );
         foreach (string login in logins)
         {
             if (PasswordCredentialService.Login(login) is not { } normalized)
@@ -956,6 +961,11 @@ internal static class ActionLimitDigest
                 "email-confirmation.address",
                 EmailConfirmationService.AddressPartition(normalized),
                 confirmation.AddressLimits
+            );
+            Add(
+                EmailConfirmationService.NewAddressKey,
+                EmailConfirmationService.AddressPartition(normalized),
+                confirmation.NewAddressLimits
             );
         }
         CryptographicOperations.ZeroMemory(key);

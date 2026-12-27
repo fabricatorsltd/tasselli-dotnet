@@ -143,7 +143,11 @@ I login sono più sicuri: la fase di identità chiede al tuo
 `IAuthenticationAccountResolver` di ogni login e salta quello che ora si
 risolve in un altro account (vedi
 [leggere il report](doc:subject-erasure#read-the-report)). Un host senza
-resolver non ha account da proteggere e usa ogni login.
+resolver non ha account da proteggere e usa ogni login. Passa in `Logins`
+anche un indirizzo che aspetta ancora la sua
+[conferma](doc:one-time-intents#confirm-an-email-address), compreso quello nuovo a cui
+l'account ha chiesto di passare: i limiti delle mail di conferma contano per
+indirizzo.
 
 ## Pianificare una cancellazione reversibile
 

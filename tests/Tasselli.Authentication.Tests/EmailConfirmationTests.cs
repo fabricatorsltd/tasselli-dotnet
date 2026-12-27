@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Data.Common;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,6 +39,24 @@ public sealed class EmailConfirmationTests
     [
         .. Enumerable.Range(1, 32).Select(value => (byte)value),
     ];
+
+    public static TheoryData<
+        EmailConfirmationMode,
+        EmailConfirmationReason
+    > ModesAndReasons =>
+        new()
+        {
+            {
+                EmailConfirmationMode.Code,
+                EmailConfirmationReason.CurrentAddress
+            },
+            { EmailConfirmationMode.Code, EmailConfirmationReason.NewAddress },
+            {
+                EmailConfirmationMode.Link,
+                EmailConfirmationReason.CurrentAddress
+            },
+            { EmailConfirmationMode.Link, EmailConfirmationReason.NewAddress },
+        };
 
     [Theory]
     [InlineData("123456", "123456")]
@@ -813,6 +832,452 @@ public sealed class EmailConfirmationTests
         );
     }
 
+    // Fills one key of one reason, over any address or any account.
+    [Theory]
+    [InlineData(EmailConfirmationReason.CurrentAddress, true)]
+    [InlineData(EmailConfirmationReason.CurrentAddress, false)]
+    [InlineData(EmailConfirmationReason.NewAddress, true)]
+    [InlineData(EmailConfirmationReason.NewAddress, false)]
+    public async Task AFullKeyOfOneReasonLeavesTheOtherFree(
+        EmailConfirmationReason full,
+        bool account
+    )
+    {
+        ImmutableArray<AttemptLimit> one = [new(TimeSpan.FromHours(1), 1)];
+        await using var f = new ConfirmationFixture(options =>
+        {
+            options.AccountLimits = account ? one : [];
+            options.NewAddressAccountLimits = account ? one : [];
+            options.AddressLimits = account ? [] : one;
+            options.NewAddressLimits = account ? [] : one;
+        });
+        await f.InitializeAsync();
+        AuthenticationSubject second = account ? Subject : Other;
+        string address = account ? "grace@example.test" : Address;
+
+        await f.Service.RequestAsync(Subject, Address, full);
+        await f.Service.RequestAsync(second, address, full);
+        Assert.Single(f.Mailer.Sent);
+        await f.Service.RequestAsync(second, address, OtherThan(full));
+
+        Assert.Equal(
+            [full, OtherThan(full)],
+            f.Mailer.Sent.Select(mail => mail.Reason)
+        );
+    }
+
+    [Fact]
+    public async Task ANewAddressHasItsOwnDefaultLimits()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+
+        // Three mails an hour to one address, five an hour from one account.
+        for (int i = 0; i < 4; i++)
+        {
+            await f.Service.RequestAsync(
+                Subject,
+                Address,
+                EmailConfirmationReason.NewAddress
+            );
+        }
+        Assert.Equal(3, f.Mailer.Sent.Count);
+        for (int i = 0; i < 4; i++)
+        {
+            await f.Service.RequestAsync(
+                Subject,
+                $"user{i}@example.test",
+                EmailConfirmationReason.NewAddress
+            );
+        }
+        Assert.Equal(5, f.Mailer.Sent.Count);
+    }
+
+    [Theory]
+    [MemberData(nameof(ModesAndReasons))]
+    public async Task AConfirmationRedeemsOnlyForItsReason(
+        EmailConfirmationMode mode,
+        EmailConfirmationReason reason
+    )
+    {
+        await using var f = new ConfirmationFixture(options =>
+        {
+            options.Mode = mode;
+            options.MaxAttempts = 1;
+        });
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address,
+            reason
+        );
+        EmailConfirmationMessage mail = Assert.Single(f.Mailer.Sent);
+        Assert.Equal(reason, mail.Reason);
+
+        // Twice: with one attempt per challenge, a refusal that spent it
+        // would answer Exhausted or burn the challenge.
+        for (int i = 0; i < 2; i++)
+        {
+            EmailConfirmationResult refused = await RedeemAsync(
+                f.Service,
+                challenge,
+                mail,
+                OtherThan(reason)
+            );
+            Assert.Equal(EmailConfirmationStatus.Invalid, refused.Status);
+            Assert.Null(refused.Reason);
+        }
+        Assert.Empty(f.Audit.Events);
+        EmailConfirmationResult confirmed = await RedeemAsync(
+            f.Service,
+            challenge,
+            mail,
+            reason
+        );
+
+        Assert.Equal(EmailConfirmationStatus.Confirmed, confirmed.Status);
+        Assert.Equal(Address, confirmed.Address);
+        Assert.Equal(reason, confirmed.Reason);
+        Assert.Equal(
+            [
+                reason == EmailConfirmationReason.NewAddress
+                    ? "Authentication.EmailChangeConfirmed"
+                    : "Authentication.EmailConfirmed",
+            ],
+            f.Audit.Events.Select(value => value.Code)
+        );
+    }
+
+    // The calls without a reason, on a confirmation of a new address.
+    [Theory]
+    [InlineData(EmailConfirmationMode.Code)]
+    [InlineData(EmailConfirmationMode.Link)]
+    public async Task ACallWithoutAReasonRefusesANewAddress(
+        EmailConfirmationMode mode
+    )
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = mode
+        );
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address,
+            EmailConfirmationReason.NewAddress
+        );
+        EmailConfirmationMessage mail = Assert.Single(f.Mailer.Sent);
+
+        EmailConfirmationResult[] refused =
+            mode == EmailConfirmationMode.Code
+                ?
+                [
+                    await f.Service.ConfirmCodeAsync(
+                        Subject,
+                        challenge.ChallengeId!,
+                        mail.Code!
+                    ),
+                ]
+                :
+                [
+                    await f.Service.ConfirmLinkAsync(mail.Token!),
+                    await f.Service.ConfirmLinkAsync(mail.Token!, Subject),
+                ];
+
+        Assert.All(refused, result =>
+            Assert.Equal(EmailConfirmationStatus.Invalid, result.Status)
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await RedeemAsync(
+                    f.Service,
+                    challenge,
+                    mail,
+                    EmailConfirmationReason.NewAddress
+                )
+            ).Status
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(ModesAndReasons))]
+    public async Task ARequestRevokesOnlyTheConfirmationOfItsReason(
+        EmailConfirmationMode mode,
+        EmailConfirmationReason reason
+    )
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = mode
+        );
+        await f.InitializeAsync();
+        EmailConfirmationChallenge kept = await f.Service.RequestAsync(
+            Subject,
+            Address,
+            OtherThan(reason)
+        );
+        EmailConfirmationChallenge replaced = await f.Service.RequestAsync(
+            Subject,
+            "new@example.test",
+            reason
+        );
+        await f.Service.RequestAsync(Subject, "new@example.test", reason);
+
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (
+                await RedeemAsync(f.Service, replaced, f.Mailer.Sent[1], reason)
+            ).Status
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await RedeemAsync(
+                    f.Service,
+                    kept,
+                    f.Mailer.Sent[0],
+                    OtherThan(reason)
+                )
+            ).Status
+        );
+    }
+
+    // A confirmed new address ends the confirmation of the address the person
+    // leaves; a confirmed current address leaves an open change alone.
+    [Theory]
+    [MemberData(nameof(ModesAndReasons))]
+    public async Task AConfirmedNewAddressRevokesTheCurrentOne(
+        EmailConfirmationMode mode,
+        EmailConfirmationReason confirmed
+    )
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = mode
+        );
+        await f.InitializeAsync();
+        EmailConfirmationChallenge other = await f.Service.RequestAsync(
+            Subject,
+            Address,
+            OtherThan(confirmed)
+        );
+        EmailConfirmationChallenge first = await f.Service.RequestAsync(
+            Subject,
+            "new@example.test",
+            confirmed
+        );
+
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await RedeemAsync(f.Service, first, f.Mailer.Sent[1], confirmed)
+            ).Status
+        );
+
+        Assert.Equal(
+            confirmed == EmailConfirmationReason.NewAddress
+                ? EmailConfirmationStatus.Invalid
+                : EmailConfirmationStatus.Confirmed,
+            (
+                await RedeemAsync(
+                    f.Service,
+                    other,
+                    f.Mailer.Sent[0],
+                    OtherThan(confirmed)
+                )
+            ).Status
+        );
+    }
+
+    [Theory]
+    [InlineData(EmailConfirmationMode.Code, typeof(NotSupportedException))]
+    [InlineData(EmailConfirmationMode.Code, typeof(TimeoutException))]
+    [InlineData(EmailConfirmationMode.Link, typeof(NotSupportedException))]
+    [InlineData(EmailConfirmationMode.Link, typeof(OperationCanceledException))]
+    public async Task ANewAddressStaysConfirmedWhenTheRevocationFails(
+        EmailConfirmationMode mode,
+        Type failure
+    )
+    {
+        long failures = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (
+                instrument.Name
+                == "tasselli.email_confirmation.revocation_failures"
+            )
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) => Interlocked.Add(ref failures, value)
+        );
+        listener.Start();
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = mode
+        );
+        await f.InitializeAsync();
+        var service = new EmailConfirmationService(
+            new RefusedConsumption(f.Store)
+            {
+                Revocation = (Exception)Activator.CreateInstance(failure)!,
+            },
+            f.Limiter,
+            f.Mailer,
+            Options.Create(f.Options),
+            f.Time,
+            f.Audit
+        );
+        EmailConfirmationChallenge challenge = await service.RequestAsync(
+            Subject,
+            Address,
+            EmailConfirmationReason.NewAddress
+        );
+
+        EmailConfirmationResult result = await RedeemAsync(
+            service,
+            challenge,
+            Assert.Single(f.Mailer.Sent),
+            EmailConfirmationReason.NewAddress
+        );
+
+        Assert.Equal(EmailConfirmationStatus.Confirmed, result.Status);
+        Assert.Equal(Address, result.Address);
+        Assert.Equal(1, Interlocked.Read(ref failures));
+        Assert.Equal(
+            [EmailConfirmationService.NewAddressConfirmedEvent],
+            f.Audit.Events.Select(value => value.Code)
+        );
+    }
+
+    [Fact]
+    public async Task TheSpentAttemptsOfANewAddressWriteTheirOwnEvent()
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.MaxAttempts = 1
+        );
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address,
+            EmailConfirmationReason.NewAddress
+        );
+        string code = Assert.Single(f.Mailer.Sent).Code!;
+
+        var statuses = new List<EmailConfirmationStatus>();
+        foreach (
+            string typed in new[]
+            {
+                code == "000000" ? "000001" : "000000",
+                code,
+            }
+        )
+        {
+            statuses.Add(
+                (
+                    await f.Service.ConfirmCodeAsync(
+                        Subject,
+                        challenge.ChallengeId!,
+                        typed,
+                        EmailConfirmationReason.NewAddress
+                    )
+                ).Status
+            );
+        }
+
+        Assert.Equal(
+            [
+                EmailConfirmationStatus.WrongCode,
+                EmailConfirmationStatus.Exhausted,
+            ],
+            statuses
+        );
+        Assert.Equal(
+            ["Authentication.EmailChangeConfirmationExhausted"],
+            f.Audit.Events.Select(value => value.Code)
+        );
+    }
+
+    [Theory]
+    [InlineData(EmailConfirmationReason.CurrentAddress)]
+    [InlineData(EmailConfirmationReason.NewAddress)]
+    public async Task RevokeAsyncEndsOneReasonOrBoth(
+        EmailConfirmationReason reason
+    )
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        await f.Service.RequestAsync(Subject, Address);
+        await f.Service.RequestAsync(
+            Subject,
+            Address,
+            EmailConfirmationReason.NewAddress
+        );
+
+        Assert.Equal(1, await f.Service.RevokeAsync(Subject, reason));
+        Assert.Equal(0, await f.Service.RevokeAsync(Subject, reason));
+        await f.Service.RequestAsync(Subject, Address, reason);
+        Assert.Equal(2, await f.Service.RevokeAsync(Subject));
+    }
+
+    // A literal default in the last place is the cancellation token of the
+    // calls without a reason: this compiles, and RevokeAsync ends both.
+    [Fact]
+    public async Task ALiteralDefaultStaysTheCancellationToken()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        await f.Service.RequestAsync(
+            Subject,
+            Address,
+            EmailConfirmationReason.NewAddress
+        );
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address,
+            default
+        );
+
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (
+                await f.Service.ConfirmCodeAsync(
+                    Subject,
+                    challenge.ChallengeId!,
+                    "",
+                    default
+                )
+            ).Status
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (await f.Service.ConfirmLinkAsync("", Subject, default)).Status
+        );
+        Assert.Equal(2, await f.Service.RevokeAsync(Subject, default));
+    }
+
+    [Fact]
+    public async Task AnUndefinedReasonThrows()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        const EmailConfirmationReason undefined = (EmailConfirmationReason)7;
+
+        foreach (
+            Func<Task> call in new Func<Task>[]
+            {
+                () => f.Service.RequestAsync(Subject, Address, undefined),
+                () => f.Service.ConfirmCodeAsync(Subject, "", "", undefined),
+                () => f.Service.ConfirmLinkAsync("", Subject, undefined),
+                () => f.Service.RevokeAsync(Subject, undefined),
+            }
+        )
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(call);
+        }
+        Assert.Empty(f.Mailer.Sent);
+    }
+
     [Fact]
     public Task SqliteConcurrentRedemptionHasExactlyOneWinner() =>
         ConcurrentRedemptionAsync(postgres: false);
@@ -1065,6 +1530,12 @@ public sealed class EmailConfirmationTests
                 options => options.MaxAttempts = 0,
                 options => options.MaxAttempts = 11,
                 options => options.AddressLimits = default,
+                options => options.NewAddressLimits = default,
+                options =>
+                    options.NewAddressAccountLimits = [
+                        new(TimeSpan.FromHours(1), 1),
+                        new(TimeSpan.FromHours(1), 2),
+                    ],
                 options =>
                     options.AccountLimits = [
                         new(TimeSpan.FromHours(1), 1),
@@ -1328,6 +1799,11 @@ public sealed class EmailConfirmationTests
         await using var f = new ConfirmationFixture();
         await f.InitializeAsync();
         await f.Service.RequestAsync(Subject, " " + Address);
+        await f.Service.RequestAsync(
+            Subject,
+            " " + Address,
+            EmailConfirmationReason.NewAddress
+        );
 
         ImmutableArray<string> digests = ActionLimitDigest.Erasure(
             PartitionKey,
@@ -1341,7 +1817,7 @@ public sealed class EmailConfirmationTests
         await using PrimitivesContext db = f.Database.CreateDbContext();
         List<ActionLimitRecord> rows = await db.Set<ActionLimitRecord>()
             .ToListAsync();
-        Assert.Equal(4, rows.Count);
+        Assert.Equal(8, rows.Count);
         Assert.All(rows, row => Assert.Contains(row.KeyHash, digests));
     }
 
@@ -1404,6 +1880,28 @@ public sealed class EmailConfirmationTests
         Assert.Null(result.Subject);
         Assert.Empty(f.Audit.Events);
     }
+
+    private static EmailConfirmationReason OtherThan(
+        EmailConfirmationReason reason
+    ) =>
+        reason == EmailConfirmationReason.NewAddress
+            ? EmailConfirmationReason.CurrentAddress
+            : EmailConfirmationReason.NewAddress;
+
+    private static Task<EmailConfirmationResult> RedeemAsync(
+        EmailConfirmationService service,
+        EmailConfirmationChallenge challenge,
+        EmailConfirmationMessage mail,
+        EmailConfirmationReason reason
+    ) =>
+        mail.Mode == EmailConfirmationMode.Code
+            ? service.ConfirmCodeAsync(
+                Subject,
+                challenge.ChallengeId!,
+                mail.Code!,
+                reason
+            )
+            : service.ConfirmLinkAsync(mail.Token!, Subject, reason);
 
     private static async Task ConcurrentRedemptionAsync(bool postgres)
     {
@@ -1861,6 +2359,9 @@ public sealed class EmailConfirmationTests
 
         public Func<OneTimeIntent, OneTimeIntent>? After { get; set; }
 
+        // What a revocation of the subject's intents throws.
+        public Exception? Revocation { get; init; }
+
         public Task AddAsync(
             OneTimeIntent intent,
             CancellationToken cancellationToken
@@ -1916,7 +2417,14 @@ public sealed class EmailConfirmationTests
             AuthenticationSubject subject,
             string? purpose,
             CancellationToken cancellationToken
-        ) => inner.RevokeForSubjectAsync(subject, purpose, cancellationToken);
+        ) =>
+            Revocation is null
+                ? inner.RevokeForSubjectAsync(
+                    subject,
+                    purpose,
+                    cancellationToken
+                )
+                : throw Revocation;
 
         public Task ReplaceForSubjectAsync(
             OneTimeIntent intent,

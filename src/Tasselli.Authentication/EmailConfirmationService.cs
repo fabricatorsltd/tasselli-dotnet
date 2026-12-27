@@ -43,7 +43,8 @@ public sealed class TasselliEmailConfirmationOptions
     /// <summary>
     /// Key: the account the subject belongs to; 10 per hour and 30 per day by
     /// default, and empty disables it. A full key ends the request silently:
-    /// no mail, same answer. At most 4 limits with distinct windows.
+    /// no mail, same answer. At most 4 limits with distinct windows. It counts
+    /// only requests for CurrentAddress.
     /// </summary>
     public ImmutableArray<AttemptLimit> AccountLimits { get; set; } =
     [new(TimeSpan.FromHours(1), 10), new(TimeSpan.FromDays(1), 30)];
@@ -52,10 +53,26 @@ public sealed class TasselliEmailConfirmationOptions
     /// Key: the address, from any account; 5 per hour and 10 per day by
     /// default, and empty disables it. It bounds the codes, and so the
     /// guesses, any number of accounts can aim at one address. A full key
-    /// ends the request silently. At most 4 limits with distinct windows.
+    /// ends the request silently. At most 4 limits with distinct windows. It
+    /// counts only requests for CurrentAddress.
     /// </summary>
     public ImmutableArray<AttemptLimit> AddressLimits { get; set; } =
     [new(TimeSpan.FromHours(1), 5), new(TimeSpan.FromDays(1), 10)];
+
+    /// <summary>
+    /// As AccountLimits, for requests for NewAddress, which have a key of
+    /// their own: the account that asks; 5 per hour and 10 per day by default.
+    /// </summary>
+    public ImmutableArray<AttemptLimit> NewAddressAccountLimits { get; set; } =
+    [new(TimeSpan.FromHours(1), 5), new(TimeSpan.FromDays(1), 10)];
+
+    /// <summary>
+    /// As AddressLimits, for requests for NewAddress, which have a key of
+    /// their own: the new address, from any account; 3 per hour and 5 per day
+    /// by default.
+    /// </summary>
+    public ImmutableArray<AttemptLimit> NewAddressLimits { get; set; } =
+    [new(TimeSpan.FromHours(1), 3), new(TimeSpan.FromDays(1), 5)];
 
     /// <summary>Every request takes at least this long, 0 to 2 seconds, so a sent, throttled or failed request answers alike.</summary>
     public TimeSpan MinimumDuration { get; set; } =
@@ -83,6 +100,10 @@ public sealed class TasselliEmailConfirmationOptions
         && MaxAttempts is >= 1 and <= 10
         && PasswordCredentialOptions.ValidOptionalLimits(AccountLimits)
         && PasswordCredentialOptions.ValidOptionalLimits(AddressLimits)
+        && PasswordCredentialOptions.ValidOptionalLimits(
+            NewAddressAccountLimits
+        )
+        && PasswordCredentialOptions.ValidOptionalLimits(NewAddressLimits)
         && MinimumDuration >= TimeSpan.Zero
         && MinimumDuration <= TimeSpan.FromSeconds(2)
         && !CodeKey.IsDefault
@@ -117,7 +138,7 @@ public enum EmailConfirmationStatus
     /// <summary>This call consumed the confirmation; Subject and Address are set.</summary>
     Confirmed,
 
-    /// <summary>Malformed input, unknown, revoked or burned challenge, another subject or purpose, or credentials changed since the request.</summary>
+    /// <summary>Malformed input, unknown, revoked or burned challenge, another subject, reason or purpose, or credentials changed since the request.</summary>
     Invalid,
 
     /// <summary>The challenge matched and the code did not; an attempt was spent.</summary>
@@ -133,13 +154,16 @@ public enum EmailConfirmationStatus
     Exhausted,
 }
 
-/// <summary>Subject and Address are set only when Status is Confirmed.</summary>
+/// <summary>Subject, Address and Reason are set only when Status is Confirmed.</summary>
 public sealed record EmailConfirmationResult(EmailConfirmationStatus Status)
 {
     public AuthenticationSubject? Subject { get; init; }
 
     /// <summary>The address the confirmation was mailed to, as the request gave it, trimmed.</summary>
     public string? Address { get; init; }
+
+    /// <summary>The reason of the request that mailed the confirmation.</summary>
+    public EmailConfirmationReason? Reason { get; init; }
 
     public override string ToString() => "[email confirmation " + Status + "]";
 }
@@ -149,23 +173,45 @@ public sealed record EmailConfirmationResult(EmailConfirmationStatus Status)
 /// six-character code shown as "123 456". The product supplies the subject
 /// and the address and marks the address verified on Confirmed. A code is
 /// never a bearer: it redeems only with the challenge id, for the same
-/// subject and purpose, within CodeLifetime and MaxAttempts. Intents live in
-/// one_time_intents and attempts in action_limits: no schema change.
+/// subject and purpose, within CodeLifetime and MaxAttempts. Requests for a
+/// new address have their own purposes, limits and audit events. Intents live
+/// in one_time_intents and attempts in action_limits: no schema change.
 /// </summary>
 public sealed class EmailConfirmationService
 {
-    /// <summary>The one-time intent purpose of confirmation links; RevokeForSubjectAsync with it also revokes codes.</summary>
+    /// <summary>The one-time intent purpose of links that confirm the current address; RevokeForSubjectAsync with it also revokes the codes, but no confirmation of a new address.</summary>
     public const string Purpose = "tasselli.email-confirmation";
 
-    /// <summary>The one-time intent purpose of confirmation codes.</summary>
+    /// <summary>The one-time intent purpose of codes that confirm the current address.</summary>
     public const string CodePurpose = Purpose + ".code";
 
-    /// <summary>Audit event of a redeemed confirmation.</summary>
+    // Not below Purpose: a request revokes its purpose and the ones below it,
+    // and each reason must leave the other's confirmation outstanding.
+    /// <summary>The one-time intent purpose of links that confirm a new address; RevokeForSubjectAsync with it also revokes the codes.</summary>
+    public const string NewAddressPurpose = "tasselli.email-change";
+
+    /// <summary>The one-time intent purpose of codes that confirm a new address.</summary>
+    public const string NewAddressCodePurpose = NewAddressPurpose + ".code";
+
+    /// <summary>Audit event of a redeemed confirmation of the current address.</summary>
     public const string ConfirmedEvent = "Authentication.EmailConfirmed";
 
-    /// <summary>Audit event of a code challenge burned after its attempts.</summary>
+    /// <summary>Audit event of a code challenge for the current address burned after its attempts.</summary>
     public const string ExhaustedEvent =
         "Authentication.EmailConfirmationExhausted";
+
+    /// <summary>Audit event of a redeemed confirmation of a new address.</summary>
+    public const string NewAddressConfirmedEvent =
+        "Authentication.EmailChangeConfirmed";
+
+    /// <summary>Audit event of a code challenge for a new address burned after its attempts.</summary>
+    public const string NewAddressExhaustedEvent =
+        "Authentication.EmailChangeConfirmationExhausted";
+
+    // The limit keys of requests for a new address; the subject erasure
+    // recomputes their rows.
+    internal const string NewAddressAccountKey = "email-change.account";
+    internal const string NewAddressKey = "email-change.address";
 
     // Longer than the longest code lifetime, so no attempt leaves the
     // sliding window while its challenge can still redeem.
@@ -195,6 +241,12 @@ public sealed class EmailConfirmationService
         Telemetry.CreateCounter<long>(
             "tasselli.email_confirmation.exhausted",
             description: "Code challenges deleted after their attempts were spent."
+        );
+
+    private static readonly Counter<long> RevocationFailures =
+        Telemetry.CreateCounter<long>(
+            "tasselli.email_confirmation.revocation_failures",
+            description: "Confirmed new addresses after which the outstanding confirmations of the current address could not be revoked."
         );
 
     private readonly IOneTimeIntentStore _store;
@@ -239,10 +291,10 @@ public sealed class EmailConfirmationService
     }
 
     /// <summary>
-    /// Mails a confirmation of address to subject, revoking the subject's
-    /// outstanding ones in the same store transaction, so a resend
-    /// invalidates the previous code or link and concurrent requests leave
-    /// one outstanding. A full account or address key, or a failure to issue or
+    /// Mails a confirmation of address, the current one of the account, to
+    /// subject, revoking the subject's outstanding ones for that reason in the
+    /// same store transaction, so a resend invalidates the previous code or
+    /// link and concurrent requests leave one outstanding. A full account or address key, or a failure to issue or
     /// mail, ends silently: the answer has the same shape (in Code mode a
     /// well-formed challenge id that redeems nothing) and every request takes
     /// at least MinimumDuration. With an account store the confirmation is
@@ -251,12 +303,31 @@ public sealed class EmailConfirmationService
     /// empty, longer than 256 characters or holds control characters throws
     /// Authentication.InvalidInput.
     /// </summary>
-    public async Task<EmailConfirmationChallenge> RequestAsync(
+    public Task<EmailConfirmationChallenge> RequestAsync(
         AuthenticationSubject subject,
         string address,
         CancellationToken cancellationToken = default
+    ) =>
+        RequestAsync(
+            subject,
+            address,
+            EmailConfirmationReason.CurrentAddress,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// As RequestAsync(subject, address), for the reason given: NewAddress
+    /// counts on NewAddressAccountLimits and NewAddressLimits and leaves an
+    /// outstanding confirmation of the current address as it is.
+    /// </summary>
+    public async Task<EmailConfirmationChallenge> RequestAsync(
+        AuthenticationSubject subject,
+        string address,
+        EmailConfirmationReason reason,
+        CancellationToken cancellationToken = default
     )
     {
+        RequireReason(reason);
         ArgumentNullException.ThrowIfNull(subject);
         AuthenticationRules.Text(subject.Authority, 128);
         AuthenticationRules.UserId(subject.UserId);
@@ -264,7 +335,12 @@ public sealed class EmailConfirmationService
             ?? throw new StrongAuthenticationException(
                 "Authentication.InvalidInput"
             );
-        return await RequestCoreAsync(subject, normalized, cancellationToken);
+        return await RequestCoreAsync(
+            subject,
+            normalized,
+            reason,
+            cancellationToken
+        );
     }
 
     /// <summary>
@@ -277,11 +353,135 @@ public sealed class EmailConfirmationService
     /// exactly one caller gets Confirmed. An exception from the audit store
     /// after Confirmed leaves the confirmation spent.
     /// </summary>
-    public async Task<EmailConfirmationResult> ConfirmCodeAsync(
+    public Task<EmailConfirmationResult> ConfirmCodeAsync(
         AuthenticationSubject subject,
         string challengeId,
         string code,
         CancellationToken cancellationToken = default
+    ) =>
+        ConfirmCodeAsync(
+            subject,
+            challengeId,
+            code,
+            EmailConfirmationReason.CurrentAddress,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// As ConfirmCodeAsync(subject, challengeId, code), for a challenge
+    /// requested with reason: one of the other reason answers Invalid and
+    /// spends no attempt. A confirmed NewAddress also revokes the subject's
+    /// outstanding confirmations of the current address; a failure of that
+    /// revocation is counted and the answer stays Confirmed.
+    /// </summary>
+    public Task<EmailConfirmationResult> ConfirmCodeAsync(
+        AuthenticationSubject subject,
+        string challengeId,
+        string code,
+        EmailConfirmationReason reason,
+        CancellationToken cancellationToken = default
+    )
+    {
+        RequireReason(reason);
+        return ConfirmCodeCoreAsync(
+            subject,
+            challengeId,
+            code,
+            reason,
+            cancellationToken
+        );
+    }
+
+    /// <summary>
+    /// Redeems a confirmation link token. The token carries the subject, so
+    /// the link works from any device; it answers Invalid when the credentials
+    /// of that subject changed since the request. Expired and AlreadyUsed are
+    /// reported only after the token matched; a code challenge id and a link
+    /// for a new address answer Invalid.
+    /// </summary>
+    public Task<EmailConfirmationResult> ConfirmLinkAsync(
+        string token,
+        CancellationToken cancellationToken = default
+    ) => ConfirmLinkAsync(token, null, cancellationToken);
+
+    /// <summary>
+    /// As ConfirmLinkAsync(token), and with subject set the link redeems only
+    /// for that subject, for example the signed-in session that opens it: a
+    /// link of another subject answers Invalid, whether it is active, expired
+    /// or spent, and an active one stays unspent. Use it when
+    /// someone else could have requested a confirmation of the reader's
+    /// address for their own account.
+    /// </summary>
+    public Task<EmailConfirmationResult> ConfirmLinkAsync(
+        string token,
+        AuthenticationSubject? subject,
+        CancellationToken cancellationToken = default
+    ) =>
+        ConfirmLinkCoreAsync(
+            token,
+            subject,
+            EmailConfirmationReason.CurrentAddress,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// As ConfirmLinkAsync(token, subject), for a link requested with reason:
+    /// one of the other reason answers Invalid and stays unspent. A confirmed
+    /// NewAddress also revokes the subject's outstanding confirmations of the
+    /// current address; a failure of that revocation is counted and the answer
+    /// stays Confirmed.
+    /// </summary>
+    public Task<EmailConfirmationResult> ConfirmLinkAsync(
+        string token,
+        AuthenticationSubject subject,
+        EmailConfirmationReason reason,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        RequireReason(reason);
+        return ConfirmLinkCoreAsync(token, subject, reason, cancellationToken);
+    }
+
+    /// <summary>Revokes the subject's outstanding confirmations, links and codes for both reasons, for example when the address changes. Returns how many.</summary>
+    public async Task<int> RevokeAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken = default
+    ) =>
+        await RevokeAsync(
+            subject,
+            EmailConfirmationReason.CurrentAddress,
+            cancellationToken
+        )
+        + await RevokeAsync(
+            subject,
+            EmailConfirmationReason.NewAddress,
+            cancellationToken
+        );
+
+    /// <summary>Revokes the subject's outstanding confirmations for one reason, links and codes, for example NewAddress when a person gives up a change. Returns how many.</summary>
+    public Task<int> RevokeAsync(
+        AuthenticationSubject subject,
+        EmailConfirmationReason reason,
+        CancellationToken cancellationToken = default
+    )
+    {
+        RequireReason(reason);
+        return _intents.RevokeForSubjectAsync(
+            subject,
+            LinkPurpose(reason),
+            cancellationToken
+        );
+    }
+
+    // Without expected, a challenge of either reason redeems and the result
+    // names the one it had: the code route, whose client never names it.
+    internal async Task<EmailConfirmationResult> ConfirmCodeCoreAsync(
+        AuthenticationSubject subject,
+        string challengeId,
+        string code,
+        EmailConfirmationReason? expected,
+        CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(subject);
@@ -303,41 +503,24 @@ public sealed class EmailConfirmationService
             id,
             secret,
             normalized,
+            expected,
             cancellationToken
         );
     }
 
-    /// <summary>
-    /// Redeems a confirmation link token. The token carries the subject, so
-    /// the link works from any device; it answers Invalid when the credentials
-    /// of that subject changed since the request. Expired and AlreadyUsed are
-    /// reported only after the token matched; a code challenge id answers
-    /// Invalid.
-    /// </summary>
-    public Task<EmailConfirmationResult> ConfirmLinkAsync(
-        string token,
-        CancellationToken cancellationToken = default
-    ) => ConfirmLinkAsync(token, null, cancellationToken);
-
-    /// <summary>
-    /// As ConfirmLinkAsync(token), and with subject set the link redeems only
-    /// for that subject, for example the signed-in session that opens it: a
-    /// link of another subject answers Invalid, whether it is active, expired
-    /// or spent, and an active one stays unspent. Use it when
-    /// someone else could have requested a confirmation of the reader's
-    /// address for their own account.
-    /// </summary>
-    public async Task<EmailConfirmationResult> ConfirmLinkAsync(
+    // Without expected, as ConfirmCodeCoreAsync.
+    internal async Task<EmailConfirmationResult> ConfirmLinkCoreAsync(
         string token,
         AuthenticationSubject? subject,
-        CancellationToken cancellationToken = default
+        EmailConfirmationReason? expected,
+        CancellationToken cancellationToken
     )
     {
         // The subject is checked before the state, so a link of another
         // subject answers Invalid whether it is active, expired or spent.
         OneTimeIntentRedemption pending = await _intents.FindRedeemableAsync(
             token,
-            Purpose,
+            purpose => Accepts(LinkReason(purpose), expected),
             subject,
             cancellationToken
         );
@@ -354,40 +537,33 @@ public sealed class EmailConfirmationService
         {
             return new(Map(redemption.Status));
         }
-        await AuditAsync(
-            found.Subject,
-            ConfirmedEvent,
+        return await ConfirmedAsync(
+            found,
+            LinkReason(found.Purpose),
             _clock.GetUtcNow(),
             cancellationToken
         );
-        return new(EmailConfirmationStatus.Confirmed)
-        {
-            Subject = found.Subject,
-            Address = found.Login,
-        };
     }
-
-    /// <summary>Revokes the subject's outstanding confirmations, links and codes, for example when the address changes. Returns how many.</summary>
-    public Task<int> RevokeAsync(
-        AuthenticationSubject subject,
-        CancellationToken cancellationToken = default
-    ) => _intents.RevokeForSubjectAsync(subject, Purpose, cancellationToken);
 
     // The request route: the product's pending address, or none. Without a
     // usable address nothing is issued or mailed, and the answer and its
     // duration are those of any request.
     internal async Task<EmailConfirmationChallenge> RequestPendingAsync(
         AuthenticationSubject subject,
-        string? address,
+        PendingEmailAddress? pending,
         CancellationToken cancellationToken
     )
     {
+        EmailConfirmationReason reason = pending?.Reason
+            ?? EmailConfirmationReason.CurrentAddress;
+        RequireReason(reason);
         ArgumentNullException.ThrowIfNull(subject);
         AuthenticationRules.Text(subject.Authority, 128);
         AuthenticationRules.UserId(subject.UserId);
         return await RequestCoreAsync(
             subject,
-            PasswordCredentialService.Login(address),
+            PasswordCredentialService.Login(pending?.Address),
+            reason,
             cancellationToken
         );
     }
@@ -400,6 +576,7 @@ public sealed class EmailConfirmationService
     private async Task<EmailConfirmationChallenge> RequestCoreAsync(
         AuthenticationSubject subject,
         string? normalized,
+        EmailConfirmationReason reason,
         CancellationToken cancellationToken
     )
     {
@@ -420,7 +597,13 @@ public sealed class EmailConfirmationService
                 Unaddressed.Add(1);
             }
             else if (
-                await AdmittedAsync(subject, normalized, now, cancellationToken)
+                await AdmittedAsync(
+                    subject,
+                    normalized,
+                    reason,
+                    now,
+                    cancellationToken
+                )
             )
             {
                 long version = await CredentialVersionAsync(
@@ -434,6 +617,7 @@ public sealed class EmailConfirmationService
                         subject,
                         version,
                         normalized,
+                        reason,
                         now,
                         cancellationToken
                     );
@@ -441,18 +625,19 @@ public sealed class EmailConfirmationService
                 else
                 {
                     IssuedOneTimeIntent issued = await _intents.IssueAsync(
-                        Purpose,
+                        LinkPurpose(reason),
                         subject,
                         version,
                         _options.LinkLifetime,
                         normalized,
-                        Purpose,
+                        LinkPurpose(reason),
                         cancellationToken
                     );
                     answer = new(mode, issued.ExpiresAt);
                     message = new(subject, normalized, mode, issued.ExpiresAt)
                     {
                         Token = issued.Token,
+                        Reason = reason,
                     };
                 }
                 await _mailer.SendAsync(message, cancellationToken);
@@ -484,6 +669,7 @@ public sealed class EmailConfirmationService
         Guid id,
         string secret,
         string normalized,
+        EmailConfirmationReason? expected,
         CancellationToken cancellationToken
     )
     {
@@ -493,7 +679,7 @@ public sealed class EmailConfirmationService
         OneTimeIntent? intent = await _store.FindAsync(id, cancellationToken);
         if (
             intent is null
-            || intent.Purpose != CodePurpose
+            || !Accepts(CodeReason(intent.Purpose), expected)
             || intent.TokenHash.Length != 64
             || !Equal(intent.TokenHash[..32], ChallengeDigest(secret))
             || intent.Subject != subject
@@ -529,14 +715,19 @@ public sealed class EmailConfirmationService
                 Exhausted.Add(1);
                 await AuditAsync(
                     subject,
-                    ExhaustedEvent,
+                    CodeReason(intent.Purpose)
+                    == EmailConfirmationReason.NewAddress
+                        ? NewAddressExhaustedEvent
+                        : ExhaustedEvent,
                     now,
                     cancellationToken
                 );
             }
             return new(EmailConfirmationStatus.Exhausted);
         }
-        string hash = intent.TokenHash[..32] + Verifier(secret, normalized);
+        string hash =
+            intent.TokenHash[..32]
+            + Verifier(intent.Purpose, secret, normalized);
         if (!Equal(intent.TokenHash, hash))
         {
             return new(EmailConfirmationStatus.WrongCode);
@@ -545,19 +736,19 @@ public sealed class EmailConfirmationService
             await _store.TryConsumeAsync(
                 id,
                 hash,
-                CodePurpose,
+                intent.Purpose,
                 await CredentialVersionAsync(subject, cancellationToken),
                 now,
                 cancellationToken
             )
         )
         {
-            await AuditAsync(subject, ConfirmedEvent, now, cancellationToken);
-            return new(EmailConfirmationStatus.Confirmed)
-            {
-                Subject = intent.Subject,
-                Address = intent.Login,
-            };
+            return await ConfirmedAsync(
+                intent,
+                CodeReason(intent.Purpose),
+                now,
+                cancellationToken
+            );
         }
         OneTimeIntent? current = await _store.FindAsync(id, cancellationToken);
         return new(
@@ -569,27 +760,76 @@ public sealed class EmailConfirmationService
         );
     }
 
+    // After the confirmation is spent. The address the current ones would
+    // confirm is the one the person leaves; one that survives does no harm
+    // while the product compares the address, so no failure to revoke them
+    // changes the answer.
+    private async Task<EmailConfirmationResult> ConfirmedAsync(
+        OneTimeIntent intent,
+        EmailConfirmationReason? reason,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        bool moved = reason == EmailConfirmationReason.NewAddress;
+        await AuditAsync(
+            intent.Subject,
+            moved ? NewAddressConfirmedEvent : ConfirmedEvent,
+            now,
+            cancellationToken
+        );
+        if (moved)
+        {
+            try
+            {
+                await RevokeAsync(
+                    intent.Subject,
+                    EmailConfirmationReason.CurrentAddress,
+                    cancellationToken
+                );
+            }
+            catch (Exception)
+            {
+                RevocationFailures.Add(1);
+            }
+        }
+        return new(EmailConfirmationStatus.Confirmed)
+        {
+            Subject = intent.Subject,
+            Address = intent.Login,
+            Reason = reason,
+        };
+    }
+
     private async Task<bool> AdmittedAsync(
         AuthenticationSubject subject,
         string address,
+        EmailConfirmationReason reason,
         DateTimeOffset now,
         CancellationToken cancellationToken
     )
     {
         string account = AuthenticationRules.SubjectKey(subject);
         string partition = AddressPartition(address);
+        bool moves = reason == EmailConfirmationReason.NewAddress;
         ActionLimitKey[] keys =
         [
-            .. _options.AccountLimits.Select(limit =>
+            .. (
+                moves
+                    ? _options.NewAddressAccountLimits
+                    : _options.AccountLimits
+            ).Select(limit =>
                 PasswordCredentialService.Key(
-                    "email-confirmation.account",
+                    moves ? NewAddressAccountKey : "email-confirmation.account",
                     account,
                     limit
                 )
             ),
-            .. _options.AddressLimits.Select(limit =>
+            .. (
+                moves ? _options.NewAddressLimits : _options.AddressLimits
+            ).Select(limit =>
                 PasswordCredentialService.Key(
-                    "email-confirmation.address",
+                    moves ? NewAddressKey : "email-confirmation.address",
                     partition,
                     limit
                 )
@@ -608,28 +848,31 @@ public sealed class EmailConfirmationService
         AuthenticationSubject subject,
         long version,
         string address,
+        EmailConfirmationReason reason,
         DateTimeOffset now,
         CancellationToken cancellationToken
     )
     {
         var id = Guid.NewGuid();
+        string family = LinkPurpose(reason);
+        string purpose = family + ".code";
         string secret = Secret();
         string code = OneTimeCodes.Generate(_options.CodeFormat);
         DateTimeOffset expires = now + _options.CodeLifetime;
         await _store.ReplaceForSubjectAsync(
             new(
                 id,
-                CodePurpose,
+                purpose,
                 subject,
                 version,
-                ChallengeDigest(secret) + Verifier(secret, code),
+                ChallengeDigest(secret) + Verifier(purpose, secret, code),
                 now,
                 expires
             )
             {
                 Login = address,
             },
-            Purpose,
+            family,
             cancellationToken
         );
         return (
@@ -641,6 +884,7 @@ public sealed class EmailConfirmationService
             {
                 Code = code,
                 DisplayCode = OneTimeCodes.Display(code),
+                Reason = reason,
             }
         );
     }
@@ -671,6 +915,41 @@ public sealed class EmailConfirmationService
             cancellationToken
         ) ?? Task.CompletedTask;
 
+    private static void RequireReason(EmailConfirmationReason reason)
+    {
+        if (!Enum.IsDefined(reason))
+        {
+            throw new ArgumentOutOfRangeException(nameof(reason));
+        }
+    }
+
+    private static string LinkPurpose(EmailConfirmationReason reason) =>
+        reason == EmailConfirmationReason.NewAddress
+            ? NewAddressPurpose
+            : Purpose;
+
+    // The reason of a stored link purpose; null is no confirmation link.
+    private static EmailConfirmationReason? LinkReason(string purpose) =>
+        purpose switch
+        {
+            Purpose => EmailConfirmationReason.CurrentAddress,
+            NewAddressPurpose => EmailConfirmationReason.NewAddress,
+            _ => null,
+        };
+
+    private static EmailConfirmationReason? CodeReason(string purpose) =>
+        purpose switch
+        {
+            CodePurpose => EmailConfirmationReason.CurrentAddress,
+            NewAddressCodePurpose => EmailConfirmationReason.NewAddress,
+            _ => null,
+        };
+
+    private static bool Accepts(
+        EmailConfirmationReason? found,
+        EmailConfirmationReason? expected
+    ) => found is not null && (expected is null || found == expected);
+
     private static string Secret() => AuthenticationRules.Token();
 
     private static string Challenge(Guid id, string secret) =>
@@ -684,7 +963,7 @@ public sealed class EmailConfirmationService
     // 128 bits of HMAC-SHA256 keyed by the 256-bit challenge secret, which is
     // never stored, mixed with CodeKey (required in Code mode; a Link mode
     // service can still redeem codes issued earlier, with the key it has).
-    private string Verifier(string secret, string code)
+    private string Verifier(string purpose, string secret, string code)
     {
         byte[] key = Base64Url.DecodeFromChars(secret);
         try
@@ -701,7 +980,7 @@ public sealed class EmailConfirmationService
             return Convert.ToHexStringLower(
                 HMACSHA256.HashData(
                     key,
-                    Encoding.UTF8.GetBytes(CodePurpose + "\n" + code)
+                    Encoding.UTF8.GetBytes(purpose + "\n" + code)
                 )
             )[..32];
         }

@@ -270,8 +270,10 @@ e i tentativi sono righe di `action_limits`.
 | `CodeLifetime` | 10 minuti | da 2 a 30 minuti |
 | `LinkLifetime` | 1 giorno | da 5 minuti a 7 giorni |
 | `MaxAttempts` | 5 | da 1 a 10 tentativi di codice per sfida |
-| `AccountLimits` | 10 l'ora, 30 al giorno | chiave `email-confirmation.account`; vuoto lo disattiva |
-| `AddressLimits` | 5 l'ora, 10 al giorno | chiave `email-confirmation.address`, in aggiunta alla chiave dell'account; vuoto lo disattiva |
+| `AccountLimits` | 10 l'ora, 30 al giorno | richieste per l'indirizzo attuale, chiave `email-confirmation.account`; vuoto lo disattiva |
+| `AddressLimits` | 5 l'ora, 10 al giorno | richieste per l'indirizzo attuale, chiave `email-confirmation.address`, in aggiunta alla chiave dell'account; vuoto lo disattiva |
+| `NewAddressAccountLimits` | 5 l'ora, 10 al giorno | richieste per un indirizzo nuovo, chiave `email-change.account`: l'account che chiede; vuoto lo disattiva |
+| `NewAddressLimits` | 3 l'ora, 5 al giorno | richieste per un indirizzo nuovo, chiave `email-change.address`: l'indirizzo nuovo, da qualsiasi account; vuoto lo disattiva |
 | `MinimumDuration` | 400 ms | da 0 a 2 secondi per richiesta |
 | `CodeKey` | vuoto | segreto dell'host di almeno 32 byte; obbligatorio in modalità Code, ignorato in modalità Link |
 
@@ -310,8 +312,8 @@ contraffatto o sconosciuto rispondono tutti `Invalid` senza consumare tentativi.
 
 | Stato | Significato |
 | --- | --- |
-| `Confirmed` | Questa chiamata ha consumato la conferma; `Subject` e `Address` sono valorizzati |
-| `Invalid` | Input malformato, sfida sconosciuta, revocata o bruciata, altro soggetto o scopo, oppure credenziali cambiate dopo la richiesta |
+| `Confirmed` | Questa chiamata ha consumato la conferma; `Subject`, `Address` e `Reason` sono valorizzati |
+| `Invalid` | Input malformato, sfida sconosciuta, revocata o bruciata, altro soggetto, motivo o scopo, oppure credenziali cambiate dopo la richiesta |
 | `WrongCode` | La sfida corrisponde e il codice no; è stato consumato un tentativo |
 | `Expired` | La sfida corrisponde ma è scaduta |
 | `AlreadyUsed` | La sfida corrisponde ma era già stata consumata |
@@ -353,9 +355,60 @@ confermare su un altro dispositivo senza sessione: il token porta il soggetto,
 quindi chiunque apra il link conferma l'indirizzo per l'account che lo ha
 chiesto.
 
+### Confermare un indirizzo nuovo
+
+Chi cambia l'indirizzo dell'account conferma quello nuovo prima che l'account passi a
+esso. Indicalo con un motivo, nella richiesta e nel riscatto:
+
+```csharp
+await confirmations.RequestAsync(
+    session.Subject,
+    newAddress,
+    EmailConfirmationReason.NewAddress,
+    cancellationToken
+);
+
+EmailConfirmationResult result = await confirmations.ConfirmLinkAsync(
+    token,
+    session.Subject,
+    EmailConfirmationReason.NewAddress,
+    cancellationToken
+);
+if (result.Status == EmailConfirmationStatus.Confirmed)
+{
+    // Solo se result.Address è ancora l'indirizzo che la persona ha chiesto.
+    await users.MoveToEmailAsync(result.Subject!.UserId, result.Address!);
+}
+```
+
+`ConfirmCodeAsync` prende il motivo nello stesso punto, prima del token di
+annullamento. Una chiamata senza motivo vale `CurrentAddress`, l'indirizzo che
+l'account ha già. I due motivi sono separati in tutto:
+
+- Ognuno ha i propri limiti, quindi le richieste per un indirizzo nuovo non
+  consumano mai quelli dell'indirizzo attuale.
+- Un link o un codice di un motivo risponde `Invalid` dove è atteso l'altro. Il link
+  resta non consumato e il codice non consuma tentativi.
+- Una richiesta revoca solo la conferma aperta del proprio motivo.
+  `RevokeAsync(subject)` le revoca entrambe e `RevokeAsync(subject, reason)` una sola,
+  per esempio quando la persona rinuncia al cambio.
+
+Un indirizzo nuovo confermato revoca anche le conferme aperte di quello attuale,
+perché l'account lascia quell'indirizzo. Avviene dopo che la conferma è stata
+consumata. Se fallisce, o se lo store degli intenti non sa revocare, la risposta
+resta `Confirmed` e l'errore viene contato su
+`tasselli.email_confirmation.revocation_failures`. Una conferma che sopravvive così
+non cambia nulla finché confronti il suo indirizzo con quello che l'account ha
+adesso, come conviene fare a ogni `Confirmed`.
+
+`ConfirmLinkAsync` per un indirizzo nuovo prende sempre il soggetto: un link che
+sposta un account si riscatta solo per la persona che lo ha chiesto.
+
 ### Inviare la mail
 
-`EmailConfirmationMessage` porta `Code` (`482913`) e `DisplayCode` (`482 913`)
+`EmailConfirmationMessage` porta `Reason`, così la mail per un indirizzo nuovo può
+dire che l'account passa a esso: "conferma che vuoi usare questo indirizzo per il tuo
+account". Porta anche `Code` (`482913`) e `DisplayCode` (`482 913`)
 in modalità Code, e `Token` in modalità Link. Mostra `DisplayCode` sia nel testo
 semplice sia nel corpo HTML, ricava il tempo residuo da `ExpiresAt` e metti un
 token di link nel frammento dell'URL. Indica il nome del prodotto e chiedi a chi
@@ -393,13 +446,13 @@ solo accodare. Un'eccezione viene ignorata e contata su
 
 ### Reinvio, limiti e risposte uniformi
 
-Una nuova richiesta revoca le conferme aperte del soggetto nella stessa
-transazione dello store che aggiunge la nuova, quindi dopo un reinvio il
-codice, l'id di sfida o il link precedenti rispondono `Invalid`. Le richieste
-inviate nello stesso momento vengono eseguite una dopo l'altra e lasciano aperta
-una sola conferma, quella della richiesta eseguita per ultima; ogni richiesta
-invia comunque la propria email. `RevokeAsync(subject)` revoca senza inviare,
-per esempio quando l'indirizzo cambia.
+Una nuova richiesta revoca le conferme aperte del soggetto per lo stesso motivo
+nella stessa transazione dello store che aggiunge la nuova, quindi dopo un
+reinvio il codice, l'id di sfida o il link precedenti rispondono `Invalid`. Le
+richieste inviate nello stesso momento vengono eseguite una dopo l'altra e
+lasciano aperta una sola conferma, quella della richiesta eseguita per ultima;
+ogni richiesta invia comunque la propria email. `RevokeAsync(subject)` revoca
+senza inviare, per esempio quando l'indirizzo cambia.
 
 Una conferma è legata alla versione delle credenziali del suo account, come i link
 di reimpostazione e di accesso via email. Una password impostata, cambiata o
@@ -419,12 +472,20 @@ i codici:
 | --- | --- | --- | --- |
 | Una sfida | 5 | 5,0e-6 | 2,3e-9 |
 | Un indirizzo bersaglio (chiave dell'indirizzo, 10 al giorno) | 50 | 5,0e-5 al giorno, circa 1,8% all'anno | 2,3e-8 al giorno |
+| Un indirizzo bersaglio, attuale e nuovo insieme (10 e 5 al giorno) | 75 | 7,5e-5 al giorno, circa 2,7% all'anno | 3,4e-8 al giorno |
 | Un account che distribuisce le richieste su molti indirizzi (chiave dell'account, 30 al giorno) | 150 | 1,5e-4 al giorno | 6,9e-8 al giorno |
+| Un account, attuale e nuovo insieme (30 e 10 al giorno) | 200 | 2,0e-4 al giorno | 9,2e-8 al giorno |
+
+Le righe con entrambi i motivi valgono per un prodotto che conferma anche indirizzi
+nuovi: le chiavi sono separate, quindi i totali si sommano. Tutti quelli che chiedono
+lo stesso indirizzo nuovo ne condividono la chiave, quindi una chiave piena può
+ritardare fino a un giorno una persona che vuole passare a quell'indirizzo.
 
 Le chiavi limitano i tentativi per account e per indirizzo. Non limitano un
 attaccante distribuito: 1.000 account rivolti a indirizzi distinti fanno
 150.000 tentativi al giorno, circa un codice numerico confermato a settimana
-(0,14 al giorno), contro 6,9e-5 al giorno per i codici alfanumerici. Dove un
+(0,14 al giorno), contro 6,9e-5 al giorno per i codici alfanumerici. Con entrambi i
+motivi ne fanno 200.000, cioè 0,18 al giorno contro 9,2e-5. Dove un
 indirizzo o un dominio verificato conferisce fiducia, per esempio entrare in
 un'organizzazione in base al dominio di posta, usa `Alphanumeric` e aggiungi una
 chiave del prodotto per rete o per dominio con un
@@ -450,22 +511,27 @@ limiti dei tentativi; per questo `CodeKey` è obbligatoria in modalità Code.
 L'indirizzo resta nella riga fino al consumo, come per i link di accesso via
 email. La cancellazione del soggetto elimina le righe del soggetto e le chiavi
 di limite degli indirizzi che riceve: passa tra i login della cancellazione
-anche un indirizzo in attesa di conferma.
+anche un indirizzo in attesa di conferma, compreso quello nuovo a cui l'account ha
+chiesto di passare.
 
 Con un `IStrongAuthenticationStore` registrato, un riscatto scrive
 `Authentication.EmailConfirmed` e una sfida bruciata
-`Authentication.EmailConfirmationExhausted` tramite il nuovo membro predefinito
-`RecordSubjectEventAsync`; le righe portano la chiave dell'account e il codice
+`Authentication.EmailConfirmationExhausted` tramite il membro predefinito
+`RecordSubjectEventAsync`. Per un indirizzo nuovo gli eventi sono
+`Authentication.EmailChangeConfirmed` e
+`Authentication.EmailChangeConfirmationExhausted`. Le righe portano la chiave dell'account e il codice
 dell'evento, mai l'indirizzo, il codice o l'id di sfida. Uno store di terze
 parti che non lo implementa non scrive nulla. Un'eccezione dopo `Confirmed`
 lascia la conferma consumata. Le sfide bruciate sono contate su
 `tasselli.email_confirmation.exhausted`.
 
 Non emettere intenti con gli scopi `EmailConfirmationService.Purpose`
-(`tasselli.email-confirmation`) o `EmailConfirmationService.CodePurpose` dal
-codice del prodotto. `RevokeForSubjectAsync(subject, EmailConfirmationService.Purpose)`
-li revoca entrambi; gli scopi dell'accesso via email e della reimpostazione non
-li coprono.
+(`tasselli.email-confirmation`), `EmailConfirmationService.NewAddressPurpose`
+(`tasselli.email-change`) o lo scopo `.code` sotto ciascuno dei due dal codice del
+prodotto. `RevokeForSubjectAsync(subject, EmailConfirmationService.Purpose)` revoca i
+link e i codici dell'indirizzo attuale e nessuno di quello nuovo: usa
+`RevokeAsync(subject)` per tutti. Gli scopi dell'accesso via email e della
+reimpostazione non li coprono.
 
 ## Cosa resta al prodotto
 

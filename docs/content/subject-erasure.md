@@ -138,7 +138,10 @@ Logins are safer: the identity stage asks your
 `IAuthenticationAccountResolver` about each login and skips one that resolves
 to another account now (see
 [read the report](doc:subject-erasure#read-the-report)). A host without a
-resolver has no account to protect and every login is used.
+resolver has no account to protect and every login is used. Pass in `Logins` also an
+address that still waits for its [confirmation](doc:one-time-intents#confirm-an-email-address),
+including a new one the account asked to move to: the mail limits of confirmations
+count by address.
 
 ## Schedule a reversible deletion
 

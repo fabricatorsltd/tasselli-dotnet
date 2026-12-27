@@ -427,6 +427,36 @@
   quale account è stato collegato e un modo per annullarlo. Un host senza
   collegamenti, e una definizione runtime che non imposta il flag, non vedono
   cambiamenti.
+- Un account che cambia indirizzo conferma quello nuovo separatamente da quello
+  attuale. `EmailConfirmationService` prende un `EmailConfirmationReason` nella
+  richiesta, in `ConfirmCodeAsync`, in `ConfirmLinkAsync` con un soggetto e in
+  `RevokeAsync`, e il messaggio e un risultato confermato lo riportano. `NewAddress`
+  ha i propri limiti, `NewAddressAccountLimits` (5 all'ora e 10 al giorno) e
+  `NewAddressLimits` (3 all'ora e 5 al giorno), i propri scopi monouso e i propri
+  eventi di audit, `Authentication.EmailChangeConfirmed` e
+  `Authentication.EmailChangeConfirmationExhausted`. Una richiesta revoca solo la
+  conferma aperta del proprio motivo, un link o un codice di un motivo è `Invalid` per
+  l'altro, e un indirizzo nuovo confermato revoca le conferme aperte di quello
+  attuale. Le route di `MapTasselliEmailConfirmation` confermano un indirizzo nuovo
+  quando l'`IEmailConfirmationTarget` imposta `SupportsNewAddress` e implementa
+  `PendingAsync` e `ConfirmedAsync` con un motivo; le loro richieste e risposte
+  restano le stesse. La cancellazione di un soggetto elimina le righe dei limiti di
+  entrambi i motivi. Vedi la guida `one-time-intents`. Note di aggiornamento: un host
+  che non cambia nulla non vede cambiamenti, e le chiamate senza motivo valgono
+  `CurrentAddress`, tranne `RevokeAsync(subject)`, che le revoca entrambe. Un
+  `default` letterale come ultimo argomento è ancora il token di annullamento. Quando
+  sposti il cambio di indirizzo su `NewAddress`:
+  - I link e i codici inviati prima sono per `CurrentAddress`: rispondono `Invalid` a
+    una chiamata che aspetta `NewAddress`, e le route li accettano e passano
+    `CurrentAddress` con l'indirizzo nuovo. Per la durata di `LinkLifetime`, confronta
+    l'indirizzo sia con quello attuale sia con quello in attesa, e non decidere in
+    base al solo motivo.
+  - I nuovi limiti partono dai valori predefiniti: se hai cambiato `AccountLimits` o
+    `AddressLimits`, imposta anche la nuova coppia.
+  - `RevokeForSubjectAsync(subject, EmailConfirmationService.Purpose)` non raggiunge
+    le conferme di un indirizzo nuovo: usa `RevokeAsync(subject)`.
+  - Passa nei `Logins` della cancellazione di un soggetto anche un indirizzo nuovo in
+    attesa di conferma.
 
 ## 0.39.2 (2026-12-24)
 
