@@ -8,8 +8,6 @@ namespace Tasselli.Infrastructure.Usage;
 /// </summary>
 internal sealed class MemoryUsageStore : IUsageStore
 {
-    private const int CapDeletes = 32;
-
     private readonly Lock _lock = new();
     private readonly Dictionary<
         (string Subject, string Scope, UsageKind Kind, string Item),
@@ -113,7 +111,7 @@ internal sealed class MemoryUsageStore : IUsageStore
                     pair.Key.Subject == subjectKey && pair.Key.Scope == scopeKey
                 )
                 .ToList();
-            int excess = Math.Min(mine.Count - maximumEntries, CapDeletes);
+            int excess = mine.Count - maximumEntries;
             if (excess <= 0)
             {
                 return Task.FromResult(0);

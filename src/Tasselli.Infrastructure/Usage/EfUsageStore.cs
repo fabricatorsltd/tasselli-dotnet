@@ -336,6 +336,35 @@ public sealed class EfUsageStore<TContext>(IDbContextFactory<TContext> factory)
         CancellationToken cancellationToken = default
     )
     {
+        // Every insert trims after its own commit, so the last of several
+        // concurrent inserts sees the rows of all of them and removes what is
+        // still too much, in statements of at most CapDeletes rows. It stops
+        // when one removes nothing: a concurrent trim took the same rows.
+        int deleted = 0;
+        while (true)
+        {
+            int removed = await TrimOnceAsync(
+                    subjectKey,
+                    scopeKey,
+                    maximumEntries,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            deleted += removed;
+            if (removed == 0)
+            {
+                return deleted;
+            }
+        }
+    }
+
+    private async Task<int> TrimOnceAsync(
+        string subjectKey,
+        string scopeKey,
+        int maximumEntries,
+        CancellationToken cancellationToken
+    )
+    {
         TContext context = await factory
             .CreateDbContextAsync(cancellationToken)
             .ConfigureAwait(false);

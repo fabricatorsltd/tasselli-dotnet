@@ -140,6 +140,28 @@ public sealed class UsageStoreTests
         );
     }
 
+    [Fact]
+    public Task OneTrimEndsAtTheCapInMemory() =>
+        TrimToTheCapAsync(new MemoryUsageStore());
+
+    [Fact]
+    public async Task OneTrimEndsAtTheCapOnSqlite()
+    {
+        await using UsageDatabase database = await UsageDatabase.CreateAsync(
+            false
+        );
+        await TrimToTheCapAsync(database.Store());
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task OneTrimEndsAtTheCapOnTheTestServer()
+    {
+        await using UsageDatabase database = await UsageDatabase.CreateAsync(
+            true
+        );
+        await TrimToTheCapAsync(database.Store());
+    }
+
     // SQL Server picks a deadlock victim between two trims of one scope, and
     // the default execution strategy wraps its error.
     [Theory]
@@ -409,6 +431,36 @@ public sealed class UsageStoreTests
             capped.Rank,
             9
         );
+    }
+
+    // More rows over the cap than one statement deletes.
+    private static async Task TrimToTheCapAsync(IUsageStore store)
+    {
+        for (int row = 0; row < 80; row++)
+        {
+            await store.InsertAsync(
+                Subject,
+                ScopeKey,
+                TenantKey,
+                Row("t" + row, row + 1, row)
+            );
+        }
+
+        Assert.Equal(75, await store.TrimAsync(Subject, ScopeKey, 5));
+
+        IReadOnlyList<UsageRow> kept = await store.ListAsync(
+            Subject,
+            ScopeKey,
+            null,
+            UsageOrder.Rank,
+            0,
+            200
+        );
+        Assert.Equal(
+            ["t79", "t78", "t77", "t76", "t75"],
+            kept.Select(row => row.ItemId)
+        );
+        Assert.Equal(0, await store.TrimAsync(Subject, ScopeKey, 5));
     }
 
     private static UsageRow Row(string id, long counted = 1, double rank = 1) =>
