@@ -726,67 +726,62 @@ internal sealed partial class EfWebhookSubscriptions(
                             ),
                         cancellationToken
                     );
-                await WebhookScopes.RequireOwnAsync(
-                    context
-                        .Set<WebhookSubscriptionRecord>()
-                        .Where(row => row.Scope == scope)
-                        .Select(row => row.Scope),
-                    scope,
-                    cancellationToken
-                );
-                await WebhookScopes.RequireOwnAsync(
-                    context
-                        .Set<WebhookMessageRecord>()
-                        .Where(row => row.Scope == scope)
-                        .Select(row => row.Scope),
-                    scope,
-                    cancellationToken
-                );
-                await context
-                    .Set<WebhookAttemptRecord>()
-                    .Where(row => row.Scope == scope)
-                    .ExecuteDeleteAsync(cancellationToken);
-                await context
-                    .Set<WebhookDeliveryRecord>()
-                    .Where(row => row.Scope == scope)
-                    .ExecuteDeleteAsync(cancellationToken);
-                await context
-                    .Set<WebhookMessageSubjectRecord>()
-                    .Where(subject =>
-                        context
-                            .Set<WebhookMessageRecord>()
-                            .Any(message =>
-                                message.Id == subject.MessageId
-                                && message.Scope == scope
-                            )
+                Guid[] ids =
+                [
+                    .. (
+                        await context
+                            .Set<WebhookSubscriptionRecord>()
+                            .AsNoTracking()
+                            .Where(row => row.Scope == scope)
+                            .Select(row => new { row.Id, row.Scope })
+                            .ToArrayAsync(cancellationToken)
                     )
-                    .ExecuteDeleteAsync(cancellationToken);
-                await context
-                    .Set<WebhookMessageRecord>()
-                    .Where(row => row.Scope == scope)
-                    .ExecuteDeleteAsync(cancellationToken);
-                await context
-                    .Set<WebhookSecretRecord>()
-                    .Where(row => row.Scope == scope)
-                    .ExecuteDeleteAsync(cancellationToken);
-                await context
-                    .Set<WebhookSubscriptionRecord>()
-                    .Where(row => row.Scope == scope)
-                    .ExecuteDeleteAsync(cancellationToken);
+                        .Where(row => WebhookScopes.Same(row.Scope, scope))
+                        .Select(row => row.Id),
+                ];
+                foreach (Guid[] page in ids.Chunk(WebhookWorker.RetentionPage))
+                {
+                    await context
+                        .Set<WebhookAttemptRecord>()
+                        .Where(attempt =>
+                            context
+                                .Set<WebhookDeliveryRecord>()
+                                .Any(delivery =>
+                                    delivery.Id == attempt.DeliveryId
+                                    && page.Contains(delivery.SubscriptionId)
+                                )
+                        )
+                        .ExecuteDeleteAsync(cancellationToken);
+                    await context
+                        .Set<WebhookDeliveryRecord>()
+                        .Where(row => page.Contains(row.SubscriptionId))
+                        .ExecuteDeleteAsync(cancellationToken);
+                    await context
+                        .Set<WebhookSecretRecord>()
+                        .Where(row => page.Contains(row.SubscriptionId))
+                        .ExecuteDeleteAsync(cancellationToken);
+                    await context
+                        .Set<WebhookSubscriptionRecord>()
+                        .Where(row => page.Contains(row.Id))
+                        .ExecuteDeleteAsync(cancellationToken);
+                }
+                await PurgeMessagesAsync(context, scope, cancellationToken);
                 if (WebhookScopeGroupRecord.IsMapped(context))
                 {
-                    await WebhookScopes.RequireOwnAsync(
-                        context
-                            .Set<WebhookScopeGroupRecord>()
-                            .Where(row => row.Scope == scope)
-                            .Select(row => row.Scope),
-                        scope,
-                        cancellationToken
-                    );
-                    await context
+                    IQueryable<WebhookScopeGroupRecord> group = context
                         .Set<WebhookScopeGroupRecord>()
-                        .Where(row => row.Scope == scope)
-                        .ExecuteDeleteAsync(cancellationToken);
+                        .Where(row => row.Scope == scope);
+                    // The scope is the key, so there is one row at most.
+                    if (
+                        await group
+                            .Select(row => row.Scope)
+                            .FirstOrDefaultAsync(cancellationToken)
+                            is { } stored
+                        && WebhookScopes.Same(stored, scope)
+                    )
+                    {
+                        await group.ExecuteDeleteAsync(cancellationToken);
+                    }
                 }
                 await WebhookAudit.AppendAsync(
                     runtime.Ports,
@@ -801,6 +796,64 @@ internal sealed partial class EfWebhookSubscriptions(
                 await context.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             });
+        }
+    }
+
+    // The messages of exactly this scope with all that hangs from them, by
+    // their ids: the database can match those of a similar scope too, and they
+    // stay.
+    private static async Task PurgeMessagesAsync(
+        DbContext context,
+        string scope,
+        CancellationToken cancellationToken
+    )
+    {
+        long ticks = long.MinValue;
+        string last = "";
+        while (true)
+        {
+            long from = ticks;
+            string after = last;
+            var page = await context
+                .Set<WebhookMessageRecord>()
+                .AsNoTracking()
+                .Where(row =>
+                    row.Scope == scope
+                    && (
+                        row.CreatedUtcTicks > from
+                        || row.CreatedUtcTicks == from
+                            && row.Id.CompareTo(after) > 0
+                    )
+                )
+                .OrderBy(row => row.CreatedUtcTicks)
+                .ThenBy(row => row.Id)
+                .Take(WebhookWorker.RetentionPage)
+                .Select(row => new
+                {
+                    row.Id,
+                    row.Scope,
+                    row.CreatedUtcTicks,
+                })
+                .ToArrayAsync(cancellationToken);
+            string[] ids =
+            [
+                .. page.Where(row => WebhookScopes.Same(row.Scope, scope))
+                    .Select(row => row.Id),
+            ];
+            if (ids.Length > 0)
+            {
+                await WebhookWorker.DeleteMessagesAsync(
+                    context,
+                    ids,
+                    cancellationToken
+                );
+            }
+            if (page.Length < WebhookWorker.RetentionPage)
+            {
+                return;
+            }
+            ticks = page[^1].CreatedUtcTicks;
+            last = page[^1].Id;
         }
     }
 

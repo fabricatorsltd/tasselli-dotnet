@@ -33,12 +33,64 @@ public sealed class WebhookScopeExactTests
         RecoverAsync(server: true);
 
     [Fact]
-    public Task AChangeOfAWholeScopeThatMeetsAnotherIsRefused() =>
-        WholeAsync(server: false);
+    public Task APurgeRemovesExactlyItsScope() => WholeAsync(server: false);
 
     [PostgresFact, Trait("Category", "Postgres")]
-    public Task ServerAChangeOfAWholeScopeThatMeetsAnotherIsRefused() =>
+    public Task ServerAPurgeRemovesExactlyItsScope() =>
         WholeAsync(server: true);
+
+    [Fact]
+    public Task APurgeOfManyMessagesLeavesThoseOfAnotherScope() =>
+        PagesAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerAPurgeOfManyMessagesLeavesThoseOfAnotherScope() =>
+        PagesAsync(server: true);
+
+    // More than two pages, with one creation time for many messages.
+    private static async Task PagesAsync(bool server)
+    {
+        await using WebhookStoreFixture fixture = await CreateAsync(server);
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            for (
+                int index = 0;
+                index < 2 * WebhookWorker.RetentionPage + 10;
+                index++
+            )
+            {
+                WebhookMessageRecord.Add(
+                    context,
+                    new()
+                    {
+                        Id = "m" + index,
+                        Scope = index % 3 == 0 ? Other : Own,
+                        Type = WebhookStoreFixture.Type,
+                        SourceKey = "k" + index,
+                        CreatedUtcTicks =
+                            WebhookStoreFixture.Start.UtcTicks + index / 700,
+                        State = WebhookMessageState.FannedOut,
+                        Sealed = [],
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+
+        await Service<IWebhookSubscriptions>(fixture)
+            .PurgeScopeAsync(Own, default);
+
+        string[] left = await fixture.ReadAsync(context =>
+            context
+                .Set<WebhookMessageRecord>()
+                .Select(row => row.Scope)
+                .ToArrayAsync()
+        );
+        Assert.Equal(670, left.Length);
+        Assert.All(left, scope => Assert.Equal(Other, scope));
+    }
 
     private static async Task ReadAsync(bool server)
     {
@@ -134,13 +186,12 @@ public sealed class WebhookScopeExactTests
         await fixture.PublishAsync(Own, sourceKey: "one");
         IWebhookScopeGroups groups = Service<IWebhookScopeGroups>(fixture);
         await groups.SetAsync(Own, "first", default);
+        await fixture.SubscribeAsync(Other);
+        await fixture.PublishAsync(Other, sourceKey: "two");
+        await fixture.PassAsync();
 
         if (!server || TestServer.UsesSqlServer)
         {
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                Service<IWebhookSubscriptions>(fixture)
-                    .PurgeScopeAsync(Other, default)
-            );
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 groups.SetAsync(Other, "second", default)
             );
@@ -150,9 +201,29 @@ public sealed class WebhookScopeExactTests
             );
         }
 
-        Assert.Single(
-            await Service<IWebhookSubscriptions>(fixture)
-                .ListAsync(Own, default)
+        await groups.SetAsync(Other, null, default);
+        await Service<IWebhookSubscriptions>(fixture)
+            .PurgeScopeAsync(Other, default);
+
+        Assert.Equal(
+            [Own, Own, Own],
+            await fixture.ReadAsync(async context =>
+                (string[])
+                    [
+                        .. await context
+                            .Set<WebhookSubscriptionRecord>()
+                            .Select(row => row.Scope)
+                            .ToArrayAsync(),
+                        .. await context
+                            .Set<WebhookMessageRecord>()
+                            .Select(row => row.Scope)
+                            .ToArrayAsync(),
+                        .. await context
+                            .Set<WebhookDeliveryRecord>()
+                            .Select(row => row.Scope)
+                            .ToArrayAsync(),
+                    ]
+            )
         );
         Assert.Equal(
             "first",

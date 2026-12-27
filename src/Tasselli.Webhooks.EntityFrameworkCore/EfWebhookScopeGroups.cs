@@ -67,14 +67,22 @@ internal sealed partial class EfWebhookSubscriptions : IWebhookScopeGroups
             update => update.SetProperty(row => row.Group, row => row.Group),
             cancellationToken
         );
-        await WebhookScopes.RequireOwnAsync(
-            stored.Select(row => row.Scope),
-            scope,
-            cancellationToken
-        );
-        string? before = await stored
-            .Select(row => row.Group)
+        var found = await stored
+            .Select(row => new { row.Scope, row.Group })
             .FirstOrDefaultAsync(cancellationToken);
+        if (found is not null && !WebhookScopes.Same(found.Scope, scope))
+        {
+            // The row of a similar scope: this one has no group to take away,
+            // and no place for one.
+            if (group is null)
+            {
+                return;
+            }
+            throw new InvalidOperationException(
+                "The database holds the group of a scope whose name differs only in letter case or trailing spaces, and compares the two as equal. Nothing was changed."
+            );
+        }
+        string? before = found?.Group;
         if (string.Equals(before, group, StringComparison.Ordinal))
         {
             return;
