@@ -1,8 +1,11 @@
+using System.Data.Common;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -211,6 +214,48 @@ public sealed class ApiKeyInfrastructureTests
             now.AddHours(2),
             persisted.Single(key => key.Id == second.Id).LastUsedUtc
         );
+    }
+
+    // A second connection in the same ambient transaction needs a distributed
+    // transaction, which SQL Server has only on Windows.
+    [Fact]
+    public async Task Ef_store_adds_a_key_on_one_opened_connection()
+    {
+        string source =
+            $"Data Source=keys-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
+        await using var keeper = new SqliteConnection(source);
+        await keeper.OpenAsync();
+        var opened = new OpenedConnections();
+        DbContextOptions<StoreContext> options =
+            new DbContextOptionsBuilder<StoreContext>()
+                .UseSqlite(source)
+                .ConfigureWarnings(warnings =>
+                    warnings.Ignore(RelationalEventId.AmbientTransactionWarning)
+                )
+                .AddInterceptors(opened)
+                .Options;
+        await using (var context = new StoreContext(options))
+        {
+            await context.Database.EnsureCreatedAsync();
+        }
+        EfApiConsumerStore<StoreContext> store = new(
+            new StoreFactory(options),
+            static context => context.ApiConsumers,
+            static context => context.ApiKeys
+        );
+        DateTimeOffset now = new(2026, 8, 31, 12, 0, 0, TimeSpan.Zero);
+        await store.AddConsumerAsync(new("mirror", "Mirror", ["read"]));
+        opened.Count = 0;
+
+        Assert.True(
+            await store.TryAddKeyAsync(
+                Key("key-1", "first", now, new Sha256ApiKeyHasher()),
+                2,
+                now
+            )
+        );
+
+        Assert.Equal(1, opened.Count);
     }
 
     [Fact]
@@ -504,10 +549,33 @@ public sealed class ApiKeyInfrastructureTests
 
         public DbSet<ApiKeyRecord> ApiKeys => Set<ApiKeyRecord>();
 
+        // SQLite compares no DateTimeOffset.
+        protected override void ConfigureConventions(
+            ModelConfigurationBuilder configurationBuilder
+        ) =>
+            configurationBuilder
+                .Properties<DateTimeOffset>()
+                .HaveConversion<DateTimeOffsetToBinaryConverter>();
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.ApplyConfiguration(new ApiConsumerConfiguration());
             modelBuilder.ApplyConfiguration(new ApiKeyRecordConfiguration());
+        }
+    }
+
+    private sealed class OpenedConnections : DbConnectionInterceptor
+    {
+        public int Count { get; set; }
+
+        public override Task ConnectionOpenedAsync(
+            DbConnection connection,
+            ConnectionEndEventData eventData,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Count++;
+            return Task.CompletedTask;
         }
     }
 

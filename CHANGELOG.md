@@ -694,6 +694,8 @@
   no change to make.
 - A security drill fails when it cannot make its decoys or no step passed. Upgrade
   notes: a pipeline that runs `tasselli-drill` may now see exit code 1.
+- Issuing an API key keeps one connection open, so SQL Server outside Windows is never
+  asked for a distributed transaction. Upgrade notes: no change to make.
 
 ## 0.39.2 (2026-12-24)
 

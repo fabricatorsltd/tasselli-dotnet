@@ -764,6 +764,9 @@
 - Un'esercitazione di sicurezza fallisce quando non può creare i suoi decoy o nessun
   passo è riuscito. Note di aggiornamento: una pipeline che esegue `tasselli-drill`
   può ora vedere il codice di uscita 1.
+- L'emissione di una chiave API tiene aperta una sola connessione, quindi a SQL Server
+  fuori da Windows non serve mai una transazione distribuita. Note di aggiornamento:
+  nessuna modifica da fare.
 
 ## 0.39.2 (2026-12-24)
 

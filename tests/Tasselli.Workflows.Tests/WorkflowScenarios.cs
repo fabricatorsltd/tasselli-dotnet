@@ -137,6 +137,11 @@ internal static class WorkflowScenarios
                         TransactionScopeAsyncFlowOption.Enabled
                     )
                     : null;
+            // Two connections in one scope need a distributed transaction, which only Windows has.
+            if (scope is not null)
+            {
+                await db.Database.OpenConnectionAsync();
+            }
             using CommittableTransaction? enlisted =
                 how == "enlisted" ? new CommittableTransaction(read) : null;
             if (enlisted is not null)

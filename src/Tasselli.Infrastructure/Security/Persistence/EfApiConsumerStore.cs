@@ -42,28 +42,6 @@ public sealed class EfApiConsumerStore<TContext>(
         CancellationToken cancellationToken) =>
         LoadSnapshotAsync(usableOnly: true, cancellationToken);
 
-    private async Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadSnapshotAsync(
-        bool usableOnly,
-        CancellationToken cancellationToken)
-    {
-        await using TContext context = await factory.CreateDbContextAsync(cancellationToken);
-        IQueryable<ApiConsumer> consumers = consumerSetSelector(context).AsNoTracking();
-        IQueryable<ApiKeyRecord> keys = keySetSelector(context).AsNoTracking();
-        if (usableOnly)
-        {
-            consumers = consumers.Where(static consumer => consumer.Enabled);
-            keys = keys.Where(static key => key.RevokedUtc == null);
-        }
-
-        var rows = await (
-                from key in keys
-                join consumer in consumers on key.ConsumerId equals consumer.Id
-                select new { Consumer = consumer, Key = key })
-            .ToListAsync(cancellationToken);
-
-        return rows.Select(static row => new ApiKeySnapshotEntry(row.Consumer, row.Key)).ToArray();
-    }
-
     public async Task AddConsumerAsync(
         ApiConsumer consumer,
         CancellationToken cancellationToken = default)
@@ -96,6 +74,12 @@ public sealed class EfApiConsumerStore<TContext>(
                 },
                 TransactionScopeAsyncFlowOption.Enabled);
             await using TContext context = await factory.CreateDbContextAsync(cancellationToken);
+            // Kept open: a connection reopened here can be another one, and SQL Server then
+            // asks for a distributed transaction, which only Windows has.
+            if (context.Database.IsRelational())
+            {
+                await context.Database.OpenConnectionAsync(cancellationToken);
+            }
             bool consumerEnabled = await consumerSetSelector(context).AnyAsync(
                 consumer => consumer.Id == key.ConsumerId && consumer.Enabled,
                 cancellationToken);
@@ -165,6 +149,28 @@ public sealed class EfApiConsumerStore<TContext>(
         }
 
         await context.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadSnapshotAsync(
+        bool usableOnly,
+        CancellationToken cancellationToken)
+    {
+        await using TContext context = await factory.CreateDbContextAsync(cancellationToken);
+        IQueryable<ApiConsumer> consumers = consumerSetSelector(context).AsNoTracking();
+        IQueryable<ApiKeyRecord> keys = keySetSelector(context).AsNoTracking();
+        if (usableOnly)
+        {
+            consumers = consumers.Where(static consumer => consumer.Enabled);
+            keys = keys.Where(static key => key.RevokedUtc == null);
+        }
+
+        var rows = await (
+                from key in keys
+                join consumer in consumers on key.ConsumerId equals consumer.Id
+                select new { Consumer = consumer, Key = key })
+            .ToListAsync(cancellationToken);
+
+        return rows.Select(static row => new ApiKeySnapshotEntry(row.Consumer, row.Key)).ToArray();
     }
 }
 
