@@ -448,15 +448,23 @@
 - `StrongAuthenticationException.ClientError` translates
   `Authentication.MethodUnavailable`, `Authentication.ClientRejected` and
   `Authentication.CsrfRejected` to a 403, as the Tasselli routes answer them. With
-  `UseTasselliExceptionHandler` a route of the host that lets one of them through, such
-  as an external registration route, answers 403 instead of 500, and needs no filter of
-  its own. A host that catches these codes itself sees no change.
+  `UseTasselliExceptionHandler` a route of the host that lets one of them through,
+  such as an external registration route, answers 403 instead of 500, and needs no
+  filter of its own. A host that catches these codes itself sees no change.
 - `MapTasselliImpersonation` also maps `POST /impersonation/{browser|native}/end`, a
-  named exit for the staff member. It ends the impersonation of the calling session with
-  the audit rows, event and session end of a revocation, clears the browser cookies and
-  answers `{ "signInRequired": true }`. The staff member signs in again: the staff
-  session was revoked at the start and is not given back. Any other session gets 409
-  `Impersonation.NotActive` and stays signed in. Logout works as before.
+  named exit for the staff member. It ends the impersonation of the calling session
+  with the audit rows, event and session end of a revocation, clears the browser
+  cookies and answers `{ "signInRequired": true }`. The staff member signs in again:
+  the staff session was revoked at the start and is not given back. Any other session
+  gets 409 `Impersonation.NotActive` and stays signed in. Logout works as before.
+- With `AddTasselliAccess`, `TasselliOidcRegistration.RedeemAsync` and `PeekAsync` ask
+  the access policy first. When it lets nobody sign in from the address of the
+  request, they throw `Authentication.InvalidProof`, and
+  `Authentication.AccessPolicyUnavailable` when it cannot be read; the handle stays
+  usable and the application creates no account. Before, the refusal came from
+  `ContinueLoginAsync`, after the account. That call still judges the rules that name
+  roles. An `IAccessPolicyEvaluator` of your own gets a `Login` request without a
+  subject here. A host without access sees no change.
 
 ## 0.39.2 (2026-12-24)
 

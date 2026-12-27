@@ -1087,8 +1087,14 @@ public sealed class OidcTasselliLoginTests
     // RFC 0002, Composition with existing policy, OIDC login: the callback is
     // a request of the user's browser and is the primary step of the Login
     // point; the finish route is the next step.
-    [Fact]
-    public async Task ARegistrationContinuedFromADeniedSourceIsARejectedProviderLogin()
+    // The refusal comes before the account: nothing is created and the
+    // handle still registers from an address the policy admits.
+    [Theory]
+    [InlineData(AccessPoint.Anonymous)]
+    [InlineData(AccessPoint.Login)]
+    public async Task ARegistrationFromADeniedSourceIsRefusedBeforeTheAccount(
+        AccessPoint point
+    )
     {
         AccessPeer peer = new() { Address = "198.51.100.7" };
         await using Harness h = await Harness.StartAsync(
@@ -1096,11 +1102,7 @@ public sealed class OidcTasselliLoginTests
                 peer,
                 null,
                 [
-                    new AccessRule(
-                        "anonymous-deny",
-                        AccessPoint.Anonymous,
-                        AccessOutcome.Deny
-                    )
+                    new AccessRule("deny", point, AccessOutcome.Deny)
                     {
                         Zone = ZoneCondition.OutsideZone,
                         ZoneId = "office",
@@ -1114,10 +1116,144 @@ public sealed class OidcTasselliLoginTests
         peer.Address = "203.0.113.50";
 
         await ErrorAsync(
+            await browser.LookAsync(handle),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        await ErrorAsync(
+            await browser.RegisterAsync(handle, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        Assert.Equal(0, h.Links.Registered);
+
+        peer.Address = "198.51.100.7";
+        (await browser.LookAsync(handle)).EnsureSuccessStatusCode().Dispose();
+        (await browser.RegisterAsync(handle, link: true))
+            .EnsureSuccessStatusCode()
+            .Dispose();
+        Assert.Equal(1, h.Links.Registered);
+    }
+
+    // A rule for a role, or for another login method, says nothing about a
+    // new account; the continue judges the subject.
+    [Fact]
+    public async Task ARuleThatNeedNotConcernTheNewAccountDoesNotStopItsRegistration()
+    {
+        AccessPeer peer = new() { Address = "203.0.113.50" };
+        await using Harness h = await Harness.StartAsync(
+            extra: LoginAccessHttpTests.Access(
+                peer,
+                null,
+                [
+                    new AccessRule(
+                        "admins",
+                        AccessPoint.Login,
+                        AccessOutcome.Deny
+                    )
+                    {
+                        SubjectRoles = ["admin"],
+                    },
+                    new AccessRule(
+                        "passwords",
+                        AccessPoint.Login,
+                        AccessOutcome.Deny
+                    )
+                    {
+                        Methods = LoginMethods.Password,
+                    },
+                    LoginAccessHttpTests.Rule(AccessOutcome.RequireMultiFactor),
+                ]
+            )
+        );
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+
+        (await browser.RegisterAsync(handle, link: true))
+            .EnsureSuccessStatusCode()
+            .Dispose();
+
+        Assert.Equal(1, h.Links.Registered);
+    }
+
+    // A rule with roles needs the subject: the account exists by then, and
+    // the continue refuses its login.
+    [Fact]
+    public async Task ARuleForARoleOfTheNewAccountRefusesTheContinue()
+    {
+        AccessPeer peer = new() { Address = "203.0.113.50" };
+        await using Harness h = await Harness.StartAsync(
+            extra: LoginAccessHttpTests.Access(
+                peer,
+                null,
+                [
+                    new AccessRule(
+                        "contractors",
+                        AccessPoint.Login,
+                        AccessOutcome.Deny
+                    )
+                    {
+                        SubjectRoles = ["contractor"],
+                    },
+                ]
+            )
+        );
+        await h.Host.SeedAsync();
+        h.Host.Facts.Principals[h.Host.F.Subject] = new(
+            h.Host.F.Subject,
+            ["contractor"]
+        );
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+
+        await ErrorAsync(
             await browser.RegisterAsync(handle, link: true),
             HttpStatusCode.BadRequest,
             "Authentication.ExternalRejected"
         );
+
+        Assert.Equal(1, h.Links.Registered);
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    [Fact]
+    public async Task AnUnreadablePolicyRefusesARegistrationAndLeavesTheHandle()
+    {
+        AccessPeer peer = new() { Address = "198.51.100.7" };
+        var breaker = new RegistrationBreaker();
+        await using Harness h = await Harness.StartAsync(extra: services =>
+        {
+            services.AddScoped<IAccessPolicyEvaluator>(
+                provider => new BrokenLoginPoint(
+                    provider.GetRequiredService<AccessPolicyEvaluator>(),
+                    breaker
+                )
+            );
+            LoginAccessHttpTests.Access(peer, null)(services);
+        });
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+        breaker.Failing = true;
+
+        await ErrorAsync(
+            await browser.RegisterAsync(handle, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.AccessPolicyUnavailable"
+        );
+        Assert.Equal(0, h.Links.Registered);
+
+        breaker.Failing = false;
+        (await browser.RegisterAsync(handle, link: true))
+            .EnsureSuccessStatusCode()
+            .Dispose();
+        Assert.Equal(1, h.Links.Registered);
     }
 
     [Fact]
@@ -1772,6 +1908,26 @@ public sealed class OidcTasselliLoginTests
             Resolved.Add(identity);
             return Task.FromResult(Resolution);
         }
+    }
+
+    private sealed class RegistrationBreaker
+    {
+        public bool Failing { get; set; }
+    }
+
+    // The Login point cannot be read while the breaker fails.
+    private sealed class BrokenLoginPoint(
+        IAccessPolicyEvaluator inner,
+        RegistrationBreaker breaker
+    ) : IAccessPolicyEvaluator
+    {
+        public ValueTask<AccessDecision> EvaluateAsync(
+            AccessRequest request,
+            CancellationToken cancellationToken
+        ) =>
+            breaker.Failing && request.Point == AccessPoint.Login
+                ? throw new InvalidOperationException("The policy is down.")
+                : inner.EvaluateAsync(request, cancellationToken);
     }
 
     private sealed record RegisterInput(string Handle, bool Link);

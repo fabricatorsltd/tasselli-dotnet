@@ -281,6 +281,13 @@ login was validated.
   `ContinueLoginAsync` runs once per redeemed registration and resolves the
   identity again through `ILoginProviderLinks`; when it is still not linked it
   answers 403 `Authentication.AccountNotLinked` without a new handle.
+- With an [access policy](doc:conditional-access), `RedeemAsync` asks it before it
+  spends the handle: when nobody may sign in from this address it answers 400
+  `Authentication.InvalidProof`, and no account is created. A rule that names roles
+  needs the account, so `ContinueLoginAsync` judges it. There the account exists and
+  the login is refused with `Authentication.ExternalRejected`, which
+  `UseTasselliExceptionHandler` does not translate: catch it in your route, and say
+  that the account was created but cannot sign in from here.
 - The handle lives for `TasselliIdentityOptions.OidcRegistrationLifetime`
   (10 minutes by default, 1 to 30 minutes) and never longer than
   `StepUpMaximumAge` after the provider login, because the finish checks the login
@@ -355,7 +362,9 @@ confirm. The look refuses what the redeem refuses, with the same codes:
 another client or application, and `Authentication.MethodUnavailable` (403) when external
 sign-in is off or a runtime provider is no longer active. A request without the session
 client or its CSRF token gets 403 `Authentication.ClientRejected` or
-`Authentication.CsrfRejected`. A refused look does not spend the handle
+`Authentication.CsrfRejected`. An access policy that lets nobody sign in from this address
+answers 400 `Authentication.InvalidProof`, and one that cannot be read 503
+`Authentication.AccessPolicyUnavailable`. A refused look does not spend the handle
 either.
 
 - **A look is advice, and the confirm decides.** Run every rule again after the redeem,

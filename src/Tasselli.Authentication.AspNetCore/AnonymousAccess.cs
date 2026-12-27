@@ -67,37 +67,30 @@ internal static class AnonymousAccess
         // Not counted: the decision of the login is the one the services
         // make with the subject. Only an outage is read from it, and counted
         // once on the Login point, as no subject decision follows it.
-        AccessDecision decision;
-        try
+        await LoginWithoutSubjectAsync(http, gate, LoginMethods.None);
+    }
+
+    /// <summary>The check of an external registration, before its handle is spent and an account exists: the Anonymous check, then the Login point without a subject. A Deny there comes from a rule without roles, so it would refuse the login of every new account from this address; it throws Authentication.InvalidProof, as the Anonymous one does. A rule with roles is judged at the continue, once there is a subject. The point of the request stays as it is, so nothing the product calls while it creates the account is judged as a login.</summary>
+    internal static async Task RequireRegistrationAsync(HttpContext http)
+    {
+        const string denied = "Authentication.InvalidProof";
+        await RequireAsync(http, denied);
+        AccessGateFeature? gate = http.RequireAccessGate();
+        if (gate is null)
         {
-            decision = await http
-                .RequestServices.GetRequiredService<IAccessPolicyEvaluator>()
-                .EvaluateAsync(
-                    new AccessRequest(
-                        AccessPoint.Login,
-                        null,
-                        gate.Address,
-                        LoginMethods.None,
-                        []
-                    ),
-                    http.RequestAborted
-                );
+            return;
         }
-        catch (OperationCanceledException)
-            when (http.RequestAborted.IsCancellationRequested)
+        AccessDecision decision = await LoginWithoutSubjectAsync(
+            http,
+            gate,
+            LoginMethods.ExternalProvider
+        );
+        if (decision.Outcome == AccessOutcome.Deny)
         {
-            throw;
-        }
-#pragma warning disable CA1031 // A policy that cannot be read refuses the request; it never lets it through.
-        catch (Exception)
-#pragma warning restore CA1031
-        {
-            decision = StepUpAccess.Failed();
-        }
-        if (decision.Unavailable)
-        {
+            // No decision with a subject follows this one.
             AccessTelemetry.Decision(AccessPoint.Login, decision);
-            throw AccessGateExtensions.Unavailable();
+            gate.Refuse(decision);
+            throw new StrongAuthenticationException(denied);
         }
     }
 
@@ -136,4 +129,47 @@ internal static class AnonymousAccess
                 http.RequestAborted
             )
             : Task.CompletedTask;
+
+    // The Login point before the subject is known. A policy that cannot be
+    // read is counted and throws Authentication.AccessPolicyUnavailable.
+    private static async Task<AccessDecision> LoginWithoutSubjectAsync(
+        HttpContext http,
+        AccessGateFeature gate,
+        LoginMethods method
+    )
+    {
+        AccessDecision decision;
+        try
+        {
+            decision = await http
+                .RequestServices.GetRequiredService<IAccessPolicyEvaluator>()
+                .EvaluateAsync(
+                    new AccessRequest(
+                        AccessPoint.Login,
+                        null,
+                        gate.Address,
+                        method,
+                        []
+                    ),
+                    http.RequestAborted
+                );
+        }
+        catch (OperationCanceledException)
+            when (http.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // A policy that cannot be read refuses the request; it never lets it through.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            decision = StepUpAccess.Failed();
+        }
+        if (decision.Unavailable)
+        {
+            AccessTelemetry.Decision(AccessPoint.Login, decision);
+            throw AccessGateExtensions.Unavailable();
+        }
+        return decision;
+    }
 }

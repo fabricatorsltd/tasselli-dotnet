@@ -1618,8 +1618,8 @@ Logout and revoking the impersonation session itself are allowed too. Logout tak
 the refresh token, so it is the exit for a client whose access token has expired
 or whose requests the access policy refuses.
 
-The 409 body is the `ResultEnvelope` on the identity routes and the flat `{code, traceId}` on
-`/auth/session/*`.
+The 409 body is the `ResultEnvelope` on the identity routes and the flat `{code,
+traceId}` on `/auth/session/*`.
 
 ## Related integration guides
 

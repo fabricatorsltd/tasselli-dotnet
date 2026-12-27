@@ -372,6 +372,7 @@ public static class TasselliOidcRegistration
         ArgumentNullException.ThrowIfNull(http);
         IServiceProvider services = http.RequestServices;
         SessionClient client = RequireClient(http);
+        await AnonymousAccess.RequireRegistrationAsync(http);
         (OidcExternalIdentity identity, DateTimeOffset expiresAt) =
             await services
                 .GetRequiredService<LoginFlowService>()
@@ -385,6 +386,10 @@ public static class TasselliOidcRegistration
     /// handle that is unknown, already redeemed, expired, or issued to another
     /// client context or application throws Authentication.InvalidProof; a
     /// handle tried from another client context stays redeemable by its own.
+    /// With AddTasselliAccess, a policy that lets nobody sign in from this
+    /// address also throws Authentication.InvalidProof, and one that cannot
+    /// be read Authentication.AccessPolicyUnavailable; both leave the handle
+    /// usable.
     /// </summary>
     public static async Task<RedeemedOidcRegistration> RedeemAsync(
         HttpContext http,
@@ -395,6 +400,9 @@ public static class TasselliOidcRegistration
         ArgumentNullException.ThrowIfNull(http);
         IServiceProvider services = http.RequestServices;
         SessionClient client = RequireClient(http);
+        // Before the handle is spent and the product creates an account that
+        // could not sign in from here.
+        await AnonymousAccess.RequireRegistrationAsync(http);
         OidcExternalIdentity identity = await services
             .GetRequiredService<LoginFlowService>()
             .RedeemRegistrationAsync(handle, client, ct);

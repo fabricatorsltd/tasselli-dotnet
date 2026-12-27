@@ -482,9 +482,9 @@
 - `StrongAuthenticationException.ClientError` traduce
   `Authentication.MethodUnavailable`, `Authentication.ClientRejected` e
   `Authentication.CsrfRejected` in un 403, come rispondono le route di Tasselli. Con
-  `UseTasselliExceptionHandler` una route dell'host che ne lascia passare uno, come una
-  route di registrazione esterna, risponde 403 invece di 500, e non ha bisogno di un
-  filtro proprio. Un host che intercetta da sé questi codici non vede differenze.
+  `UseTasselliExceptionHandler` una route dell'host che ne lascia passare uno, come
+  una route di registrazione esterna, risponde 403 invece di 500, e non ha bisogno di
+  un filtro proprio. Un host che intercetta da sé questi codici non vede differenze.
 - `MapTasselliImpersonation` mappa anche `POST /impersonation/{browser|native}/end`,
   un'uscita con un nome per il membro dello staff. Termina l'impersonificazione della
   sessione chiamante con le righe di audit, l'evento e la fine della sessione di una
@@ -492,6 +492,14 @@
   membro dello staff accede di nuovo: la sua sessione è stata revocata all'avvio e non
   viene restituita. Ogni altra sessione riceve 409 `Impersonation.NotActive` e resta
   connessa. Il logout funziona come prima.
+- Con `AddTasselliAccess`, `TasselliOidcRegistration.RedeemAsync` e `PeekAsync`
+  interrogano prima la policy di accesso. Quando non fa accedere nessuno
+  dall'indirizzo della richiesta sollevano `Authentication.InvalidProof`, e
+  `Authentication.AccessPolicyUnavailable` quando non si può leggere; l'handle resta
+  utilizzabile e l'applicazione non crea alcun account. Prima il rifiuto arrivava da
+  `ContinueLoginAsync`, dopo l'account. Quella chiamata valuta ancora le regole che
+  indicano dei ruoli. Un tuo `IAccessPolicyEvaluator` riceve qui una richiesta `Login`
+  senza soggetto. Un host senza accesso condizionale non vede differenze.
 
 ## 0.39.2 (2026-12-24)
 
