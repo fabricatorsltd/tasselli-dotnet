@@ -129,6 +129,7 @@ modelBuilder.Entity<Batch>(batch =>
 | `ReasonRequired(requirement)` | `None`, `OnModifyAndDelete` oppure `Always`: senza un motivo il salvataggio fallisce con `Audit.ReasonRequired` |
 | `Protect(property)` | Il valore è cifrato con `ISecretProtector`; la chain calcola l'hash sul testo cifrato |
 | `Exclude(property)` | Viene registrato solo il fatto che il campo è cambiato |
+| `ReloadWithoutConcurrencyToken()` | Accetta il record senza un concurrency token: le modifiche concorrenti allora non si notano (vedi "Record senza una colonna di versione") |
 
 `Protect` ed `Exclude` valgono per la proprietà e per tutto ciò che una voce
 memorizza sotto di essa: i campi di un tipo owned o complesso, nella stessa
@@ -298,7 +299,8 @@ lease senza conoscere nulla. Decide `DisconnectedUpdates`: `Reload` (il
 predefinito) legge la riga una volta e ne prende i vecchi valori delle
 proprietà che vengono salvate, comprese quelle dei complex type, così le proprietà invariate di uno stub non
 vengono scritte; richiede un concurrency token sull'entità, che l'avvio
-controlla. La colonna del tenant di
+controlla, a meno che il record
+[ne faccia a meno](doc:audit-trail#records-without-a-version-column). La colonna del tenant di
 [`IsTenantOwned`](doc:tenant-isolation#what-the-rows-enforce) non conta, perché
 nessun salvataggio la cambia. `Refuse` fallisce con `Audit.DisconnectedUpdate`. Le entità caricate
 e modificate nello stesso contesto, il percorso normale, non costano letture
@@ -334,6 +336,33 @@ lascia sconosciute le entità salvate al suo interno. Con un `TransactionScope`
 ambient vale la stessa regola: le entità scritte da un salvataggio diventano
 note quando lo scope esegue il commit, e uno scope eliminato senza `Complete`
 fa dimenticare al contesto tutto ciò che conosceva.
+
+#### Record senza una colonna di versione
+
+`Reload` rifiuta un record senza un concurrency token. Quando non puoi aggiungere una
+colonna di versione, accettalo per quel solo record:
+
+```csharp
+modelBuilder.Entity<Setting>().IsAuditedRecord(options =>
+    options.EntityType("setting").ReloadWithoutConcurrencyToken());
+```
+
+I vecchi valori di un'entità scollegata si leggono comunque dal database subito prima del
+salvataggio, ma nulla mostra una modifica fatta da altri:
+
+- Il salvataggio sovrascrive senza errori una modifica fatta dopo che il tuo client ha
+  letto la riga.
+- Quando un altro writer esegue il commit fra quella lettura e il salvataggio, la voce
+  riporta come vecchio il valore letto, non quello che il salvataggio ha sovrascritto.
+  Il valore sovrascritto è allora nella trail solo se anche l'altro writer è sottoposto
+  ad audit. Per un'entità caricata nello stesso contesto, questo vale dal momento in cui
+  è stata caricata.
+
+Gli altri record mantengono il controllo. Non indicare la chiave come concurrency token
+per superarlo: una chiave non cambia mai, quindi il token non mostra mai una modifica, e
+nulla nel modello lo dice. Nemmeno la colonna del tenant è una versione, ma tiene
+comunque un salvataggio lontano dalla riga di un altro tenant. Con `Refuse` l'opzione non
+ha effetto.
 
 ### Chiavi generate
 

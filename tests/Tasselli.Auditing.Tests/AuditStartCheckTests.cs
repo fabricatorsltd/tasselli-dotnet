@@ -168,6 +168,37 @@ public sealed class AuditStartCheckTests
         );
     }
 
+    [Fact]
+    public async Task ARecordThatAcceptsNoTokenSpeaksForItselfOnly()
+    {
+        using IHost accepted = Build(services =>
+        {
+            services.AddDbContextFactory<AcceptedNoTokenContext>(options =>
+                options.UseSqlite("Data Source=:memory:")
+            );
+            services.AddTasselliAuditTrail<AcceptedNoTokenContext>();
+        });
+        await accepted.StartAsync();
+        await accepted.StopAsync();
+
+        using IHost mixed = Build(services =>
+        {
+            services.AddDbContextFactory<MixedTokenContext>(options =>
+                options.UseSqlite("Data Source=:memory:")
+            );
+            services.AddTasselliAuditTrail<MixedTokenContext>();
+        });
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                mixed.StartAsync()
+            );
+        Assert.StartsWith(
+            "NoTokenRecord needs a concurrency token",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
     [Theory]
     [InlineData("factory")]
     [InlineData("scoped")]

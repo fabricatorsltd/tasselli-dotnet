@@ -238,6 +238,103 @@ public sealed class TenantRowsHostTests
         );
     }
 
+    // The read of the old values has no tenant filter: the tenant column is
+    // what keeps the row of another tenant and its values out.
+    [Fact]
+    public async Task A_record_without_a_version_stays_with_its_tenant()
+    {
+        using var file = new DatabaseFile();
+        await using ServiceProvider services = new ServiceCollection()
+            .AddLogging()
+            .AddDbContextFactory<AcceptedDb>(options =>
+                options.UseSqlite(file.Connection)
+            )
+            .AddTasselliAuditTrail<AcceptedDb>()
+            .AddTasselliTenantRows<AcceptedDb>()
+            .BuildServiceProvider();
+        IDbContextFactory<AcceptedDb> databases = services.GetRequiredService<
+            IDbContextFactory<AcceptedDb>
+        >();
+        ITenantScope tenants = services.GetRequiredService<ITenantScope>();
+        using IDisposable actor = services
+            .GetRequiredService<IAuditScope>()
+            .RunAs(Staff);
+        await using (AcceptedDb context = databases.CreateDbContext())
+        {
+            await context.Database.EnsureCreatedAsync();
+        }
+        await InAsync(RowsFixture.A, context =>
+            context.Add(new Accepted { Id = 1, Name = "A-1" })
+        );
+        await InAsync(RowsFixture.B, context =>
+            context.Add(new Accepted { Id = 2, Name = "B-1" })
+        );
+
+        await InAsync(RowsFixture.A, context => context.Update(
+                new Accepted
+                {
+                    Id = 1,
+                    TenantId = RowsFixture.A,
+                    Name = "A-2",
+                }
+            ));
+        foreach (
+            Action<AcceptedDb> stolen in (Action<AcceptedDb>[])
+                [
+                    context => context.Update(Claimed()),
+                    context => context.Remove(Claimed()),
+                ]
+        )
+        {
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+                InAsync(RowsFixture.A, stolen)
+            );
+        }
+
+        await using AcceptedDb read = databases.CreateDbContext();
+        AuditEntryRecord[] entries = await read.Set<AuditEntryRecord>()
+            .AsNoTracking()
+            .ToArrayAsync();
+        Assert.Equal(
+            2,
+            entries.Count(entry => entry.Action == AuditAction.Created)
+        );
+        AuditEntryRecord changed = Assert.Single(entries, entry =>
+            entry.Action != AuditAction.Created
+        );
+        Assert.Contains("A-1", changed.Payload, StringComparison.Ordinal);
+        Assert.Equal(
+            ["A-2", "B-1"],
+            await read.Set<Accepted>()
+                .IgnoreQueryFilters([TenantRows.FilterName])
+                .OrderBy(row => row.Id)
+                .Select(row => row.Name)
+                .ToArrayAsync()
+        );
+
+        // The row of tenant B under the name of tenant A.
+        static Accepted Claimed() =>
+            new()
+            {
+                Id = 2,
+                TenantId = RowsFixture.A,
+                Name = "stolen",
+            };
+
+        Task InAsync(string tenantId, Action<AcceptedDb> change) =>
+            tenants.RunAsync(
+                tenantId,
+                async token =>
+                {
+                    await using AcceptedDb context =
+                        await databases.CreateDbContextAsync(token);
+                    change(context);
+                    await context.SaveChangesAsync(token);
+                },
+                CancellationToken.None
+            );
+    }
+
     [Fact]
     public void The_audit_trail_runs_between_the_two_interceptors()
     {
@@ -641,6 +738,35 @@ public sealed class TenantRowsHostTests
             {
                 row.IsTenantOwned(this, entity => entity.TenantId);
                 row.IsAuditedRecord(options => options.EntityType("row"));
+            });
+        }
+    }
+
+    [AuditedRecord]
+    private sealed class Accepted
+    {
+        public int Id { get; set; }
+
+        public string TenantId { get; set; } = "";
+
+        public string Name { get; set; } = "";
+    }
+
+    private sealed class AcceptedDb(DbContextOptions<AcceptedDb> options)
+        : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyTasselliAuditTables();
+            modelBuilder.Entity<Accepted>(row =>
+            {
+                row.Property(entity => entity.Id).ValueGeneratedNever();
+                row.IsTenantOwned(this, entity => entity.TenantId);
+                row.IsAuditedRecord(options =>
+                    options
+                        .EntityType("accepted")
+                        .ReloadWithoutConcurrencyToken()
+                );
             });
         }
     }

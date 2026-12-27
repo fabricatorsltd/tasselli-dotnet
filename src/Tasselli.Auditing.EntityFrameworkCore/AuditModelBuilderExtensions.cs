@@ -27,6 +27,7 @@ public sealed class AuditedRecordOptions<T>
         StringComparer.Ordinal
     );
     private AuditReasonRequirement _reason;
+    private bool _withoutToken;
     private string _entityType = typeof(T).FullName ?? typeof(T).Name;
 
     public AuditedRecordOptions<T> ReasonRequired(
@@ -112,6 +113,20 @@ public sealed class AuditedRecordOptions<T>
         return this;
     }
 
+    /// <summary>
+    /// Accepts this record without a concurrency token under
+    /// AuditDisconnectedUpdates.Reload. A concurrent change is then not
+    /// noticed: the save overwrites it, and when it falls between the read of
+    /// the old values and the save, the entry holds an old value that is not
+    /// the one overwritten. Add a token instead where you can; a record that
+    /// has one keeps its check.
+    /// </summary>
+    public AuditedRecordOptions<T> ReloadWithoutConcurrencyToken()
+    {
+        _withoutToken = true;
+        return this;
+    }
+
     internal AuditedRecordSettings Build() =>
         new(
             _entityType,
@@ -122,7 +137,8 @@ public sealed class AuditedRecordOptions<T>
                     item.Value
                 ))
             ),
-            _fields.ToImmutableDictionary()
+            _fields.ToImmutableDictionary(),
+            _withoutToken
         );
 
     private AuditedRecordOptions<T> Rule(
@@ -249,7 +265,8 @@ internal sealed record AuditedRecordSettings(
     string EntityType,
     AuditReasonRequirement Reason,
     ImmutableArray<AuditCaptureRule> Rules,
-    ImmutableDictionary<string, AuditFieldDeclaration> Fields
+    ImmutableDictionary<string, AuditFieldDeclaration> Fields,
+    bool WithoutToken
 )
 {
     /// <summary>Strictest first, so the first rule that covers a name decides.</summary>
@@ -368,7 +385,7 @@ internal sealed class AuditModel
 
     // [AuditedRecord] and IsAuditedRecord must agree, and Reload needs a
     // concurrency token so that a row changed between the read and the save
-    // fails the save.
+    // fails the save, unless the record gives that up.
     private static AuditModel Build(IModel model, AuditDisconnectedUpdates mode)
     {
         var types = new Dictionary<IEntityType, AuditedRecordSettings>();
@@ -403,6 +420,7 @@ internal sealed class AuditModel
             string? tenant = TenantColumn(type);
             if (
                 mode == AuditDisconnectedUpdates.Reload
+                && !settings.WithoutToken
                 && !type.GetProperties()
                     .Any(property =>
                         property.IsConcurrencyToken && property.Name != tenant
@@ -413,7 +431,7 @@ internal sealed class AuditModel
                     ? ""
                     : " besides its tenant column, which never changes,";
                 throw new InvalidOperationException(
-                    $"{type.DisplayName()} needs a concurrency token{besides} for DisconnectedUpdates.Reload; add one or use Refuse."
+                    $"{type.DisplayName()} needs a concurrency token{besides} for DisconnectedUpdates.Reload; add one, use Refuse, or accept unnoticed changes with ReloadWithoutConcurrencyToken."
                 );
             }
             CheckRules(type, settings);

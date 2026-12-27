@@ -122,6 +122,7 @@ modelBuilder.Entity<Batch>(batch =>
 | `ReasonRequired(requirement)` | `None`, `OnModifyAndDelete` or `Always`: the save fails with `Audit.ReasonRequired` without a reason |
 | `Protect(property)` | The value is encrypted with `ISecretProtector`; the chain hashes the ciphertext |
 | `Exclude(property)` | Only the fact that the field changed is recorded |
+| `ReloadWithoutConcurrencyToken()` | Accepts the record without a concurrency token: concurrent changes are then not noticed (see "Records without a version column") |
 
 `Protect` and `Exclude` hold for the property and for everything an entry stores
 below it: the fields of an owned or complex type, in the same table, in a table
@@ -279,7 +280,8 @@ because its other values are still the ones you attached. A pooled context
 starts each lease knowing nothing. `DisconnectedUpdates` decides: `Reload` (the
 default) reads the row once and takes the old values of the properties being
 saved from it, complex type properties included, so the unchanged properties of a stub are not written; it needs
-a concurrency token on the entity, which startup checks. The tenant column of
+a concurrency token on the entity, which startup checks, unless the record
+[does without](doc:audit-trail#records-without-a-version-column). The tenant column of
 [`IsTenantOwned`](doc:tenant-isolation#what-the-rows-enforce) does not count,
 because no save changes it. `Refuse` fails with
 `Audit.DisconnectedUpdate`. Entities loaded and changed in the same context,
@@ -310,6 +312,30 @@ with `Refuse`. A transaction disposed without commit or rollback leaves the
 entities saved in it unknown. Under an ambient `TransactionScope` the same
 rule holds: the entities a save wrote become known when the scope commits, and
 a scope disposed without `Complete` makes the context forget everything.
+
+#### Records without a version column
+
+`Reload` refuses a record without a concurrency token. When you cannot add a version
+column, accept that for the one record:
+
+```csharp
+modelBuilder.Entity<Setting>().IsAuditedRecord(options =>
+    options.EntityType("setting").ReloadWithoutConcurrencyToken());
+```
+
+The old values of a detached entity are still read from the database just before the
+save, but nothing shows a change by somebody else:
+
+- The save overwrites a change made since your client read the row, without an error.
+- When another writer commits between that read and the save, the entry holds the value
+  that was read as the old one, not the one the save overwrote. The overwritten value
+  is then in the trail only if the other writer is audited too. For an entity loaded in
+  the same context, this holds from the moment it was loaded.
+
+The other records keep the check. Do not mark the key as a concurrency token to pass
+it: a key never changes, so the token never shows a change, and nothing in the model says
+so. A tenant column is no version either, but it still keeps a save away from the row of
+another tenant. With `Refuse` the option has no effect.
 
 ### Generated keys
 

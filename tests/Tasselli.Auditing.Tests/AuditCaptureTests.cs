@@ -1146,6 +1146,80 @@ public sealed class AuditCaptureTests
     }
 
     [Fact]
+    public async Task ARecordThatAcceptsNoTokenIsReloaded()
+    {
+        await using var f = new AuditFixture();
+        string path = Path.Combine(
+            Path.GetTempPath(),
+            "tasselli-audit-" + Guid.NewGuid().ToString("N") + ".db"
+        );
+        var services = new ServiceCollection();
+        services.AddSingleton<IAuditScope>(f.Scope);
+        services.AddTasselliAuditTrail<AcceptedNoTokenContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        AcceptedNoTokenContext Open() =>
+            new(
+                new DbContextOptionsBuilder<AcceptedNoTokenContext>()
+                    .UseSqlite("Data Source=" + path + ";Pooling=False")
+                    .UseTasselliAuditTrail(provider)
+                    .Options
+            );
+        try
+        {
+            var stored = new AcceptedNoTokenRecord
+            {
+                Name = "B-1",
+                Quantity = 7,
+            };
+            using (f.Scope.RunAs(AuditFixture.Staff))
+            {
+                await using (AcceptedNoTokenContext db = Open())
+                {
+                    await db.Database.EnsureCreatedAsync();
+                    db.Add(stored);
+                    await db.SaveChangesAsync();
+                }
+                await using (AcceptedNoTokenContext db = Open())
+                {
+                    db.Update(
+                        new AcceptedNoTokenRecord
+                        {
+                            Id = stored.Id,
+                            Name = "B-2",
+                            Quantity = 7,
+                        }
+                    );
+                    await db.SaveChangesAsync();
+                }
+                await using (AcceptedNoTokenContext db = Open())
+                {
+                    db.Remove(new AcceptedNoTokenRecord { Id = stored.Id });
+                    await db.SaveChangesAsync();
+                }
+            }
+            await using AcceptedNoTokenContext read = Open();
+            List<AuditEntryRecord> entries = await read.Set<AuditEntryRecord>()
+                .AsNoTracking()
+                .ToListAsync();
+            Dictionary<string, JsonElement> changed = Fields(
+                entries.Single(entry => entry.Action == AuditAction.Modified)
+            );
+            Assert.Equal("Name", Assert.Single(changed).Key);
+            Assert.Equal("B-1", changed["Name"].GetProperty("old").GetString());
+            Assert.Equal("B-2", changed["Name"].GetProperty("new").GetString());
+            Dictionary<string, JsonElement> deleted = Fields(
+                entries.Single(entry => entry.Action == AuditAction.Deleted)
+            );
+            Assert.Equal("B-2", deleted["Name"].GetProperty("old").GetString());
+            Assert.Equal(7, deleted["Quantity"].GetProperty("old").GetInt32());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public async Task ReloadModeRefusesAuditedTypesWithoutAConcurrencyToken()
     {
         var services = new ServiceCollection();
@@ -2216,6 +2290,46 @@ internal sealed class NoTokenRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
+}
+
+[AuditedRecord]
+internal sealed class AcceptedNoTokenRecord
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public int Quantity { get; set; }
+}
+
+internal sealed class AcceptedNoTokenContext(
+    DbContextOptions<AcceptedNoTokenContext> options
+) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyTasselliAuditTables();
+        modelBuilder
+            .Entity<AcceptedNoTokenRecord>()
+            .IsAuditedRecord(options =>
+                options.ReloadWithoutConcurrencyToken()
+            );
+    }
+}
+
+// One record accepts to have no token, the other one forgot it.
+internal sealed class MixedTokenContext(
+    DbContextOptions<MixedTokenContext> options
+) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyTasselliAuditTables();
+        modelBuilder
+            .Entity<AcceptedNoTokenRecord>()
+            .IsAuditedRecord(options =>
+                options.ReloadWithoutConcurrencyToken()
+            );
+        modelBuilder.Entity<NoTokenRecord>().IsAuditedRecord();
+    }
 }
 
 internal sealed class NoTokenContext(DbContextOptions<NoTokenContext> options)

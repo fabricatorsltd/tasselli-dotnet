@@ -507,6 +507,10 @@
   per ognuno dei diversi context di un container; un modulo la chiede con
   `[FromKeyedServices(key)] IModuleDbContextFactory`. La registrazione senza chiave
   accetta ancora un solo context. Vedi la guida `module-persistence`.
+- `ReloadWithoutConcurrencyToken()` in `IsAuditedRecord` accetta un solo record
+  sottoposto ad audit che non ha un concurrency token con `DisconnectedUpdates.Reload`. I
+  suoi vecchi valori si leggono dal database come prima, e una modifica concorrente non
+  si nota. Ogni altro record ha ancora bisogno di un token. Vedi la guida `audit-trail`.
 
 ## 0.39.2 (2026-12-24)
 
