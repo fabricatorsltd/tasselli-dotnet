@@ -209,10 +209,15 @@ static async Task<IResult> DeleteProjectAsync(
 {
     await using var transaction =
         await db.Database.BeginTransactionAsync(cancellationToken);
+    // Read first: a later change of the row makes the save fail.
+    Project? project = await db.Projects
+        .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+    if (project is null)
+    {
+        return Results.NotFound();
+    }
     // Runs Resolve again in this transaction and spends the ticket there.
     await http.ConsumeTasselliActionTicketAsync(cancellationToken);
-    Project project = await db.Projects
-        .SingleAsync(item => item.Id == id, cancellationToken);
     db.Projects.Remove(project);
     await db.SaveChangesAsync(cancellationToken);
     await transaction.CommitAsync(cancellationToken);
@@ -222,7 +227,10 @@ static async Task<IResult> DeleteProjectAsync(
 
 `Project` and `ProjectAccess` are your own types. Read with `AsNoTracking` in
 `Resolve`: it runs again inside the handler's transaction and must see the
-current row, not a tracked copy.
+current row, not a tracked copy. `Version` must be a concurrency token in EF, with
+`IsRowVersion` or `IsConcurrencyToken`. The row that the handler read before the
+consume then has to be the one that was confirmed: a change in between fails the
+consume or the save, and the rollback leaves the ticket usable.
 
 ### The policy
 
@@ -256,6 +264,11 @@ display name is not hashed, so bump `Version` on rename when the name matters.
 A result with the wrong number of targets or an invalid value
 answers an empty 500 and logs an error naming the action. With several
 targets, the phrase and the challenge's `resource` are those of the first.
+
+The challenge shows the target, not the payload. When the value in the request is
+what matters, such as the new owner or an amount, use `ActionPhrase.Custom` and put
+that value in `ActionState.Phrase`: the person reads it from your server, whatever
+the page shows, and types it.
 
 Checks at start: the action name is 1 to 64 of `[a-z0-9.-]`; `Describe` and
 `Resolve` are set; the assurance age is at most `StepUpMaximumAge`; the endpoint
@@ -421,10 +434,12 @@ The route runs these steps in order:
    verified or locked: one answer, 409 `Authentication.ActionChallengeExpired`.
 2. Refuse during the cooldown of the subject and action: 429
    `Authentication.ActionConfirmationLimit` with `Retry-After`.
-3. Compare the phrase. Both sides lose the bidirectional embeddings,
-   overrides and isolates (U+202A to U+202E, U+2066 to U+2069), which only
-   change the order text is shown in, are then normalized to NFC, are trimmed,
-   and are upper-cased with the invariant culture unless `PhraseCaseSensitive`. A
+3. Compare the phrase. Both sides lose the characters that nobody sees: the
+   Unicode format characters, such as the bidirectional controls, the zero-width
+   ones and the soft hyphen, the variation selectors and the invisible fillers. A
+   phrase made only of them is compared as it is. Both are then normalized to
+   NFC, are trimmed, and are upper-cased with the invariant culture unless
+   `PhraseCaseSensitive`. A
    mismatch spends an attempt and answers 400 `Authentication.ActionPhraseMismatch`
    with `attemptsLeft`; the last one locks the challenge and starts the
    cooldown (429). The proof is not redeemed on a mismatch.
@@ -636,9 +651,9 @@ action name, except for `not-configured`, which carries the route pattern:
 
 | Rule | Severity | Raised when |
 | --- | --- | --- |
-| `tasselli.action.ticket.foreign` | High | A ticket with the right secret arrives from another session or subject |
-| `tasselli.action.ticket.replay` | High | A consumed ticket arrives with another request |
-| `tasselli.action.ticket.secret` | Medium | A known selector arrives with the wrong secret |
+| `tasselli.action.ticket.foreign` | High | A ticket with the right secret arrives from another session or subject; once an hour per person and action on each node |
+| `tasselli.action.ticket.replay` | High | A consumed ticket arrives with another request; once an hour per person and action on each node |
+| `tasselli.action.ticket.secret` | Medium | A known selector arrives with the wrong secret; once an hour per person and action on each node |
 | `tasselli.action.locked` | Medium | A challenge locks after phrase mismatches |
 | `tasselli.action.unconsumed` | High | A handler returned without consuming |
 | `tasselli.action.not-configured` | Medium | The expected header reached an endpoint without an action; once an hour per client network on each node |
@@ -662,7 +677,8 @@ is your action name:
 The audit codes are `Authentication.ActionConfirmed`,
 `Authentication.ActionConfirmationLocked`, `Authentication.ActionTicketConsumed`
 and `Authentication.ActionTicketRejected` (a matching secret with a foreign
-session or subject). They enter the access chain. Challenges and mismatches go
+session or subject; once an hour for each ticket and session that presents it, on
+each node). They enter the access chain. Challenges and mismatches go
 to the metrics only. The business change stays in your records audit trail,
 which you correlate with `ConfirmationId`.
 

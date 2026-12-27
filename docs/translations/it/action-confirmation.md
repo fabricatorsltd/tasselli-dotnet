@@ -212,10 +212,15 @@ static async Task<IResult> DeleteProjectAsync(
 {
     await using var transaction =
         await db.Database.BeginTransactionAsync(cancellationToken);
+    // Leggi prima: una modifica successiva della riga fa fallire il salvataggio.
+    Project? project = await db.Projects
+        .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+    if (project is null)
+    {
+        return Results.NotFound();
+    }
     // Esegue di nuovo Resolve in questa transazione e vi consuma il ticket.
     await http.ConsumeTasselliActionTicketAsync(cancellationToken);
-    Project project = await db.Projects
-        .SingleAsync(item => item.Id == id, cancellationToken);
     db.Projects.Remove(project);
     await db.SaveChangesAsync(cancellationToken);
     await transaction.CommitAsync(cancellationToken);
@@ -225,7 +230,10 @@ static async Task<IResult> DeleteProjectAsync(
 
 `Project` e `ProjectAccess` sono tipi tuoi. In `Resolve` leggi con `AsNoTracking`:
 viene eseguito di nuovo dentro la transazione dell'handler e deve vedere la riga
-corrente, non una copia tracciata.
+corrente, non una copia tracciata. `Version` deve essere un token di concorrenza in
+EF, con `IsRowVersion` o `IsConcurrencyToken`. La riga che l'handler ha letto prima
+del consumo deve allora essere quella confermata: una modifica nel mezzo fa fallire
+il consumo o il salvataggio, e il rollback lascia il ticket utilizzabile.
 
 ### La policy
 
@@ -259,6 +267,11 @@ visualizzato non entra nell'hash, quindi incrementa `Version` alla rinomina quan
 il nome conta. Un risultato con un numero di target errato o un valore
 non valido risponde 500 vuoto e scrive un errore nel log con il nome dell'azione.
 Con più target, la frase e la `resource` della challenge sono quelle del primo.
+
+La challenge mostra il target, non il payload. Quando conta il valore nella
+richiesta, come il nuovo proprietario o un importo, usa `ActionPhrase.Custom` e metti
+quel valore in `ActionState.Phrase`: la persona lo legge dal tuo server, qualunque
+cosa mostri la pagina, e lo digita.
 
 Controlli all'avvio: il nome dell'azione è di 1-64 caratteri di `[a-z0-9.-]`;
 `Describe` e `Resolve` sono impostati; l'età di assurance è al massimo
@@ -428,11 +441,13 @@ La route esegue questi passi, in ordine:
    `Authentication.ActionChallengeExpired`.
 2. Rifiuta durante il cooldown del soggetto e dell'azione: 429
    `Authentication.ActionConfirmationLimit` con `Retry-After`.
-3. Confronta la frase. Entrambi i lati vengono privati degli embedding,
-   override e isolate bidirezionali (da U+202A a U+202E, da U+2066 a U+2069),
-   che cambiano solo l'ordine in cui il testo viene mostrato, poi normalizzati
-   in NFC, privati degli spazi ai bordi e, salvo `PhraseCaseSensitive`, portati
-   in maiuscolo con la cultura invariante. Una frase errata consuma un
+3. Confronta la frase. Entrambi i lati vengono privati dei caratteri che nessuno
+   vede: i caratteri di formato Unicode, come i controlli bidirezionali, quelli a
+   larghezza zero e il trattino morbido, i selettori di variante e i riempitivi
+   invisibili. Una frase fatta solo di questi si confronta così com'è. Entrambi
+   vengono poi normalizzati in NFC, privati degli spazi ai bordi e, salvo
+   `PhraseCaseSensitive`, portati in maiuscolo con la cultura invariante. Una frase
+   errata consuma un
    tentativo e risponde 400 `Authentication.ActionPhraseMismatch` con
    `attemptsLeft`; l'ultimo blocca la challenge e avvia il cooldown (429). La
    prova non viene riscattata in caso di frase errata.
@@ -657,9 +672,9 @@ nome dell'azione, tranne per `not-configured`, che riporta il pattern della rout
 
 | Regola | Gravità | Emesso quando |
 | --- | --- | --- |
-| `tasselli.action.ticket.foreign` | High | Un ticket con il segreto giusto arriva da un'altra sessione o da un altro soggetto |
-| `tasselli.action.ticket.replay` | High | Un ticket consumato arriva con un'altra richiesta |
-| `tasselli.action.ticket.secret` | Medium | Un selettore noto arriva con il segreto sbagliato |
+| `tasselli.action.ticket.foreign` | High | Un ticket con il segreto giusto arriva da un'altra sessione o da un altro soggetto; una volta all'ora per persona e azione su ogni nodo |
+| `tasselli.action.ticket.replay` | High | Un ticket consumato arriva con un'altra richiesta; una volta all'ora per persona e azione su ogni nodo |
+| `tasselli.action.ticket.secret` | Medium | Un selettore noto arriva con il segreto sbagliato; una volta all'ora per persona e azione su ogni nodo |
 | `tasselli.action.locked` | Medium | Una challenge si blocca dopo frasi errate |
 | `tasselli.action.unconsumed` | High | Un handler è terminato senza consumare |
 | `tasselli.action.not-configured` | Medium | L'header atteso ha raggiunto un endpoint senza azione; una volta all'ora per rete del client su ogni nodo |
@@ -683,7 +698,8 @@ della tua azione:
 I codici di audit sono `Authentication.ActionConfirmed`,
 `Authentication.ActionConfirmationLocked`, `Authentication.ActionTicketConsumed` e
 `Authentication.ActionTicketRejected` (un segreto corretto con una sessione o un
-soggetto di un altro). Entrano nella catena di accesso. Challenge e frasi errate
+soggetto di un altro; una volta all'ora per ogni ticket e sessione che lo presenta,
+su ogni nodo). Entrano nella catena di accesso. Challenge e frasi errate
 vanno solo nelle metriche. La modifica di business resta nell'audit trail dei
 record, che correli con `ConfirmationId`.
 
