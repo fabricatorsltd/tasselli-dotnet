@@ -199,6 +199,13 @@ internal sealed partial class EfWorkflowManagement
             {
                 throw new WorkflowException(lost);
             }
+            // A caller that publishes many times would keep them all. SQL Server has no release, and EF Core sends none.
+            await db
+                .Database.CurrentTransaction!.ReleaseSavepointAsync(
+                    Savepoint,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
         }
         catch (Exception failure)
         {

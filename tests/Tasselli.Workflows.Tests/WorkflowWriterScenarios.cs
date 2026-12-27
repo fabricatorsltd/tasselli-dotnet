@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -5,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Integrations.Tests;
 using Tasselli.Workflows.EntityFrameworkCore;
 using static Tasselli.Workflows.Tests.Helpdesk;
 using static Tasselli.Workflows.Tests.WorkflowManagementScenarios;
@@ -325,6 +327,42 @@ internal static class WorkflowWriterScenarios
     }
 
     // Where there is no transaction to join, or none that can go back a step.
+    // Its name is free again, so the way back to it finds nothing. SQL Server keeps every savepoint to the end.
+    public static async Task A_publication_leaves_no_savepoint(bool server)
+    {
+        await using HelpdeskHost<MainDb> host = await StartAsync(server);
+        Guid id = await OnlyAsync(host);
+        await SaveAsync(host, id, 0, Drawing("new", "closed", "extra"));
+        await using MainDb db = host.Context();
+        foreach (string call in new[] { "publish", "seed" })
+        {
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            _ =
+                call == "publish"
+                    ? (await PublishAsync(host, db, id, 1)).Number == 2
+                    : await SeedAsync(
+                        host,
+                        db,
+                        Drawing("task", "new", "closed"),
+                        "task"
+                    );
+
+            Task BackAsync() =>
+                transaction.RollbackToSavepointAsync("tasselli_workflow");
+            if (server && TestServer.UsesSqlServer)
+            {
+                await BackAsync();
+            }
+            else
+            {
+                await Assert.ThrowsAnyAsync<DbException>(BackAsync);
+            }
+            await transaction.RollbackAsync();
+            db.ChangeTracker.Clear();
+        }
+    }
+
     public static async Task Where_nothing_is_published(string how, bool server)
     {
         await using HelpdeskHost<MainDb> host = await StartAsync(

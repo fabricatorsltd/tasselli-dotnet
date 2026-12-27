@@ -48,6 +48,12 @@ public sealed class WorkflowWriterTests
         );
 
     [Fact]
+    public Task A_publication_leaves_no_savepoint() =>
+        WorkflowWriterScenarios.A_publication_leaves_no_savepoint(
+            server: false
+        );
+
+    [Fact]
     public Task A_savepoint_takes_a_publication_back() =>
         WorkflowWriterScenarios.A_savepoint_takes_a_publication_back(
             server: false

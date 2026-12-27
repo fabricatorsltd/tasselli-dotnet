@@ -50,6 +50,10 @@ public sealed class WorkflowWriterServerTests
         );
 
     [PostgresFact]
+    public Task A_publication_leaves_no_savepoint() =>
+        WorkflowWriterScenarios.A_publication_leaves_no_savepoint(server: true);
+
+    [PostgresFact]
     public Task A_savepoint_takes_a_publication_back() =>
         WorkflowWriterScenarios.A_savepoint_takes_a_publication_back(
             server: true
