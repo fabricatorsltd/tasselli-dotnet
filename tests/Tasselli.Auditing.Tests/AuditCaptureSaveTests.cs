@@ -72,6 +72,60 @@ public sealed class AuditCaptureSaveTests
         Assert.Equal(3, await check.Set<AuditPendingRecord>().CountAsync());
     }
 
+    // The records of the first save are no longer tracked by the second.
+    [Fact]
+    public async Task ASaveInsideASaveThatClearsTheTrackerKeepsTheEntry()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var again = new SaveAgain(db =>
+        {
+            db.ChangeTracker.Clear();
+            db.Add(new AuditBatch { Name = "B-1" });
+        });
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = With(f, again, true);
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            db.Add(new AuditCounter { Name = "C-1" });
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        Assert.Equal(
+            ["batch", "counter"],
+            (await f.EntriesAsync())
+                .Select(entry => entry.EntityType)
+                .Order(StringComparer.Ordinal)
+        );
+    }
+
+    // EF Core does not call the interceptors for a save that one of them
+    // refuses before it begins.
+    [Fact]
+    public async Task ARefusedInsertLeavesNoEntryToALaterSave()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = With(f, new RefuseX(), false);
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            var refused = new AuditCounter { Name = "X" };
+            db.Add(refused);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                db.SaveChangesAsync()
+            );
+            db.Entry(refused).State = EntityState.Detached;
+            db.Add(new AuditCounter { Name = "C-1" });
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
+        Assert.Contains("C-1", entry.Payload, StringComparison.Ordinal);
+    }
+
     // The interceptor gives up on its own save, and the caller's goes on.
     [Fact]
     public async Task AFailedSaveInsideASaveLeavesTheEntryOfTheFirst()
@@ -188,6 +242,20 @@ public sealed class AuditCaptureSaveTests
                 .UseTasselliAuditTrail(f.Services)
                 .Options
         );
+
+    private sealed class RefuseX : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        ) =>
+            eventData
+                .Context!.Set<AuditCounter>()
+                .Local.Any(counter => counter.Name == "X")
+                ? throw new InvalidOperationException("Refused.")
+                : ValueTask.FromResult(result);
+    }
 
     // Changes something and saves again, once, after the first save.
     private sealed class SaveAgain(Action<DbContext> change)

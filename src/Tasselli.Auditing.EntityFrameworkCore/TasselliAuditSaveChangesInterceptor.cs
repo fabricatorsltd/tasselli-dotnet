@@ -420,6 +420,10 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         state.Added.AddRange(rows);
         state.Uncounted += rows.Count / 2;
         state.Deferred.AddRange(deferred);
+        if (deferred.Count > 0)
+        {
+            context.ChangeTracker.StateChanged += state.OnStateChanged;
+        }
     }
 
     private async Task CompleteAsync(
@@ -486,11 +490,14 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
     // that inserted the records: their entries then go with that save.
     private void CarryDeferred(DbContext context, SaveState state)
     {
-        // Still to insert when that interceptor saves before the first save
-        // does: the records are then captured again.
+        context.ChangeTracker.StateChanged -= state.OnStateChanged;
+        // The others were never inserted: that interceptor saved before the
+        // first save did, which captures them again, or a later interceptor
+        // refused the save, which EF does not report as a failure.
         state.Deferred.RemoveAll(item =>
-            item.Root.Entry.State == EntityState.Added
+            !state.Inserted.Contains(item.Root.Entry.Entity)
         );
+        state.Inserted.Clear();
         if (state.Deferred.Count == 0)
         {
             return;
@@ -1197,8 +1204,26 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
         public int Uncounted { get; set; }
         public List<Deferred> Deferred { get; } = [];
 
+        // The entities that a save inserted since the last capture.
+        public HashSet<object> Inserted { get; } =
+            new(ReferenceEqualityComparer.Instance);
+
         // The deferred records whose entries the save in progress writes.
         public List<Deferred> Carried { get; } = [];
+
+        public void OnStateChanged(
+            object? sender,
+            EntityStateChangedEventArgs change
+        )
+        {
+            if (
+                change.OldState == EntityState.Added
+                && change.NewState == EntityState.Unchanged
+            )
+            {
+                Inserted.Add(change.Entry.Entity);
+            }
+        }
     }
 
     private sealed class Root(EntityEntry entry, AuditedRecordSettings settings)

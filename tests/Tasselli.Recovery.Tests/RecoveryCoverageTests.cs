@@ -219,6 +219,7 @@ public sealed partial class RecoveryCoverageTests
         ["AuditRetentionStartCheck"] = Checks,
         ["AuditRetirementMappingCheck"] = Checks,
         ["AuditVerificationStartCheck"] = Checks,
+        ["KeyRingStartWarning"] = Checks,
         ["MailDispatcherStartCheck"] = Checks,
         ["NotificationStartCheck"] = Checks,
         ["NotificationTypeStartCheck"] = Checks,
