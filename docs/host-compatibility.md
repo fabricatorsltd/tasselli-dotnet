@@ -188,6 +188,8 @@ app.MapTasselliOpenApi(options =>
   the pattern ends in `.json`, a YAML document ends in `.yaml`: here `/openapi/v1.yaml`.
 - **Who can read it.** Written documents follow the same rule as the generated one: outside
   Development they need `AuthorizationPolicy` or `AllowAnonymous`.
+- **Page of one document.** `/scalar/v1` shows one published document, written or
+  generated. Any other name answers 404.
 
 Each of these options also works alone, and with the generated document:
 

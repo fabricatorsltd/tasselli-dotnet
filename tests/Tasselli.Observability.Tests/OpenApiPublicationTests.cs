@@ -124,6 +124,37 @@ public sealed partial class OpenApiPublicationTests
         Assert.Contains($"\"url\":\"{document}\"", page);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUnpublishedNameHasNoPage(bool generated)
+    {
+        await using WebApplication app = await StartAsync(
+            Environments.Development,
+            generated ? _ => { } : Written,
+            services => services.AddTasselliOpenApi("generated")
+        );
+        using HttpClient client = app.GetTestClient();
+
+        foreach (
+            (string path, HttpStatusCode status) in new[]
+            {
+                ("/scalar/other", HttpStatusCode.NotFound),
+                ("/scalar/v1%2Fother", HttpStatusCode.NotFound),
+                (
+                    generated ? "/scalar/v1" : "/scalar/orders",
+                    HttpStatusCode.OK
+                ),
+                ("/scalar/", HttpStatusCode.OK),
+                ("/scalar/scalar.js", HttpStatusCode.OK),
+            }
+        )
+        {
+            using HttpResponseMessage answer = await client.GetAsync(path);
+            Assert.Equal(status, answer.StatusCode);
+        }
+    }
+
     [Fact]
     public async Task ProductionPublishesWrittenDocumentsOnlyWhenTold()
     {
@@ -238,7 +269,6 @@ public sealed partial class OpenApiPublicationTests
     [Theory]
     [InlineData("/scalar/")]
     [InlineData("/scalar/orders")]
-    [InlineData("/scalar/unknown")]
     public async Task AnIsolatedPageRunsOnlyScriptsWithItsNonce(string path)
     {
         await using WebApplication app = await StartAsync(

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Microsoft.OpenApi;
 using Scalar.AspNetCore;
@@ -64,11 +65,12 @@ public static class OpenApiRegistration
                         MapWritten(app, document, options.DocumentRoutePattern)
                     ),
                 ];
-        endpoints.Add(
-            app.MapScalarApiReference(options.UiRoutePrefix, (scalar, http) =>
-                ConfigurePage(scalar, http, options, written)
-            )
+        IEndpointConventionBuilder page = app.MapScalarApiReference(
+            options.UiRoutePrefix,
+            (scalar, http) => ConfigurePage(scalar, http, options, written)
         );
+        OnlyPublished(page, written);
+        endpoints.Add(page);
         foreach (IEndpointConventionBuilder endpoint in endpoints)
         {
             if (options.AllowAnonymous)
@@ -82,6 +84,45 @@ public static class OpenApiRegistration
         }
         return app;
     }
+
+    // Only a published document has a page of its own: 404 for another name.
+    private static void OnlyPublished(
+        IEndpointConventionBuilder page,
+        WrittenOpenApiDocument[] written
+    ) =>
+        page.Finally(endpoint =>
+        {
+            if (endpoint.RequestDelegate is not { } next)
+            {
+                return;
+            }
+            endpoint.RequestDelegate = http =>
+            {
+                if (
+                    http.GetRouteValue("documentName") is string name
+                    && !(
+                        written.Length == 0
+                            ? http
+                                .RequestServices.GetRequiredService<
+                                    IOptions<SwaggerGeneratorOptions>
+                                >()
+                                .Value.SwaggerDocs.ContainsKey(name)
+                            : written.Any(document =>
+                                string.Equals(
+                                    document.Name,
+                                    name,
+                                    StringComparison.OrdinalIgnoreCase
+                                )
+                            )
+                    )
+                )
+                {
+                    http.Response.StatusCode = StatusCodes.Status404NotFound;
+                    return Task.CompletedTask;
+                }
+                return next(http);
+            };
+        });
 
     private static RouteHandlerBuilder MapWritten(
         WebApplication app,
