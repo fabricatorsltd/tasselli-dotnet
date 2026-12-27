@@ -49,6 +49,24 @@ public sealed class ProviderTokenRuntimeRevocationTests
     }
 
     [Fact]
+    public async Task TheMetricsOfATestLeaveOutThoseOfAnother()
+    {
+        using var metrics = new RevocationMetrics();
+        using var rig = Rig.Create();
+        Task<ProviderTokenRevocationResult> other;
+        using (ExecutionContext.SuppressFlow())
+        {
+            other = Task.Run(() => rig.RevokeAsync());
+        }
+
+        Assert.Equal(
+            ProviderTokenRevocationOutcome.Revoked,
+            (await other).Outcome
+        );
+        Assert.Equal(0, metrics.Total());
+    }
+
+    [Fact]
     public async Task ARotatedSecretOfTheSameClientStillRevokes()
     {
         using var rig = Rig.Create();

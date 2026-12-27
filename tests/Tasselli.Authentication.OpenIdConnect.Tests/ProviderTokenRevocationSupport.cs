@@ -79,8 +79,12 @@ internal sealed class RevocationProvider(
 
 // The revocation counter of one test. The counter is process-wide, so the
 // suites that read it share one xunit collection.
+// Counts only what its own test measures: the meter is of the process, and
+// other tests revoke at the same time.
 internal sealed class RevocationMetrics : IDisposable
 {
+    private static readonly AsyncLocal<RevocationMetrics?> Current = new();
+
     private readonly MeterListener _listener = new();
     private readonly List<(
         string Strategy,
@@ -90,6 +94,7 @@ internal sealed class RevocationMetrics : IDisposable
 
     public RevocationMetrics()
     {
+        Current.Value = this;
         _listener.InstrumentPublished = (instrument, listener) =>
         {
             if (
@@ -103,6 +108,10 @@ internal sealed class RevocationMetrics : IDisposable
         _listener.SetMeasurementEventCallback<long>(
             (_, value, tags, _) =>
             {
+                if (Current.Value != this)
+                {
+                    return;
+                }
                 string strategy = "",
                     outcome = "";
                 foreach (KeyValuePair<string, object?> tag in tags)
