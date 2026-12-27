@@ -1058,9 +1058,11 @@ public sealed class WorkflowMoveTests
     }
 
     [Fact]
-    public async Task A_version_is_parsed_once_and_the_cache_has_a_limit()
+    public async Task A_version_is_parsed_once_and_left_when_another_follows()
     {
         await using HelpdeskHost<MainDb> host = await StartAsync();
+        WorkflowVersions versions =
+            host.Services.GetRequiredService<WorkflowVersions>();
         Guid id = await host.TicketAsync();
         host.Commands.Clear();
         await ButtonsAsync(host, id);
@@ -1069,53 +1071,152 @@ public sealed class WorkflowMoveTests
         );
         // The entity, and the number of the version.
         Assert.Equal(2, host.Commands.Count);
+        Assert.Equal(1, versions.Count);
 
+        await using MainDb db = host.Context();
+        WorkflowRecord workflow = await db.Set<WorkflowRecord>().SingleAsync();
+        workflow.Version = 2;
+        db.Add(Version(workflow.Id, 2, Definition()));
+        await db.SaveChangesAsync();
+        Assert.Equal(2, (await InForceAsync(versions, db, Scope)).Number);
+        Assert.Equal(1, versions.Count);
+        Assert.Equal(
+            Math.Max(Definition().Length, WorkflowVersions.MinimumWeight),
+            versions.Weight
+        );
+    }
+
+    [Fact]
+    public async Task The_parsed_versions_have_a_weight_and_leave_when_idle()
+    {
+        await using HelpdeskHost<MainDb> host =
+            await WorkflowManagementScenarios.StartAsync(
+                server: false,
+                seed: false
+            );
         WorkflowVersions versions =
             host.Services.GetRequiredService<WorkflowVersions>();
         await using MainDb db = host.Context();
-        string definition = Definition();
-        for (int index = 0; index <= WorkflowVersions.MaximumCached; index++)
+        int most =
+            WorkflowVersions.MaximumWeight / WorkflowVersions.MinimumWeight;
+        for (int index = 0; index <= most; index++)
         {
-            var workflow = Guid.NewGuid();
-            string scope =
-                "company:" + index.ToString(CultureInfo.InvariantCulture);
-            db.Add(
-                new WorkflowRecord
-                {
-                    Id = workflow,
-                    KeyHash = WorkflowRecord.Hash(scope, "ticket", ""),
-                    Scope = scope,
-                    Kind = "ticket",
-                    Version = 1,
-                }
-            );
-            db.Add(
-                new WorkflowVersionRecord
-                {
-                    Id = Guid.NewGuid(),
-                    WorkflowId = workflow,
-                    Number = 1,
-                    Definition = definition,
-                }
-            );
+            Add(db, Tenant(index), "", Definition());
         }
         await db.SaveChangesAsync();
-        for (int index = 0; index <= WorkflowVersions.MaximumCached; index++)
+        for (int index = 0; index < most; index++)
         {
-            await versions.ReadAsync(
-                db,
-                "company:" + index.ToString(CultureInfo.InvariantCulture),
-                "ticket",
-                null,
-                default
-            );
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            await InForceAsync(versions, db, Tenant(index));
         }
-        Assert.InRange(
-            versions.Count,
-            WorkflowVersions.MaximumCached / 2,
-            WorkflowVersions.MaximumCached
-        );
+        Assert.Equal(most, versions.Count);
+
+        // The one that waited longest leaves, and not the one that was just used.
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        await InForceAsync(versions, db, Tenant(0));
+        await InForceAsync(versions, db, Tenant(most));
+        Assert.Equal(most, versions.Count);
+        Assert.Equal(WorkflowVersions.MaximumWeight, versions.Weight);
+        Assert.True(await IsKeptAsync(host, versions, db, Tenant(0)));
+        Assert.False(await IsKeptAsync(host, versions, db, Tenant(1)));
+
+        host.Clock.Advance(WorkflowVersions.Idle);
+        await InForceAsync(versions, db, Tenant(2));
+        Assert.Equal(1, versions.Count);
     }
+
+    [Fact]
+    public async Task A_scope_with_large_workflows_gives_way_first()
+    {
+        await using HelpdeskHost<MainDb> host =
+            await WorkflowManagementScenarios.StartAsync(
+                server: false,
+                seed: false
+            );
+        WorkflowVersions versions =
+            host.Services.GetRequiredService<WorkflowVersions>();
+        await using MainDb db = host.Context();
+        // Blanks count as the rest of the text.
+        string large = Definition().PadRight(WorkflowLimits.MaximumBytes);
+        int many = WorkflowVersions.MaximumWeight / large.Length + 4;
+        Add(db, Tenant(0), "", Definition());
+        Add(db, Tenant(1), "", large);
+        for (int index = 0; index < many; index++)
+        {
+            Add(db, Scope, "v" + Text(index), large);
+        }
+        await db.SaveChangesAsync();
+        await InForceAsync(versions, db, Tenant(0));
+        await InForceAsync(versions, db, Tenant(1));
+        for (int index = 0; index < many; index++)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            await InForceAsync(versions, db, Scope, "v" + Text(index));
+            Assert.InRange(versions.Weight, 1, WorkflowVersions.MaximumWeight);
+        }
+
+        Assert.True(await IsKeptAsync(host, versions, db, Tenant(0)));
+        Assert.True(await IsKeptAsync(host, versions, db, Tenant(1)));
+        Assert.False(await IsKeptAsync(host, versions, db, Scope, "v0"));
+    }
+
+    private static async Task<bool> IsKeptAsync(
+        HelpdeskHost<MainDb> host,
+        WorkflowVersions versions,
+        MainDb db,
+        string scope,
+        string? variant = null
+    )
+    {
+        host.Commands.Clear();
+        await InForceAsync(versions, db, scope, variant);
+        return host.Commands.Count == 1;
+    }
+
+    private static Task<WorkflowInForce> InForceAsync(
+        WorkflowVersions versions,
+        MainDb db,
+        string scope,
+        string? variant = null
+    ) => versions.ReadAsync(db, scope, "ticket", variant, default);
+
+    private static void Add(
+        MainDb db,
+        string scope,
+        string variant,
+        string definition
+    )
+    {
+        var workflow = new WorkflowRecord
+        {
+            Id = Guid.NewGuid(),
+            KeyHash = WorkflowRecord.Hash(scope, "ticket", variant),
+            Scope = scope,
+            Kind = "ticket",
+            Variant = variant,
+            Version = 1,
+        };
+        db.Add(workflow);
+        db.Add(Version(workflow.Id, 1, definition));
+    }
+
+    private static WorkflowVersionRecord Version(
+        Guid workflow,
+        int number,
+        string definition
+    ) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            WorkflowId = workflow,
+            Number = number,
+            Definition = definition,
+        };
+
+    private static string Tenant(int index) => "company:" + Text(index);
+
+    private static string Text(int index) =>
+        index.ToString(CultureInfo.InvariantCulture);
 
     private sealed class StopSave : SaveChangesInterceptor
     {

@@ -12,8 +12,7 @@ internal static class WorkflowFilter
 
     public static Expression<Func<TEntity, bool>> Build<TEntity>(
         WorkflowKind kind,
-        IReadOnlyList<WorkflowInForce> workflows,
-        Func<WorkflowState, bool> states
+        IReadOnlyList<WorkflowChoice> workflows
     )
     {
         ParameterExpression entity = Expression.Parameter(
@@ -25,12 +24,12 @@ internal static class WorkflowFilter
         if (kind.Variant is not { } property)
         {
             foreach (
-                WorkflowInForce workflow in workflows.Where(item =>
+                WorkflowChoice workflow in workflows.Where(item =>
                     item.Variant.Length == 0
                 )
             )
             {
-                filter = In(state, Select(workflow, states));
+                filter = In(state, workflow.States);
             }
         }
         else
@@ -44,10 +43,10 @@ internal static class WorkflowFilter
             ];
             // The variants whose workflows chose the same states share one condition.
             foreach (
-                IGrouping<string, WorkflowInForce> same in workflows.GroupBy(
+                IGrouping<string, WorkflowChoice> same in workflows.GroupBy(
                     workflow =>
                         (workflow.Variant.Length == 0 ? "*" : "")
-                        + string.Join(' ', Select(workflow, states))
+                        + string.Join(' ', workflow.States)
                 )
             )
             {
@@ -59,7 +58,7 @@ internal static class WorkflowFilter
                     );
                 Expression part = Expression.AndAlso(
                     which,
-                    In(state, Select(same.First(), states))
+                    In(state, same.First().States)
                 );
                 filter = filter is null
                     ? part
@@ -71,16 +70,6 @@ internal static class WorkflowFilter
             entity
         );
     }
-
-    private static List<string> Select(
-        WorkflowInForce workflow,
-        Func<WorkflowState, bool> states
-    ) =>
-        [
-            .. workflow
-                .Definition.States.Where(state => states(state.ToState(null)))
-                .Select(state => state.Key),
-        ];
 
     // The workflow without variant holds the entities whose variant has none of its own, or is null: said
     // apart, for a host that compares nulls as the database does.

@@ -285,10 +285,18 @@ internal sealed class EfWorkflows(
                 cancellationToken
             )
             .ConfigureAwait(false);
-        IReadOnlyList<WorkflowInForce> all = await versions
-            .ReadAllAsync(db, scope, kind.Kind.Key, cancellationToken)
-            .ConfigureAwait(false);
-        return WorkflowFilter.Build<TEntity>(kind.Kind, all, states);
+        return WorkflowFilter.Build<TEntity>(
+            kind.Kind,
+            await versions
+                .ChooseAsync(
+                    db,
+                    scope,
+                    kind.Kind.Key,
+                    states,
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+        );
     }
 
     private async Task<WorkflowKindModel> OpenAsync<TEntity>(
