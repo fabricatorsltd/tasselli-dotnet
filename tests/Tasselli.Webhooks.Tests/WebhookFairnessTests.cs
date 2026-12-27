@@ -44,6 +44,58 @@ public sealed class WebhookFairnessTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task ServerEveryScopeHasAPlaceInAFullPage() => PageAsync(true);
 
+    // The order reads every waiting message, so it is not made for each page.
+    [Fact]
+    public async Task TheOrderOfTheScopesServesPagesForFiveSeconds()
+    {
+        var sent = new SentCommands();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(interceptors: [sent]);
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            for (int index = 0; index < 5 * WebhookWorker.FanOutBatch; index++)
+            {
+                AddWaiting(context, index % 2 == 0 ? "many" : "other", index);
+            }
+            await context.SaveChangesAsync();
+        }
+
+        await fixture.Worker().FanOutAsync(default);
+        await using (
+            WebhookStoreFixture.WebhookContext context = fixture.Open()
+        )
+        {
+            AddWaiting(context, "late", 10_000);
+            await context.SaveChangesAsync();
+        }
+        Assert.Equal(
+            WebhookWorker.FanOutBatch,
+            await fixture.Worker().FanOutAsync(default)
+        );
+        Assert.Equal((1, false), await StateAsync());
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(5));
+        await fixture.Worker().FanOutAsync(default);
+        Assert.Equal((2, true), await StateAsync());
+
+        async Task<(int Orders, bool Late)> StateAsync() =>
+            (
+                sent.Queries.Count(query =>
+                    query.Text.Contains("GROUP BY", StringComparison.Ordinal)
+                ),
+                await fixture.ReadAsync(context =>
+                    context
+                        .Set<WebhookMessageRecord>()
+                        .AnyAsync(row =>
+                            row.Scope == "late"
+                            && row.State == WebhookMessageState.FannedOut
+                        )
+                )
+            );
+    }
+
     [Fact]
     public Task ASubscriptionAtItsCapDoesNotHideAnotherOfItsScope() =>
         HiddenAsync(false);
@@ -288,11 +340,11 @@ public sealed class WebhookFairnessTests
         {
             for (int index = 0; index < WebhookWorker.FanOutBatch + 50; index++)
             {
-                Add(context, "many", index);
+                AddWaiting(context, "many", index);
             }
-            Add(context, "one", 1_000);
-            Add(context, "two", 1_001);
-            Add(context, "two", 1_002);
+            AddWaiting(context, "one", 1_000);
+            AddWaiting(context, "two", 1_001);
+            AddWaiting(context, "two", 1_002);
             await context.SaveChangesAsync();
         }
 
@@ -321,27 +373,26 @@ public sealed class WebhookFairnessTests
             fanned
         );
         Assert.Equal(53, await fixture.Worker().FanOutAsync(default));
-
-        static void Add(
-            WebhookStoreFixture.WebhookContext context,
-            string scope,
-            int index
-        ) =>
-            WebhookMessageRecord.Add(
-                context,
-                new()
-                {
-                    Id = "m" + index,
-                    Scope = scope,
-                    Type = WebhookStoreFixture.Type,
-                    SourceKey = "k" + index,
-                    CreatedUtcTicks =
-                        WebhookStoreFixture.Start.UtcTicks + index,
-                    State = WebhookMessageState.Pending,
-                    Sealed = [],
-                }
-            );
     }
+
+    private static void AddWaiting(
+        WebhookStoreFixture.WebhookContext context,
+        string scope,
+        int index
+    ) =>
+        WebhookMessageRecord.Add(
+            context,
+            new()
+            {
+                Id = "m" + index,
+                Scope = scope,
+                Type = WebhookStoreFixture.Type,
+                SourceKey = "k" + index,
+                CreatedUtcTicks = WebhookStoreFixture.Start.UtcTicks + index,
+                State = WebhookMessageState.Pending,
+                Sealed = [],
+            }
+        );
 
     // Subscriptions and deliveries saved together: the claim reads neither the
     // messages nor the secrets.

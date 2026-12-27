@@ -150,6 +150,11 @@ internal sealed partial class WebhookWorker(
 )
 {
     internal const int FanOutBatch = 200;
+
+    // The messages one plan orders, and how long it is used: a scope that is
+    // not in it waits no longer than that.
+    internal const int FanOutPlan = 10 * FanOutBatch;
+    internal static readonly TimeSpan FanOutPlanAge = TimeSpan.FromSeconds(5);
     internal const int RetentionPage = 1000;
     internal const int MarkAttempts = 3;
     internal const int FailuresBeforeDisable = 10;
@@ -170,6 +175,11 @@ internal sealed partial class WebhookWorker(
     // The last scope a claim read; the next one starts after it.
     private volatile string _served = "";
     private int _sending;
+
+    // The order of the waiting messages when they are more than a page. Only
+    // the fan-out uses it, one pass at a time.
+    private readonly Queue<Candidate> _plan = [];
+    private long _planUntil;
 
     // The budget of one mark. Tests shorten it.
     internal TimeSpan MarkTimeout { get; set; } = TimeSpan.FromSeconds(30);
@@ -713,9 +723,9 @@ internal sealed partial class WebhookWorker(
     }
 
     // The oldest messages. When more wait than a page takes, the scopes share
-    // it: the ones with the oldest message first, each with its oldest ones,
-    // and what they leave free goes to the oldest messages of all.
-    private static async Task<Candidate[]> CandidatesAsync(
+    // the next pages. That order reads every waiting message, so it is made
+    // once for several pages and each page only drops what is no longer waiting.
+    private async Task<Candidate[]> CandidatesAsync(
         DbContext context,
         long now,
         CancellationToken cancellationToken
@@ -729,9 +739,65 @@ internal sealed partial class WebhookWorker(
                 || row.State == WebhookMessageState.FanningOut
                     && row.LeaseExpiresUtcTicks <= now
             );
-        Candidate[] oldest = await waiting
+        if (now >= _planUntil)
+        {
+            _plan.Clear();
+        }
+        while (_plan.Count > 0)
+        {
+            Candidate[] next = NextOfPlan();
+            string[] ids = [.. next.Select(row => row.Id)];
+            HashSet<string> left =
+            [
+                .. await waiting
+                    .Where(row => ids.Contains(row.Id))
+                    .Select(row => row.Id)
+                    .ToArrayAsync(cancellationToken),
+            ];
+            // A page that another node took whole is passed over.
+            if (left.Count > 0)
+            {
+                return [.. next.Where(row => left.Contains(row.Id))];
+            }
+        }
+        Candidate[] oldest = await OldestAsync(
+            waiting,
+            FanOutBatch,
+            cancellationToken
+        );
+        if (oldest.Length < FanOutBatch)
+        {
+            return oldest;
+        }
+        foreach (Candidate row in await PlanAsync(waiting, cancellationToken))
+        {
+            _plan.Enqueue(row);
+        }
+        _planUntil = now + FanOutPlanAge.Ticks;
+        return NextOfPlan();
+    }
+
+    private Candidate[] NextOfPlan()
+    {
+        var next = new List<Candidate>(FanOutBatch);
+        while (
+            next.Count < FanOutBatch
+            && _plan.TryDequeue(out Candidate? candidate)
+        )
+        {
+            next.Add(candidate);
+        }
+        return [.. next];
+    }
+
+    private static Task<Candidate[]> OldestAsync(
+        IQueryable<WebhookMessageRecord> waiting,
+        int count,
+        CancellationToken cancellationToken
+    ) =>
+        waiting
             .OrderBy(row => row.CreatedUtcTicks)
-            .Take(FanOutBatch)
+            .Take(count)
             .Select(row => new Candidate(
                 row.Id,
                 row.Scope,
@@ -739,10 +805,19 @@ internal sealed partial class WebhookWorker(
                 row.CreatedUtcTicks
             ))
             .ToArrayAsync(cancellationToken);
-        if (oldest.Length < FanOutBatch)
-        {
-            return oldest;
-        }
+
+    // The scopes with the oldest message first, each with its oldest ones in
+    // turn; what they leave free goes to the oldest messages of all.
+    private static async Task<IEnumerable<Candidate>> PlanAsync(
+        IQueryable<WebhookMessageRecord> waiting,
+        CancellationToken cancellationToken
+    )
+    {
+        Candidate[] oldest = await OldestAsync(
+            waiting,
+            FanOutPlan,
+            cancellationToken
+        );
         string[] scopes = await waiting
             .GroupBy(row => row.Scope)
             .OrderBy(group => group.Min(row => row.CreatedUtcTicks))
@@ -753,7 +828,7 @@ internal sealed partial class WebhookWorker(
         {
             return oldest;
         }
-        int share = (FanOutBatch + scopes.Length - 1) / scopes.Length;
+        int share = (FanOutPlan + scopes.Length - 1) / scopes.Length;
         Candidate[] shared = await waiting
             .Where(row => scopes.Contains(row.Scope))
             .Select(row => row.Scope)
@@ -771,22 +846,19 @@ internal sealed partial class WebhookWorker(
                     ))
             )
             .ToArrayAsync(cancellationToken);
-        return
-        [
-            .. shared
-                .GroupBy(row => row.Scope)
-                .SelectMany(group =>
-                    group
-                        .OrderBy(row => row.CreatedUtcTicks)
-                        .Select((row, turn) => (Row: row, Turn: turn))
-                )
-                .OrderBy(item => item.Turn)
-                .ThenBy(item => item.Row.CreatedUtcTicks)
-                .Select(item => item.Row)
-                .Concat(oldest)
-                .DistinctBy(row => row.Id)
-                .Take(FanOutBatch),
-        ];
+        return shared
+            .GroupBy(row => row.Scope)
+            .SelectMany(group =>
+                group
+                    .OrderBy(row => row.CreatedUtcTicks)
+                    .Select((row, turn) => (Row: row, Turn: turn))
+            )
+            .OrderBy(item => item.Turn)
+            .ThenBy(item => item.Row.CreatedUtcTicks)
+            .Select(item => item.Row)
+            .Concat(oldest)
+            .DistinctBy(row => row.Id)
+            .Take(FanOutPlan);
     }
 
     // One transaction: the deliveries, then the mark to FannedOut under the
