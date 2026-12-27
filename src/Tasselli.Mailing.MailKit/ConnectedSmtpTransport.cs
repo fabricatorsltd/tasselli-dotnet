@@ -176,7 +176,7 @@ public sealed class ConnectedSmtpTransport(
                     cancellationToken,
                     connection.MaximumMimeBytes
                 ),
-            cancellationToken
+            CancellationToken.None
         );
     }
 

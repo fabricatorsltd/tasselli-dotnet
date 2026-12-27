@@ -446,6 +446,15 @@ public sealed class SmtpAddressRuleTests
             }
         );
 
+        if (send)
+        {
+            MailSubmissionException met =
+                await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                    RunAsync(provider, send, stop.Token).WaitAsync(Guard)
+                );
+            Assert.Equal(MailFailure.Unavailable, met.Failure);
+            return;
+        }
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             RunAsync(provider, send, stop.Token).WaitAsync(Guard)
         );

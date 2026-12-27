@@ -146,8 +146,8 @@ public sealed class SmtpDiagnosticsTests
         await check.WaitAsync(TimeSpan.FromSeconds(60));
     }
 
-    // The server leaves at a command, or answers it. Until it has asked for
-    // the content it has no mail to deliver.
+    // The server leaves at a command, or answers it, or the caller cancels
+    // there. Until it has asked for the content it has no mail to deliver.
     [Theory]
     [InlineData("", "MAIL", null, MailFailure.Unavailable)]
     [InlineData("", "RCPT", null, MailFailure.Unavailable)]
@@ -156,13 +156,18 @@ public sealed class SmtpDiagnosticsTests
     [InlineData("", "MAIL", "530 no", MailFailure.AuthenticationRequired)]
     [InlineData("PIPELINING", "MAIL", null, MailFailure.Unavailable)]
     [InlineData("PIPELINING", "RCPT", null, MailFailure.Unavailable)]
+    [InlineData("", "EHLO", null, MailFailure.Unavailable, true)]
+    [InlineData("", "RCPT", null, MailFailure.Unavailable, true)]
+    [InlineData("", "DATA", "354 go on", MailFailure.UnknownOutcome, true)]
     public async Task OnlyAServerThatAskedForTheContentLeavesAnUnknownOutcome(
         string extension,
         string last,
         string? answer,
-        MailFailure expected
+        MailFailure expected,
+        bool cancelled = false
     )
     {
+        using var stop = new CancellationTokenSource();
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var transport = new SmtpMailTransport(
@@ -184,7 +189,8 @@ public sealed class SmtpDiagnosticsTests
                 ["recipient@example.test"],
                 "Subject",
                 "Body"
-            )
+            ),
+            stop.Token
         );
         using (TcpClient client = await listener.AcceptTcpClientAsync())
         {
@@ -214,6 +220,12 @@ public sealed class SmtpDiagnosticsTests
             {
                 await writer.WriteLineAsync(answer);
                 await reader.ReadLineAsync();
+            }
+            if (cancelled)
+            {
+                await stop.CancelAsync();
+                // The connection stays open until the client has given up.
+                await Task.WhenAny(send, Task.Delay(TimeSpan.FromSeconds(60)));
             }
         }
 

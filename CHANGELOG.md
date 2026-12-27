@@ -491,8 +491,11 @@
 - SMTP: a connection lost or a timeout before the server has asked for the content of
   the mail, such as at `MAIL FROM` or `RCPT TO`, is now `Unavailable` and no longer
   `UnknownOutcome`: nothing was sent, so the outbox tries the mail again. A server
-  that asks for a sign-in at that point gives `AuthenticationRequired`. Upgrade notes:
-  no change to make.
+  that asks for a sign-in at that point gives `AuthenticationRequired`. A cancellation
+  before the content, such as the `SubmitTimeout` of the outbox, is `Unavailable` too.
+  Upgrade notes: code that cancels its own `SubmitAsync` over SMTP now gets a
+  `MailSubmissionException` there; `VerifyConnectionAsync` still throws the
+  cancellation.
 - Audit: a verification whose `ToSequence` is before its `FromSequence` is refused,
   with 400 on the verify routes and an `ArgumentException` from `VerifySourceAsync`.
   Upgrade notes: a caller that asks for `ToSequence` 0 on an empty chain leaves it out.

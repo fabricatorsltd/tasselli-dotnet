@@ -125,7 +125,7 @@ public sealed class SmtpMailTransport(
                         submitting,
                         cancellationToken
                     ),
-                cancellationToken
+                CancellationToken.None
             );
         }
         catch (MailSubmissionException error)

@@ -5,6 +5,9 @@ namespace Tasselli.Mailing.MailKit;
 
 internal static class SmtpOperation
 {
+    // A check that the caller cancels ends with that cancellation. A send
+    // passes no token: cancelled before the content it sent nothing, and says
+    // so, or the outbox could not try it again.
     public static async Task<T> RunAsync<T>(
         Func<Action, Task<T>> operation,
         CancellationToken cancellationToken

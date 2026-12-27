@@ -1242,9 +1242,9 @@ after entering submission remain conservatively uncertain. Graph 503,
 name resolution and TLS handshake failures are `Unavailable`. Retry-After supports delta/date forms,
 bounded to 0-24 hours. No status causes an automatic retry or reauthentication replay.
 SMTP command rejection has a known negative outcome; a dropped response after DATA
-is UnknownOutcome. Until the server has asked for the content, a lost connection or a
-timeout is Unavailable: nothing was sent. Cancellation after external submission starts also cannot prove
-that no message was sent. Preserve that outcome with a non-cancelled cleanup workflow.
+is UnknownOutcome. Until the server has asked for the content, a lost connection, a
+timeout or a cancellation is Unavailable: nothing was sent. Cancellation after external
+submission starts also cannot prove that no message was sent. Preserve that outcome with a non-cancelled cleanup workflow.
 
 Rechecking grants cannot atomically cancel already in-flight SMTP/Graph processing.
 SMTP/Graph cannot join the product DB transaction or promise exactly-once delivery.

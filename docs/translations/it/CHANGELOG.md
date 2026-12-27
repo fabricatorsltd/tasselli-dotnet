@@ -529,8 +529,11 @@
 - SMTP: una connessione persa o un timeout prima che il server abbia chiesto il
   contenuto della mail, per esempio a `MAIL FROM` o `RCPT TO`, vale ora `Unavailable`
   e non più `UnknownOutcome`: nulla è partito, quindi la outbox ritenta la mail. Un
-  server che a quel punto chiede l'accesso dà `AuthenticationRequired`. Note di
-  aggiornamento: nessuna modifica da fare.
+  server che a quel punto chiede l'accesso dà `AuthenticationRequired`. Anche un
+  annullamento prima del contenuto, come il `SubmitTimeout` della outbox, è
+  `Unavailable`. Note di aggiornamento: il codice che annulla un proprio `SubmitAsync`
+  via SMTP riceve lì una `MailSubmissionException`; `VerifyConnectionAsync` solleva
+  ancora l'annullamento.
 - Audit: una verifica il cui `ToSequence` viene prima del suo `FromSequence` è
   rifiutata, con 400 sulle route di verifica e con una `ArgumentException` da
   `VerifySourceAsync`. Note di aggiornamento: chi chiede `ToSequence` 0 su una chain
