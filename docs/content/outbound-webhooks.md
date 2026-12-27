@@ -569,7 +569,7 @@ only there.
 ### Check URLs without DNS
 
 The URL check resolves the host name, so the process that creates subscriptions
-needs DNS. When that process runs without it on purpose, leave the name to the
+needs DNS. A name without an answer after 5 seconds is refused. When that process runs without it on purpose, leave the name to the
 process that delivers:
 
 ```csharp
@@ -597,7 +597,8 @@ never reached.
 All rows of a scope live in the database the router names for it, and the
 dispatcher opens contexts only through `router.OpenAsync`. Fan-out reads the
 subscriptions of the message's scope, so an event of one tenant never reaches
-another tenant's endpoint.
+another tenant's endpoint. It takes up to 200 messages at a time; when more wait,
+the scopes share those places, so a burst of one does not hold the others back.
 
 The subject erasure has a participant named `tasselli.webhooks` in the
 notification stage. In every database of the router it deletes the messages
@@ -1494,9 +1495,9 @@ endpoints fail, not that the dispatcher is slow.
   and the other special-purpose blocks. Outside Development, start fails unless
   `AllowedDestinations` is set too: a host on an isolated network then reaches
   private endpoints only through its own list, never any private address a
-  tenant types. Those ranges can hold a cloud metadata service, such as
-  `fd00:ec2::254` and `100.100.100.200`: add `fd00:ec2::254/128` and
-  `100.100.100.200/32` to `DeniedNetworks`.
+  tenant types. Those ranges can hold a cloud service that the client does not
+  [refuse by itself](doc:guarded-http#private-networks), such as
+  `100.100.100.200`: add `100.100.100.200/32` to `DeniedNetworks`.
 - The guarded client never follows a redirect and never uses a proxy: a host
   behind a mandatory egress proxy, or one that reaches IPv4 only through NAT64,
   cannot deliver.

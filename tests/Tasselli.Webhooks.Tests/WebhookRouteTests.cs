@@ -356,6 +356,35 @@ public sealed class WebhookRouteTests
     }
 
     [Fact]
+    public async Task ABodyThatIsNotUtf8IsABadRequest()
+    {
+        await using WebhookHttpFixture fixture =
+            await WebhookHttpFixture.CreateAsync();
+        byte[] body = Encoding.UTF8.GetBytes(
+            "{\"url\":\"" + Url + "\",\"allTypes\":true,\"description\":\"?\"}"
+        );
+        body[Array.LastIndexOf(body, (byte)'?')] = 0xFF;
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "/webhooks/subscriptions?scope=tenant"
+        );
+        request.Headers.Add("X-Test-User", "u1");
+        request.Content = new ByteArrayContent(body);
+        request.Content.Headers.ContentType = new("application/json");
+        using HttpResponseMessage response = await fixture.Client.SendAsync(
+            request
+        );
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(
+            "\"Webhooks.Invalid\"",
+            await response.Content.ReadAsStringAsync(),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
     public async Task ErrorsMapToTheirStatuses()
     {
         await using WebhookHttpFixture fixture =

@@ -599,7 +599,8 @@ a `IWebhookSubscriptionObserver` arrivano dal processo che consegna, e
 ### Controllare gli URL senza DNS
 
 Il controllo dell'URL risolve il nome dell'host, quindi il processo che crea le
-sottoscrizioni ha bisogno del DNS. Quando quel processo ne è privo di proposito,
+sottoscrizioni ha bisogno del DNS. Un nome senza risposta dopo 5 secondi viene
+rifiutato. Quando quel processo ne è privo di proposito,
 lascia il nome al processo che consegna:
 
 ```csharp
@@ -627,7 +628,9 @@ consegna, che li controlla qualunque sia l'opzione: un nome con un indirizzo pri
 Tutte le righe di uno scope stanno nel database che il router indica per esso, e
 il dispatcher apre i contesti solo tramite `router.OpenAsync`. La distribuzione
 legge le sottoscrizioni dello scope del messaggio, quindi un evento di un tenant
-non raggiunge mai l'endpoint di un altro tenant.
+non raggiunge mai l'endpoint di un altro tenant. Prende fino a 200 messaggi alla
+volta; quando ne aspettano di più, gli scope si dividono quei posti, così un picco
+di uno non trattiene gli altri.
 
 La cancellazione del soggetto ha un partecipante chiamato `tasselli.webhooks`
 nella fase delle notifiche. In ogni database del router elimina i messaggi le
@@ -1562,9 +1565,9 @@ lento.
   fallisce se non c'è anche `AllowedDestinations`: un host su una rete isolata
   raggiunge allora gli endpoint privati solo tramite la propria lista, mai un
   indirizzo privato qualsiasi digitato da un tenant. Quelle reti possono
-  contenere un servizio di metadati del cloud, come `fd00:ec2::254` e
-  `100.100.100.200`: aggiungi `fd00:ec2::254/128` e `100.100.100.200/32` a
-  `DeniedNetworks`.
+  contenere un servizio del cloud che il client non
+  [rifiuta da solo](doc:guarded-http#private-networks), come `100.100.100.200`:
+  aggiungi `100.100.100.200/32` a `DeniedNetworks`.
 - Il client protetto non segue mai un redirect e non usa mai un proxy: un host
   dietro un proxy di uscita obbligatorio, o che raggiunge IPv4 solo tramite
   NAT64, non può consegnare.

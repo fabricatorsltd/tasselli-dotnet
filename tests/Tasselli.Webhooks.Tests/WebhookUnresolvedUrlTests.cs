@@ -198,6 +198,30 @@ public sealed class WebhookUnresolvedUrlTests
         Assert.Single(await fixture.DeliveriesAsync());
     }
 
+    [Fact]
+    public async Task ANameWithoutAnAnswerIsRefusedAfterFiveSeconds()
+    {
+        var clock = new DueClock();
+        var checker = new WebhookUrlChecker(
+            Options.Create(new WebhookOptions()),
+            new SilentDns(),
+            clock
+        );
+
+        Assert.False(
+            await checker
+                .IsAcceptableAsync(
+                    "tenant",
+                    null,
+                    new Uri("https://hooks.example.com/a"),
+                    default
+                )
+                .WaitAsync(TimeSpan.FromSeconds(30))
+        );
+
+        Assert.Equal([TimeSpan.FromSeconds(5)], clock.Waits);
+    }
+
     private static WebhookSubscriptionRequest Request(string host) =>
         new(new Uri("http://" + host + ":8080/in"), []) { AllTypes = true };
 
@@ -208,6 +232,32 @@ public sealed class WebhookUnresolvedUrlTests
             string host,
             CancellationToken cancellationToken
         ) => throw new InvalidOperationException("No name is resolved here.");
+    }
+
+    // A resolver that never answers and does not hear a cancellation.
+    private sealed class SilentDns : IWebhookNameResolver
+    {
+        public Task<IPAddress[]> ResolveAsync(
+            string host,
+            CancellationToken cancellationToken
+        ) => new TaskCompletionSource<IPAddress[]>().Task;
+    }
+
+    // Every wait is over at once.
+    private sealed class DueClock : TimeProvider
+    {
+        public List<TimeSpan> Waits { get; } = [];
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            Waits.Add(dueTime);
+            return base.CreateTimer(callback, state, TimeSpan.Zero, period);
+        }
     }
 
     private sealed class CapturedSignals : ISecuritySignalWriter

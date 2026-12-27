@@ -674,6 +674,9 @@
 - Il client HTTP protetto rifiuta sempre gli indirizzi di servizi cloud 168.63.129.16,
   fd00:ec2::/32, fd20:ce::254 e fd00:c1::a9fe:a9fe, e prova l'indirizzo successivo
   quando il sistema non ha la famiglia di uno.
+- Webhook: gli scope si dividono una pagina piena della distribuzione, il controllo di
+  un URL rinuncia a un nome dopo 5 secondi senza risposta, e una richiesta di gestione
+  che non è UTF-8 risponde 400.
 
 ## 0.39.2 (2026-12-24)
 

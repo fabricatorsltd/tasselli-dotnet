@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Unicode;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -517,6 +518,11 @@ public static class WebhookEndpoints
         if (length > MaximumBodyBytes)
         {
             throw new BadHttpRequestException("Input too large.");
+        }
+        // The parser leaves the text of the strings as it came.
+        if (!Utf8.IsValid(buffer.AsSpan(0, length)))
+        {
+            throw new BadHttpRequestException("UTF-8 required.");
         }
         // A repeated property is invalid input, so a confirmation that shows
         // one value never applies another.

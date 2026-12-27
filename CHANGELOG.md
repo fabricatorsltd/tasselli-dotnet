@@ -617,6 +617,8 @@
 - The guarded HTTP client always refuses the addresses of cloud services
   168.63.129.16, fd00:ec2::/32, fd20:ce::254 and fd00:c1::a9fe:a9fe, and tries the
   next address when the system lacks the family of one.
+- Webhooks: scopes share a full fan-out page, a URL check gives up on a name after 5
+  seconds without an answer, and a management request that is not UTF-8 answers 400.
 
 ## 0.39.2 (2026-12-24)
 

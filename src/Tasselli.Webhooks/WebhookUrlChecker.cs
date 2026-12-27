@@ -29,9 +29,14 @@ internal sealed class SystemNameResolver : IWebhookNameResolver
 // every connect.
 internal sealed class WebhookUrlChecker(
     IOptions<WebhookOptions> options,
-    IWebhookNameResolver resolver
+    IWebhookNameResolver resolver,
+    TimeProvider? clock = null
 )
 {
+    // The system's resolver can wait far longer, and ignores a cancellation
+    // while it does.
+    internal static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(5);
+
     public async Task<bool> IsAcceptableAsync(
         string scope,
         Guid? subscriptionId,
@@ -68,10 +73,13 @@ internal sealed class WebhookUrlChecker(
                 && url.HostNameType == UriHostNameType.Dns
             )
             {
-                IPAddress[] addresses = await resolver.ResolveAsync(
-                    url.IdnHost,
-                    cancellationToken
-                );
+                IPAddress[] addresses = await resolver
+                    .ResolveAsync(url.IdnHost, cancellationToken)
+                    .WaitAsync(
+                        ResolveTimeout,
+                        clock ?? TimeProvider.System,
+                        cancellationToken
+                    );
                 if (addresses.Length == 0 || !addresses.All(Admit))
                 {
                     return false;
