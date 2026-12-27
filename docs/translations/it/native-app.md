@@ -1839,9 +1839,10 @@ L'app invia `attestation: { "format", "data" }` nel completamento, con `format` 
 `MaximumAttestationBytes`. Tasselli non ne interpreta nulla: il tuo verificatore
 riceve il soggetto, il client, la piattaforma, la chiave pubblica, il messaggio di
 registrazione, il formato e i byte dell'evidenza, e restituisce accettato o no con
-un verdetto di 1-64 caratteri `[a-z0-9.-]`. L'evidenza deve impegnarsi sull'SHA-256
-del messaggio di registrazione (la sfida di Android Key Attestation o l'hash dei dati
-del client di App Attest). Il verdetto è salvato sulla chiave e mostrato come
+un verdetto di 1-64 caratteri `[a-z0-9.-]`. L'evidenza deve impegnarsi sul messaggio di
+registrazione, e il tuo verificatore deve controllare anche che riguardi `PublicKey`: il
+messaggio non contiene la chiave. Il modo cambia con la piattaforma, come si vede sotto.
+Il verdetto è salvato sulla chiave e mostrato come
 `attestation` in `GET /factors`.
 
 Su Android, chiedi l'attestazione quando generi la chiave, dopo l'avvio, così la
@@ -1857,31 +1858,40 @@ val chain = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 // Invia i certificati con una codifica che il tuo verificatore legge, con format "android-key".
 ```
 
+Il tuo verificatore confronta la sfida con l'SHA-256 di `Message`, e la chiave pubblica
+del primo certificato con `PublicKey`, byte per byte. Senza questo confronto la catena può
+descrivere una chiave diversa da quella che si registra.
+
 Key Attestation descrive la chiave registrata stessa: protetta da hardware o
 StrongBox, autenticazione dell'utente richiesta, e il pacchetto e il certificato di
 firma dell'app.
 
 Su iOS, App Attest attesta una chiave App Attest separata, non una chiave del Secure
-Enclave scelta dall'app. Esistono due formati: `apple-app-attest`, l'attestazione
-una tantum di una nuova chiave App Attest sul messaggio di registrazione, e
-`apple-app-assert`, un'asserzione sul messaggio di registrazione di una chiave App
-Attest che il tuo verificatore già possiede:
+Enclave scelta dall'app. Perciò l'app firma il messaggio insieme alla chiave pubblica che
+registra, e il verificatore calcola lo stesso hash da `Message` e `PublicKey`. Esistono due
+formati: `apple-app-attest`, l'attestazione una tantum di una nuova chiave App Attest su
+quell'hash, e `apple-app-assert`, un'asserzione sullo stesso hash di una chiave App Attest
+che il tuo verificatore già possiede:
 
 ```swift
 import CryptoKit
 import DeviceCheck
 
-func attest(message: String) async throws -> [String: String] {
+// publicKey: i 91 byte che il completamento invia come "publicKey".
+func attest(message: String, publicKey: Data) async throws -> [String: String] {
     let service = DCAppAttestService.shared
     let attestKey = try await service.generateKey()
-    let hash = Data(SHA256.hash(data: Data(base64URL: message)!))
+    let hash = Data(SHA256.hash(data: Data(base64URL: message)! + publicKey))
     let object = try await service.attestKey(attestKey, clientDataHash: hash)
     return ["format": "apple-app-attest", "data": object.base64URL]
 }
 ```
 
 Entrambi provano che un'istanza genuina dell'app su un dispositivo genuino ha inviato
-la registrazione, non come è stata creata la chiave del dispositivo. Play Integrity
+la registrazione di questa chiave, non come è stata creata la chiave del dispositivo.
+Tasselli non legge l'evidenza, quindi l'hash è un accordo tra la tua app e il tuo
+verificatore. Se le app in uso calcolano l'hash del solo messaggio, per un periodo fai
+accettare entrambi al verificatore, con un verdetto diverso per ciascuno. Play Integrity
 dà un verdetto sull'app e sul dispositivo, non sulla chiave.
 
 ### Gestisci gli errori della chiave del dispositivo

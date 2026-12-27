@@ -1795,8 +1795,9 @@ The app sends `attestation: { "format", "data" }` on the completion, with `forma
 `MaximumAttestationBytes`. Tasselli parses none of it: your verifier receives the
 subject, client, platform, public key, enroll message, format and evidence bytes,
 and returns accepted or not with a verdict of 1 to 64 characters of `[a-z0-9.-]`.
-The evidence must commit to the SHA-256 of the enroll message (the Android Key
-Attestation challenge or the App Attest client data hash). The verdict is stored on
+The evidence must commit to the enroll message, and your verifier must also check that
+it is about `PublicKey`: the message does not contain the key. How differs by platform,
+as shown below. The verdict is stored on
 the key and shown as `attestation` in `GET /factors`.
 
 On Android, ask for attestation when you generate the key, after the begin so the
@@ -1812,29 +1813,38 @@ val chain = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 // Send the certificates in an encoding your verifier reads, with format "android-key".
 ```
 
+Your verifier checks the challenge against the SHA-256 of `Message`, and compares the
+public key of the first certificate with `PublicKey`, byte for byte. Without that
+comparison the chain can describe another key than the one being enrolled.
+
 Key Attestation describes the enrolled key itself: hardware or StrongBox backed, user
 authentication required, and the app's package and signing certificate.
 
 On iOS, App Attest attests a separate App Attest key, not a Secure Enclave key of the
-app's own choosing. Two formats exist: `apple-app-attest`, the one-time attestation of
-a new App Attest key over the enroll message, and `apple-app-assert`, an assertion
-over the enroll message by an App Attest key your verifier already holds:
+app's own choosing. So the app signs the message together with the public key it
+enrolls, and the verifier computes the same hash from `Message` and `PublicKey`. Two
+formats exist: `apple-app-attest`, the one-time attestation of a new App Attest key over
+that hash, and `apple-app-assert`, an assertion over it by an App Attest key your
+verifier already holds:
 
 ```swift
 import CryptoKit
 import DeviceCheck
 
-func attest(message: String) async throws -> [String: String] {
+// publicKey: the 91 bytes the completion sends as "publicKey".
+func attest(message: String, publicKey: Data) async throws -> [String: String] {
     let service = DCAppAttestService.shared
     let attestKey = try await service.generateKey()
-    let hash = Data(SHA256.hash(data: Data(base64URL: message)!))
+    let hash = Data(SHA256.hash(data: Data(base64URL: message)! + publicKey))
     let object = try await service.attestKey(attestKey, clientDataHash: hash)
     return ["format": "apple-app-attest", "data": object.base64URL]
 }
 ```
 
-Either proves that a genuine app instance on a genuine device sent the enrollment,
-not how the device key was created. Play Integrity gives a verdict on the app and
+Either proves that a genuine app instance on a genuine device sent the enrollment of
+this key, not how the device key was created. Tasselli does not read the evidence, so the
+hash is an agreement between your app and your verifier. If apps in use hash the message
+alone, let the verifier accept both for a while, with a different verdict for each. Play Integrity gives a verdict on the app and
 the device, not on the key.
 
 ### Handle device key errors

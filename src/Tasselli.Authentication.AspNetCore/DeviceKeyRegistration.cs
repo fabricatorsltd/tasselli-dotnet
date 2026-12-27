@@ -8,8 +8,9 @@ namespace Tasselli.Authentication.AspNetCore;
 
 /// <summary>
 /// The host's verdict on the attestation evidence of a device key enrollment.
-/// Tasselli parses none of the evidence; it must commit to the SHA-256 of the
-/// enroll message. An exception or a timeout (10 seconds) refuses the
+/// Tasselli parses none of the evidence; it must commit to the enroll message,
+/// and the verifier also checks that it is about PublicKey, which the message
+/// does not contain. An exception or a timeout (10 seconds) refuses the
 /// enrollment with Authentication.AttestationUnavailable.
 /// </summary>
 public interface IDeviceKeyAttestationVerifier
