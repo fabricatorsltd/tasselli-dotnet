@@ -29,6 +29,7 @@ internal static class RealtimeActivities
             RegistrationOutcome.Revoked => "revoked",
             RegistrationOutcome.Recheck => "recheck",
             RegistrationOutcome.RecheckRaised => "recheck_raised",
+            RegistrationOutcome.LimitReached => "limit_reached",
             _ => "unknown",
         };
 

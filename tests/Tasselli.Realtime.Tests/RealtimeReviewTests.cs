@@ -313,6 +313,53 @@ public sealed class RealtimeReviewTests
         await Task.CompletedTask;
     }
 
+    [Fact]
+    public async Task AConnectionOverTheLimitClosesUntilAnotherOneLeaves()
+    {
+        await using var data =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await data.InitializeAsync();
+        await using RealtimeHost host = await RealtimeHost.StartAsync(
+            data.Store,
+            data.Clock,
+            configure: options =>
+            {
+                options.ReauthenticationInterval = null;
+                options.MaximumConnectionsPerSession = 1;
+            }
+        );
+        Session session = await host.LoginAsync(Alice);
+        await using (await host.ConnectAsync(session))
+        {
+            await CountAsync(host, 1);
+            Exception? refused = await StartAsync(host.Open(session));
+
+            Assert.NotNull(refused);
+            Assert.DoesNotContain(
+                "Authentication.SessionRevoked",
+                refused.Message,
+                StringComparison.Ordinal
+            );
+            Assert.Equal(1, host.Registry.Count);
+        }
+        await CountAsync(host, 0);
+
+        await using Watch next = await host.ConnectAsync(session);
+        await CountAsync(host, 1);
+    }
+
+    // The client may be connected before the hub registers it.
+    private static async Task CountAsync(RealtimeHost host, int expected)
+    {
+        using var timeout = new CancellationTokenSource(
+            TimeSpan.FromSeconds(30)
+        );
+        while (host.Registry.Count != expected)
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+    }
+
     private static async Task<Exception?> StartAsync(Watch watch)
     {
         await using (watch)

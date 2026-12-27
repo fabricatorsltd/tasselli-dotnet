@@ -170,6 +170,14 @@ internal sealed class RealtimeSessionFilter(
                 "tasselli.realtime.registration",
                 RealtimeActivities.Name(outcome)
             );
+            if (outcome == RegistrationOutcome.LimitReached)
+            {
+                // Unnamed close: the client may retry, and finds a place once
+                // another connection has closed.
+                throw new InvalidOperationException(
+                    "The session or its person has too many connections."
+                );
+            }
             if (
                 outcome
                 is RegistrationOutcome.Recheck

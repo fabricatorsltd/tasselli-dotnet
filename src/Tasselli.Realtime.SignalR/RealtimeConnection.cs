@@ -51,6 +51,9 @@ internal sealed class RealtimeConnection
     internal string[] AccountKeys =>
         ActorKey is null ? [SubjectKey] : [SubjectKey, ActorKey];
 
+    // Who opened it: the staff account in an impersonation.
+    internal string PersonKey => ActorKey ?? SubjectKey;
+
     // The access ticket's expiry; the hub's expiry close ends it there. A
     // long polling handshake context carries no authenticate result, so the
     // first successful check fills it in.

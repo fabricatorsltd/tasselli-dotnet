@@ -40,6 +40,12 @@ public sealed class RealtimeConnectionRegistry
             description: "Tombstones dropped at the capacity; the next window authenticates every registering connection again."
         );
 
+    private static readonly Counter<long> Refused =
+        Telemetry.CreateCounter<long>(
+            "tasselli.realtime.connections_refused",
+            description: "Hub connections closed as they connected because their session or person had too many."
+        );
+
     private readonly Lock _gate = new();
     private readonly Dictionary<string, RealtimeConnection> _connections = new(
         StringComparer.Ordinal
@@ -60,6 +66,8 @@ public sealed class RealtimeConnectionRegistry
     private readonly TimeProvider _clock;
     private readonly TimeSpan _lifetime;
     private readonly int _capacity;
+    private readonly int _perSession;
+    private readonly int _perPerson;
     private DateTimeOffset _overflowUntil = DateTimeOffset.MinValue;
 
     /// <summary>The registered connections.</summary>
@@ -94,6 +102,8 @@ public sealed class RealtimeConnectionRegistry
         }
         _clock = clock;
         _capacity = options.Value.TombstoneCapacity;
+        _perSession = options.Value.MaximumConnectionsPerSession;
+        _perPerson = options.Value.MaximumConnectionsPerPerson;
         _lifetime =
             (hubs.Value.HandshakeTimeout ?? TimeSpan.FromSeconds(15))
             + TimeSpan.FromSeconds(15);
@@ -175,11 +185,15 @@ public sealed class RealtimeConnectionRegistry
             DateTimeOffset now = _clock.GetUtcNow();
             Purge(now);
             RemoveLocked(connection.ConnectionId);
-            _connections[connection.ConnectionId] = connection;
-            Index(_bySession, connection.SessionKey).Add(connection);
-            foreach (string key in connection.AccountKeys)
+            bool full = FullLocked(connection);
+            if (!full)
             {
-                Index(_bySubject, key).Add(connection);
+                _connections[connection.ConnectionId] = connection;
+                Index(_bySession, connection.SessionKey).Add(connection);
+                foreach (string key in connection.AccountKeys)
+                {
+                    Index(_bySubject, key).Add(connection);
+                }
             }
             // A session tombstone never compares instants: the end was taken
             // before its commit, and the handshake may have read the row
@@ -199,6 +213,7 @@ public sealed class RealtimeConnectionRegistry
                     value.SubjectKey == connection.SubjectKey && !value.Recheck
                 ) == true
                     ? RegistrationOutcome.Revoked
+                : full ? RegistrationOutcome.LimitReached
                 : subjects.Any(value =>
                     value.KeepSessionKey != connection.SessionKey
                 )
@@ -212,7 +227,11 @@ public sealed class RealtimeConnectionRegistry
                     ? RegistrationOutcome.RecheckRaised
                 : RegistrationOutcome.Admitted;
         }
-        if (outcome != RegistrationOutcome.Admitted)
+        if (outcome == RegistrationOutcome.LimitReached)
+        {
+            Refused.Add(1);
+        }
+        else if (outcome != RegistrationOutcome.Admitted)
         {
             TombstoneHits.Add(1);
         }
@@ -314,6 +333,26 @@ public sealed class RealtimeConnectionRegistry
         }
     }
 
+    // The open connections only: a place is free again when its connection
+    // closes, or when the hub finds it lost. The connections of a staff
+    // member who impersonates a person are indexed under both and count for
+    // the staff member.
+    private bool FullLocked(RealtimeConnection connection)
+    {
+        string person = connection.PersonKey;
+        return _bySession.TryGetValue(
+                connection.SessionKey,
+                out HashSet<RealtimeConnection>? session
+            )
+                && session.Count >= _perSession
+            || _bySubject.TryGetValue(
+                person,
+                out HashSet<RealtimeConnection>? open
+            )
+                && open.Count >= _perPerson
+                && open.Count(value => value.PersonKey == person) >= _perPerson;
+    }
+
     private void RemoveLocked(string connectionId)
     {
         if (_connections.Remove(connectionId, out RealtimeConnection? removed))
@@ -403,4 +442,5 @@ internal enum RegistrationOutcome
     Revoked,
     Recheck,
     RecheckRaised,
+    LimitReached,
 }

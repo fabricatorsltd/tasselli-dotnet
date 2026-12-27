@@ -16,6 +16,12 @@ public sealed class TasselliRealtimeOptions
     /// <summary>Most session end tombstones kept at once, 100 to 1 000 000; when full the oldest is dropped and connections that register in the next window are authenticated again. Default 10 000.</summary>
     public int TombstoneCapacity { get; set; } = 10_000;
 
+    /// <summary>Most open hub connections of one session in this process, 1 to 1 000 000; one more is closed as it connects. Default 200.</summary>
+    public int MaximumConnectionsPerSession { get; set; } = 200;
+
+    /// <summary>Most open hub connections of one person in this process, in every session, 1 to 1 000 000; an impersonation counts for the staff member. Default 1000.</summary>
+    public int MaximumConnectionsPerPerson { get; set; } = 1000;
+
     internal bool IsValid() =>
         (
             ReauthenticationInterval is null
@@ -23,7 +29,9 @@ public sealed class TasselliRealtimeOptions
                 && ReauthenticationInterval <= TimeSpan.FromHours(1)
         )
         && Enum.IsDefined(ReauthenticationMode)
-        && TombstoneCapacity is >= 100 and <= 1_000_000;
+        && TombstoneCapacity is >= 100 and <= 1_000_000
+        && MaximumConnectionsPerSession is >= 1 and <= 1_000_000
+        && MaximumConnectionsPerPerson is >= 1 and <= 1_000_000;
 }
 
 /// <summary>How the periodic check authenticates a connection again.</summary>

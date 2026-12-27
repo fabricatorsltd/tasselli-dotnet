@@ -298,6 +298,68 @@ public sealed class RealtimeRegistryTests
     }
 
     [Fact]
+    public void ASessionAndAPersonHoldSoManyConnectionsAndGetThePlacesBack()
+    {
+        RealtimeConnectionRegistry registry = Registry(
+            perSession: 2,
+            perPerson: 3
+        );
+        var user = new AuthenticationSubject("tests", Guid.NewGuid());
+        var other = new AuthenticationSubject("tests", Guid.NewGuid());
+        var session = Guid.NewGuid();
+        Caller first = Register(registry, user, session);
+        Register(registry, user, session);
+        Assert.Equal(
+            RegistrationOutcome.LimitReached,
+            Outcome(registry, user, session)
+        );
+        // A refused connection holds no place.
+        Assert.Equal(2, registry.Count);
+
+        Register(registry, user, Guid.NewGuid());
+        Assert.Equal(
+            RegistrationOutcome.LimitReached,
+            Outcome(registry, user, Guid.NewGuid())
+        );
+        Register(registry, other, Guid.NewGuid());
+
+        registry.Remove(first.ConnectionId);
+        Register(registry, user, session);
+
+        // An ended session still answers that it ended.
+        registry.Apply(End(user, session));
+        Assert.Equal(
+            RegistrationOutcome.Revoked,
+            Outcome(registry, user, session)
+        );
+    }
+
+    [Fact]
+    public void AnImpersonationCountsForTheStaffMember()
+    {
+        RealtimeConnectionRegistry registry = Registry(perPerson: 1);
+        var user = new AuthenticationSubject("tests", Guid.NewGuid());
+        var staff = new AuthenticationSubject("tests", Guid.NewGuid());
+        RegistrationOutcome Impersonate() =>
+            registry.Register(
+                RealtimeConnection.From(
+                    new Caller(
+                        Guid.NewGuid().ToString("N"),
+                        Principal(user, Guid.NewGuid(), actor: staff)
+                    )
+                )!
+            );
+
+        Assert.Equal(RegistrationOutcome.Admitted, Impersonate());
+        Assert.Equal(RegistrationOutcome.LimitReached, Impersonate());
+        Register(registry, user, Guid.NewGuid());
+        Assert.Equal(
+            RegistrationOutcome.LimitReached,
+            Outcome(registry, staff, Guid.NewGuid())
+        );
+    }
+
+    [Fact]
     public void InvalidOptionsAreRefused()
     {
         foreach (
@@ -309,6 +371,8 @@ public sealed class RealtimeRegistryTests
                 },
                 new() { ReauthenticationInterval = TimeSpan.FromHours(2) },
                 new() { TombstoneCapacity = 99 },
+                new() { MaximumConnectionsPerSession = 0 },
+                new() { MaximumConnectionsPerPerson = 1_000_001 },
                 new()
                 {
                     ReauthenticationMode = (RealtimeReauthenticationMode)7,
@@ -384,11 +448,18 @@ public sealed class RealtimeRegistryTests
 
     private RealtimeConnectionRegistry Registry(
         int capacity = 10_000,
-        TimeSpan? handshake = null
+        TimeSpan? handshake = null,
+        int perSession = 200,
+        int perPerson = 1000
     ) =>
         new(
             Options.Create(
-                new TasselliRealtimeOptions { TombstoneCapacity = capacity }
+                new TasselliRealtimeOptions
+                {
+                    TombstoneCapacity = capacity,
+                    MaximumConnectionsPerSession = perSession,
+                    MaximumConnectionsPerPerson = perPerson,
+                }
             ),
             Options.Create(new HubOptions { HandshakeTimeout = handshake }),
             _clock
