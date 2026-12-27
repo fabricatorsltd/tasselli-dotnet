@@ -89,11 +89,11 @@ public sealed class TenantCatalogModelTests
     }
 
     [Fact]
-    public Task Ids_that_differ_only_in_case_are_two_tenants() =>
+    public Task Stored_ids_that_differ_only_in_case_stay_two_tenants() =>
         CaseAsync(server: false);
 
     [PostgresFact, Trait("Category", "Postgres")]
-    public Task Ids_that_differ_only_in_case_are_two_tenants_on_the_test_server() =>
+    public Task Stored_ids_that_differ_only_in_case_stay_two_tenants_on_the_test_server() =>
         CaseAsync(server: true);
 
     [Fact]

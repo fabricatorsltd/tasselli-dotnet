@@ -11,6 +11,7 @@ public sealed class TenantProvisioningException : InvalidOperationException
     internal const string LeaseLost = "LeaseLost";
     internal const string Retired = "Retired";
     internal const string OtherOrigin = "OtherOrigin";
+    internal const string IdInUse = "IdInUse";
     internal const string IndexInUse = "IndexInUse";
     internal const string NoIndexLeft = "NoIndexLeft";
     internal const string OtherConnections = "OtherConnections";

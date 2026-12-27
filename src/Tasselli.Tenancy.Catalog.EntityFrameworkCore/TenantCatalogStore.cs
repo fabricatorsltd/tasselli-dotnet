@@ -263,19 +263,28 @@ internal sealed class TenantCatalogStore<TAccount>(
         CallAsync<TenantDatabaseRecord?>(
             async (context, token) =>
             {
-                DbSet<TenantDatabaseRecord> rows =
-                    context.Set<TenantDatabaseRecord>();
-                if (
-                    chosen is { } used
-                    && await rows.AnyAsync(row => row.Index == used, token)
-                )
+                // Retired ones too. One read for the ids and the highest index,
+                // so a tenant added after it takes the index first and this
+                // run reads again.
+                var rows = await context
+                    .Set<TenantDatabaseRecord>()
+                    .AsNoTracking()
+                    .Select(row => new { row.Index, row.TenantId })
+                    .ToListAsync(token);
+                if (rows.Exists(row => IsSimilar(row.TenantId, tenantId)))
+                {
+                    throw new TenantProvisioningException(
+                        TenantProvisioningException.IdInUse
+                    );
+                }
+                if (chosen is { } used && rows.Exists(row => row.Index == used))
                 {
                     throw new TenantProvisioningException(
                         TenantProvisioningException.IndexInUse
                     );
                 }
                 short highest = chosen is null
-                    ? await rows.MaxAsync(row => (short?)row.Index, token) ?? 0
+                    ? rows.Max(row => (short?)row.Index) ?? 0
                     : (short)0;
                 if (highest == short.MaxValue)
                 {
@@ -331,6 +340,16 @@ internal sealed class TenantCatalogStore<TAccount>(
                 return row;
             },
             cancellationToken
+        );
+
+    // Another id that some databases compare as equal, by letter case or
+    // spaces at the end. The same id is a tenant that another run just added.
+    private static bool IsSimilar(string stored, string tenantId) =>
+        !string.Equals(stored, tenantId, StringComparison.Ordinal)
+        && string.Equals(
+            stored.TrimEnd(' '),
+            tenantId.TrimEnd(' '),
+            StringComparison.OrdinalIgnoreCase
         );
 
     // Null when the row was changed after it was read.

@@ -200,8 +200,9 @@ public interface ITenantProvisioning
 /// message, or a reason of Tasselli: Busy, another operation works on the
 /// tenant; LeaseLost, another one took the tenant over or the catalog did not
 /// answer before the lease ended; Retired; OtherOrigin, a creation
-/// cannot go on with an adoption nor the reverse; IndexInUse; NoIndexLeft, after
-/// 32,767; OtherConnections, the tenant is adopted already with other ones;
+/// cannot go on with an adoption nor the reverse; IdInUse, a tenant has an id
+/// that differs only in letter case or in spaces at the end; IndexInUse;
+/// NoIndexLeft, after 32,767; OtherConnections, the tenant is adopted already with other ones;
 /// ConnectionMissing, a role of RequiredAccess has none; NotEmpty, the new
 /// database has tables and no identity row; IdentityMissing; Identity, it is the
 /// database of another tenant; Schema, it is below RequiredSchemaVersion;

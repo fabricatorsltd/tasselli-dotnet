@@ -68,6 +68,14 @@ public sealed class TenantOperationsTests
     }
 
     [Fact]
+    public Task An_id_like_the_one_of_a_tenant_is_refused() =>
+        SimilarAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task An_id_like_the_one_of_a_tenant_is_refused_on_the_test_server() =>
+        SimilarAsync(server: true);
+
+    [Fact]
     public async Task A_creation_and_an_adoption_never_go_on_with_each_other()
     {
         await using ProvisioningFixture fixture =
@@ -679,6 +687,33 @@ public sealed class TenantOperationsTests
                 >()
                 .Value
         );
+    }
+
+    private static async Task SimilarAsync(bool server)
+    {
+        await using ProvisioningFixture fixture =
+            await ProvisioningFixture.CreateAsync(server);
+        await fixture.AddLegacyAsync("old");
+        ProvisioningProcess process = fixture.Process();
+        Assert.Null((await process.CreateAsync("team-7")).ErrorType);
+        Assert.Null(
+            (await process.CreateAsync("gone", TenantStart.Suspended)).ErrorType
+        );
+        await process.Provisioning.RetireAsync("gone", CancellationToken.None);
+
+        foreach (string id in new[] { "Team-7", "team-7 ", "GONE" })
+        {
+            Assert.Equal(new(id, 0, "IdInUse"), await process.CreateAsync(id));
+            Assert.Equal(
+                new(id, 0, "IdInUse"),
+                await process.AdoptAsync(id, 9, fixture.ConnectionsOf("old"))
+            );
+        }
+
+        Assert.Equal(2, await fixture.CountAsync<TenantDatabaseRecord>());
+        // The tenant itself, and an id that differs in more, go on.
+        Assert.Null((await process.CreateAsync("team-7")).ErrorType);
+        Assert.Null((await process.CreateAsync("team-70")).ErrorType);
     }
 
     private static async Task AdoptAsync(bool server)

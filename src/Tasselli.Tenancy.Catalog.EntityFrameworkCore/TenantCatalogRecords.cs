@@ -78,8 +78,9 @@ internal sealed class TenantDatabaseRecord
         }
     } = "";
 
-    // Set with TenantId. The unique key uses it, so ids that differ only in
-    // case are two tenants on every database, whatever the column collation.
+    // Set with TenantId. The unique key uses it, so an id finds its own row on
+    // every database, whatever the column collation. A new id that differs from
+    // a stored one only in case or spaces at the end is refused before.
     public string TenantIdHash { get; set; } = TenantIdHashes.Of("");
     public TenantState State { get; set; }
     public TenantProvisioningStep Step { get; set; }

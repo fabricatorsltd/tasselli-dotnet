@@ -98,7 +98,8 @@
   checks that a database belongs to the tenant before it is migrated. Use it only in a
   separate process with a login that writes the catalog. An operation that is refused
   says why: `ErrorType` of its result, or `Reason` of `TenantProvisioningException`.
-  With the audit trail registered, each change of a tenant adds an entry in the same
+  A new id that differs from a known one only in letter case or in spaces at the end
+  is refused with `IdInUse`. With the audit trail registered, each change of a tenant adds an entry in the same
   transaction. A host that does not call it sees no change.
 - Add a connection test for the sign-in providers of `AddTasselliExternalProviders`. An
   administrator makes a real sign-in at the provider, also while it is disabled, and

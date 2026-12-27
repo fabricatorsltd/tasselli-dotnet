@@ -935,13 +935,13 @@ public sealed class TenantProvisioningTests
         });
 
         TenantProvisioningResult created = await process.CreateAsync("a");
-        TenantProvisioningResult second = await process.CreateAsync("A");
+        TenantProvisioningResult second = await process.CreateAsync("b");
 
         Assert.Equal(new("a", 7, null), created);
-        Assert.Equal(new("A", 7, null), second);
+        Assert.Equal(new("b", 7, null), second);
         TenantDatabaseRecord row = await fixture.RowAsync("a");
         Assert.Equal(1, row.Index);
-        Assert.Equal(2, (await fixture.RowAsync("A")).Index);
+        Assert.Equal(2, (await fixture.RowAsync("b")).Index);
         Assert.Equal(TenantState.Active, row.State);
         Assert.False(row.Adopted);
         Assert.Null(row.LeaseExpiresUtcTicks);
@@ -981,7 +981,7 @@ public sealed class TenantProvisioningTests
             options.RequiredSchemaVersion = 12
         );
         Assert.Equal("a", await application.OwnerInAsync("a"));
-        Assert.Equal("A", await application.OwnerInAsync("A"));
+        Assert.Equal("b", await application.OwnerInAsync("b"));
 
         // A second call finds a tenant that is ready.
         Assert.Equal(new("a", 7, null), await process.CreateAsync("a"));

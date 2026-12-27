@@ -106,7 +106,8 @@
   processo interrotto, e controlla che un database appartenga al tenant prima di
   migrarlo. Usalo solo in un processo separato con un login che scrive il catalogo.
   Un'operazione rifiutata dice perché: `ErrorType` del suo risultato, o `Reason` di
-  `TenantProvisioningException`. Con l'audit trail registrato, ogni modifica di un
+  `TenantProvisioningException`. Un nuovo id diverso da uno noto solo per le
+  maiuscole o per gli spazi finali è rifiutato con `IdInUse`. Con l'audit trail registrato, ogni modifica di un
   tenant aggiunge una voce nella stessa transazione. Un host che non lo chiama non
   vede cambiamenti.
 - Aggiunge una prova di connessione per i provider di accesso di

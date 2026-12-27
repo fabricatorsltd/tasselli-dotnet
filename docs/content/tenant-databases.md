@@ -344,6 +344,7 @@ of these reasons:
 | `Busy`, `LeaseLost` | Another run holds the tenant, or this one lost it |
 | `Retired` | The id belongs to a retired tenant |
 | `OtherOrigin` | A creation cannot go on with an adoption, nor the reverse |
+| `IdInUse` | A tenant, active or retired, has an id that differs only in letter case or in spaces at the end |
 | `IndexInUse`, `NoIndexLeft` | The index is taken; all 32,767 are used |
 | `OtherConnections` | The tenant is adopted already, with other connections |
 | `ConnectionMissing` | A role of `RequiredAccess` has no connection |

@@ -49,6 +49,12 @@ is compared exactly. Entering the same tenant again is allowed. Entering another
 one from inside a tenant throws `InvalidOperationException`: end the first one
 before you enter the next.
 
+Give no tenant an id that differs from another one only in letter case or in
+spaces at the end, because some databases compare the two as equal. The
+[tenant catalog](doc:tenant-databases) refuses the second one. Tasselli's stores
+compare the id again after a read: a row of the other tenant is not found, and a
+write that meets one fails.
+
 ### A request
 
 Call `UseTasselliTenant` after `UseAuthentication` and `UseAuthorization`, and

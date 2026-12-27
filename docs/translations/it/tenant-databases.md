@@ -350,6 +350,7 @@ di un errore dell'audit, oppure uno di questi motivi:
 | `Busy`, `LeaseLost` | Un'altra esecuzione tiene il tenant, o questa lo ha perso |
 | `Retired` | L'id appartiene a un tenant ritirato |
 | `OtherOrigin` | Una creazione non può proseguire con un'adozione, né il contrario |
+| `IdInUse` | Un tenant, attivo o ritirato, ha un id diverso solo per le maiuscole o per gli spazi finali |
 | `IndexInUse`, `NoIndexLeft` | L'indice è occupato; tutti i 32.767 sono usati |
 | `OtherConnections` | Il tenant è già adottato, con altre connessioni |
 | `ConnectionMissing` | Un ruolo di `RequiredAccess` non ha una connessione |
