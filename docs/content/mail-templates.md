@@ -192,8 +192,8 @@ await transport.SubmitAsync(
   subject each run of control, format and line or paragraph separator characters,
   such as a line break, a bidirectional override or an invisible joiner in a name,
   becomes one space, so the subject is always one line. An emoji built from several
-  others shows as its parts. A subject that is then blank or longer than 998
-  characters is rejected.
+  others shows as its parts. A subject longer than 500 characters is cut there, and
+  a blank one is rejected.
 - The HTML body renders with the row's `HtmlKind`: `Html` escapes values, and
   `HtmlExplicitEscaping` leaves escaping to the template's `html.escape` calls.
 - `LocalizedMail` carries the resolved `Locale` and `Revision` for audit.

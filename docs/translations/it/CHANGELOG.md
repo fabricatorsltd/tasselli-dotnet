@@ -686,6 +686,9 @@
   valore (RFC 0023).
 - Con l'audit trail, la voce di un workflow creato con il seed o pubblicato ha
   `definition-sha256`, lo SHA-256 della definizione conservata (RFC 0023).
+- L'oggetto generato di una mail più lungo di 500 caratteri viene tagliato invece di
+  far fallire l'invio. `LocalizedMailTemplates.MaximumSubjectLength` è 500, il limite
+  di ogni trasporto.
 
 ## 0.39.2 (2026-12-24)
 

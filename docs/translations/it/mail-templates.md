@@ -202,8 +202,8 @@ await transport.SubmitAsync(
   Nell'oggetto generato ogni sequenza di caratteri di controllo, di formato e
   separatori di riga o di paragrafo, come un a capo, un override bidirezionale o un
   unificatore invisibile in un nome, diventa uno spazio, quindi l'oggetto è sempre
-  una sola riga. Una emoji composta da più emoji si vede scomposta. Un oggetto che a
-  quel punto è vuoto o più lungo di 998 caratteri viene rifiutato.
+  una sola riga. Una emoji composta da più emoji si vede scomposta. Un oggetto più
+  lungo di 500 caratteri viene tagliato lì, e uno vuoto viene rifiutato.
 - Il corpo HTML viene generato con l'`HtmlKind` della riga: `Html` applica
   l'escape ai valori, mentre `HtmlExplicitEscaping` lascia l'escape alle
   chiamate `html.escape` del template.

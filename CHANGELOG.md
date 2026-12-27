@@ -628,6 +628,8 @@
   (RFC 0023).
 - With the audit trail, the entry of a seeded or published workflow has
   `definition-sha256`, the SHA-256 of the stored definition (RFC 0023).
+- A rendered mail subject longer than 500 characters is cut instead of failing.
+  `LocalizedMailTemplates.MaximumSubjectLength` is 500, the limit of every transport.
 
 ## 0.39.2 (2026-12-24)
 

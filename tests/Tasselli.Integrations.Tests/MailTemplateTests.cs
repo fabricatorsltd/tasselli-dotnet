@@ -349,8 +349,9 @@ public sealed class MailTemplateTests
         {
             Assert.Equal(subject, (await InjectedAsync(name)).Subject);
         }
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            InjectedAsync(new string('a', 996))
+        Assert.Equal(
+            "Hi " + new string('a', 497),
+            (await InjectedAsync(new string('a', 996))).Subject
         );
 
         Task<LocalizedMail> InjectedAsync(string name) =>
@@ -410,10 +411,10 @@ public sealed class MailTemplateTests
     [Theory]
     [InlineData("\u200D", 1, false)]
     [InlineData(" \u200D\r\n ", 1, false)]
-    [InlineData("a", 998, true)]
-    [InlineData("a", 999, false)]
     [InlineData("\u200D", 1200, false)]
-    public async Task ASubjectWithoutTextOrTooLongStillFails(
+    [InlineData("a", 500, true)]
+    [InlineData("a", 5000, true)]
+    public async Task ASubjectWithoutTextFailsAndALongOneIsCut(
         string part,
         int times,
         bool passes
@@ -438,12 +439,50 @@ public sealed class MailTemplateTests
 
         if (passes)
         {
-            Assert.Equal(times, (await render).Subject.Length);
+            LocalizedMail mail = await render;
+            Assert.Equal(new string('a', 500), mail.Subject);
+            // What a transport composes takes the same subject.
+            MailMessageComposer
+                .Create(
+                    mail.ToOutgoingMail(
+                        "id@app.test",
+                        "noreply@app.test",
+                        ["ada@example.test"]
+                    )
+                )
+                .Dispose();
         }
         else
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => render);
         }
+    }
+
+    [Fact]
+    public async Task ACutSubjectKeepsItsTextAndWholeCharacters()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        var store = new EfMailTemplateStore<PrimitivesContext>(f);
+        await SaveAsync(store, "en", "{{ Name }}");
+        using var renderer = new ScribanTemplateRenderer();
+        var templates = new LocalizedMailTemplates(store, renderer, Locales);
+
+        async Task<string> SubjectAsync(string name) =>
+            (
+                await templates.RenderAsync(
+                    "qa",
+                    "welcome",
+                    "en",
+                    JsonSerializer.SerializeToElement(new { Name = name })
+                )
+            ).Subject;
+
+        Assert.Equal(
+            new string('a', 499),
+            await SubjectAsync(new string('a', 499) + "\U0001F600 and more")
+        );
+        Assert.Equal("Ada", await SubjectAsync(new string(' ', 600) + "Ada"));
     }
 
     // What counts is the length of the line that is sent.

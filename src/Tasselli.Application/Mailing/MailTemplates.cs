@@ -258,7 +258,8 @@ public sealed partial class LocalizedMailTemplates(
     MailTemplateLocales locales
 )
 {
-    public const int MaximumSubjectLength = 998;
+    /// <summary>The most characters of a subject. A longer rendered one is cut.</summary>
+    public const int MaximumSubjectLength = 500;
 
     private readonly IMailTextDeriver? _textDeriver;
     private readonly IMailTemplateVariants? _variants;
@@ -641,16 +642,25 @@ public sealed partial class LocalizedMailTemplates(
                 cancellationToken
             )
         );
-        if (
-            string.IsNullOrWhiteSpace(subject)
-            || subject.Length > MaximumSubjectLength
-        )
+        return string.IsNullOrWhiteSpace(subject)
+            ? throw new InvalidOperationException(
+                "A rendered mail subject must be one non-empty line."
+            )
+            : Cut(subject);
+    }
+
+    // A long value such as a name must not hold the mail back.
+    private static string Cut(string subject)
+    {
+        if (subject.Length <= MaximumSubjectLength)
         {
-            throw new InvalidOperationException(
-                "A rendered mail subject must be one non-empty line of at most 998 characters."
-            );
+            return subject;
         }
-        return subject;
+        string text = subject.Trim();
+        return text.Length <= MaximumSubjectLength ? text
+            : char.IsHighSurrogate(text[MaximumSubjectLength - 1])
+                ? text[..(MaximumSubjectLength - 1)]
+            : text[..MaximumSubjectLength];
     }
 
     // A value such as a name can bring a line break, a bidirectional override

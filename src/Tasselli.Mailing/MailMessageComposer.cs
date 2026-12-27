@@ -28,7 +28,7 @@ public static class MailMessageComposer
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(policy);
         Check(message.MessageId, 200);
-        Check(message.Subject, 500);
+        Check(message.Subject, LocalizedMailTemplates.MaximumSubjectLength);
         if (
             message.To.IsDefault
             || message.Cc.IsDefault
