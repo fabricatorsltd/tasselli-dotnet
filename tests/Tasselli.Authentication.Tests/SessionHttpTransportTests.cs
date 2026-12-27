@@ -117,6 +117,58 @@ public sealed class SessionHttpTransportTests
         Rejected(() => transport.ReadClient(http, SessionProfile.Browser));
     }
 
+    // Another case, a character before the name, or the name inside another
+    // value: these are other cookies, and the session is read beside them.
+    [Theory]
+    [InlineData("{1}={0}")]
+    [InlineData("\u00A0{2}={0}")]
+    [InlineData("\u00E9{2}={0}")]
+    [InlineData("other=x,{2}={0}")]
+    public void BrowserReadIgnoresACookieOfAnotherName(string format)
+    {
+        SessionHttpTransport transport = Transport();
+        DefaultHttpContext mine = Http();
+        SessionClient expected = transport.BeginBrowser(mine);
+        DefaultHttpContext second = Http();
+        transport.BeginBrowser(second);
+        string own = BindingCookie(transport, mine);
+        string name = transport.BindingCookie;
+        string other = string.Format(
+            System.Globalization.CultureInfo.InvariantCulture,
+            format,
+            BindingCookie(transport, second)[(name.Length + 1)..],
+            name.ToUpperInvariant(),
+            name
+        );
+
+        foreach (
+            string header in new[] { own + "; " + other, other + "; " + own }
+        )
+        {
+            DefaultHttpContext http = Http();
+            http.Request.Headers.Cookie = header;
+            Assert.Equal(
+                expected.Binding,
+                transport.ReadClient(http, SessionProfile.Browser).Binding
+            );
+        }
+        DefaultHttpContext alone = Http();
+        alone.Request.Headers.Cookie = other;
+        Rejected(() => transport.ReadClient(alone, SessionProfile.Browser));
+    }
+
+    [Fact]
+    public void BrowserReadRefusesTheCookieInTwoHeaders()
+    {
+        SessionHttpTransport transport = Transport();
+        DefaultHttpContext first = Http();
+        transport.BeginBrowser(first);
+        string cookie = BindingCookie(transport, first);
+        DefaultHttpContext http = Http();
+        http.Request.Headers.Cookie = new(["a=b;\t" + cookie, cookie]);
+        Rejected(() => transport.ReadClient(http, SessionProfile.Browser));
+    }
+
     [Fact]
     public void BrowserWriteRequiresAnOrigin()
     {

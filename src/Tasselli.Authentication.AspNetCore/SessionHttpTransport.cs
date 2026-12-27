@@ -688,19 +688,32 @@ public sealed class SessionHttpTransport(
 
     private static string? Cookie(HttpContext context, string name)
     {
-        int count = context
-            .Request.Headers.Cookie.ToString()
-            .Split(';')
-            .Count(value =>
-                value
-                    .TrimStart()
-                    .StartsWith(name + "=", StringComparison.Ordinal)
-            );
-        if (count > 1)
+        // Read from the header by the exact name: Request.Cookies compares
+        // names without their case.
+        string? found = null;
+        foreach (string? header in context.Request.Headers.Cookie)
         {
-            throw Denied();
+            foreach (string item in (header ?? "").Split(';'))
+            {
+                string pair = item.Trim(' ', '\t');
+                int end = pair.IndexOf('=', StringComparison.Ordinal);
+                if (
+                    end < 0
+                    || !pair.AsSpan(0, end)
+                        .TrimEnd(" \t")
+                        .Equals(name, StringComparison.Ordinal)
+                )
+                {
+                    continue;
+                }
+                if (found is not null)
+                {
+                    throw Denied();
+                }
+                found = pair[(end + 1)..].TrimStart(' ', '\t');
+            }
         }
-        return context.Request.Cookies[name];
+        return found is null ? null : Uri.UnescapeDataString(found);
     }
 
     private static void RequireNoCookies(HttpContext context)
