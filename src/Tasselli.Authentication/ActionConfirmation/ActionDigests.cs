@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Text;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Authentication.ActionConfirmation;
 
@@ -140,32 +140,12 @@ internal static class ActionDigests
                 .ThenBy(t => t.Id, StringComparer.Ordinal),
         ];
 
-    // Format characters (the soft hyphen, zero-width and bidirectional ones,
-    // the byte order mark, tags) and the other code points that Unicode lets a
-    // font leave out: the grapheme joiner, the Hangul fillers and the variation
-    // selectors.
     private static string WithoutInvisible(string text)
     {
         var builder = new StringBuilder(text.Length);
         foreach (Rune rune in text.EnumerateRunes())
         {
-            if (
-                Rune.GetUnicodeCategory(rune) != UnicodeCategory.Format
-                && rune.Value
-                    is not (
-                        0x034F
-                        or 0x115F
-                        or 0x1160
-                        or >= 0x180B
-                        and <= 0x180F
-                        or 0x3164
-                        or >= 0xFE00
-                        and <= 0xFE0F
-                        or 0xFFA0
-                        or >= 0xE0100
-                        and <= 0xE01EF
-                    )
-            )
+            if (!InvisibleText.IsInvisible(rune))
             {
                 builder.Append(rune.ToString());
             }

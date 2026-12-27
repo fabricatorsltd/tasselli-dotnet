@@ -34,7 +34,7 @@ public sealed partial class Email : IEquatable<Email>
             );
         }
 
-        if (!EmailPattern().IsMatch(value))
+        if (!EmailPattern().IsMatch(value) || InvisibleText.IsIn(value))
         {
             return Result<Email>.ValidationFailure(
                 Error.Failure("email.invalid_format", "Invalid email format.")
@@ -46,10 +46,11 @@ public sealed partial class Email : IEquatable<Email>
 
     // The backtracking engine is quadratic on inputs like "@@@...@" (40k chars took 4.6 s).
     // The non-backtracking engine matches in linear time.
-    // \z, not $: "$" also matches before a final newline. \s misses the control (Cc) and the
-    // invisible (Cf) characters; the rest would let a mail program read another or a second address.
+    // \z, not $: "$" also matches before a final newline. \s misses the control characters
+    // (Cc), and InvisibleText.IsIn refuses the invisible ones, which take two units at times; the
+    // rest would let a mail program read another or a second address.
     [GeneratedRegex(
-        @"\A[^\s\p{Cc}\p{Cf}<>,;]+@[^\s\p{Cc}\p{Cf}<>,;]+\.[^\s\p{Cc}\p{Cf}<>,;]{2,}\z",
+        @"\A[^\s\p{Cc}<>,;]+@[^\s\p{Cc}<>,;]+\.[^\s\p{Cc}<>,;]{2,}\z",
         RegexOptions.NonBacktracking
     )]
     private static partial Regex EmailPattern();
