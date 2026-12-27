@@ -130,6 +130,38 @@ public sealed class WebhookStoreShapeTests
         Assert.Null(index.Filter);
     }
 
+    // As the guide shows it: a host finds the tables by their names, without a
+    // type of the package, and the migration keeps its annotation.
+    [Fact]
+    public void AHostAnnotatesTheTablesThroughTheModel()
+    {
+        using var context = new AnnotatedContext(
+            Options<AnnotatedContext>("postgres")
+        );
+
+        CreateTableOperation[] tables =
+        [
+            .. context
+                .GetService<IMigrationsModelDiffer>()
+                .GetDifferences(
+                    null,
+                    context
+                        .GetService<IDesignTimeModel>()
+                        .Model.GetRelationalModel()
+                )
+                .OfType<CreateTableOperation>(),
+        ];
+
+        Assert.Equal(6, tables.Length);
+        Assert.All(
+            context.GetService<IDesignTimeModel>().Model.GetEntityTypes(),
+            entity => Assert.Equal("webhook_app", entity["App:Reader"])
+        );
+        Assert.All(tables, table =>
+            Assert.Equal("rows of one scope", table.Comment)
+        );
+    }
+
     [Fact]
     public void TheUniqueSourceKeyFitsTheSqlServerKeyLimit()
     {
@@ -252,6 +284,28 @@ public sealed class WebhookStoreShapeTests
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
             modelBuilder.ApplyTasselliWebhooks().ApplyTasselliWebhookGroups();
+    }
+
+    private sealed class AnnotatedContext(
+        DbContextOptions<AnnotatedContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyTasselliWebhooks("webhooks");
+            foreach (
+                IMutableEntityType entity in modelBuilder
+                    .Model.GetEntityTypes()
+                    .Where(entity => entity.GetSchema() == "webhooks")
+                    .ToArray()
+            )
+            {
+                modelBuilder
+                    .Entity(entity.ClrType)
+                    .HasAnnotation("App:Reader", "webhook_app")
+                    .ToTable(table => table.HasComment("rows of one scope"));
+            }
+        }
     }
 
     private sealed class CurrentContext(

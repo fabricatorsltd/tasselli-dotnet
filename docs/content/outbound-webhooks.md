@@ -774,6 +774,20 @@ give the old login back the rights you revoked.
 The script assumes the schema of `ApplyTasselliWebhooks("webhooks")` and the
 property names as column names; adjust both if yours differ.
 
+If you generate such scripts from annotations of your model, find the tables by
+their schema or by `GetTableName()`, such as `webhook_subscriptions`. The entity
+types of Tasselli are internal and their names can change; the table names are the
+contract:
+
+```csharp
+modelBuilder.ApplyTasselliWebhooks("webhooks");
+foreach (IMutableEntityType entity in modelBuilder.Model.GetEntityTypes()
+    .Where(entity => entity.GetSchema() == "webhooks").ToArray())
+{
+    modelBuilder.Entity(entity.ClrType).HasAnnotation("App:Reader", "webhook_app");
+}
+```
+
 PostgreSQL row-level security for the webhook
 tables:
 

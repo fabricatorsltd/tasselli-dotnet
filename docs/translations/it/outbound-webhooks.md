@@ -807,6 +807,20 @@ loro proprietario, e ridai al vecchio login i diritti che hai revocato.
 Lo script presuppone lo schema di `ApplyTasselliWebhooks("webhooks")` e i nomi
 delle proprietà come nomi di colonna; adattali se i tuoi sono diversi.
 
+Se generi script come questo dalle annotazioni del tuo modello, trova le tabelle
+dallo schema o da `GetTableName()`, come `webhook_subscriptions`. I tipi delle
+entità di Tasselli sono interni e i loro nomi possono cambiare; il contratto sono
+i nomi delle tabelle:
+
+```csharp
+modelBuilder.ApplyTasselliWebhooks("webhooks");
+foreach (IMutableEntityType entity in modelBuilder.Model.GetEntityTypes()
+    .Where(entity => entity.GetSchema() == "webhooks").ToArray())
+{
+    modelBuilder.Entity(entity.ClrType).HasAnnotation("App:Reader", "webhook_app");
+}
+```
+
 Row-level security di PostgreSQL per le tabelle dei webhook:
 
 ```sql
