@@ -182,10 +182,11 @@ rispedire alla cieca. Rispetta Retry-After e la policy di riconciliazione
 e idempotenza del prodotto. Un MessageId stabile supporta la
 correlazione, senza garantire la deduplicazione presso il provider.
 
-Per la posta in arrivo esistono contratti di lettura, cartella e cursore.
-Il polling Graph/IMAP, gli allegati in ingresso e la sincronizzazione via webhook
-richiedono implementazioni separate. Per configurare una casella come
-«connessa per la lettura» occorre verificare il flusso di lettura.
+Leggere una casella è separato dall'invio. Tasselli ha un lettore per IMAP, con gli
+allegati; il job di importazione e l'archivio dei messaggi spettano alla tua
+applicazione, e non c'è ancora un lettore per Microsoft Graph. Vedi
+[leggere una casella collegata](doc:reading-mailboxes). Un invio riuscito non dimostra
+che una casella si possa leggere.
 
 Prosegui con [contratto completo per la posta](doc:connected-mail),
 [esecuzione in background](doc:background-work),

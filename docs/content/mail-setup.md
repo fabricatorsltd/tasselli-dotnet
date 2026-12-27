@@ -161,9 +161,11 @@ uncertainty instead of blindly resending. Follow Retry-After and your own
 reconciliation/idempotency policy. A stable MessageId supports correlation but is
 not a provider-guaranteed deduplication key.
 
-Incoming mail is a separate boundary: reader/folder/cursor contracts exist, while
-Graph/IMAP polling, incoming attachments and webhook synchronization are not implemented.
-Do not configure a mailbox as "connected for reading" based only on successful send.
+Reading a mailbox is separate from sending. Tasselli has a reader for IMAP, with
+attachments; the import job and the message store belong to your application, and
+there is no reader for Microsoft Graph yet. See
+[read a connected mailbox](doc:reading-mailboxes). A successful send does not show
+that a mailbox can be read.
 
 Next: [full mail contract](doc:connected-mail), [background execution](doc:background-work),
 [MailKit API](doc:api.tasselli.mailing.mailkit) or
