@@ -591,6 +591,24 @@
   `HasWorkflowState`, and generate the migration. The state becomes a concurrency
   token, so every other save of the entity can meet `DbUpdateConcurrencyException`.
   Call `AddTasselliWorkflowStore` before `AddTasselliTenantRows`.
+- `InteractiveSessionOptions.MaximumSessions` counts the live sessions of a person in
+  one application, not in all of them. Upgrade notes: no change to make.
+- A used refresh token is recognized until its session ends, not only for its idle
+  time. Upgrade notes: its row stays that long, so the token table grows.
+- Of several impersonations started together from one staff session one starts; the
+  others answer 401 `Authentication.InvalidSession`. Upgrade notes: no change.
+- Endpoints authorized only by an `IAuthorizationRequirementData` are under the
+  antiforgery gate. Upgrade notes: send the token or `DisableAntiforgery`.
+- In a staff impersonation the writes of `MapTasselliNotifications` answer 409
+  `Impersonation.ActorRefused`. Upgrade notes: hide them there.
+- `CredentialService.IssueAsync` answers 409 with a `CredentialActor.Impersonator`.
+  Upgrade notes: set it where you allow impersonation.
+- `ApiKeyRecord.Revoke` accepts an instant before the creation of the key, from a node
+  whose clock is behind, and records the creation. Upgrade notes: no change to make.
+- Action confirmation reports a refused ticket, and writes its audit row, at most once
+  an hour on each node. Upgrade notes: no change to make.
+- A typed confirmation phrase is compared without the characters that nobody sees,
+  such as zero-width ones and soft hyphens. Upgrade notes: no change to make.
 
 ## 0.39.2 (2026-12-24)
 

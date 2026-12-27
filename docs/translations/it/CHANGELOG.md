@@ -637,6 +637,33 @@
   migrazione. Lo stato diventa un token di concorrenza, quindi ogni altro salvataggio
   dell'entità può incontrare `DbUpdateConcurrencyException`. Chiama
   `AddTasselliWorkflowStore` prima di `AddTasselliTenantRows`.
+- `InteractiveSessionOptions.MaximumSessions` conta le sessioni attive di una persona
+  in una sola applicazione, non in tutte. Note di aggiornamento: nessuna modifica da
+  fare.
+- Un refresh token già usato viene riconosciuto fino alla fine della sua sessione, non
+  solo per il suo tempo di inattività. Note di aggiornamento: la sua riga resta
+  altrettanto, quindi la tabella dei token di sessione cresce.
+- Di più impersonificazioni avviate insieme da una sessione dello staff ne parte una,
+  e le altre rispondono 401 `Authentication.InvalidSession`. Note di aggiornamento:
+  nessuna modifica da fare.
+- Il controllo antiforgery copre gli endpoint autorizzati solo da un attributo
+  `IAuthorizationRequirementData`. Note di aggiornamento: le loro scritture richiedono
+  il token, oppure `DisableAntiforgery`.
+- Le quattro scritture di `MapTasselliNotifications` rispondono 409
+  `Impersonation.ActorRefused` in un'impersonificazione dello staff. Note di
+  aggiornamento: nascondile lì; le letture funzionano.
+- `CredentialActor.Impersonator` nomina il membro dello staff, e
+  `CredentialService.IssueAsync` risponde allora 409. Note di aggiornamento: impostalo
+  dove permetti l'impersonificazione.
+- `ApiKeyRecord.Revoke` accetta un istante precedente alla creazione della chiave, da
+  un nodo con l'orologio indietro, e registra la creazione. Note di aggiornamento:
+  nessuna modifica da fare.
+- La conferma delle azioni segnala un ticket rifiutato una volta all'ora per persona e
+  azione su ogni nodo, e ne scrive la riga di audit una volta all'ora per ticket. Note
+  di aggiornamento: nessuna modifica da fare.
+- Una frase di conferma digitata si confronta senza i caratteri che nessuno vede, come
+  quelli a larghezza zero e i trattini morbidi. Note di aggiornamento: nessuna
+  modifica da fare.
 
 ## 0.39.2 (2026-12-24)
 
