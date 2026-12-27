@@ -148,12 +148,13 @@ key once, in a process that may write the ring:
 
 ```csharp
 IKeyManager keys = app.Services.GetRequiredService<IKeyManager>();
-keys.CreateNewKey(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(90));
+DateTimeOffset from = DateTimeOffset.UtcNow.AddDays(2);
+keys.CreateNewKey(from, from.AddDays(90));
 ```
 
-The other processes use it at their next refresh of the ring, within a day, or after a
-restart; restart them together, because one that has not read the new key cannot read
-what it protects. Do not delete or revoke the old key: what it protected needs it.
+It becomes the current key after two days. Every process reads the ring again within a
+day, so by then all of them can read what it protects, and the warning ends. Do not
+delete or revoke the old key: what it protected needs it.
 Values that must no longer depend on it are read and protected again by your product,
 and old copies of the database still hold that key in clear.
 

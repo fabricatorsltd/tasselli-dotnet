@@ -160,7 +160,7 @@ backend di archiviazione già distribuito, conserva o importa il ring
 esistente e il nome applicativo con una distribuzione del prodotto
 sottoposta a verifica.
 
-### A key ring stored in clear
+### Un key ring archiviato in chiaro
 
 Un certificato cifra solo le chiavi create dopo che lo aggiungi. Un key ring importato da
 un host che non lo aveva tiene le sue chiavi in chiaro, e quella corrente continua a
@@ -170,12 +170,12 @@ una volta una chiave nuova, in un processo che può scrivere il ring:
 
 ```csharp
 IKeyManager keys = app.Services.GetRequiredService<IKeyManager>();
-keys.CreateNewKey(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(90));
+DateTimeOffset from = DateTimeOffset.UtcNow.AddDays(2);
+keys.CreateNewKey(from, from.AddDays(90));
 ```
 
-Gli altri processi la usano alla loro prossima lettura del ring, entro un giorno, o dopo
-un riavvio; riavviali insieme, perché uno che non ha letto la chiave nuova non legge ciò
-che protegge. Non eliminare e non revocare la chiave vecchia: serve a ciò che ha
+Diventa la chiave corrente dopo due giorni. Ogni processo rilegge il ring entro un
+giorno, quindi allora tutti leggono ciò che protegge, e l'avviso finisce. Non eliminare e non revocare la chiave vecchia: serve a ciò che ha
 protetto. I valori che non devono più dipendere da lei vanno letti e protetti di nuovo
 dal prodotto, e le vecchie copie del database contengono ancora quella chiave in chiaro.
 
