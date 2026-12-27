@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Microsoft.AspNetCore.DataProtection;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.Secrets;
