@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Net;
 using Tasselli.Kernel.Security;
 
 namespace Tasselli.Authentication.AspNetCore;
@@ -56,7 +57,11 @@ public sealed class InteractiveSessionHandler(
     {
         if (
             !Request.Headers.ContainsKey("Authorization")
-            && !Request.Cookies.ContainsKey(transport.AccessCookie)
+            && RequestCookies.Read(
+                Request.Headers.Cookie,
+                transport.AccessCookie,
+                out _
+            ) == 0
         )
         {
             return AuthenticateResult.NoResult();

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
 using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Kernel.Net;
 
 namespace Tasselli.Authentication.OpenIdConnect;
 
@@ -178,11 +179,11 @@ public sealed partial class OidcLoginBridge(
             )
             || id is null
             || !Secret(id)
-            || !http.Request.Cookies.TryGetValue(
-                CookiePrefix + id,
-                out string? binding
+            || RequestCookies.Single(
+                http.Request.Headers.Cookie,
+                CookiePrefix + id
             )
-            || binding is null
+                is not { } binding
             || !Secret(binding)
             || http.Items[IdentityKey] is not OidcExternalIdentity identity
             || identity.ProviderId != provider.Id

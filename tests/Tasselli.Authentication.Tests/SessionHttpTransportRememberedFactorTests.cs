@@ -44,6 +44,25 @@ public sealed class SessionHttpTransportRememberedFactorTests
     }
 
     [Fact]
+    public void ACookieThatDiffersInCaseIsAnotherCookie()
+    {
+        SessionHttpTransport transport = Transport();
+        string name = transport.RememberedFactorCookie;
+        string other = name.ToUpperInvariant() + "=" + Other;
+        DefaultHttpContext http = Http();
+        http.Request.Headers.Cookie = name + "=" + Secret + "; " + other;
+        Assert.Equal(Secret, Read(transport, http));
+
+        http = Http();
+        http.Request.Headers.Cookie = other;
+        Assert.Null(Read(transport, http));
+        Assert.False(transport.HasRememberedFactorCookie(http));
+        http.Request.Headers[SessionHttpTransport.RememberedFactorHeader] =
+            Secret;
+        Assert.Equal(Secret, Read(transport, http));
+    }
+
+    [Fact]
     public void AValidHeaderIsReadAlone()
     {
         SessionHttpTransport transport = Transport();

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +15,42 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed partial class SessionHttpTests
 {
+    [Fact]
+    public async Task ACookieThatDiffersInCaseIsNoCredential()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync(map: app =>
+            app.MapGet("/scheme", async (HttpContext http) =>
+                (
+                    await http.AuthenticateAsync(
+                        InteractiveSessionDefaults.Scheme
+                    )
+                ).None
+            )
+        );
+        foreach (
+            (string name, bool none) in new[]
+            {
+                ("__Host-tasselli-access", false),
+                ("__Host-tasselli-ACCESS", true),
+            }
+        )
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                "/scheme"
+            );
+            request.Headers.Add("Cookie", name + "=value");
+            using HttpResponseMessage response = await host.Client.SendAsync(
+                request
+            );
+            Assert.Equal(
+                none ? "true" : "false",
+                await response.Content.ReadAsStringAsync()
+            );
+        }
+    }
+
     [Theory]
     [InlineData(SessionProfile.Browser)]
     [InlineData(SessionProfile.Native)]

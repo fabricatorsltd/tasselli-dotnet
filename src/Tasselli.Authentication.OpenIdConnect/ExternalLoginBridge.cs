@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Kernel.Net;
 
 namespace Tasselli.Authentication.OpenIdConnect;
 
@@ -463,10 +464,11 @@ public sealed partial class ExternalLoginBridge
         if (
             !properties.Items.TryGetValue(IntentProperty, out string? id)
             || !ExternalLoginRules.IsSecret(id)
-            || !http.Request.Cookies.TryGetValue(
-                CookiePrefix + id,
-                out string? browser
+            || RequestCookies.Single(
+                http.Request.Headers.Cookie,
+                CookiePrefix + id
             )
+                is not { } browser
             || !ExternalLoginRules.IsSecret(browser)
             || http.Items[IdentityKey] is not ExternalLoginIdentity identity
         )

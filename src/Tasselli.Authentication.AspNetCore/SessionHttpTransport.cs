@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.Access;
+using Tasselli.Kernel.Net;
 
 namespace Tasselli.Authentication.AspNetCore;
 
@@ -421,35 +422,16 @@ public sealed class SessionHttpTransport(
             out Microsoft.Extensions.Primitives.StringValues values
         );
         string? fromHeader = header && values.Count == 1 ? values[0] : null;
-        string? fromCookie = null;
-        bool cookie = false;
-        if (
-            context.Request.Cookies.TryGetValue(
-                RememberedFactorCookie,
-                out string? value
-            )
-        )
-        {
-            cookie = true;
-            fromCookie =
-                context
-                    .Request.Headers.Cookie.ToString()
-                    .Split(';')
-                    .Count(item =>
-                        item.TrimStart()
-                            .StartsWith(
-                                RememberedFactorCookie + "=",
-                                StringComparison.Ordinal
-                            )
-                    ) == 1
-                    ? value
-                    : null;
-        }
+        int cookies = RequestCookies.Read(
+            context.Request.Headers.Cookie,
+            RememberedFactorCookie,
+            out string? fromCookie
+        );
         if (header && (values.Count != 1 || fromHeader is null))
         {
             return null;
         }
-        if (cookie && fromCookie is null)
+        if (cookies > 1)
         {
             return null;
         }
@@ -467,7 +449,11 @@ public sealed class SessionHttpTransport(
     }
 
     internal bool HasRememberedFactorCookie(HttpContext context) =>
-        context.Request.Cookies.ContainsKey(RememberedFactorCookie);
+        RequestCookies.Read(
+            context.Request.Headers.Cookie,
+            RememberedFactorCookie,
+            out _
+        ) > 0;
 
     // The secret of a grant a login issued, for the browser profile. Strict:
     // it never rides a cross-site navigation, so the grant is read on the
@@ -693,32 +679,17 @@ public sealed class SessionHttpTransport(
 
     private static string? Cookie(HttpContext context, string name)
     {
-        // Read from the header by the exact name: Request.Cookies compares
-        // names without their case.
-        string? found = null;
-        foreach (string? header in context.Request.Headers.Cookie)
+        if (
+            RequestCookies.Read(
+                context.Request.Headers.Cookie,
+                name,
+                out string? value
+            ) > 1
+        )
         {
-            foreach (string item in (header ?? "").Split(';'))
-            {
-                string pair = item.Trim(' ', '\t');
-                int end = pair.IndexOf('=', StringComparison.Ordinal);
-                if (
-                    end < 0
-                    || !pair.AsSpan(0, end)
-                        .TrimEnd(" \t")
-                        .Equals(name, StringComparison.Ordinal)
-                )
-                {
-                    continue;
-                }
-                if (found is not null)
-                {
-                    throw Denied();
-                }
-                found = pair[(end + 1)..].TrimStart(' ', '\t');
-            }
+            throw Denied();
         }
-        return found is null ? null : Uri.UnescapeDataString(found);
+        return value;
     }
 
     private static void RequireNoCookies(HttpContext context)

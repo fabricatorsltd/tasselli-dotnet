@@ -280,6 +280,30 @@ public sealed class ExternalLoginBridgeGuardTests
         await AssertOutcomeAsync(fixture, response, accepted);
     }
 
+    [Fact]
+    public async Task ACookieThatDiffersInCaseIsNotTheBindingOfTheBrowser()
+    {
+        await using ExternalRuntimeFixture fixture = await ClockedAsync();
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+        string name = start.Cookies[
+            ..start.Cookies.IndexOf('=', StringComparison.Ordinal)
+        ];
+
+        using HttpResponseMessage response = await fixture.CompleteAsync(
+            start with
+            {
+                Cookies =
+                    start.Cookies
+                    + "; "
+                    + name.ToUpperInvariant()
+                    + "="
+                    + new string('A', 43),
+            }
+        );
+
+        await AssertOutcomeAsync(fixture, response, true);
+    }
+
     // The node that began the sign-in may be ahead of the one that ends it.
     [Theory]
     [InlineData(29_000, true)]
