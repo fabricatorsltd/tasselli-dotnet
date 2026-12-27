@@ -1281,7 +1281,7 @@
   "Reason is stored and logged, so it must not contain personal data. PauseSender holds new claims for the item's sender on this node.",
   "Reauthenticates the current session subject with its password and returns a Primary StepUp proof. No password, a wrong password and an unreadable hash all answer Authentication.InvalidCredentials.",
   "Receipt of the external anchor, written once after commit.",
-  "Receives Failed and UnknownOutcome items inside the dispatcher's transaction. Add tracked changes only: the dispatcher saves and commits. A throw rolls back the call, and the item is delivered again later. A superseded item is never delivered.",
+  "Receives Failed and UnknownOutcome items inside the dispatcher's transaction. Add tracked changes only: the dispatcher saves and commits. A throw, or a change that cannot be saved, rolls back the call, and the item is delivered again later. A superseded item is never delivered.",
   "Receives one attempt; returns without awaiting anything.",
   "Recheck current session/binding/epochs, enabled user, existing provider link and action admission. Called before redirect and again at callback.",
   "Recheck current tenant/user/link/action admission. The context is supplied by trusted product code after CSRF and, for linking, fresh authentication. Reauthentication must also check the current session and existing link.",

@@ -802,8 +802,8 @@ builder.Services.AddTasselliMailOutboxDispatcher<MailDispatchDbContext>();
 - With one database for all tenants, the dispatcher has no tenant when it saves, whichever
   context it uses. An observer that writes rows of a tenant therefore saves them itself,
   inside the tenant; the save is part of the dispatcher's transaction. If it only adds
-  them, the dispatcher's save fails and the item does not reach its final state. Here
-  your code put the tenant id in the `Context` of the item:
+  them, the save fails and counts as a failed call of the observer. Here your code put
+  the tenant id in the `Context` of the item:
 
   ```csharp
   public Task OnFailedAsync(MailOutboxOutcome outcome, DbContext context, CancellationToken cancellationToken) =>

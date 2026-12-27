@@ -495,12 +495,14 @@
   no change to make.
 - Audit: a verification whose `ToSequence` is before its `FromSequence` is refused,
   with 400 on the verify routes and an `ArgumentException` from `VerifySourceAsync`.
-  Until now it checked no entry. Upgrade notes: a caller that asks for `ToSequence` 0
-  on an empty chain leaves it out.
+  Upgrade notes: a caller that asks for `ToSequence` 0 on an empty chain leaves it out.
 - Health checks: `AddTasselliDbContext<TContext>` checks the database of one
   registered EF context, for a database that the tenant database router does not know.
   It has the tag `ready` and a timeout of 5 seconds, like `AddTasselliDatabases`. Off
   unless you add it. Upgrade notes: no change to make.
+- Mail outbox: when a change that an `IMailOutboxObserver` added cannot be saved, the
+  item reaches its final state and the observer is called again later, as when it
+  throws. Upgrade notes: no change to make.
 
 ## 0.39.2 (2026-12-24)
 

@@ -68,8 +68,8 @@ public interface IMailOutboxWriter
 /// <summary>
 /// Receives Failed and UnknownOutcome items inside the dispatcher's
 /// transaction. Add tracked changes only: the dispatcher saves and commits. A
-/// throw rolls back the call, and the item is delivered again later. A
-/// superseded item is never delivered.
+/// throw, or a change that cannot be saved, rolls back the call, and the item
+/// is delivered again later. A superseded item is never delivered.
 /// </summary>
 public interface IMailOutboxObserver
 {

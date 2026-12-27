@@ -533,12 +533,16 @@
   aggiornamento: nessuna modifica da fare.
 - Audit: una verifica il cui `ToSequence` viene prima del suo `FromSequence` è
   rifiutata, con 400 sulle route di verifica e con una `ArgumentException` da
-  `VerifySourceAsync`. Finora non controllava alcuna voce. Note di aggiornamento: chi
-  chiede `ToSequence` 0 su una chain vuota lo omette.
+  `VerifySourceAsync`. Note di aggiornamento: chi chiede `ToSequence` 0 su una chain
+  vuota lo omette.
 - Health check: `AddTasselliDbContext<TContext>` controlla il database di un contesto
   EF registrato, per un database che il router dei database dei tenant non conosce. Ha
   il tag `ready` e un timeout di 5 secondi, come `AddTasselliDatabases`. Spento finché
   non lo aggiungi. Note di aggiornamento: nessuna modifica da fare.
+- Outbox della posta: quando una modifica aggiunta da un `IMailOutboxObserver` non si
+  può salvare, l'elemento raggiunge il suo stato finale e l'observer viene richiamato
+  più tardi, come quando solleva un'eccezione. Note di aggiornamento: nessuna modifica
+  da fare.
 
 ## 0.39.2 (2026-12-24)
 

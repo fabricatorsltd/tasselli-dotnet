@@ -1615,7 +1615,21 @@ internal sealed class MailOutboxWorker(
                 );
             }
             catch (Exception error)
-                when (StoreFailure.Is(error) && attempt < MarkAttempts) { }
+                when (StoreFailure.Is(error)
+                    && (attempt < MarkAttempts || notify)
+                )
+            {
+                if (attempt >= MarkAttempts)
+                {
+                    // A change of the observer can fail as late as the
+                    // commit. The outcome is worth one more try without it.
+                    notify = false;
+                    logger.LogWarning(
+                        "Mail outbox observer failed for item {ItemId}; the call is retried.",
+                        row.Id
+                    );
+                }
+            }
         }
     }
 
@@ -1733,6 +1747,9 @@ internal sealed class MailOutboxWorker(
                                 cancellationToken
                             )
                     );
+                    // A change the observer added may fail only when it is
+                    // saved, and that is a failure of the observer too.
+                    await context.SaveChangesAsync(cancellationToken);
                 }
                 catch (Exception)
                 {

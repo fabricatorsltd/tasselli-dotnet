@@ -850,9 +850,8 @@ builder.Services.AddTasselliMailOutboxDispatcher<MailDispatchDbContext>();
 - Con un solo database per tutti i tenant, il dispatcher non ha un tenant quando salva,
   qualunque contesto usi. Un observer che scrive righe di un tenant quindi le salva da sé,
   dentro il tenant; il salvataggio fa parte della transazione del dispatcher. Se le
-  aggiunge soltanto, il salvataggio del dispatcher fallisce e l'elemento non raggiunge il
-  suo stato finale. Qui il tuo codice ha messo l'id del tenant nel `Context`
-  dell'elemento:
+  aggiunge soltanto, il salvataggio fallisce e vale come una chiamata fallita
+  dell'observer. Qui il tuo codice ha messo l'id del tenant nel `Context` dell'elemento:
 
   ```csharp
   public Task OnFailedAsync(MailOutboxOutcome outcome, DbContext context, CancellationToken cancellationToken) =>

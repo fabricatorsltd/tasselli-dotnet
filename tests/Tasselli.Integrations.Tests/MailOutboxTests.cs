@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Mailing;
@@ -1800,13 +1801,18 @@ public sealed class MailOutboxTests
         Assert.Equal("PayloadUnreadable", failed.LastError);
     }
 
-    [Fact]
-    public async Task AThrowingObserverRollsBackAndIsCalledAgainLater()
+    // An observer fails by throwing, or by a change that cannot be saved.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AThrowingObserverRollsBackAndIsCalledAgainLater(
+        bool onSave
+    )
     {
         await using var fixture = new MailOutboxFixture();
         await fixture.InitializeAsync();
         await fixture.SeedTemplatesAsync();
-        var observer = new RecordingObserver { Throws = 1 };
+        var observer = new RecordingObserver { Throws = 1, OnSave = onSave };
         var transport = new RecordingTransport
         {
             Behavior = (_, _) =>
@@ -1844,6 +1850,41 @@ public sealed class MailOutboxTests
             (await check.Set<MailOutboxRecord>().SingleAsync()).NotifyPending
         );
         Assert.Single(await check.Set<OutboxNote>().ToArrayAsync());
+    }
+
+    // A deferred constraint refuses the change of the observer at the commit.
+    [Fact]
+    public async Task AChangeRefusedAtTheCommitLeavesTheOutcome()
+    {
+        await using var fixture = new MailOutboxFixture(
+            interceptors: new RefusedNotes()
+        );
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var observer = new RecordingObserver();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(MailFailure.Rejected),
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddSingleton<IMailOutboxObserver>(observer)
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+
+        await Dispatcher(provider).DispatchOnceAsync();
+
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        MailOutboxRecord row = await context
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        Assert.Equal(MailOutboxState.Failed, row.State);
+        Assert.True(row.NotifyPending);
+        Assert.Empty(await context.Set<OutboxNote>().ToArrayAsync());
     }
 
     [Fact]
@@ -2645,12 +2686,26 @@ public sealed class MailOutboxTests
     }
 
     private sealed class TestDbException : DbException;
+
+    private sealed class RefusedNotes : DbTransactionInterceptor
+    {
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        ) =>
+            eventData.Context!.ChangeTracker.Entries<OutboxNote>().Any()
+                ? throw new TestDbException()
+                : ValueTask.FromResult(result);
+    }
 }
 
 internal sealed class RecordingObserver : IMailOutboxObserver
 {
     public List<string> Calls { get; } = [];
     public int Throws { get; set; }
+    public bool OnSave { get; init; }
 
     public Task OnFailedAsync(
         MailOutboxOutcome outcome,
@@ -2673,6 +2728,12 @@ internal sealed class RecordingObserver : IMailOutboxObserver
                 Throws--;
                 Calls.Add("throw");
                 context.Add(new OutboxNote { Id = Guid.NewGuid() });
+                if (OnSave)
+                {
+                    // Nobody has this row, so the save refuses its removal.
+                    context.Remove(new OutboxNote { Id = Guid.NewGuid() });
+                    return Task.CompletedTask;
+                }
                 throw new InvalidOperationException("observer failed");
             }
             Calls.Add(call);
