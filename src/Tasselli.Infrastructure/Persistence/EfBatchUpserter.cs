@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -130,9 +131,11 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
     }
 
     // The key found the row, so a key without the owner reaches the rows of all.
+    // An owner can be an array, such as a binary key.
     private void RequireSameOwner(TEntity row, TEntity incoming)
     {
-        if (_map.Owner is { } owner && !Equals(owner(row), owner(incoming)))
+        if (_map.Owner is { } owner
+            && !StructuralComparisons.StructuralEqualityComparer.Equals(owner(row), owner(incoming)))
         {
             throw new InvalidOperationException(
                 $"The upsert key of {typeof(TEntity).Name} matches a row of another owner. Put the owner in the key.");

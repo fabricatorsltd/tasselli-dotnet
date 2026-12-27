@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -288,6 +289,13 @@ public sealed class InfrastructurePrimitivesTests
         rows = await UpsertInvoicesAsync(
             static row => new InvoiceKey(row.TenantId, row.Number),
             owner: static row => row.TenantId
+        );
+        Assert.Equal(["a 1 old", "b 1 new"], rows);
+
+        // A binary owner is compared by its bytes.
+        rows = await UpsertInvoicesAsync(
+            static row => new InvoiceKey(row.TenantId, row.Number),
+            owner: static row => Encoding.UTF8.GetBytes(row.TenantId)
         );
         Assert.Equal(["a 1 old", "b 1 new"], rows);
 

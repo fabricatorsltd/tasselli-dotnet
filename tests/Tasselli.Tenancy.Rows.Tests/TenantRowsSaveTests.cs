@@ -164,6 +164,14 @@ public sealed class TenantRowsSaveTests
         ImportAsync(server: true);
 
     [Fact]
+    public Task An_import_refuses_the_row_of_another_owner() =>
+        OwnerAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task An_import_refuses_the_row_of_another_owner_on_the_test_server() =>
+        OwnerAsync(server: true);
+
+    [Fact]
     public async Task A_shared_row_needs_no_tenant()
     {
         await using RowsFixture fixture = await RowsFixture.CreateAsync();
@@ -308,6 +316,56 @@ public sealed class TenantRowsSaveTests
         });
 
         Assert.Equal(before, await fixture.SnapshotAsync());
+    }
+
+    // The tenants share this table, so only the map knows the owner of a row:
+    // here the name. The new row of the refused batch is not written either.
+    private static async Task OwnerAsync(bool server)
+    {
+        await using RowsFixture fixture = await RowsFixture.CreateAsync(server);
+        var upserter = new EfBatchUpserter<RowsDb, Country, int>(
+            fixture.Services.GetRequiredService<IDbContextFactory<RowsDb>>(),
+            new EfUpsertMap<RowsDb, Country, int>(
+                static context => context.Set<Country>(),
+                static country => country.Id
+            )
+            {
+                Owner = static country => country.Name,
+            },
+            NullLogger<EfBatchUpserter<RowsDb, Country, int>>.Instance
+        );
+        Task UpsertAsync(params Country[] countries) =>
+            upserter.UpsertBatchAsync(
+                countries,
+                static _ => true,
+                CancellationToken.None
+            );
+        async Task<string[]> StoredAsync() =>
+            [
+                .. (await fixture.StoredAsync<Country>())
+                    .Select(row => $"{row.Id} {row.Name}")
+                    .Order(StringComparer.Ordinal),
+            ];
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                UpsertAsync(
+                    new Country { Id = 2, Name = "Spain" },
+                    new Country { Id = 1, Name = "Spain" }
+                )
+            );
+        Assert.Contains(
+            "another owner",
+            error.Message,
+            StringComparison.Ordinal
+        );
+        Assert.Equal(["1 Italy"], await StoredAsync());
+
+        await UpsertAsync(
+            new Country { Id = 2, Name = "Spain" },
+            new Country { Id = 1, Name = "Italy" }
+        );
+        Assert.Equal(["1 Italy", "2 Spain"], await StoredAsync());
     }
 
     // The key does not contain the tenant.
