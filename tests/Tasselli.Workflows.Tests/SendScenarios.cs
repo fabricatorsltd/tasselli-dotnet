@@ -394,6 +394,32 @@ internal static class SendScenarios
         );
     }
 
+    public static async Task A_mail_that_replaces_another_refuses_the_move(
+        bool server
+    )
+    {
+        var parts = new SendParts { SupersedeKey = "ticket" };
+        await using HelpdeskHost<SendDb> host = await StartAsync(
+            parts,
+            server,
+            Letter
+        );
+        Guid id = await host.TicketAsync(change: Whole);
+
+        await host.WorkAsync(async workflows =>
+        {
+            await using SendDb db = host.Context();
+            Ticket ticket = await ReadAsync(db, id);
+            InvalidOperationException error =
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    workflows.MoveAsync(db, ticket, "go", Anna, null, default)
+                );
+            Assert.Contains("SupersedeKey", error.Message);
+        });
+
+        Assert.True((await SentAsync(host)).IsEmpty);
+    }
+
     public static async Task A_used_up_budget_refuses_the_move(bool server)
     {
         var parts = new SendParts { Budget = 1 };

@@ -4666,7 +4666,7 @@
   "Lets a transition send mail to a field declared with Address. The template gets the values \"title\", \"text\" and \"link\", the last one as Link returns it or null. Without AddTasselliMailOutbox the editor does not offer it.": "Permette a una transizione di inviare una mail a un campo dichiarato con Address. Il modello riceve i valori \"title\", \"text\" e \"link\", l'ultimo come lo restituisce Link oppure null. Senza AddTasselliMailOutbox l'editor non lo offre.",
   "The app of the template.": "L'app del modello.",
   "The key of the template.": "La chiave del modello.",
-  "Changes each item before it is added, such as its sender.": "Modifica ogni elemento prima che venga aggiunto, per esempio il mittente.",
+  "Changes each item before it is added, such as its sender. A SupersedeKey makes the move fail.": "Modifica ogni elemento prima che venga aggiunto, per esempio il mittente. Una SupersedeKey fa fallire la mossa.",
   "Lets a transition publish a webhook type declared with AddTasselliWebhooks; start fails for another type. Without AddTasselliWebhookStore the editor does not offer it.": "Permette a una transizione di pubblicare un tipo di webhook dichiarato con AddTasselliWebhooks; con un altro tipo l'avvio fallisce. Senza AddTasselliWebhookStore l'editor non lo offre.",
   "The webhook type.": "Il tipo di webhook.",
   "Builds the data, a JSON object.": "Costruisce i dati, un oggetto JSON.",

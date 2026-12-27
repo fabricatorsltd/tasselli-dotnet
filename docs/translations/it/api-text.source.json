@@ -4628,7 +4628,7 @@
   "Lets a transition send mail to a field declared with Address. The template gets the values \"title\", \"text\" and \"link\", the last one as Link returns it or null. Without AddTasselliMailOutbox the editor does not offer it.",
   "The app of the template.",
   "The key of the template.",
-  "Changes each item before it is added, such as its sender.",
+  "Changes each item before it is added, such as its sender. A SupersedeKey makes the move fail.",
   "Lets a transition publish a webhook type declared with AddTasselliWebhooks; start fails for another type. Without AddTasselliWebhookStore the editor does not offer it.",
   "The webhook type.",
   "Builds the data, a JSON object.",

@@ -103,6 +103,7 @@ internal sealed class SendParts
     public string Link { get; set; } = "/tickets/";
 
     public Exception? MailFailure { get; set; }
+    public string? SupersedeKey { get; set; }
 
     public Exception? WebhookFailure { get; set; }
 
@@ -182,6 +183,7 @@ internal sealed class SendParts
                     ? item with
                     {
                         Sender = "mailbox:" + t.CompanyId,
+                        SupersedeKey = SupersedeKey,
                     }
                     : throw MailFailure
             )

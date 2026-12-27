@@ -256,13 +256,20 @@ internal sealed class EfWorkflowEffects(
         {
             Locale = locale,
         };
+        if (source.Adjust is { } adjust)
+        {
+            item = adjust(entity, item);
+            // The outbox replaces the older mail at once, so a move that then fails would lose it.
+            if (item.SupersedeKey is not null)
+            {
+                throw new InvalidOperationException(
+                    $"The mail of the workflow kind {run.Kind.Key} has a SupersedeKey: a move can add a mail and cannot replace one."
+                );
+            }
+        }
         await run
             .Services.GetRequiredService<IMailOutboxWriter>()
-            .EnqueueAsync(
-                source.Adjust is { } adjust ? adjust(entity, item) : item,
-                run.Db,
-                cancellationToken
-            )
+            .EnqueueAsync(item, run.Db, cancellationToken)
             .ConfigureAwait(false);
     }
 

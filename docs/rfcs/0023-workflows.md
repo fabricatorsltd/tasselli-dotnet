@@ -441,7 +441,8 @@ answer to one trigger, the first whose conditions are met is made.
   line breaks in a title. A result that is too long is cut.
 - **Mail** uses one template of the host, which receives title, text and link as values.
   What an administrator writes is never template source. The kind can adjust each item,
-  for example to send from the mailbox of the company.
+  for example to send from the mailbox of the company, but a move cannot replace an
+  earlier mail (`SupersedeKey`), because that would stay when the move fails.
 - **Parameters.** An action can declare a choice, with options from the host: "assign to a
   team" is one action with the team as parameter.
 - **A floor for actions.** `a.Requires("orders.refund")` asks for that permission at the

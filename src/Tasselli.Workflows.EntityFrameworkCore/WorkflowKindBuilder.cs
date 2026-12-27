@@ -388,7 +388,7 @@ public sealed class WorkflowKindBuilder<TEntity>
     /// </summary>
     /// <param name="appId">The app of the template.</param>
     /// <param name="template">The key of the template.</param>
-    /// <param name="adjust">Changes each item before it is added, such as its sender.</param>
+    /// <param name="adjust">Changes each item before it is added, such as its sender. A SupersedeKey makes the move fail.</param>
     /// <returns>The builder.</returns>
     public WorkflowKindBuilder<TEntity> Mail(
         string appId,

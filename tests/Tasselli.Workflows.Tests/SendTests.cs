@@ -35,6 +35,12 @@ public sealed class SendTests
         );
 
     [Fact]
+    public Task A_mail_that_replaces_another_refuses_the_move() =>
+        SendScenarios.A_mail_that_replaces_another_refuses_the_move(
+            server: false
+        );
+
+    [Fact]
     public Task A_used_up_budget_refuses_the_move() =>
         SendScenarios.A_used_up_budget_refuses_the_move(server: false);
 
