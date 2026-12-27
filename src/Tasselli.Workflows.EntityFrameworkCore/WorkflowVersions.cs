@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-using System.Runtime.InteropServices;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Notifications;
 using Tasselli.Tenancy;
@@ -17,9 +15,8 @@ internal sealed record WorkflowInForce(
 internal sealed record WorkflowChoice(string Variant, List<string> States);
 
 // Reads the versions in force through the context of the caller. The number is read at each call, so a publication
-// needs no message to the other nodes. The parsed form of the last version of a workflow is kept, and found again by
-// the random id of the version, which never changes: the number comes back after a restore, and two databases have the
-// same one.
+// needs no message to the other nodes. A move needs the whole definition, a filter only its states, which are kept
+// apart: they stay when the definitions of a scope are larger than their cache.
 internal sealed class WorkflowVersions(
     ITenantDatabaseRouter router,
     TimeProvider clock
@@ -28,35 +25,17 @@ internal sealed class WorkflowVersions(
     // In characters of JSON. A parsed definition takes up to 50 times as many bytes, so a full cache takes 200 MB.
     public const int MaximumWeight = 4 * 1024 * 1024;
 
-    // A short definition weighs this much, so there are never more than 1,024.
-    public const int MinimumWeight = 4 * 1024;
-
-    // A scope with more gives way first when the cache is full.
-    public const int ScopeWeight = MaximumWeight / 8;
-
-    public static readonly TimeSpan Idle = TimeSpan.FromHours(1);
+    // In bytes of memory. Room for the 64 workflows of a scope at their largest, with thousands of retired states.
+    public const int MaximumStatesWeight = 40 * 1024 * 1024;
 
     // Each definition has up to 256 KiB.
     private const int Page = 10;
 
-    private readonly ConcurrentDictionary<Key, Cached> _cache = new();
-    private readonly Dictionary<string, int> _weights = new(
-        StringComparer.Ordinal
-    );
-    private readonly Lock _gate = new();
+    public WorkflowCache<WorkflowDefinition> Definitions { get; } =
+        new(MaximumWeight, clock);
 
-    public int Count => _cache.Count;
-
-    public int Weight
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _weights.Values.Sum();
-            }
-        }
-    }
+    public WorkflowCache<WorkflowState[]> States { get; } =
+        new(MaximumStatesWeight, clock);
 
     // The context has to be the database of the scope, as for the writers of notifications and webhooks.
     public async Task RequireStoreAsync(
@@ -110,24 +89,22 @@ internal sealed class WorkflowVersions(
         Stored version = Array.Find(found, row => row.Variant.Length > 0)
             ?? found.FirstOrDefault()
             ?? throw new WorkflowException(WorkflowErrors.NotConfigured);
-        return (
-            await LoadAsync(
+        if (Definitions.Find(version.Key, version.Id) is not { } definition)
+        {
+            Dictionary<Guid, string> texts = await TextsAsync(
                     db,
                     [version],
-                    (_, definition) =>
-                        new WorkflowInForce(
-                            version.Variant,
-                            version.Number,
-                            definition
-                        ),
                     cancellationToken
                 )
-                .ConfigureAwait(false)
-        )[0];
+                .ConfigureAwait(false);
+            string json = TextOf(texts, version);
+            definition = WorkflowDefinition.Load(json);
+            Definitions.Keep(version.Key, version.Id, definition, json.Length);
+        }
+        return new WorkflowInForce(version.Variant, version.Number, definition);
     }
 
-    // The chosen states of every workflow in force of a kind in a scope. It keeps no definition, because together they
-    // can be larger than the cache.
+    // The chosen states of every workflow in force of a kind in a scope.
     public async Task<IReadOnlyList<WorkflowChoice>> ChooseAsync(
         DbContext db,
         string scope,
@@ -150,25 +127,22 @@ internal sealed class WorkflowVersions(
                 .Where(row => row.Scope == scope)
                 .OrderBy(row => row.Variant, StringComparer.Ordinal),
         ];
-        return found.Length == 0
-            ? throw new WorkflowException(WorkflowErrors.NotConfigured)
-            : await LoadAsync(
-                    db,
-                    found,
-                    (version, definition) =>
-                        new WorkflowChoice(
-                            version.Variant,
-                            [
-                                .. definition
-                                    .States.Where(state =>
-                                        states(state.ToState(null))
-                                    )
-                                    .Select(state => state.Key),
-                            ]
-                        ),
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
+        if (found.Length == 0)
+        {
+            throw new WorkflowException(WorkflowErrors.NotConfigured);
+        }
+        WorkflowState[][] all = await StatesAsync(db, found, cancellationToken)
+            .ConfigureAwait(false);
+        return
+        [
+            .. found.Select(
+                (version, index) =>
+                    new WorkflowChoice(
+                        version.Variant,
+                        [.. all[index].Where(states).Select(state => state.Key)]
+                    )
+            ),
+        ];
     }
 
     private static IQueryable<Stored> InForce(
@@ -191,20 +165,27 @@ internal sealed class WorkflowVersions(
                     )
             );
 
-    private async Task<T[]> LoadAsync<T>(
+    // It keeps no definition that it had to read: those of one scope would push out what the moves of the others need.
+    private async Task<WorkflowState[][]> StatesAsync(
         DbContext db,
         Stored[] versions,
-        Func<Stored, WorkflowDefinition, T> read,
         CancellationToken cancellationToken
     )
     {
-        var loaded = new T[versions.Length];
+        var loaded = new WorkflowState[versions.Length][];
         var missing = new List<int>();
         for (int index = 0; index < versions.Length; index++)
         {
-            if (Find(versions[index]) is { } definition)
+            Stored version = versions[index];
+            if (States.Find(version.Key, version.Id) is { } states)
             {
-                loaded[index] = read(versions[index], definition);
+                loaded[index] = states;
+            }
+            else if (
+                Definitions.Find(version.Key, version.Id) is { } definition
+            )
+            {
+                loaded[index] = Keep(version, definition);
             }
             else
             {
@@ -213,114 +194,84 @@ internal sealed class WorkflowVersions(
         }
         foreach (int[] page in missing.Chunk(Page))
         {
-            Guid[] ids = Array.ConvertAll(page, index => versions[index].Id);
-            Dictionary<Guid, string> texts =
-                await db.Set<WorkflowVersionRecord>()
-                    .AsNoTracking()
-                    .Where(row => ids.Contains(row.Id))
-                    .Select(row => new { row.Id, row.Definition })
-                    .ToDictionaryAsync(
-                        row => row.Id,
-                        row => row.Definition,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
+            Dictionary<Guid, string> texts = await TextsAsync(
+                    db,
+                    Array.ConvertAll(page, index => versions[index]),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
             foreach (int index in page)
             {
-                // Gone when the scope was removed in the meantime.
-                string json = texts.GetValueOrDefault(versions[index].Id)
-                    ?? throw new WorkflowException(
-                        WorkflowErrors.NotConfigured
-                    );
-                loaded[index] = read(
+                loaded[index] = Keep(
                     versions[index],
-                    Keep(versions[index], json)
+                    WorkflowDefinition.Load(TextOf(texts, versions[index]))
                 );
             }
         }
         return loaded;
     }
 
-    private WorkflowDefinition? Find(Stored version)
+    private WorkflowState[] Keep(Stored version, WorkflowDefinition definition)
     {
-        if (
-            !_cache.TryGetValue(version.Key, out Cached? cached)
-            || cached.Version != version.Id
-        )
+        // A mark is one text for all the states that have it.
+        var marks = new HashSet<string>(StringComparer.Ordinal);
+        string Shared(string mark)
         {
-            return null;
-        }
-        cached.Used = clock.GetUtcNow().UtcTicks;
-        return cached.Definition;
-    }
-
-    private WorkflowDefinition Keep(Stored version, string json)
-    {
-        var definition = WorkflowDefinition.Load(json);
-        long now = clock.GetUtcNow().UtcTicks;
-        lock (_gate)
-        {
-            // The version that this one replaces.
-            Remove(version.Key);
-            foreach ((Key key, Cached cached) in _cache)
+            if (marks.TryGetValue(mark, out string? known))
             {
-                if (now - cached.Used >= Idle.Ticks)
-                {
-                    Remove(key);
-                }
+                return known;
             }
-            int weight = Math.Max(json.Length, MinimumWeight);
-            int total = _weights.Values.Sum();
-            while (total + weight > MaximumWeight)
-            {
-                total -= Remove(Oldest());
-            }
-            _cache[version.Key] = new Cached(version.Id, definition, weight)
-            {
-                Used = now,
-            };
-            CollectionsMarshal.GetValueRefOrAddDefault(
-                _weights,
-                version.Scope,
-                out _
-            ) += weight;
+            marks.Add(mark);
+            return mark;
         }
-        return definition;
-    }
-
-    // Of the scopes that hold more than their part, or of all.
-    private Key Oldest()
-    {
-        KeyValuePair<Key, Cached>[] all = [.. _cache];
-        KeyValuePair<Key, Cached>[] over =
+        WorkflowState[] states =
         [
-            .. all.Where(item => _weights[item.Key.Scope] > ScopeWeight),
+            .. definition.States.Select(state =>
+                state.ToState(null) with
+                {
+                    Marks = state.Marks.Select(Shared).ToArray(),
+                }
+            ),
         ];
-        return (over.Length > 0 ? over : all)
-            .MinBy(item => item.Value.Used)
-            .Key;
+        // An object with its references, and the texts at two bytes for each character.
+        States.Keep(
+            version.Key,
+            version.Id,
+            states,
+            states.Sum(state =>
+                140
+                + 2 * (state.Key.Length + state.Label.Length)
+                + 8 * state.Marks.Count
+            )
+        );
+        return states;
     }
 
-    private int Remove(Key key)
+    private static Task<Dictionary<Guid, string>> TextsAsync(
+        DbContext db,
+        Stored[] versions,
+        CancellationToken cancellationToken
+    )
     {
-        if (!_cache.TryRemove(key, out Cached? removed))
-        {
-            return 0;
-        }
-        int left = _weights[key.Scope] - removed.Weight;
-        if (left > 0)
-        {
-            _weights[key.Scope] = left;
-        }
-        else
-        {
-            _weights.Remove(key.Scope);
-        }
-        return removed.Weight;
+        Guid[] ids = Array.ConvertAll(versions, version => version.Id);
+        return db.Set<WorkflowVersionRecord>()
+            .AsNoTracking()
+            .Where(row => ids.Contains(row.Id))
+            .Select(row => new { row.Id, row.Definition })
+            .ToDictionaryAsync(
+                row => row.Id,
+                row => row.Definition,
+                cancellationToken
+            );
     }
 
-    // With the scope, because a copied database has the same ids.
-    private readonly record struct Key(string Scope, Guid Workflow);
+    // Gone when the scope was removed in the meantime.
+    private static string TextOf(
+        Dictionary<Guid, string> texts,
+        Stored version
+    ) =>
+        texts.GetValueOrDefault(version.Id)
+        ?? throw new WorkflowException(WorkflowErrors.NotConfigured);
 
     private sealed record Stored(
         string Scope,
@@ -330,22 +281,6 @@ internal sealed class WorkflowVersions(
         int Number
     )
     {
-        public Key Key => new(Scope, Workflow);
-    }
-
-    private sealed class Cached(
-        Guid version,
-        WorkflowDefinition definition,
-        int weight
-    )
-    {
-        public Guid Version { get; } = version;
-
-        public WorkflowDefinition Definition { get; } = definition;
-
-        public int Weight { get; } = weight;
-
-        // In ticks, which are written whole while another call reads them.
-        public long Used { get; set; }
+        public WorkflowCacheKey Key => new(Scope, Workflow);
     }
 }

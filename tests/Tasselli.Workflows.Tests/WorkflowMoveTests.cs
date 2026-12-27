@@ -1071,7 +1071,7 @@ public sealed class WorkflowMoveTests
         );
         // The entity, and the number of the version.
         Assert.Equal(2, host.Commands.Count);
-        Assert.Equal(1, versions.Count);
+        Assert.Equal(1, versions.Definitions.Count);
 
         await using MainDb db = host.Context();
         WorkflowRecord workflow = await db.Set<WorkflowRecord>().SingleAsync();
@@ -1079,10 +1079,13 @@ public sealed class WorkflowMoveTests
         db.Add(Version(workflow.Id, 2, Definition()));
         await db.SaveChangesAsync();
         Assert.Equal(2, (await InForceAsync(versions, db, Scope)).Number);
-        Assert.Equal(1, versions.Count);
+        Assert.Equal(1, versions.Definitions.Count);
         Assert.Equal(
-            Math.Max(Definition().Length, WorkflowVersions.MinimumWeight),
-            versions.Weight
+            Math.Max(
+                Definition().Length,
+                WorkflowCache<WorkflowDefinition>.MinimumWeight
+            ),
+            versions.Definitions.Weight
         );
     }
 
@@ -1098,7 +1101,8 @@ public sealed class WorkflowMoveTests
             host.Services.GetRequiredService<WorkflowVersions>();
         await using MainDb db = host.Context();
         int most =
-            WorkflowVersions.MaximumWeight / WorkflowVersions.MinimumWeight;
+            WorkflowVersions.MaximumWeight
+            / WorkflowCache<WorkflowDefinition>.MinimumWeight;
         for (int index = 0; index <= most; index++)
         {
             Add(db, Tenant(index), "", Definition());
@@ -1109,20 +1113,23 @@ public sealed class WorkflowMoveTests
             host.Clock.Advance(TimeSpan.FromSeconds(1));
             await InForceAsync(versions, db, Tenant(index));
         }
-        Assert.Equal(most, versions.Count);
+        Assert.Equal(most, versions.Definitions.Count);
 
         // The one that waited longest leaves, and not the one that was just used.
         host.Clock.Advance(TimeSpan.FromSeconds(1));
         await InForceAsync(versions, db, Tenant(0));
         await InForceAsync(versions, db, Tenant(most));
-        Assert.Equal(most, versions.Count);
-        Assert.Equal(WorkflowVersions.MaximumWeight, versions.Weight);
+        Assert.Equal(most, versions.Definitions.Count);
+        Assert.Equal(
+            WorkflowVersions.MaximumWeight,
+            versions.Definitions.Weight
+        );
         Assert.True(await IsKeptAsync(host, versions, db, Tenant(0)));
         Assert.False(await IsKeptAsync(host, versions, db, Tenant(1)));
 
-        host.Clock.Advance(WorkflowVersions.Idle);
+        host.Clock.Advance(WorkflowCache<WorkflowDefinition>.Idle);
         await InForceAsync(versions, db, Tenant(2));
-        Assert.Equal(1, versions.Count);
+        Assert.Equal(1, versions.Definitions.Count);
     }
 
     [Fact]
@@ -1152,13 +1159,93 @@ public sealed class WorkflowMoveTests
         {
             host.Clock.Advance(TimeSpan.FromSeconds(1));
             await InForceAsync(versions, db, Scope, "v" + Text(index));
-            Assert.InRange(versions.Weight, 1, WorkflowVersions.MaximumWeight);
+            Assert.InRange(
+                versions.Definitions.Weight,
+                1,
+                WorkflowVersions.MaximumWeight
+            );
         }
 
         Assert.True(await IsKeptAsync(host, versions, db, Tenant(0)));
         Assert.True(await IsKeptAsync(host, versions, db, Tenant(1)));
         Assert.False(await IsKeptAsync(host, versions, db, Scope, "v0"));
     }
+
+    [Fact]
+    public async Task A_filter_reads_the_definitions_of_a_large_scope_once()
+    {
+        await using HelpdeskHost<MainDb> host =
+            await WorkflowManagementScenarios.StartAsync(
+                server: false,
+                seed: false
+            );
+        WorkflowVersions versions =
+            host.Services.GetRequiredService<WorkflowVersions>();
+        await using MainDb db = host.Context();
+        string large = Definition().PadRight(WorkflowLimits.MaximumBytes);
+        int many = WorkflowVersions.MaximumWeight / large.Length + 4;
+        Add(db, Scope, "", large);
+        for (int index = 1; index < many; index++)
+        {
+            Add(db, Scope, "v" + Text(index), large);
+        }
+        Add(db, Tenant(0), "", Definition());
+        await db.SaveChangesAsync();
+        await InForceAsync(versions, db, Tenant(0));
+
+        IReadOnlyList<WorkflowChoice> first = await ChooseAsync(versions, db);
+        host.Commands.Clear();
+        IReadOnlyList<WorkflowChoice> second = await ChooseAsync(versions, db);
+
+        Assert.DoesNotContain(host.Commands, command =>
+            command.Contains("Definition", StringComparison.Ordinal)
+        );
+        Assert.Equal(many, second.Count);
+        Assert.All(second, choice =>
+            Assert.Equal(["closed", "old"], choice.States)
+        );
+        Assert.Equal(
+            first.Select(choice => choice.Variant),
+            second.Select(choice => choice.Variant)
+        );
+        // Nor did it push out the definition that a move of another scope needs.
+        Assert.Equal(1, versions.Definitions.Count);
+        Assert.True(await IsKeptAsync(host, versions, db, Tenant(0)));
+
+        // A new version is read again, and takes the place of the last one.
+        WorkflowRecord workflow = await db.Set<WorkflowRecord>()
+            .SingleAsync(row => row.Scope == Scope && row.Variant == "v1");
+        workflow.Version = 2;
+        db.Add(
+            Version(
+                workflow.Id,
+                2,
+                Definition()
+                    .Replace("\"done\"", "\"to-do\"", StringComparison.Ordinal)
+            )
+        );
+        await db.SaveChangesAsync();
+        Assert.Empty(
+            Assert
+                .Single(await ChooseAsync(versions, db), choice =>
+                    choice.Variant == "v1"
+                )
+                .States
+        );
+        Assert.Equal(many, versions.States.Count);
+    }
+
+    private static Task<IReadOnlyList<WorkflowChoice>> ChooseAsync(
+        WorkflowVersions versions,
+        MainDb db
+    ) =>
+        versions.ChooseAsync(
+            db,
+            Scope,
+            "ticket",
+            state => state.Category == WorkflowCategory.Done,
+            default
+        );
 
     private static async Task<bool> IsKeptAsync(
         HelpdeskHost<MainDb> host,
