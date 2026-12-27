@@ -4327,7 +4327,7 @@
   "The options of a service that takes signed calls. A value outside its range stops the start.",
   "The name of this service, which every call for it has signed: 1 to 64 of A-Z a-z 0-9 . _ - and another one for each environment.",
   "The services that may call, by name; 16 at most. RequireSignedCall names them as they are written here.",
-  "The request targets that a GET or HEAD reaches without a call, also over plain HTTP, such as those of health probes; 8 at most. A target is compared as sent, with its query.",
+  "The request targets that a GET or HEAD reaches without a call, also over plain HTTP, such as those of health probes; 8 at most. A target is compared as sent, and one with a query is never open.",
   "How old a call may be: 10 seconds to 5 minutes, 60 seconds by default. A copied request works that long.",
   "How far the clock of a caller may be ahead: 0 to 60 seconds, 10 seconds by default.",
   "A service that may call this one.",

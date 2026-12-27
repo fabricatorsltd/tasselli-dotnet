@@ -242,7 +242,7 @@ public sealed partial class SignedCallClientTests : IAsyncLifetime, IDisposable
             );
 
         Assert.Equal(status, (int)error.StatusCode);
-        Assert.IsNotAssignableFrom<HttpRequestException>(error);
+        Assert.IsNotType<HttpRequestException>(error, exactMatch: false);
         Assert.Single(_server.Arrivals);
         Assert.Contains("orders-eu", error.Message, StringComparison.Ordinal);
         AssertNoValue(error.ToString());
@@ -392,8 +392,7 @@ public sealed partial class SignedCallClientTests : IAsyncLifetime, IDisposable
         using var listener = new ActivityListener
         {
             ShouldListenTo = _ => true,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
-                ActivitySamplingResult.AllDataAndRecorded,
+            Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded,
         };
         ActivitySource.AddActivityListener(listener);
         using var activity = new Activity("request of a person");

@@ -112,7 +112,7 @@ un'impersonificazione. Non costruire a mano una `SignedCallPerson` per aggirare
 questo limite: lo fa solo un test.
 
 Il contesto è facoltativo. È un record piccolo e piatto di 4.096 byte al massimo come
-JSON, scritto come [lo legge il ricevente](#read-the-context), e `SignFor` lo scrive
+JSON, scritto come [lo legge il ricevente](doc:signed-calls#read-the-context), e `SignFor` lo scrive
 subito.
 Ogni membro è `required` o nullable, ed è una stringa, un booleano, un intero, un
 `Guid` o un `DateTimeOffset`. Il client non lo controlla: un ricevente che legge il
@@ -221,7 +221,7 @@ L'avvio si ferma per un endpoint
 - senza `RequireSignedCall`, a meno che sia un percorso aperto;
 - con `RequireSignedCall` due volte, per esempio su di esso e sul suo gruppo, o con
   un chiamante che `Callers` non ha;
-- con `RequireHost`, perché `Host` non è firmato;
+- con `RequireHost`, perché `Host` non è firmato, a meno che sia un percorso aperto;
 - con `AllowAnonymous`, che spegnerebbe l'elenco;
 - con una policy che nomina un altro schema di autenticazione, anche quando è la
   policy predefinita dell'host;
@@ -235,8 +235,10 @@ name identifier. `RequireTasselliTenant` legge la sessione, quindi rifiuta una
 chiamata firmata: apri il tenant con `RunAsync` dopo il tuo controllo.
 
 Un middleware che risponde senza un endpoint, come i file statici, sta dietro la
-firma ma non ha un elenco di chiamanti: lo raggiunge ogni chiamante configurato. Un
-host che chiama `UseRouting` da sé chiama anche `UseAuthorization` subito dopo.
+firma ma non ha un elenco di chiamanti: lo raggiunge ogni chiamante configurato. Lo
+stesso vale per un endpoint aggiunto dopo l'avvio, per esempio da un reverse proxy
+che rilegge le sue route: gli endpoint si leggono una volta sola. Un host che chiama
+`UseRouting` da sé chiama anche `UseAuthorization` dopo.
 
 Un rate limiter può dividere per `GetSignedCall().Caller` o per persona: la chiamata
 c'è già prima di ogni middleware di `Program.cs`. Su un percorso aperto non c'è, e
@@ -264,7 +266,8 @@ internal sealed partial class CallJson : JsonSerializerContext;
 `http.GetSignedCallContext<CallContext>()` lo restituisce. Un membro che il tipo non
 ha viene ignorato, quindi un chiamante può inviarne uno nuovo in qualsiasi momento.
 Una chiamata con un membro ripetuto, un tipo sbagliato o senza un membro `required`
-riceve il 401. Senza un tipo di contesto il ricevente non legge il contesto.
+riceve il 401, e così un valore per cui il tipo lancia un'eccezione. Senza un tipo
+di contesto il ricevente non legge il contesto.
 
 `AddTasselliSignedCallReceiver` lancia un'eccezione se le opzioni non sono quelle qui
 sopra (la naming policy la scegli tu), se un membro non è `required` o nullable, o se
@@ -309,10 +312,13 @@ connessioni, quindi imposta `MaxConcurrentConnections`.
 
 ### Indicare l'attore nel registro di audit
 
-`AddTasselliAuditSignedCallActor()` rende la persona della chiamata
-l'[attore di audit](doc:audit-trail#name-the-actor), con la stessa chiave del
-soggetto che ha presso il chiamante. L'id dell'account diventa `ContextKey`, che il
-controllo della partizione confronta. Le voci di una chiamata hanno il suo id di
+`AddTasselliAuditSignedCallActor()` rende la persona della chiamata l'[attore di
+audit](doc:audit-trail#name-the-actor), con la stessa chiave del soggetto che ha
+presso il chiamante. L'id dell'account diventa `ContextKey`, che il controllo della
+partizione confronta. È quello che ha indicato il chiamante, prima del tuo controllo
+dell'appartenenza, quindi non scegliere una partizione solo da lì. Un id di account
+può avere maiuscole e `:`, che il nome di una partizione non può avere: convertilo
+nel tuo resolver delle partizioni. Le voci di una chiamata hanno il suo id di
 richiesta come id di correlazione, al posto del trace id, e con quello il log dice
 quale servizio ha chiamato. Chiamalo dopo la registrazione di un altro
 `IAuditActorSource`, che risponde ancora fuori da una chiamata.
@@ -336,13 +342,13 @@ Una richiesta su un percorso aperto non ha voci.
 
 | Regola | Gravità | Quando |
 | --- | --- | --- |
-| `tasselli.signed-call.invalid` | Medium | Una firma sbagliata o un id di chiave sconosciuto. Una volta all'ora per ogni chiamante e indirizzo di mittente |
-| `tasselli.signed-call.stale` | Low | Una firma giusta fuori dalla finestra: una richiesta copiata o un orologio sbagliato. Una volta all'ora per ogni chiamante e indirizzo di mittente |
+| `tasselli.signed-call.invalid` | Medium | Una firma sbagliata o un id di chiave sconosciuto. Una volta all'ora per ogni chiamante e rete di mittente |
+| `tasselli.signed-call.stale` | Low | Una firma giusta fuori dalla finestra: una richiesta copiata o un orologio sbagliato. Una volta all'ora per ogni chiamante e rete di mittente |
 | `tasselli.signed-call.keys` | Medium | Un file di chiavi ha un difetto da un'ora: finché non torna buono, lì non si può ritirare nessuna chiave |
 
-Ogni nodo segue 4.096 mittenti all'ora. Oltre questo numero i nuovi mittenti
-condividono un segnale all'ora per ogni regola e chiamante. Un chiamante che non è in
-`Callers` conta come `unknown`.
+Una rete è un indirizzo IPv4 o un /64 IPv6. Ogni nodo ne segue 4.096 all'ora. Oltre
+questo numero i nuovi mittenti condividono un segnale all'ora per ogni regola e
+chiamante. Un chiamante che non è in `Callers` conta come `unknown`.
 
 ## Cambiare una chiave
 
@@ -370,17 +376,22 @@ cambia nulla mentre il servizio è in esecuzione: va avanti con le chiavi che ha
 scrive un errore ogni ora. All'avvio lo stesso difetto ferma il servizio, quindi
 riparalo prima del prossimo riavvio.
 
+Quando due chiamanti devono scambiarsi le chiavi, scrivi prima `none` in uno dei due
+file: una chiave che un altro chiamante ha ancora è un difetto. Una chiave privata
+che altri possono leggere scrive solo un avviso nel log.
+
 In un container monta la cartella e sostituisci il file con una rinomina, oppure
 monta il singolo file e scrivilo sul posto. Un `subPath` di Kubernetes non riceve
 aggiornamenti.
 
 ### Cambiare i certificati radice di un client
 
-`TrustedRootsFile` si legge come un file di chiavi. Per passare a una nuova autorità di
+`TrustedRootsFile` si legge come un file di chiavi. Ha 256 KiB al massimo, e un
+certificato che non è una radice è un difetto. Per passare a una nuova autorità di
 certificazione, aggiungi il suo certificato radice al file prima che cambi il primo
-certificato di un server, e togli il vecchio alla fine. Le nuove radici valgono dalla
-richiesta successiva, su una connessione nuova. La voce del log qui sopra ha anche le
-loro impronte.
+certificato di un server, e togli il vecchio alla fine. Le nuove radici valgono
+dalla richiesta successiva, su una connessione nuova. La voce del log qui sopra ha
+anche le loro impronte.
 
 ## Provare un ricevente
 

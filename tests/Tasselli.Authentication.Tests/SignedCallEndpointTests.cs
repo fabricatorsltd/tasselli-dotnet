@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -244,6 +243,7 @@ public sealed class SignedCallEndpointTests : IAsyncLifetime, IAsyncDisposable
     [InlineData("An entry of OpenPaths", "/health//live")]
     [InlineData("An entry of OpenPaths", "/health/live/")]
     [InlineData("An entry of OpenPaths", "/health?")]
+    [InlineData("An entry of OpenPaths", "/orders?probe=1")]
     [InlineData("MaximumAge", "9")]
     [InlineData("MaximumAge", "301")]
     [InlineData("ClockLead", "-1")]

@@ -41,11 +41,13 @@ internal sealed class SignedCallReports(
     private const string Unknown = "unknown";
 
     private static readonly TimeSpan Pause = TimeSpan.FromHours(1);
+    private static readonly TimeSpan CleaningPause = TimeSpan.FromMinutes(1);
 
     private readonly ISecuritySignalWriter? _signals =
         services.GetService<ISecuritySignalWriter>();
 
     private readonly ConcurrentDictionary<Sender, long> _signalled = new();
+    private long _cleaned = time.GetTimestamp();
     private int _late;
 
     public void Verified(HttpContext context, in SignedCallParameters sent)
@@ -92,7 +94,7 @@ internal sealed class SignedCallReports(
         )
         {
             Signal(
-                new(InvalidRule, caller, address),
+                new(InvalidRule, caller, context.GetClientIpPartition()),
                 SecuritySeverity.Medium,
                 "had a wrong signature or an unknown key id.",
                 context
@@ -101,7 +103,7 @@ internal sealed class SignedCallReports(
         else if (reason == SignedCallRefusal.Age)
         {
             Signal(
-                new(StaleRule, caller, address),
+                new(StaleRule, caller, context.GetClientIpPartition()),
                 SecuritySeverity.Low,
                 "was too old, or the clock of its caller is ahead.",
                 context
@@ -149,8 +151,8 @@ internal sealed class SignedCallReports(
 #pragma warning restore CA1031
     }
 
-    // One an hour for each rule, caller and address. When too many addresses
-    // are tracked, new ones share one entry, so a flood hides no rule.
+    // One an hour for each rule, caller and network. When too many networks are
+    // tracked, new ones share one entry, so a flood hides no rule.
     private bool IsDue(Sender sender)
     {
         long now = time.GetTimestamp();
@@ -159,16 +161,10 @@ internal sealed class SignedCallReports(
             && !_signalled.ContainsKey(sender)
         )
         {
-            foreach ((Sender old, long at) in _signalled)
-            {
-                if (time.GetElapsedTime(at, now) >= Pause)
-                {
-                    _signalled.TryRemove(old, out _);
-                }
-            }
+            Clean(now);
             if (_signalled.Count >= MaximumSenders)
             {
-                sender = sender with { Address = "*" };
+                sender = sender with { Network = "*" };
             }
         }
         while (true)
@@ -191,10 +187,30 @@ internal sealed class SignedCallReports(
         }
     }
 
+    // Once a minute at most: a flood must not pay for a look at every entry.
+    private void Clean(long now)
+    {
+        long last = Interlocked.Read(ref _cleaned);
+        if (
+            time.GetElapsedTime(last, now) < CleaningPause
+            || Interlocked.CompareExchange(ref _cleaned, now, last) != last
+        )
+        {
+            return;
+        }
+        foreach ((Sender old, long at) in _signalled)
+        {
+            if (time.GetElapsedTime(at, now) >= Pause)
+            {
+                _signalled.TryRemove(old, out _);
+            }
+        }
+    }
+
     private readonly record struct Sender(
         string Rule,
         string Caller,
-        string Address
+        string Network
     );
 }
 

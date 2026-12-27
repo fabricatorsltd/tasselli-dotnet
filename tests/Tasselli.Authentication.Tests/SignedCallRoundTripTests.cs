@@ -49,11 +49,9 @@ public sealed class SignedCallRoundTripTests : IAsyncLifetime, IAsyncDisposable
     public async Task The_receiver_reads_what_the_client_signed()
     {
         _receiver.Map = app =>
-            app.MapGet("/orders/{**rest}", http =>
-                    http.Response.WriteAsync(
-                        SignedCallReceiverFixture.Text(http)
-                            + http.GetSignedCallContext<CallContext>()
-                    )
+            app.MapGet("/orders/{**rest}", (HttpContext http, string rest) =>
+                    SignedCallReceiverFixture.Text(http)
+                    + $"{rest}|{http.GetSignedCallContext<CallContext>()}"
                 )
                 .RequireSignedCall(_receiver.Edge);
         HttpClient client = await StartAsync(NewKey());
@@ -67,7 +65,7 @@ public sealed class SignedCallRoundTripTests : IAsyncLifetime, IAsyncDisposable
             StringComparison.Ordinal
         );
         Assert.EndsWith(
-            "CallContext { Channel = web, Locale = it }",
+            "a%2Fb|CallContext { Channel = web, Locale = it }",
             body,
             StringComparison.Ordinal
         );
@@ -77,21 +75,38 @@ public sealed class SignedCallRoundTripTests : IAsyncLifetime, IAsyncDisposable
     public async Task A_key_changes_without_a_restart_or_a_lost_call()
     {
         (string Private, string Public) first = NewKey();
-        (string Private, string Public) second = SignedCallTestKeys.New();
+        (string secondPrivate, string secondPublic) = SignedCallTestKeys.New();
         HttpClient client = await StartAsync(first);
-        await CallAsync(client);
+        using var stop = new CancellationTokenSource();
+        int answered = 0;
+        Task[] callers =
+        [
+            .. Enumerable
+                .Range(0, 8)
+                .Select(async _ =>
+                {
+                    while (!stop.IsCancellationRequested)
+                    {
+                        await CallAsync(client);
+                        Interlocked.Increment(ref answered);
+                    }
+                }),
+        ];
+        await MoreCallsAsync();
 
-        _receiver.Write(_receiver.Edge, first.Public + second.Public);
+        _receiver.Write(_receiver.Edge, first.Public + secondPublic);
         await ReadAgainAsync(_receiver.Services);
-        await CallAsync(client);
+        await MoreCallsAsync();
 
-        _receiver.Write("key", second.Private);
+        _receiver.Write("key", secondPrivate);
         await ReadAgainAsync(_caller!.Services);
-        await CallAsync(client);
+        await MoreCallsAsync();
 
-        _receiver.Write(_receiver.Edge, second.Public);
+        _receiver.Write(_receiver.Edge, secondPublic);
         await ReadAgainAsync(_receiver.Services);
-        await CallAsync(client);
+        await MoreCallsAsync();
+        await stop.CancelAsync();
+        await Task.WhenAll(callers);
 
         _receiver.Write(_receiver.Edge, "none");
         await ReadAgainAsync(_receiver.Services);
@@ -100,6 +115,17 @@ public sealed class SignedCallRoundTripTests : IAsyncLifetime, IAsyncDisposable
                 CallAsync(client)
             );
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+
+        // Forty more answers, or the failure of a caller.
+        async Task MoreCallsAsync()
+        {
+            int enough = Volatile.Read(ref answered) + 40;
+            while (Volatile.Read(ref answered) < enough)
+            {
+                await Task.WhenAny(Task.WhenAny(callers), Task.Delay(5));
+                Assert.DoesNotContain(callers, caller => caller.IsFaulted);
+            }
+        }
     }
 
     private static async Task<string> CallAsync(HttpClient client)

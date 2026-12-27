@@ -740,8 +740,8 @@ status, body and limits.
 | A webhook subscription create or change refused for its URL (once per scope and hour) | 400 `Webhooks.InvalidUrl` | `tasselli.webhook.url-refused` | Low |
 | An inbound webhook with a missing, malformed or wrong signature (once per receiver and client network partition per hour) | 401 `Webhooks.InvalidSignature` | `tasselli.webhook.receiver.signature-invalid` | Low |
 | An inbound webhook with a valid signature and a timestamp outside the tolerance (once per receiver and hour) | 401 `Webhooks.InvalidSignature` | `tasselli.webhook.receiver.stale` | Low |
-| A signed call of another service with a wrong signature or an unknown key id (once per caller and address of the sender per hour) | 401 `SignedCalls.Unauthorized` | `tasselli.signed-call.invalid` | Medium |
-| A signed call with a right signature outside its time window (once per caller and address of the sender per hour) | 401 `SignedCalls.Unauthorized` | `tasselli.signed-call.stale` | Low |
+| A signed call of another service with a wrong signature or an unknown key id (once per caller and network of the sender per hour) | 401 `SignedCalls.Unauthorized` | `tasselli.signed-call.invalid` | Medium |
+| A signed call with a right signature outside its time window (once per caller and network of the sender per hour) | 401 `SignedCalls.Unauthorized` | `tasselli.signed-call.stale` | Low |
 | A key file of [signed calls](doc:signed-calls#change-a-key) has had a fault for an hour | The service goes on with the keys that it has | `tasselli.signed-call.keys` | Medium |
 
 Notes:

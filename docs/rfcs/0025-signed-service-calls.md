@@ -445,8 +445,9 @@ the host calls `UseRouting` itself, so a check there often runs too late. An
 (`src/Tasselli.Authentication.AspNetCore/TasselliAccess.cs:915`, [Place the
 gate](../content/conditional-access.md#place-the-gate)). It runs after request
 correlation, so the 401 has a trace id, and before routing, `UseBffClientIp`,
-`UseRateLimiter`, authentication and authorization. If routing or authentication
-ran before it, it answers 503, and throws in Development, like the gate.
+`UseRateLimiter`, authentication and authorization. If routing
+already chose an endpoint or authentication ran before it, it answers 503, and
+throws in Development, like the gate.
 
 Two more mistakes stop the start, as they do for the gate: request correlation
 that is registered after the receiver, and `ASPNETCORE_FORWARDEDHEADERS_ENABLED`
@@ -455,7 +456,7 @@ second one any peer could declare that its plain HTTP request came over HTTPS.
 
 | Request | Answer |
 | --- | --- |
-| GET or HEAD whose raw target equals an entry of `OpenPaths` | Passes without a call, also over plain HTTP. The seven headers are removed from it, and `RequireSignedCall` still refuses it. This is for health probes |
+| GET or HEAD whose raw target equals an entry of `OpenPaths`, which has no query | Passes without a call, also over plain HTTP. The seven headers are removed from it, and `RequireSignedCall` still refuses it. This is for health probes |
 | Any other method | 401 even with a signature, until [commands](#delivery-plan) come |
 | OPTIONS, `OPTIONS *` included | No exception. Browsers do not call a receiver, so a CORS preflight gets the 401 |
 | CONNECT, `Connection: Upgrade`, extended CONNECT | 401 even with a signature or on an open path, because no signature covers what follows. So there are no WebSockets |
@@ -504,7 +505,11 @@ reads all endpoints at start, and the start stops for an endpoint
 - where anything else names another scheme: a policy, an `[Authorize]`
   attribute, or the default policy of the host. ASP.NET Core joins the policies
   of an endpoint and of its groups, and then one identity from any of their
-  schemes can be enough. A signed call would pass a session policy of the group.
+  schemes can be enough. A signed call would pass a session policy of the group;
+- when the default policy asks for more than an authenticated caller. ASP.NET Core
+  leaves it out next to another policy, so it would be lost without a word.
+
+The endpoints are read once: one that is added after the start is not checked.
 
 A policy that names no scheme is checked against the signed call, so the default
 policy of ASP.NET Core passes. In a host without a receiver, `RequireSignedCall`
@@ -552,7 +557,9 @@ The handler sends nothing and throws `InvalidOperationException` when the
 scheme, host or port is not that of `BaseAddress`, when there is a body or a
 `Host`, `Authorization` or `Cookie` header, when the method is not GET or HEAD
 in uppercase, when the target ends with a `?` that starts no query, when the
-person is missing or of another authority, or when a limit is exceeded.
+person is missing or of another authority, or when a limit is exceeded. A
+synchronous `Send` throws `NotSupportedException`. No trace header is sent, and
+.NET then makes no client span.
 
 A 401 becomes a `SignedCallException`: the receiver did not accept this service,
 for example because of a key or a clock. It is not an `HttpRequestException`,
@@ -581,9 +588,9 @@ account, the context, the path, the query, a private key or a signature.
 | --- | --- |
 | Log | One entry for each call, with the caller, the key id as sent and the address of the sender. A verified call has the request id. A refused one has the reason: `unsigned`, `malformed`, `https`, `method`, `body`, `unknown-key`, `signature`, `receiver`, `age` or `context`. A value in a wrong form is written as `unknown`. At start, at each change and once a day, one entry with the ids of the keys, and at a caller with the thumbprints of its root certificates. One entry for a file with a fault, repeated every hour while that lasts. The request logs of ASP.NET Core and `IHttpClientFactory` are separate, and the host configures them |
 | Metrics | On the meter `Tasselli.Authentication`: the counter `tasselli.signed_calls.requests` with the tags `outcome` and `caller`, and the histogram `tasselli.signed_calls.age`, which shows a clock that drifts before calls fail |
-| Signals | `tasselli.signed-call.invalid` (Medium) for a wrong signature or an unknown key id, and `tasselli.signed-call.stale` (Low) for a call outside the window: one an hour at most for each caller and address of a sender, so one sender does not hide another. In metrics and signals, a name that is not configured counts as `unknown`. `tasselli.signed-call.keys` (Medium) when a key file has had a fault for an hour: until it is good again, no key can be withdrawn there |
+| Signals | `tasselli.signed-call.invalid` (Medium) for a wrong signature or an unknown key id, and `tasselli.signed-call.stale` (Low) for a call outside the window: one an hour at most for each caller and network of a sender, an IPv4 address or an IPv6 /64, so one sender does not hide another. A node follows 4,096 senders; past that, new ones share one signal for each rule and caller. In metrics and signals, a name that is not configured counts as `unknown`. `tasselli.signed-call.keys` (Medium) when a key file has had a fault for an hour: until it is good again, no key can be withdrawn there |
 | Security events | No new `SecurityEventKind`: its members report committed changes to an account (`src/Tasselli.Application/Security/StrongAuthentication/LoginEventContracts.cs:83`) |
-| Audit | `AddTasselliAuditSignedCallActor` is opt-in. The actor of a signed call is the person, with the same subject key as at the caller. Without a signed call the source registered before it answers. With this method the check also opens an audit scope whose correlation id is the request id, in place of the trace id, and with it the log tells which service called |
+| Audit | `AddTasselliAuditSignedCallActor` is opt-in. The actor of a signed call is the person, with the same subject key as at the caller, and the account id as `ContextKey`. That is what the caller named, before the receiver checks the membership, so a partition resolver does not choose from it alone. Without a signed call the source registered before it answers. With this method the check also opens an audit scope whose correlation id is the request id, in place of the trace id, and with it the log tells which service called |
 
 ### Test plan
 

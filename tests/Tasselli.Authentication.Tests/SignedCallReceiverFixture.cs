@@ -184,7 +184,11 @@ internal sealed class SignedCallReceiverFixture : IAsyncDisposable
 
     public void MapDefault(WebApplication app)
     {
-        app.MapMethods("/orders/{**rest}", ["GET", "HEAD", "DELETE"], Echo)
+        app.MapMethods(
+                "/orders/{**rest}",
+                ["GET", "HEAD", "DELETE"],
+                (HttpContext http, string? rest) => Echo(http)
+            )
             .RequireSignedCall(Edge);
         app.MapGet("/health/live", (HttpContext http) =>
             Results.Text(

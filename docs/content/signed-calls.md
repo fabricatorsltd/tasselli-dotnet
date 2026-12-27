@@ -109,7 +109,7 @@ A signed call has no place for the staff member of an impersonation. Do not buil
 a `SignedCallPerson` by hand to get around this; only a test does.
 
 The context is optional. It is a small, flat record of 4,096 bytes as JSON at most,
-written as [the receiver reads it](#read-the-context), and `SignFor` writes it at once.
+written as [the receiver reads it](doc:signed-calls#read-the-context), and `SignFor` writes it at once.
 Each member is `required` or nullable, and is a string, a boolean, an integer, a
 `Guid` or a `DateTimeOffset`. The client does not check this: a receiver that reads
 the context refuses anything else. It ignores a member that it does not know, so you
@@ -217,7 +217,7 @@ The start stops for an endpoint
 - without `RequireSignedCall`, unless it is an open path;
 - with `RequireSignedCall` twice, for example on it and on its group, or with a
   caller that `Callers` does not have;
-- with `RequireHost`, because `Host` is not signed;
+- with `RequireHost`, because `Host` is not signed, unless it is an open path;
 - with `AllowAnonymous`, which would switch the list off;
 - with a policy that names another authentication scheme, also when it is the
   default policy of the host;
@@ -231,8 +231,10 @@ identifier. `RequireTasselliTenant` reads the session, so it refuses a signed
 call: open the tenant with `RunAsync` after your own check.
 
 Middleware that answers without an endpoint, such as static files, is behind the
-signature but has no list of callers: every configured caller reaches it. A host
-that calls `UseRouting` itself also calls `UseAuthorization` after it.
+signature but has no list of callers: every configured caller reaches it. So does an
+endpoint that is added after the start, for example by a reverse proxy that reads
+its routes again: the endpoints are read once. A host that calls `UseRouting` itself
+also calls `UseAuthorization` after it.
 
 A rate limiter can divide by `GetSignedCall().Caller` or by the person: the call
 is there before every middleware of `Program.cs`. On an open path there is none,
@@ -258,8 +260,9 @@ internal sealed partial class CallJson : JsonSerializerContext;
 
 `http.GetSignedCallContext<CallContext>()` returns it. A member that the type does
 not have is ignored, so a caller can send a new one at any time. A call with a
-repeated member, a wrong type or without a `required` member gets the 401.
-Without a context type the receiver does not read the context.
+repeated member, a wrong type or without a `required` member gets the 401, and so
+does a value for which the type throws. Without a context type the receiver does not
+read the context.
 
 `AddTasselliSignedCallReceiver` throws unless the options are those above (the
 naming policy is yours), each member is `required` or nullable, and each is a
@@ -302,12 +305,15 @@ default, so set `MaxConcurrentConnections`.
 
 ### Name the actor in the audit trail
 
-`AddTasselliAuditSignedCallActor()` makes the person of the call the
-[audit actor](doc:audit-trail#name-the-actor), with the same subject key as at the
-caller. The account id becomes `ContextKey`, which the partition check compares.
-The entries of a call have its request id as correlation id, in place of the trace
-id, and with it the log tells which service called. Call it after the registration
-of another `IAuditActorSource`, which still answers outside a call.
+`AddTasselliAuditSignedCallActor()` makes the person of the call the [audit
+actor](doc:audit-trail#name-the-actor), with the same subject key as at the caller.
+The account id becomes `ContextKey`, which the partition check compares. It is what
+the caller named, before your check of the membership, so do not choose a partition
+from it alone. An account id may have uppercase letters and `:`, which a partition
+name cannot: map it in your partition resolver. The entries of a call have its
+request id as correlation id, in place of the trace id, and with it the log tells
+which service called. Call it after the registration of another `IAuditActorSource`,
+which still answers outside a call.
 
 ### Read the log, the metrics and the signals
 
@@ -327,13 +333,13 @@ request on an open path has no entry.
 
 | Rule | Severity | When |
 | --- | --- | --- |
-| `tasselli.signed-call.invalid` | Medium | A wrong signature or an unknown key id. Once an hour for each caller and address of a sender |
-| `tasselli.signed-call.stale` | Low | A right signature outside the window: a copied request or a wrong clock. Once an hour for each caller and address of a sender |
+| `tasselli.signed-call.invalid` | Medium | A wrong signature or an unknown key id. Once an hour for each caller and network of a sender |
+| `tasselli.signed-call.stale` | Low | A right signature outside the window: a copied request or a wrong clock. Once an hour for each caller and network of a sender |
 | `tasselli.signed-call.keys` | Medium | A key file has had a fault for an hour: until it is good again, no key can be withdrawn there |
 
-Each node follows 4,096 senders an hour. Past that, new senders share one signal
-an hour for each rule and caller. A caller that is not in `Callers` counts as
-`unknown`.
+A network is an IPv4 address or an IPv6 /64. Each node follows 4,096 of them an
+hour. Past that, new senders share one signal an hour for each rule and caller. A
+caller that is not in `Callers` counts as `unknown`.
 
 ## Change a key
 
@@ -359,15 +365,20 @@ reads five seconds apart agree. A file with a fault changes nothing while the
 service runs: it goes on with the keys that it has and logs an error every hour.
 At start the same fault stops the service, so repair it before the next restart.
 
+When two callers have to swap their keys, write `none` in one of the two files
+first: a key that another caller still has is a fault. A private key that others can
+read only logs a warning.
+
 In a container mount the folder and replace the file with a rename, or mount the
 single file and write it in place. A `subPath` of Kubernetes receives no update.
 
 ### Change the root certificates of a client
 
-`TrustedRootsFile` is read like a key file. To move to a new certificate
-authority, add its root certificate to the file before the first server
-certificate changes, and remove the old one at the end. New roots count from the
-next request, on a new connection. The log entry above has their thumbprints too.
+`TrustedRootsFile` is read like a key file. It has 256 KiB at most, and a
+certificate that is not a root is a fault. To move to a new certificate authority,
+add its root certificate to the file before the first server certificate changes,
+and remove the old one at the end. New roots count from the next request, on a new
+connection. The log entry above has their thumbprints too.
 
 ## Test a receiver
 

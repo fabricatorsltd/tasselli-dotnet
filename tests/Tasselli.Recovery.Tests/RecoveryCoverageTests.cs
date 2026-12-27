@@ -220,6 +220,8 @@ public sealed partial class RecoveryCoverageTests
         ["PresenceStartCheck"] = Checks,
         ["SearchStartCheck"] = Checks,
         ["SecurityNotificationStartCheck"] = Checks,
+        ["SignedCallFileWatch"] =
+            "Reads key files and logs them. Its signals start an hour later.",
         ["TenantDatabaseStartCheck"] = Checks,
         ["TenantRowsStartCheck"] = Checks,
         ["UsageStartCheck"] = Checks,

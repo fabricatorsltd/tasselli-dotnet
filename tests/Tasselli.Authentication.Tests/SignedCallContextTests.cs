@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -107,6 +108,26 @@ public sealed class SignedCallContextTests : IAsyncLifetime, IAsyncDisposable
             Assert.NotNull(SignedCallContextReader.Create(type));
     }
 
+    [Theory]
+    [InlineData("web", true)]
+    [InlineData("fax", false)]
+    public void A_value_that_the_type_does_not_take_is_refused(
+        string channel,
+        bool taken
+    )
+    {
+        var reader = SignedCallContextReader.Create(GoodJson.Default.Choosy);
+
+        Assert.Equal(
+            taken,
+            reader.TryRead(
+                Encoding.UTF8.GetBytes($$"""{"channel":"{{channel}}"}"""),
+                out object? context
+            )
+        );
+        Assert.Equal(taken, context is Choosy { Channel: "web" });
+    }
+
     [Fact]
     public void A_type_that_would_read_loosely_is_refused()
     {
@@ -211,6 +232,19 @@ public sealed record Ordinary
     public int Count { get; init; }
 }
 
+public sealed record Choosy
+{
+    public required string Channel
+    {
+        get;
+        init =>
+            field =
+                value == "web"
+                    ? value
+                    : throw new ArgumentException("Not a channel.");
+    }
+}
+
 public sealed record WithList(IReadOnlyList<string> Items);
 
 public sealed record WithObject(Positional Inner);
@@ -245,6 +279,7 @@ public sealed record Closed(string Channel);
 [JsonSerializable(typeof(PositionalDefault))]
 [JsonSerializable(typeof(PositionalValue))]
 [JsonSerializable(typeof(Ordinary))]
+[JsonSerializable(typeof(Choosy))]
 [JsonSerializable(typeof(WithList))]
 [JsonSerializable(typeof(WithObject))]
 [JsonSerializable(typeof(WithEnum))]

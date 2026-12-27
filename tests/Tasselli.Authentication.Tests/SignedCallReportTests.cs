@@ -240,9 +240,33 @@ public sealed class SignedCallReportTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Fact]
+    public async Task Addresses_of_one_ipv6_network_are_one_sender()
+    {
+        await _host.StartAsync();
+        SignedCallReports reports =
+            _host.Services.GetRequiredService<SignedCallReports>();
+
+        for (int index = 1; index < 9; index++)
+        {
+            reports.Refused(
+                From("fd00:1:2:3::" + index),
+                "unknown-key",
+                Sent(_host.Edge)
+            );
+        }
+        reports.Refused(From("fd00:1:2:4::1"), "unknown-key", Sent(_host.Edge));
+
+        Assert.Equal(
+            ["ip:fd00:1:2:3::/64", "ip:fd00:1:2:4::/64"],
+            _host.Signals.All.Select(signal => signal.SourcePartition)
+        );
+    }
+
+    [Fact]
     public async Task A_flood_of_senders_neither_grows_nor_hides_a_rule()
     {
-        _host.Clock = new StepClock();
+        var clock = new StepClock();
+        _host.Clock = clock;
         await _host.StartAsync();
         SignedCallReports reports =
             _host.Services.GetRequiredService<SignedCallReports>();
@@ -271,6 +295,12 @@ public sealed class SignedCallReportTests : IAsyncLifetime, IAsyncDisposable
             ["tasselli.signed-call.invalid", "tasselli.signed-call.stale"],
             _host.Signals.All[before..].Select(signal => signal.Rule)
         );
+
+        // After an hour there is room again.
+        clock.Advance(TimeSpan.FromHours(1));
+        reports.Refused(From("10.3.0.1"), "signature", Sent(_host.Edge));
+        reports.Refused(From("10.3.0.2"), "signature", Sent(_host.Edge));
+        Assert.Equal(before + 4, _host.Signals.All.Length);
     }
 
     [Fact]

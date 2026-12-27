@@ -129,7 +129,9 @@ internal abstract class SignedCallContextReader
             {
                 context = JsonSerializer.Deserialize(json, typeInfo);
             }
-            catch (JsonException)
+#pragma warning disable CA1031 // The type of the product may throw for a value that it does not take.
+            catch (Exception)
+#pragma warning restore CA1031
             {
                 context = null;
             }

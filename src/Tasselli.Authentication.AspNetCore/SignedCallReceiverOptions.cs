@@ -40,7 +40,7 @@ public sealed class SignedCallReceiverOptions
     public IDictionary<string, SignedCallerOptions> Callers { get; } =
         new Dictionary<string, SignedCallerOptions>(StringComparer.Ordinal);
 
-    /// <summary>The request targets that a GET or HEAD reaches without a call, also over plain HTTP, such as those of health probes; 8 at most. A target is compared as sent, with its query.</summary>
+    /// <summary>The request targets that a GET or HEAD reaches without a call, also over plain HTTP, such as those of health probes; 8 at most. A target is compared as sent, and one with a query is never open.</summary>
     public IList<string> OpenPaths { get; } = [];
 
     /// <summary>How old a call may be: 10 seconds to 5 minutes, 60 seconds by default. A copied request works that long.</summary>
@@ -105,7 +105,7 @@ internal sealed class SignedCallReceiverOptionsValidator(
         );
         Require(
             options.OpenPaths.All(SignedCallOpenPath.IsValid),
-            "An entry of OpenPaths is a path such as /health/live, with a slash first, no percent-encoding, no empty or dot segment, and a query only when the probe sends the same one."
+            "An entry of OpenPaths is a path such as /health/live, with a slash first, no query, no percent-encoding and no empty or dot segment."
         );
         Require(
             options.MaximumAge >= TimeSpan.FromSeconds(10)
@@ -166,6 +166,6 @@ internal static class SignedCallOpenPath
                 );
     }
 
-    // Without the query and the first slash.
-    public static string PathOf(string entry) => entry.Split('?')[0][1..];
+    // Without the first slash.
+    public static string PathOf(string entry) => entry[1..];
 }
