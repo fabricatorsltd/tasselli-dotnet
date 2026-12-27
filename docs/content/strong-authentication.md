@@ -1598,6 +1598,8 @@ and the error names the action from `ImpersonationActions`:
 | `tasselli.login-provider-unlink` | Unlink |
 | `tasselli.login-provider-link` | An OIDC link begin |
 | `tasselli.signed-call` | `GetSignedCallPerson`, for a call to another service |
+| `tasselli.notifications` | The routes of `MapTasselliNotifications` that write: mark as read, preferences and digest |
+| `tasselli.credential-issue` | `CredentialService.IssueAsync` with a `CredentialActor.Impersonator`, which the host fills from `Session.Actor` |
 | `tasselli.impersonation.nested` | Starting another impersonation |
 
 To leave, post without a body to

@@ -1739,6 +1739,8 @@ All'interno della sessione queste operazioni rispondono 409
 | `tasselli.login-provider-unlink` | Scollegamento |
 | `tasselli.login-provider-link` | L'avvio di un collegamento OIDC |
 | `tasselli.signed-call` | `GetSignedCallPerson`, per una chiamata a un altro servizio |
+| `tasselli.notifications` | Le route di `MapTasselliNotifications` che scrivono: segna come letto, preferenze e digest |
+| `tasselli.credential-issue` | `CredentialService.IssueAsync` con un `CredentialActor.Impersonator`, che l'host riempie da `Session.Actor` |
 | `tasselli.impersonation.nested` | Avvio di un'altra impersonificazione |
 
 Per uscire, invia un POST senza corpo a

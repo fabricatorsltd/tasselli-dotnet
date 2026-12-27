@@ -30,6 +30,9 @@ returns current owner admission. `TryCreateAsync` must recheck that actor's auth
 owner version, requested scopes and active limit under the same transaction as
 insertion/audit. The service returns a secret only after the store commits. A PAT
 or workload token must never construct its own privileged management actor.
+Where the product allows staff impersonation, set `CredentialActor.Impersonator` from
+`SessionState.Actor`: `IssueAsync` then answers 409 `Impersonation.ActorRefused`, since
+a credential would outlive the impersonation. Revoking stays possible.
 
 Personal credentials must have user owners; machine clients must have workload
 owners. Names, audience, scopes and lifetime are bounded. Default maximum lifetime

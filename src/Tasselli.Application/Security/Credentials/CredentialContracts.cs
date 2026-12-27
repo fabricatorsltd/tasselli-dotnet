@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
+using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Application.Security.Credentials;
 
@@ -37,7 +38,11 @@ public sealed record CredentialActor(
     string Authority,
     string SubjectId,
     Guid SessionId
-);
+)
+{
+    /// <summary>The staff member when the management session is an impersonation: SessionState.Actor. CredentialService then refuses to issue a credential with 409 Impersonation.ActorRefused, since it would outlive the impersonation. Set it wherever the product allows impersonation.</summary>
+    public SessionActor? Impersonator { get; init; }
+}
 
 public sealed record CredentialIssueRequest(
     CredentialKind Kind,

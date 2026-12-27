@@ -1946,6 +1946,9 @@ public static class ImpersonationActions
     public const string ActionConfirmation = "tasselli.action-confirmation";
     public const string AccessAdministration = "tasselli.access-administration";
 
+    /// <summary>The issue of a personal token or a machine client, which would outlive the impersonation.</summary>
+    public const string CredentialIssue = "tasselli.credential-issue";
+
     internal static bool ValidReason(string? value) =>
         value is { Length: >= 1 and <= 64 }
         && value.All(item =>

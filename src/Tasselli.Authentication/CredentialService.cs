@@ -89,6 +89,13 @@ public sealed class CredentialService(
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentNullException.ThrowIfNull(actor);
+        if (actor.Impersonator is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.CredentialIssue
+            );
+        }
         DateTimeOffset now = time.GetUtcNow();
         ValidateRequest(request, now);
         await CheckAccessCoverageAsync(request, cancellationToken);

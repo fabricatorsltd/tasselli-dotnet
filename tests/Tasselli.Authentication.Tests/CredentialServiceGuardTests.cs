@@ -4,6 +4,7 @@ using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 
 namespace Tasselli.Integrations.Tests;
@@ -23,6 +24,35 @@ public sealed class CredentialServiceGuardTests
         Assert.Equal("Credentials.InvalidInput", refused.Code);
         Assert.Equal(0, f.CreationRequests);
         Assert.Empty(f.Records);
+    }
+
+    // The credential would outlive the impersonation. Ending one is allowed.
+    [Theory]
+    [InlineData(CredentialKind.PersonalAccessToken)]
+    [InlineData(CredentialKind.MachineClientSecret)]
+    public async Task AStaffMemberWhoImpersonatesIssuesNoCredential(
+        CredentialKind kind
+    )
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync(kind);
+        int asked = f.CreationRequests;
+        CredentialActor staff = f.Actor with
+        {
+            Impersonator = new(
+                new("cloud", TestUserIds.Of("staff-1")),
+                Guid.NewGuid()
+            ),
+        };
+
+        StrongAuthenticationException refused =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Service.IssueAsync(staff, f.Request(kind))
+            );
+
+        Assert.Equal("Impersonation.ActorRefused", refused.Code);
+        Assert.Equal(asked, f.CreationRequests);
+        await f.Service.RevokeAsync(staff, issued.Id);
     }
 
     [Fact]
