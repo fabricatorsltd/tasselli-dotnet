@@ -38,7 +38,7 @@ IssuedOneTimeIntent issued = await intents.IssueAsync(
     user.CredentialVersion,
     TimeSpan.FromMinutes(20)
 );
-string link = $"https://app.example/recover?token={issued.Token}";
+string link = $"https://app.example/recover#token={issued.Token}";
 ```
 
 - The purpose is a lower-case identifier of at most 64 characters.
@@ -48,6 +48,9 @@ string link = $"https://app.example/recover?token={issued.Token}";
 - The subject's user ID is the immutable Guid of the
   [user](doc:strong-authentication#user-ids); the authority and the lowercase
   `"D"` text of the ID are stored in clear text.
+- Put the token in the URL fragment, never in the query. The browser does not send a
+  fragment, so the token stays out of server logs and of the `Referer` header; the page
+  reads it, removes it from the address bar and posts it.
 - Put the token only in the mail. `IssuedOneTimeIntent.ToString()` is redacted
   so it does not reach logs by accident.
 
@@ -223,6 +226,56 @@ that purpose from product code. Revoke them with
 `RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`, and email login
 links with `EmailLinkLoginService.Purpose`.
 
+A reset gives a password to an account that has none, for example one that signs in
+only with a passkey or through a company's provider. Whoever reads the mailbox can then
+sign in without that provider, so the second factor and the removals of the company no
+longer decide. To keep such accounts out, set
+
+```csharp
+options.ResetRequiresPassword = true;   // PasswordCredentialOptions, false by default
+```
+
+A request for an account without a password then ends silently, like an unknown login:
+no link and no mail. Links that were mailed before keep working until they expire, and a
+link that staff issues with `IssueForSubjectAsync` always works. Leave the option off
+when new users set their first password through a reset. If one host has both kinds of
+account, decide in the `FindByLoginAsync` of your resolver instead: it answers null for
+an account whose company allows only its provider.
+
+## Recover an account that someone else used
+
+A password reset changes the password and, by default, ends the sessions. It does not
+remove passkeys, authenticator apps, device keys or linked providers, also those that
+someone else added. When a person reports that another one was in the account, let staff
+who verified the person in another way do all of this, in this order:
+
+1. **Address.** Check that the stored address is the person's and that they alone read
+   that mailbox. If not, store the right one first: every later link goes there.
+2. **Links.** `OneTimeIntentService.RevokeForSubjectAsync(subject)` ends every link that
+   is still open.
+3. **Factors.** Show the person the list and remove what they do not know. When in
+   doubt, `StrongAuthenticationService.ResetFactorsAsync(subject, eventId,
+   FactorResetScope.All, actorKey)` removes them all, with the recovery codes, and ends
+   the sessions; see
+   [reset a subject's factors](doc:strong-authentication#reset-a-subjects-factors).
+4. **Linked providers.** Read `ILoginProviderLinks.ListLinkedProvidersAsync` and call
+   `UnlinkAsync` for each provider account the person does not know. A linked provider
+   signs in without the password.
+5. **Keys.** Revoke the API keys and personal tokens the account made.
+6. **Password.** `PasswordResetService.IssueForSubjectAsync(subject, actorKey)` ends
+   the sessions and mails a link. The old password works until the person uses it, so
+   when that matters set a random one first with
+   `PasswordCredentialService.SetPasswordAsync`.
+7. **Product data.** Look in the [audit trail](doc:audit-trail) for what was changed
+   meanwhile: forwarding rules, members, payment details.
+
+The same holds for an account that somebody registered with the address of another
+person and never confirmed. The first login link or reset proves that the owner of the
+mailbox is there now, but what the first person prepared stays: a password, a passkey, a
+linked provider, a session. So either accept no factor and no linked provider before the
+address is confirmed, or remove all of them, with the steps above, when an address is
+confirmed for the first time.
+
 ## Confirm an email address
 
 `EmailConfirmationService` proves that a subject
@@ -363,6 +416,8 @@ if (result.Status == EmailConfirmationStatus.Confirmed)
 {
     // Only while result.Address is still the address the person asked for.
     await users.MoveToEmailAsync(result.Subject!.UserId, result.Address!);
+    // After the move: no link in the old mailbox works from here on.
+    await intents.RevokeForSubjectAsync(result.Subject!, cancellationToken: cancellationToken);
 }
 ```
 
@@ -378,13 +433,24 @@ already has. The two reasons are apart in everything:
   `RevokeAsync(subject)` revokes both, and `RevokeAsync(subject, reason)` one, for
   example when the person gives up the change.
 
-A confirmed new address also revokes the outstanding confirmations of the current
-one, because the account leaves that address. This runs after the confirmation is
-spent. When it fails, or the intent store cannot revoke, the answer is still
-`Confirmed` and the failure is counted on
-`tasselli.email_confirmation.revocation_failures`. A confirmation that survives in
-this way changes nothing as long as you compare its address with the one the account
-has now, as you should on every `Confirmed`.
+A confirmed new address also revokes what was mailed to the address the account
+leaves: the outstanding confirmations of the current address, the email login links and
+the password reset links, those issued by staff included. The confirmation itself is
+already spent, so it is not touched, and neither are the intents of your own purposes.
+When a revocation fails, or the intent store cannot revoke, the answer is still
+`Confirmed` and each failure is counted on
+`tasselli.email_confirmation.revocation_failures`.
+
+Revoke once more **after** your code moved the address, as the example does. Between the
+confirmation and the move a new link still goes to the old mailbox, and only this call
+covers it and the links of your own purposes. The call ends every open link of the
+account, also one the person asked for a moment ago with the new address: they ask
+again, and the next link goes to the new mailbox. Still compare the address on every
+`Confirmed`: a confirmation whose address is no longer the one the account has or asks
+for changes nothing.
+
+Ask for a [recent authentication](doc:strong-authentication#require-a-fresh-factor-for-account-changes)
+before you accept a new address, and tell the old address that it changed.
 
 `ConfirmLinkAsync` for a new address always takes the subject: a link that moves an
 account redeems only for the person who asked for it.
@@ -518,8 +584,10 @@ cover them.
 - Request throttling per address, actor and target; use an
   [action limit](doc:action-limits).
 - Account lookup, enumeration-safe responses and mail delivery.
-- Deciding when to revoke outstanding links: Tasselli never revokes them on
-  its own, not when a newer link is issued nor when an account is blocked. Call
+- Deciding when to revoke outstanding links: apart from
+  [a confirmed new address](doc:one-time-intents#confirm-a-new-address), Tasselli
+  does not revoke them on its own, not when a newer link is issued nor when an
+  account is blocked. Call
   `RevokeForSubjectAsync`, or bump the credential version, which invalidates all
   of them.
 - Session creation or restriction after redemption.

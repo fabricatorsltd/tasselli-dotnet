@@ -39,7 +39,7 @@ IssuedOneTimeIntent issued = await intents.IssueAsync(
     user.CredentialVersion,
     TimeSpan.FromMinutes(20)
 );
-string link = $"https://app.example/recover?token={issued.Token}";
+string link = $"https://app.example/recover#token={issued.Token}";
 ```
 
 - Lo scopo è un identificatore minuscolo di al massimo 64 caratteri.
@@ -48,6 +48,9 @@ string link = $"https://app.example/recover?token={issued.Token}";
   che aumenta a ogni cambio di password o di fattore. Passa il valore corrente.
 - L'ID utente del soggetto è il Guid immutabile dell'[utente](doc:strong-authentication#user-ids);
   l'autorità e il testo `"D"` minuscolo dell'ID vengono salvati in chiaro.
+- Metti il token nel frammento dell'URL, mai nella query. Il browser non invia il
+  frammento, quindi il token resta fuori dai log del server e dall'header `Referer`; la
+  pagina lo legge, lo toglie dalla barra degli indirizzi e lo invia con un POST.
 - Inserisci il token solo nella mail. `IssuedOneTimeIntent.ToString()` è
   oscurato, così il token non finisce nei log per errore.
 
@@ -233,6 +236,58 @@ intenti con questo scopo dal codice del prodotto. Revocali con
 `RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`, e i link di
 accesso via email con `EmailLinkLoginService.Purpose`.
 
+Un reset dà una password a un account che non ne ha, per esempio uno che accede solo con
+una passkey o tramite il provider di un'azienda. Chi legge la casella può allora entrare
+senza quel provider, quindi il secondo fattore e le rimozioni dell'azienda non decidono
+più. Per escludere questi account imposta
+
+```csharp
+options.ResetRequiresPassword = true;   // PasswordCredentialOptions, false per default
+```
+
+Una richiesta per un account senza password termina allora in silenzio, come un login
+sconosciuto: nessun link e nessuna mail. I link inviati prima funzionano fino alla
+scadenza, e un link che lo staff emette con `IssueForSubjectAsync` funziona sempre.
+Lascia spenta l'opzione se i nuovi utenti impostano la prima password con un reset. Se
+un host ha entrambi i tipi di account, decidi invece nel `FindByLoginAsync` del tuo
+resolver: risponde null per un account la cui azienda ammette solo il proprio provider.
+
+## Recuperare un account usato da qualcun altro
+
+Una reimpostazione cambia la password e, per default, chiude le sessioni. Non rimuove
+passkey, app di autenticazione, chiavi del dispositivo né provider collegati, nemmeno
+quelli aggiunti da qualcun altro. Quando una persona segnala che un'altra è entrata
+nell'account, fai eseguire tutto questo, in quest'ordine, allo staff che ha verificato la
+persona in un altro modo:
+
+1. **Indirizzo.** Controlla che l'indirizzo salvato sia della persona e che solo lei
+   legga quella casella. Altrimenti salva prima quello giusto: ogni link successivo
+   arriva lì.
+2. **Link.** `OneTimeIntentService.RevokeForSubjectAsync(subject)` chiude ogni link
+   ancora aperto.
+3. **Fattori.** Mostra l'elenco alla persona e rimuovi ciò che non conosce. Nel dubbio,
+   `StrongAuthenticationService.ResetFactorsAsync(subject, eventId,
+   FactorResetScope.All, actorKey)` li rimuove tutti, con i codici di recupero, e chiude
+   le sessioni; consulta
+   [azzerare i fattori di un soggetto](doc:strong-authentication#reset-a-subjects-factors).
+4. **Provider collegati.** Leggi `ILoginProviderLinks.ListLinkedProvidersAsync` e chiama
+   `UnlinkAsync` per ogni account di provider che la persona non conosce. Un provider
+   collegato accede senza la password.
+5. **Chiavi.** Revoca le chiavi API e i token personali creati dall'account.
+6. **Password.** `PasswordResetService.IssueForSubjectAsync(subject, actorKey)` chiude le
+   sessioni e invia un link. La vecchia password funziona finché la persona non lo usa,
+   quindi quando conta impostane prima una casuale con
+   `PasswordCredentialService.SetPasswordAsync`.
+7. **Dati del prodotto.** Cerca nell'[audit trail](doc:audit-trail) che cosa è cambiato
+   nel frattempo: regole di inoltro, membri, dati di pagamento.
+
+Lo stesso vale per un account che qualcuno ha registrato con l'indirizzo di un'altra
+persona e mai confermato. Il primo link di accesso o reset prova che adesso c'è chi
+possiede la casella, ma resta ciò che la prima persona ha preparato: una password, una
+passkey, un provider collegato, una sessione. Quindi non accettare fattori né provider
+collegati prima che l'indirizzo sia confermato, oppure rimuovili tutti, con i passi qui
+sopra, quando un indirizzo viene confermato per la prima volta.
+
 ## Confermare un indirizzo email
 
 `EmailConfirmationService` dimostra che un
@@ -378,6 +433,8 @@ if (result.Status == EmailConfirmationStatus.Confirmed)
 {
     // Solo se result.Address è ancora l'indirizzo che la persona ha chiesto.
     await users.MoveToEmailAsync(result.Subject!.UserId, result.Address!);
+    // Dopo il cambio: da qui nessun link nella vecchia casella funziona più.
+    await intents.RevokeForSubjectAsync(result.Subject!, cancellationToken: cancellationToken);
 }
 ```
 
@@ -393,13 +450,24 @@ l'account ha già. I due motivi sono separati in tutto:
   `RevokeAsync(subject)` le revoca entrambe e `RevokeAsync(subject, reason)` una sola,
   per esempio quando la persona rinuncia al cambio.
 
-Un indirizzo nuovo confermato revoca anche le conferme aperte di quello attuale,
-perché l'account lascia quell'indirizzo. Avviene dopo che la conferma è stata
-consumata. Se fallisce, o se lo store degli intenti non sa revocare, la risposta
-resta `Confirmed` e l'errore viene contato su
-`tasselli.email_confirmation.revocation_failures`. Una conferma che sopravvive così
-non cambia nulla finché confronti il suo indirizzo con quello che l'account ha
-adesso, come conviene fare a ogni `Confirmed`.
+Un indirizzo nuovo confermato revoca anche ciò che è stato inviato all'indirizzo che
+l'account lascia: le conferme aperte di quello attuale, i link di accesso via email e i
+link di reimpostazione della password, compresi quelli emessi dallo staff. La conferma
+stessa è già consumata, quindi non viene toccata, e nemmeno gli intenti dei tuoi scopi.
+Se una revoca fallisce, o se lo store degli intenti non sa revocare, la risposta resta
+`Confirmed` e ogni errore viene contato su
+`tasselli.email_confirmation.revocation_failures`.
+
+Revoca ancora una volta **dopo** che il tuo codice ha cambiato l'indirizzo, come
+nell'esempio. Tra la conferma e il cambio un link nuovo arriva ancora nella vecchia
+casella, e solo questa chiamata copre quello e i link dei tuoi scopi. La chiamata chiude
+ogni link aperto dell'account, anche uno che la persona ha appena chiesto con
+l'indirizzo nuovo: lo chiede di nuovo, e il link successivo arriva nella nuova casella.
+Confronta comunque l'indirizzo a ogni `Confirmed`: una conferma il cui indirizzo non è
+più quello che l'account ha o chiede non cambia nulla.
+
+Chiedi un'[autenticazione recente](doc:strong-authentication#require-a-fresh-factor-for-account-changes)
+prima di accettare un indirizzo nuovo, e avvisa il vecchio indirizzo del cambio.
 
 `ConfirmLinkAsync` per un indirizzo nuovo prende sempre il soggetto: un link che
 sposta un account si riscatta solo per la persona che lo ha chiesto.
@@ -538,8 +606,10 @@ reimpostazione non li coprono.
 - Limitazione delle richieste per indirizzo, attore e destinatario; usa un
   [limite di azione](doc:action-limits).
 - Ricerca dell'account, risposte che non rivelano gli account e invio della posta.
-- Decidere quando revocare i link aperti: Tasselli non li revoca mai da sola,
-  né quando viene emesso un link nuovo né quando un account viene bloccato.
+- Decidere quando revocare i link aperti: a parte
+  [un indirizzo nuovo confermato](doc:one-time-intents#confirm-a-new-address),
+  Tasselli non li revoca da sola, né quando viene emesso un link nuovo né quando un
+  account viene bloccato.
   Chiama `RevokeForSubjectAsync`, oppure aumenta la versione delle credenziali,
   che li invalida tutti.
 - Creazione o restrizione della sessione dopo il riscatto.
