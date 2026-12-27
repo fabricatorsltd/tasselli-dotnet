@@ -1088,6 +1088,91 @@ public sealed class EmailConfirmationTests
     }
 
     [Theory]
+    [MemberData(nameof(ModesAndReasons))]
+    public async Task AConfirmedNewAddressRevokesTheLinksMailedToTheOldOne(
+        EmailConfirmationMode mode,
+        EmailConfirmationReason confirmed
+    )
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = mode
+        );
+        await f.InitializeAsync();
+        var intents = new OneTimeIntentService(f.Store, f.Time);
+        async Task<Guid> IssueAsync(
+            string purpose,
+            AuthenticationSubject subject
+        ) =>
+            (
+                await intents.IssueAsync(
+                    purpose,
+                    subject,
+                    0,
+                    TimeSpan.FromMinutes(15)
+                )
+            ).Id;
+        Guid[] mailed =
+        [
+            await IssueAsync(EmailLinkLoginService.Purpose, Subject),
+            await IssueAsync(EmailLinkLoginService.Purpose + ".ab", Subject),
+            await IssueAsync(PasswordResetService.Purpose, Subject),
+            await IssueAsync(
+                PasswordResetService.Purpose + ".staff.ab",
+                Subject
+            ),
+        ];
+        Guid[] kept =
+        [
+            await IssueAsync("product.invitation", Subject),
+            await IssueAsync(
+                EmailLinkLoginService.Purpose,
+                new("cloud", TestUserIds.Of("somebody-else"))
+            ),
+        ];
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            "new@example.test",
+            confirmed
+        );
+
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await RedeemAsync(
+                    f.Service,
+                    challenge,
+                    Assert.Single(f.Mailer.Sent),
+                    confirmed
+                )
+            ).Status
+        );
+
+        foreach (Guid id in mailed)
+        {
+            Assert.Equal(
+                confirmed == EmailConfirmationReason.NewAddress,
+                await f.Store.FindAsync(id, default) is null
+            );
+        }
+        foreach (Guid id in kept)
+        {
+            Assert.NotNull(await f.Store.FindAsync(id, default));
+        }
+        // The confirmation that revoked them is still known as spent.
+        Assert.Equal(
+            EmailConfirmationStatus.AlreadyUsed,
+            (
+                await RedeemAsync(
+                    f.Service,
+                    challenge,
+                    f.Mailer.Sent[0],
+                    confirmed
+                )
+            ).Status
+        );
+    }
+
+    [Theory]
     [InlineData(EmailConfirmationMode.Code, typeof(NotSupportedException))]
     [InlineData(EmailConfirmationMode.Code, typeof(TimeoutException))]
     [InlineData(EmailConfirmationMode.Link, typeof(NotSupportedException))]
@@ -1143,7 +1228,8 @@ public sealed class EmailConfirmationTests
 
         Assert.Equal(EmailConfirmationStatus.Confirmed, result.Status);
         Assert.Equal(Address, result.Address);
-        Assert.Equal(1, Interlocked.Read(ref failures));
+        // One for each kind of link: a failure does not skip the others.
+        Assert.Equal(3, Interlocked.Read(ref failures));
         Assert.Equal(
             [EmailConfirmationService.NewAddressConfirmedEvent],
             f.Audit.Events.Select(value => value.Code)

@@ -246,7 +246,7 @@ public sealed class EmailConfirmationService
     private static readonly Counter<long> RevocationFailures =
         Telemetry.CreateCounter<long>(
             "tasselli.email_confirmation.revocation_failures",
-            description: "Confirmed new addresses after which the outstanding confirmations of the current address could not be revoked."
+            description: "Revocations that failed after a confirmed new address: the outstanding confirmations of the current address, the sign-in links or the reset links."
         );
 
     private readonly IOneTimeIntentStore _store;
@@ -371,8 +371,9 @@ public sealed class EmailConfirmationService
     /// As ConfirmCodeAsync(subject, challengeId, code), for a challenge
     /// requested with reason: one of the other reason answers Invalid and
     /// spends no attempt. A confirmed NewAddress also revokes the subject's
-    /// outstanding confirmations of the current address; a failure of that
-    /// revocation is counted and the answer stays Confirmed.
+    /// outstanding confirmations of the current address, sign-in links and
+    /// password reset links; a failure of a revocation is counted and the
+    /// answer stays Confirmed.
     /// </summary>
     public Task<EmailConfirmationResult> ConfirmCodeAsync(
         AuthenticationSubject subject,
@@ -428,8 +429,8 @@ public sealed class EmailConfirmationService
     /// As ConfirmLinkAsync(token, subject), for a link requested with reason:
     /// one of the other reason answers Invalid and stays unspent. A confirmed
     /// NewAddress also revokes the subject's outstanding confirmations of the
-    /// current address; a failure of that revocation is counted and the answer
-    /// stays Confirmed.
+    /// current address, sign-in links and password reset links; a failure of a
+    /// revocation is counted and the answer stays Confirmed.
     /// </summary>
     public Task<EmailConfirmationResult> ConfirmLinkAsync(
         string token,
@@ -760,10 +761,10 @@ public sealed class EmailConfirmationService
         );
     }
 
-    // After the confirmation is spent. The address the current ones would
-    // confirm is the one the person leaves; one that survives does no harm
-    // while the product compares the address, so no failure to revoke them
-    // changes the answer.
+    // After the confirmation is spent. The links mailed so far went to the
+    // address the person leaves. Never every purpose: the others belong to the
+    // product. The product moves the address after this answer and revokes
+    // again then, so no failure here changes the answer.
     private async Task<EmailConfirmationResult> ConfirmedAsync(
         OneTimeIntent intent,
         EmailConfirmationReason? reason,
@@ -780,17 +781,27 @@ public sealed class EmailConfirmationService
         );
         if (moved)
         {
-            try
+            foreach (
+                string purpose in (string[])
+                    [
+                        Purpose,
+                        EmailLinkLoginService.Purpose,
+                        PasswordResetService.Purpose,
+                    ]
+            )
             {
-                await RevokeAsync(
-                    intent.Subject,
-                    EmailConfirmationReason.CurrentAddress,
-                    cancellationToken
-                );
-            }
-            catch (Exception)
-            {
-                RevocationFailures.Add(1);
+                try
+                {
+                    await _intents.RevokeForSubjectAsync(
+                        intent.Subject,
+                        purpose,
+                        cancellationToken
+                    );
+                }
+                catch (Exception)
+                {
+                    RevocationFailures.Add(1);
+                }
             }
         }
         return new(EmailConfirmationStatus.Confirmed)
