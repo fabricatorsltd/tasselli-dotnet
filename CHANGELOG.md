@@ -673,21 +673,21 @@
 - The API reference page answers 404 for a document that is not published.
   Upgrade notes: no change to make.
 - One session holds at most 200 hub connections in a process and one person 1000.
-  Upgrade notes: two options of `TasselliRealtimeOptions` raise them.
+  Upgrade notes: raise `MaximumConnectionsPerSession` or `MaximumConnectionsPerPerson`.
 - Mail of mandatory notifications leaves before the rest of a large group;
   `MandatoryTemplateKey` lets an outbox lane name it. Upgrade notes: no change.
 - A digest leaves out a type turned off since, and asks the new
   `IInboxAccess.VisibleDigestItemsAsync`. Upgrade notes: no change to make.
-- The erasure of notifications also finds a name in the form that they store, without
-  the characters that nobody sees. Upgrade notes: no change to make.
+- The erasure of notifications and mail previews also finds a name in the form that
+  they store, without the characters that nobody sees. Upgrade notes: no change to make.
 - Presence reads at most two entries of each person for one resource.
   Upgrade notes: do the same in an `IPresenceStore` of your own.
 - A restricted session answers 404 on the presence routes, also under a group with
   `AllowRestrictedSession()`. Upgrade notes: no change to make.
 - The usage memory returns to `MaximumEntriesPerScope` after every insert.
   Upgrade notes: do the same in the `TrimAsync` of an `IUsageStore` of your own.
-- A JSON body with half a character answers 400 in presence, notifications, search
-  and usage. Upgrade notes: no change to make.
+- A JSON body with half a character answers 400 in presence, notifications, search,
+  usage and webhooks. Upgrade notes: no change to make.
 - A signal more severe than the first of its hour raises its own alert, and one that
   names only an account is grouped by it. Upgrade notes: expect more alerts.
 - Each alert sink is served on its own, the most severe alerts first. Upgrade notes:

@@ -746,16 +746,16 @@
   aggiornamento: nessuna modifica da fare.
 - Un digest tralascia un tipo disattivato nel frattempo e chiede al nuovo
   `IInboxAccess.VisibleDigestItemsAsync`. Note di aggiornamento: nessuna modifica.
-- La cancellazione delle notifiche trova un nome anche nella forma che salvano, senza i
-  caratteri che nessuno vede. Note di aggiornamento: nessuna modifica da fare.
+- La cancellazione delle notifiche e delle anteprime di posta trova un nome anche nella
+  forma che salvano, senza i caratteri che nessuno vede. Note di aggiornamento: nessuna modifica da fare.
 - La presenza legge al massimo due voci di ogni persona per una risorsa. Note di
   aggiornamento: fai lo stesso in un tuo `IPresenceStore`.
 - Una sessione con restrizioni risponde 404 sulle route della presenza, anche sotto un
   gruppo con `AllowRestrictedSession()`. Note di aggiornamento: nessuna modifica.
 - La memoria d'uso torna a `MaximumEntriesPerScope` dopo ogni inserimento. Note di
   aggiornamento: fai lo stesso nel `TrimAsync` di un tuo `IUsageStore`.
-- Un corpo JSON con mezzo carattere risponde 400 in presenza, notifiche, ricerca e
-  uso. Note di aggiornamento: nessuna modifica da fare.
+- Un corpo JSON con mezzo carattere risponde 400 in presenza, notifiche, ricerca,
+  uso e webhook. Note di aggiornamento: nessuna modifica da fare.
 - Un segnale più grave del primo della sua ora genera un avviso proprio, e uno che
   nomina solo un account è raggruppato per account. Note di aggiornamento: aspettati
   più avvisi.

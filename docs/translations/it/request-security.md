@@ -37,7 +37,9 @@ IApiKeyManager restituisce il materiale casuale della chiave una sola volta. La
 persistenza conserva gli hash. L'host registra il suo contesto EF, entrambe le
 configurazioni di consumer e chiavi API, lo schema di autenticazione con nome e
 l'autorizzazione per scope. Emissione e revoca sono operazioni amministrative.
-Uno scope non stabilisce l'appartenenza a un tenant.
+Uno scope non stabilisce l'appartenenza a un tenant. Una chiave sopravvive alla
+sessione che l'ha emessa, quindi rifiuta `IssueAsync` durante un'impersonificazione
+dello staff: Tasselli non sa chi lo chiede.
 
 Il ciclo di vita carica lo snapshot delle chiavi prima che l'avvio termini. In
 caso di errori successivi l'ultimo snapshot valido resta utilizzabile solo
