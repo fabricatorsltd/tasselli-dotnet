@@ -282,6 +282,43 @@ your own code:
 - add the retries to the timeout: the worst case of a request is the sum of all
   its attempts and the waits between them.
 
+## Response headers of your pages
+
+Tasselli answers `Cache-Control: no-store` where a secret or a session is involved. The
+headers that protect your pages in the browser are yours, because only you know what a
+page loads. Before you go live, check that the public address sends:
+
+| Header | Where | Value to start from |
+| --- | --- | --- |
+| `Strict-Transport-Security` | Every HTTPS answer, from the server that ends TLS | `max-age=31536000`; add `includeSubDomains` only when every subdomain has HTTPS |
+| `X-Content-Type-Options` | Every answer | `nosniff` |
+| `Content-Security-Policy` | Every HTML page | `default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`, then what your pages need; no `'unsafe-inline'` for scripts |
+| `Referrer-Policy` | Every HTML page | `strict-origin-when-cross-origin`; `no-referrer` on a page that reads a token from its address |
+
+`frame-ancestors` says who may show the page in a frame. Without it another site can put
+your sign-in or your confirmation button under a page of its own. Name the exact origins
+when a product of yours has to embed the page. For an API that serves only JSON:
+
+```csharp
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts(); // 30 days by default: AddHsts sets another MaxAge
+}
+app.Use((http, next) =>
+{
+    http.Response.Headers.XContentTypeOptions = "nosniff";
+    http.Response.Headers.ContentSecurityPolicy =
+        "default-src 'none'; frame-ancestors 'none'";
+    return next(http);
+});
+```
+
+Put it before the endpoints. `UseHsts` writes the header only for a request it sees as
+HTTPS, so behind a proxy that ends TLS run the forwarded-headers middleware first, or set
+the header in the proxy. When a BFF or a web server serves the pages, the headers belong
+there. Start a new policy as `Content-Security-Policy-Report-Only` and read the reports
+before you enforce it.
+
 ## Backups and restores
 
 Tasselli makes no backup. Before you need one, prepare the

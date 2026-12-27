@@ -295,6 +295,44 @@ ripete. Nel tuo codice:
 - somma i tentativi al timeout: il caso peggiore di una richiesta è la somma di
   tutti i suoi tentativi e delle attese tra l'uno e l'altro.
 
+## Header di risposta delle tue pagine
+
+Tasselli risponde `Cache-Control: no-store` dove c'è di mezzo un segreto o una sessione.
+Gli header che proteggono le tue pagine nel browser spettano a te, perché solo tu sai che
+cosa carica una pagina. Prima di andare in produzione, controlla che l'indirizzo pubblico
+invii:
+
+| Header | Dove | Valore da cui partire |
+| --- | --- | --- |
+| `Strict-Transport-Security` | Ogni risposta HTTPS, dal server che termina TLS | `max-age=31536000`; aggiungi `includeSubDomains` solo quando ogni sottodominio ha HTTPS |
+| `X-Content-Type-Options` | Ogni risposta | `nosniff` |
+| `Content-Security-Policy` | Ogni pagina HTML | `default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`, poi ciò che serve alle tue pagine; niente `'unsafe-inline'` per gli script |
+| `Referrer-Policy` | Ogni pagina HTML | `strict-origin-when-cross-origin`; `no-referrer` su una pagina che legge un token dal proprio indirizzo |
+
+`frame-ancestors` dice chi può mostrare la pagina in un frame. Senza, un altro sito può
+mettere il tuo accesso o il tuo pulsante di conferma sotto una pagina sua. Indica le origini
+esatte quando un tuo prodotto deve incorporare la pagina. Per un'API che serve solo JSON:
+
+```csharp
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts(); // 30 giorni per default: AddHsts imposta un altro MaxAge
+}
+app.Use((http, next) =>
+{
+    http.Response.Headers.XContentTypeOptions = "nosniff";
+    http.Response.Headers.ContentSecurityPolicy =
+        "default-src 'none'; frame-ancestors 'none'";
+    return next(http);
+});
+```
+
+Mettilo prima degli endpoint. `UseHsts` scrive l'header solo per una richiesta che vede
+come HTTPS, quindi dietro un proxy che termina TLS esegui prima il middleware degli header
+inoltrati, oppure imposta l'header nel proxy. Quando le pagine le serve un BFF o un web
+server, gli header vanno messi lì. Avvia una policy nuova come
+`Content-Security-Policy-Report-Only` e leggi le segnalazioni prima di applicarla.
+
 ## Backup e ripristini
 
 Tasselli non fa backup. Prima che serva, prepara il
