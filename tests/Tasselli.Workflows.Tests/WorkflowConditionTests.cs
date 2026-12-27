@@ -25,6 +25,23 @@ public sealed class WorkflowConditionTests
         );
 
     [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void ContainsLooksAtTheStartOfALongText(int beyond, bool met) =>
+        Check(
+            "subject",
+            "contains",
+            "\"fire\"",
+            WorkflowValue.Text(
+                new string(
+                    '-',
+                    WorkflowConditions.SearchedLength - "fire".Length + beyond
+                ) + "fire, and more"
+            ),
+            met
+        );
+
+    [Theory]
     [InlineData("equal", "10", true)]
     [InlineData("equal", "10.0", true)]
     [InlineData("equal", "11", false)]

@@ -64,6 +64,9 @@ internal sealed class WorkflowActor
 // Conditions on values that were read before. Whether the fields, operators and options still exist was checked too.
 internal static class WorkflowConditions
 {
+    // The characters of a value that Contains looks at.
+    public const int SearchedLength = 4000;
+
     public static bool Met(
         WorkflowRule? rule,
         WorkflowValues values,
@@ -173,10 +176,10 @@ internal static class WorkflowConditions
                 wanted,
                 StringComparison.OrdinalIgnoreCase
             ),
-            WorkflowOperator.Contains => value.Contains(
-                wanted,
-                StringComparison.OrdinalIgnoreCase
-            ),
+            // Its cost grows with both texts, and a page asks every condition.
+            WorkflowOperator.Contains => value
+                .AsSpan(0, Math.Min(value.Length, SearchedLength))
+                .Contains(wanted, StringComparison.OrdinalIgnoreCase),
             WorkflowOperator.StartsWith => value.StartsWith(
                 wanted,
                 StringComparison.OrdinalIgnoreCase
