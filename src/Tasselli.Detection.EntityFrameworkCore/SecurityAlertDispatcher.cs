@@ -55,6 +55,10 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     where TContext : DbContext
 {
     internal const int BatchSize = 20;
+
+    // The places of a batch for the oldest pending rows, and as many for the
+    // oldest expired leases, whatever their severity.
+    internal const int OldestPlaces = 3;
     internal const int Parallelism = 4;
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
 
@@ -397,6 +401,21 @@ internal sealed class SecurityAlertDispatcher<TContext>(
             .Take(take)
             .Select(row => new Candidate(row.Id, row.Sealed))
             .ToArrayAsync(cancellationToken);
+        // Behind a long queue the newest rows are candidates too.
+        Candidate[] newest =
+            pending.Length < take
+                ? []
+                : await set.AsNoTracking()
+                    .Where(lane)
+                    .Where(row =>
+                        row.State == AlertDeliveryState.Pending
+                        && row.DueUtcTicks <= now
+                    )
+                    .OrderByDescending(row => row.DueUtcTicks)
+                    .ThenByDescending(row => row.Id)
+                    .Take(take)
+                    .Select(row => new Candidate(row.Id, row.Sealed))
+                    .ToArrayAsync(cancellationToken);
         Candidate[] expired = await set.AsNoTracking()
             .Where(lane)
             .Where(row =>
@@ -408,14 +427,25 @@ internal sealed class SecurityAlertDispatcher<TContext>(
             .Take(take)
             .Select(row => new Candidate(row.Id, row.Sealed))
             .ToArrayAsync(cancellationToken);
-        Candidate[] due = [.. pending, .. expired];
+        Guid[] oldest =
+        [
+            .. pending.Take(OldestPlaces).Select(row => row.Id),
+            .. expired.Take(OldestPlaces).Select(row => row.Id),
+        ];
+        Candidate[] due =
+        [
+            .. pending.Concat(newest).Concat(expired).DistinctBy(row => row.Id),
+        ];
         RandomNumberGenerator.Shuffle(due.AsSpan());
         // The severity is sealed, so it orders the rows read here and not the
         // query; within one severity two nodes still take different rows.
-        List<Guid> candidates =
+        List<Guid> ranked =
         [
-            .. due.OrderByDescending(Severity).Select(row => row.Id).Distinct(),
+            .. due.OrderByDescending(Severity).Select(row => row.Id),
         ];
+        // The oldest are claimed first, so none waits forever behind more
+        // severe ones; the rows won are then sent by severity.
+        IEnumerable<Guid> candidates = oldest.Concat(ranked).Distinct();
         var token = Guid.NewGuid();
         long until = now + Lease.Ticks;
         int won = 0;
@@ -455,7 +485,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                             && row.State == AlertDeliveryState.Leased
                         )
                         .ToArrayAsync(cancellationToken)
-                ).OrderBy(row => candidates.IndexOf(row.Id)),
+                ).OrderBy(row => ranked.IndexOf(row.Id)),
             ];
     }
 

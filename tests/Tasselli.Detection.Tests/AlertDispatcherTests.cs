@@ -483,6 +483,55 @@ public sealed partial class AlertDispatcherTests
     }
 
     [Fact]
+    public async Task ALongQueueHoldsBackNeitherANewSevereAlertNorTheOldest()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName);
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        List<Guid> low = [];
+        for (int index = 0; index < 150; index++)
+        {
+            low.Add(
+                await fixture.AddAsync(
+                    due: now - TimeSpan.FromMinutes(200 - index).Ticks,
+                    severity: SecuritySeverity.Low
+                )
+            );
+        }
+        for (int index = 0; index < 60; index++)
+        {
+            await fixture.AddAsync(
+                due: now - TimeSpan.FromSeconds(60 - index).Ticks,
+                severity: SecuritySeverity.Critical
+            );
+        }
+
+        Assert.Equal(
+            SecurityAlertDispatcher<DispatcherContext>.BatchSize,
+            await fixture.Node(sink).DispatchOnceAsync()
+        );
+
+        Assert.Equal(
+            SecurityAlertDispatcher<DispatcherContext>.BatchSize
+                - SecurityAlertDispatcher<DispatcherContext>.OldestPlaces,
+            sink.Delivered.Count(alert =>
+                alert.Severity == SecuritySeverity.Critical
+            )
+        );
+        foreach (
+            Guid id in low.Take(
+                SecurityAlertDispatcher<DispatcherContext>.OldestPlaces
+            )
+        )
+        {
+            Assert.Equal(
+                AlertDeliveryState.Delivered,
+                (await fixture.ReadAsync(id)).State
+            );
+        }
+    }
+
+    [Fact]
     public async Task ASinkNobodyRegisteredIsRetriedNotFailed()
     {
         await using var fixture = new DispatcherFixture();

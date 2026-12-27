@@ -176,8 +176,9 @@ row for each destination sink. A dispatcher, which you do not register
 separately, delivers the rows with at-least-once semantics: it retries with a
 backoff that starts at 1 second and doubles up to 15 minutes, and marks a delivery failed after
 `MaxDeliveryAge`. Each sink has a loop of its own, so a destination that does not
-answer delays its own alerts only, and of the alerts due the dispatcher takes the
-most severe first.
+answer delays its own alerts only. For each batch of 20 the dispatcher reads the 60
+alerts due for the longest time and the 60 due most recently, and takes the most severe
+of them first. A few places of the batch go to the oldest, so that every alert leaves.
 
 Signals that are queued and not yet written are lost when the process crashes.
 Normally that is less than one second of signals. For the password path the

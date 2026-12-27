@@ -179,8 +179,10 @@ consegna per ogni sink di destinazione. Un dispatcher, che non registri
 separatamente, consegna le righe con semantica at-least-once: riprova con un
 backoff che parte da 1 secondo e raddoppia fino a 15 minuti, e marca una
 consegna come fallita dopo `MaxDeliveryAge`. Ogni sink ha un ciclo proprio, quindi
-una destinazione che non risponde ritarda solo i propri avvisi, e tra gli avvisi in
-scadenza il dispatcher prende prima i più gravi.
+una destinazione che non risponde ritarda solo i propri avvisi. Per ogni gruppo di 20
+il dispatcher legge i 60 avvisi in attesa da più tempo e i 60 più recenti, e prende
+prima i più gravi tra questi. Alcuni posti del gruppo vanno ai più vecchi, così ogni
+avviso parte.
 
 I segnali in coda e non ancora scritti si perdono se il processo va in crash. Di
 norma sono meno di un secondo di segnali. Per il percorso della password lo
