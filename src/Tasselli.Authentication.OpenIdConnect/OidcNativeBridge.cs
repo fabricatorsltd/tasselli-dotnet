@@ -106,7 +106,7 @@ public sealed partial class OidcLoginBridge
                 clientBinding
             );
             DateTimeOffset now = clock.GetUtcNow().ToUniversalTime();
-            OidcLoginIntent intent = await intents.TryConsumeAsync(
+            OidcLoginIntent intent = await ConsumeAsync(
                 exchange.ChallengeId!,
                 provider.Id,
                 binding,
@@ -119,7 +119,7 @@ public sealed partial class OidcLoginBridge
                 || intent.BrowserBindingHash != binding
                 || intent.CreatedAt.Offset != TimeSpan.Zero
                 || intent.ExpiresAt.Offset != TimeSpan.Zero
-                || intent.CreatedAt > now
+                || intent.CreatedAt > now + ExternalLoginRules.ClockSkew
                 || intent.ExpiresAt <= now
                 || intent.ExpiresAt <= intent.CreatedAt
                 || intent.ExpiresAt - intent.CreatedAt > Lifetime
@@ -147,7 +147,10 @@ public sealed partial class OidcLoginBridge
                 );
             }
         }
-        catch (Exception error) when (error is not OperationCanceledException)
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !http.RequestAborted.IsCancellationRequested
+            )
         {
             // IdentityModel and product exceptions can contain tokens/PII.
             throw Rejected();

@@ -642,12 +642,17 @@ internal sealed class OidcCompletion : IOidcLoginCompletion
 {
     public ConcurrentBag<ValidatedOidcLogin> Logins { get; } = [];
     public bool Reject { get; set; }
+    public Exception? Failure { get; set; }
 
     public Task CompleteAsync(
         ValidatedOidcLogin login,
         CancellationToken cancellationToken
     )
     {
+        if (Failure is not null)
+        {
+            throw Failure;
+        }
         if (Reject)
         {
             throw new InvalidOperationException("private-product-detail");

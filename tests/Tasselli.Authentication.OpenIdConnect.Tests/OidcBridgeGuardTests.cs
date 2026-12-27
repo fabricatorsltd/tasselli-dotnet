@@ -223,6 +223,121 @@ public sealed class OidcBridgeGuardTests
         Assert.Single(f.Completion.Logins);
     }
 
+    // The node that began the sign-in may be ahead of the one that ends it.
+    [Theory]
+    [InlineData(30, true)]
+    [InlineData(31, false)]
+    public async Task ACallbackTakesAStartFromAClockUpToThirtySecondsAhead(
+        int seconds,
+        bool accepted
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        DateTimeOffset now = f.Clock.Now;
+        f.Clock.Now = now.AddSeconds(seconds);
+        OidcBrowserStart start = await f.BeginAsync();
+        f.Clock.Now = now;
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+
+        Assert.Equal(
+            accepted ? HttpStatusCode.Redirect : HttpStatusCode.Unauthorized,
+            response.StatusCode
+        );
+        Assert.Equal(accepted ? 1 : 0, f.Completion.Logins.Count);
+    }
+
+    [Theory]
+    [InlineData(30, true)]
+    [InlineData(31, false)]
+    public async Task ANativeExchangeTakesABeginFromAClockUpToThirtySecondsAhead(
+        int seconds,
+        bool accepted
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        DateTimeOffset now = f.Clock.Now;
+        f.Clock.Now = now.AddSeconds(seconds);
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+        f.Clock.Now = now;
+
+        using HttpResponseMessage response = await f.ExchangeNativeAsync(
+            challenge,
+            f.NativeToken(challenge)
+        );
+
+        Assert.Equal(
+            accepted ? HttpStatusCode.NoContent : HttpStatusCode.Unauthorized,
+            response.StatusCode
+        );
+        Assert.Equal(accepted ? 1 : 0, f.Completion.Logins.Count);
+    }
+
+    // A timeout inside the completion, while the browser is still there.
+    [Fact]
+    public async Task ATimeoutOfTheCompletionIsAnsweredAsARefusal()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        f.Completion.Failure = new TaskCanceledException();
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start,
+            callback
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(response));
+
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+        using HttpResponseMessage native = await f.ExchangeNativeAsync(
+            challenge,
+            f.NativeToken(challenge)
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, native.StatusCode);
+        Assert.Equal(Rejected, await CodeAsync(native));
+    }
+
+    // The binding cookie is read by its exact name, once.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task ACookieThatDiffersInCaseIsNotTheBindingOfTheBrowser(
+        bool otherCase,
+        bool accepted
+    )
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        OidcBrowserStart start = await f.BeginAsync();
+        OidcCallback callback = await f.AuthorizeAsync(start);
+        string name = start.Cookies[
+            ..start.Cookies.IndexOf('=', StringComparison.Ordinal)
+        ];
+
+        using HttpResponseMessage response = await f.CallbackAsync(
+            start with
+            {
+                Cookies =
+                    start.Cookies
+                    + "; "
+                    + (otherCase ? name.ToUpperInvariant() : name)
+                    + "="
+                    + new string('A', 43),
+            },
+            callback
+        );
+
+        Assert.Equal(
+            accepted ? HttpStatusCode.Redirect : HttpStatusCode.Unauthorized,
+            response.StatusCode
+        );
+    }
+
     // The store hands back an intent that ends now, or one that lives
     // shorter than the bridge's lifetime.
     [Theory]

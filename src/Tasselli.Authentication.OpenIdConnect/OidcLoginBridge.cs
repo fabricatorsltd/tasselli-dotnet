@@ -192,7 +192,7 @@ public sealed partial class OidcLoginBridge(
             throw Rejected();
         }
         DateTimeOffset now = clock.GetUtcNow().ToUniversalTime();
-        OidcLoginIntent intent = await intents.TryConsumeAsync(
+        OidcLoginIntent intent = await ConsumeAsync(
             id,
             provider.Id,
             Hash(binding),
@@ -204,7 +204,7 @@ public sealed partial class OidcLoginBridge(
             intent.Id != id
             || intent.ProviderId != provider.Id
             || intent.BrowserBindingHash != Hash(binding)
-            || intent.CreatedAt > now
+            || intent.CreatedAt > now + ExternalLoginRules.ClockSkew
             || intent.ExpiresAt <= now
             || intent.ExpiresAt - intent.CreatedAt > Lifetime
             || !Enum.IsDefined(intent.Context.Purpose)
@@ -303,6 +303,30 @@ public sealed partial class OidcLoginBridge(
         http.Response.Headers.Pragma = "no-cache";
         http.Response.Headers["Referrer-Policy"] = "no-referrer";
     }
+
+    // The clock of the node that began the sign-in may be ahead, and every store
+    // refuses an intent of the future.
+    private async Task<OidcLoginIntent?> ConsumeAsync(
+        string id,
+        string providerId,
+        string bindingHash,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        await intents.TryConsumeAsync(
+            id,
+            providerId,
+            bindingHash,
+            now,
+            cancellationToken
+        )
+        ?? await intents.TryConsumeAsync(
+            id,
+            providerId,
+            bindingHash,
+            now + ExternalLoginRules.ClockSkew,
+            cancellationToken
+        );
 
     private OidcExternalIdentity ReadIdentity(
         ClaimsPrincipal principal,

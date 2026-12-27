@@ -282,8 +282,13 @@ public static class OidcRegistration
                         .CompleteAsync(context, provider);
                 }
                 catch (Exception error)
-                    when (error is not OperationCanceledException
-                        && !context.Response.HasStarted
+                    when ((
+                            error is not OperationCanceledException
+                            || !context
+                                .HttpContext
+                                .RequestAborted
+                                .IsCancellationRequested
+                        ) && !context.Response.HasStarted
                     )
                 {
                     context.HandleResponse();
