@@ -16,6 +16,9 @@ public sealed class NotificationType
     public string CatalogAppId { get; }
     public string TitleKey { get; }
     public string TextKey { get; }
+
+    /// <summary>True when every publication carries its texts; CatalogAppId, TitleKey and TextKey are then empty.</summary>
+    public bool PublisherTexts { get; }
     public string? Category { get; }
 
     /// <summary>Mandatory types ignore preferences on the channels they allow and never go to a digest.</summary>
@@ -29,6 +32,7 @@ public sealed class NotificationType
         string catalogAppId,
         string titleKey,
         string textKey,
+        bool publisherTexts,
         string? category,
         bool mandatory,
         InboxChannelSet channels,
@@ -41,6 +45,7 @@ public sealed class NotificationType
         CatalogAppId = catalogAppId;
         TitleKey = titleKey;
         TextKey = textKey;
+        PublisherTexts = publisherTexts;
         Category = category;
         Mandatory = mandatory;
         this.channels = channels;
@@ -78,8 +83,9 @@ internal readonly record struct InboxChannelSet(bool InApp, bool Mail)
 public sealed record NotificationGrant(string PublisherApp, string Prefix);
 
 /// <summary>
-/// Describes one type. Catalog is required. Allow defaults to InApp only.
-/// Without Defaults an allowed channel starts On (InApp) or Immediate (Mail).
+/// Describes one type. Either Catalog or PublisherTexts is required. Allow
+/// defaults to InApp only. Without Defaults an allowed channel starts On
+/// (InApp) or Immediate (Mail).
 /// </summary>
 public sealed class NotificationTypeBuilder
 {
@@ -94,6 +100,7 @@ public sealed class NotificationTypeBuilder
     private string? catalogAppId;
     private string? titleKey;
     private string? textKey;
+    private bool publisherTexts;
     private string? category;
     private bool mandatory;
     private (InboxSetting InApp, InboxSetting Mail)? defaults;
@@ -120,6 +127,13 @@ public sealed class NotificationTypeBuilder
         catalogAppId = appId;
         this.titleKey = titleKey;
         this.textKey = textKey;
+        return this;
+    }
+
+    /// <summary>Every publication carries its title and text in InboxPublication.Texts, instead of Catalog. Sample is then not used.</summary>
+    public NotificationTypeBuilder PublisherTexts()
+    {
+        publisherTexts = true;
         return this;
     }
 
@@ -188,17 +202,22 @@ public sealed class NotificationTypeBuilder
 
     internal NotificationType Build()
     {
-        if (catalogAppId is null || titleKey is null || textKey is null)
+        if (publisherTexts && catalogAppId is not null)
         {
-            throw Invalid("no catalog");
+            throw Invalid("both a catalog and publisher texts");
+        }
+        if (!publisherTexts && catalogAppId is null)
+        {
+            throw Invalid("neither a catalog nor publisher texts");
         }
         InboxSetting inApp = Setting(InboxChannel.InApp, defaults?.InApp);
         InboxSetting mail = Setting(InboxChannel.Mail, defaults?.Mail);
         return new(
             key,
-            catalogAppId,
-            titleKey,
-            textKey,
+            catalogAppId ?? "",
+            titleKey ?? "",
+            textKey ?? "",
+            publisherTexts,
             category,
             mandatory,
             channels,

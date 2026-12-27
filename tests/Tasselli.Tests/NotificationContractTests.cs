@@ -296,6 +296,25 @@ public sealed class NotificationContractTests
     }
 
     [Fact]
+    public void A_type_has_a_catalog_or_publisher_texts_and_never_both()
+    {
+        NotificationType carried = Build(type => type.PublisherTexts());
+        Assert.True(carried.PublisherTexts);
+        Assert.Equal("", carried.CatalogAppId);
+        Assert.Equal("", carried.TitleKey);
+        Assert.Equal("", carried.TextKey);
+        Assert.False(Build(Catalogued).PublisherTexts);
+
+        Assert.Throws<ArgumentException>(() => Build(type => type));
+        Assert.Throws<ArgumentException>(() =>
+            Build(type => Catalogued(type).PublisherTexts())
+        );
+        Assert.Throws<ArgumentException>(() =>
+            Build(type => Catalogued(type.PublisherTexts()))
+        );
+    }
+
+    [Fact]
     public void Sample_parameters_are_bounded_scalars()
     {
         Assert.True(NotificationKeys.AreParameters(default));

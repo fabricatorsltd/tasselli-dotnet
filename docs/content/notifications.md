@@ -25,7 +25,7 @@ Five terms carry the rest of this guide.
 | Term | Meaning |
 | --- | --- |
 | Scope | A boundary your product owns, such as a company or a workspace, written as an opaque string. `tasselli:account` is Tasselli's own scope for security notices and is merged into every scope an inbox reads |
-| Type | A registered key such as `helpdesk.ticket.assigned`, with a category, channel defaults and the catalog keys of its title and text |
+| Type | A registered key such as `helpdesk.ticket.assigned`, with a category, channel defaults and the catalog keys of its title and text, unless [each publication carries them](doc:notifications#texts-in-the-publication) |
 | Publisher app | The caller that publishes, granted the type prefixes it may use |
 | Audience | One subject, or one group that your product expands into subjects |
 | Channel | In-app (the inbox and the realtime nudge) or mail (immediate or digest) |
@@ -80,7 +80,7 @@ Then go through the [go-live checklist](doc:notifications#go-live).
 ## Register types and grants
 
 Every type a product publishes is registered at start, with the translation
-catalog keys of its title and text, and granted to the publisher apps that may
+catalog keys of its title and text or with `PublisherTexts()`, and granted to the publisher apps that may
 publish it:
 
 ```csharp
@@ -107,6 +107,9 @@ services.AddTasselliNotificationTypes(types => types
   in a digest. A default that says otherwise is refused.
 - `Sample` gives the parameters the start-time pattern check formats; their
   names are the declared parameters.
+- `PublisherTexts()` in place of `Catalog(...)` registers a type whose
+  [publications carry their texts](doc:notifications#texts-in-the-publication).
+  A type with both, or with neither, is refused.
 
 ## Keys and scopes
 
@@ -164,7 +167,7 @@ for example `new NotificationConfiguration("notify", "notifications", row =>
 | Table | Holds |
 | --- | --- |
 | `notifications` | One row per publication; unique on scope, publisher app and source key |
-| `notification_texts` | Title and text per stored locale, with the catalog revision |
+| `notification_texts` | Title and text per stored locale, with the catalog revision (null for the texts of a publication) |
 | `notification_mentions` | Mentioned subjects |
 | `notification_reads` | Single reads per subject |
 | `notification_read_marks` | Read-all watermarks per subject and scope |
@@ -190,7 +193,7 @@ delivers it afterwards.
 
 `InboxPublication(Scope, PublisherApp, Type, Audience, SourceKey)` carries a
 tone, parameters, a link, an actor (left out of the audience), at most 8
-mentions and an optional lifetime. `InboxAudience.ForSubject` and
+mentions, an optional lifetime and, for a type with `PublisherTexts`, its texts. `InboxAudience.ForSubject` and
 `InboxAudience.ForGroup` build the audience. `IInboxPublisher` publishes and
 saves in its own context and answers `Duplicate = true` for a source key
 already published by the same app in the same scope.
@@ -210,8 +213,8 @@ catalogs once before the duplicate is found.
 `PublishAsync` checks, in this order:
 
 1. The shape: scope, publisher app, source key, a registered type the app is
-   granted, parameters, link, actor, at most 8 mentions, lifetime, and no
-   group in the account scope. A failure throws `ArgumentException` and adds
+   granted, texts that fit the type, parameters, link, actor, at most 8
+   mentions, lifetime, and no group in the account scope. A failure throws `ArgumentException` and adds
    nothing. Types under `tasselli.` and scopes under `tasselli:` are refused:
    only Tasselli's own security publisher reaches them. `Grant` refuses the
    publisher app `tasselli` in any case.
@@ -222,6 +225,7 @@ catalogs once before the duplicate is found.
    `Duplicate = true` before any catalog read or budget use.
 4. The texts, unless prepared. An `IInboxCatalogScope` that answers an empty
    tenant throws `InvalidOperationException`; null means base catalogs only.
+   A type with `PublisherTexts` asks no port and reads no catalog here.
 5. `PublishBudget`, when set: over budget throws `ActionLimit.Exceeded` before
    anything is added. A publication whose default pattern fails spends no
    budget, and Tasselli's own security notices never spend it. The budget is
@@ -273,6 +277,9 @@ already there.
 
 ### Texts
 
+This section is about the types with a catalog; for the others see
+[Texts in the publication](doc:notifications#texts-in-the-publication).
+
 Texts are stored in the default locale plus the recipients' locales: the
 directory locale of a subject audience, or `IInboxAccess.GroupLocalesAsync` of
 a group, at most 16 in all. For each locale the first success wins: the tenant
@@ -295,7 +302,7 @@ entries; past that, the entries nobody asked for in the last 10 minutes go
 first, then the least recently used, and a key that was dropped has no last
 good snapshot to serve if its source then fails.
 
-At start the host formats the base patterns of every registered type in every
+At start the host formats the base patterns of every type with a catalog in every
 configured locale with the type's `Sample`. A failure in the default locale
 stops the start; one in another locale logs a warning and counts
 `tasselli.notifications.start_check_warnings`, since publications fall back.
@@ -309,6 +316,47 @@ Patterns use the message formatter (named placeholders and plural selection,
 see [presentation and localization](doc:presentation-localization#notification-message-formatter)) with
 `NotificationOptions.PluralRules`, the generated CLDR table by default; the
 host stops at start when a configured locale has no plural rule.
+
+### Texts in the publication
+
+Some texts are not in a catalog, because they are written while the application runs:
+an administrator writes one for each step of a workflow, for example. Register the type
+with `PublisherTexts()` and pass the texts with each publication:
+
+```csharp
+services.AddTasselliNotificationTypes(types => types
+    .Add("helpdesk.workflow", t => t
+        .PublisherTexts()
+        .Allow(InboxChannel.InApp, InboxChannel.Mail))
+    .Grant("helpdesk", "helpdesk."));
+
+var publication = new InboxPublication(scope, "helpdesk", "helpdesk.workflow", audience, sourceKey)
+{
+    Texts =
+    [
+        new InboxPublicationText("en", "Closed: Printer on fire", "Ada closed the ticket."),
+        new InboxPublicationText("it", "Chiuso: Stampante in fiamme", "Ada ha chiuso il ticket."),
+    ],
+};
+```
+
+- **Locales.** One text for each locale, each in `NotificationOptions.Locales`, and one in
+  the default locale. All of them are stored, whatever the locales of the recipients. A
+  reader whose locale has no text gets the one of its parent locale, then the default one.
+- **Plain text.** The writer replaces no placeholder: `{name}` stays as it is. `Params` are
+  stored as for any type, but they do not change the text. Write the values into the text
+  before you publish.
+- **Limits.** As for a formatted pattern: a title is one line of at most 160 characters,
+  a text has at most 1,000, control characters are removed and a longer text is cut and
+  ends with `...`.
+- **Refused** with `ArgumentException`, before anything is read: a publication of this type
+  without texts, without the default locale, with a locale that is not configured or is
+  there twice, or with a blank title. So is a publication with texts for a type that has a
+  catalog.
+
+Preferences, digests, the realtime nudge and mail work as for any type. The start check
+has no pattern to check for it. The host still registers an `ITranslationCatalogSource`,
+also when every type has `PublisherTexts`.
 
 ### Write patterns for translators
 
@@ -1206,7 +1254,8 @@ Check each item before the first notification reaches a person.
 
 **Texts**
 
-- The catalog holds every key in every configured locale, the start check
+- The catalog holds every key of the types that use one, in every configured
+  locale, the start check
   reports no warning, and translators know the apostrophe rule
   ([Write patterns for translators](doc:notifications#write-patterns-for-translators)).
 

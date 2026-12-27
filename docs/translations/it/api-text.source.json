@@ -2379,7 +2379,6 @@
   "An undefined element (no parameters), or an object of at most 20 properties in at most 2048 UTF-8 bytes whose names follow the formatter grammar and whose values are strings or safe integers.",
   "Collects types and grants. Each call validates its input at once; Build also refuses a type that no grant covers, since nobody could publish it.",
   "Context-free publication. Hosts that publish inside their own transaction use the notification writer of Tasselli.Infrastructure instead.",
-  "Describes one type. Catalog is required. Allow defaults to InApp only. Without Defaults an allowed channel starts On (InApp) or Immediate (Mail).",
   "Digest send: the indexes of the items the subject may see now.",
   "Duplicate is true when the source key was already published; NotificationId is then the stored one.",
   "Durable action confirmations: challenges, their limits, tickets and the consume. Issuance, verification, the ticket lookup and the purge use their own connection; the consume runs on the host's scoped context and joins its transaction, so the store itself is scoped.",
@@ -4533,5 +4532,10 @@
   "The text in a language, then in its parent (it-CH, then it), then in the first language.",
   "The language, or null for the first one.",
   "The text in the first language.",
-  "A validation error with a code of its own instead of Validation.General."
+  "A validation error with a code of its own instead of Validation.General.",
+  "Describes one type. Either Catalog or PublisherTexts is required. Allow defaults to InApp only. Without Defaults an allowed channel starts On (InApp) or Immediate (Mail).",
+  "True when every publication carries its texts; CatalogAppId, TitleKey and TextKey are then empty.",
+  "Every publication carries its title and text in InboxPublication.Texts, instead of Catalog. Sample is then not used.",
+  "The title and text of one publication in one locale, as plain text: no placeholder is replaced.",
+  "The texts of a type registered with PublisherTexts, one for each locale: each locale is one of NotificationOptions.Locales and the default one is required. A title is cut at 160 characters and a text at 1000. Empty for a type with a catalog."
 ]

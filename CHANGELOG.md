@@ -547,6 +547,14 @@
   so there is nothing to install for a host.
 - `ValidationError` has a constructor with a code and a description, for a 422 with a
   code other than `Validation.General`.
+- A notification can carry its own texts (RFC 0023). A type registered with
+  `PublisherTexts()` in place of `Catalog(...)` has no catalog keys, and each
+  `InboxPublication` of it brings its title and text by language in `Texts`, one of them
+  in the default locale. The limits of the texts, preferences, digests, realtime and mail
+  are those of any type. A publication without texts for such a type, or with texts for a
+  type with a catalog, throws `ArgumentException`. No table changes, and types with a
+  catalog behave as before. On such a type the catalog properties of `NotificationType`
+  are empty strings and its `PublisherTexts` is true. See the guide `notifications`.
 
 ## 0.39.2 (2026-12-24)
 

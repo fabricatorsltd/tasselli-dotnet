@@ -116,6 +116,16 @@ public enum InboxSetting
     Weekly = 4,
 }
 
+/// <summary>The title and text of one publication in one locale, as plain text: no placeholder is replaced.</summary>
+public sealed record InboxPublicationText(
+    string Locale,
+    string Title,
+    string Text
+)
+{
+    public override string ToString() => "[inbox publication text]";
+}
+
 /// <summary>
 /// One notification to publish. SourceKey is unique per scope and publisher
 /// app, so a replayed publication is a duplicate. Params holds at most 20
@@ -132,6 +142,14 @@ public sealed record InboxPublication(
 {
     public InboxTone Tone { get; init; } = InboxTone.Info;
     public JsonElement Params { get; init; }
+
+    /// <summary>
+    /// The texts of a type registered with PublisherTexts, one for each
+    /// locale: each locale is one of NotificationOptions.Locales and the
+    /// default one is required. A title is cut at 160 characters and a text at
+    /// 1000. Empty for a type with a catalog.
+    /// </summary>
+    public ImmutableArray<InboxPublicationText> Texts { get; init; } = [];
     public string? Link { get; init; }
     public AuthenticationSubject? Actor { get; init; }
     public ImmutableArray<AuthenticationSubject> Mentions { get; init; } = [];

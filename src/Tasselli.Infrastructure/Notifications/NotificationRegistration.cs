@@ -134,7 +134,11 @@ internal sealed class NotificationStartCheck(
         }
         NotificationTextResolver texts =
             services.GetRequiredService<NotificationTextResolver>();
-        foreach (NotificationType type in registry.Types)
+        foreach (
+            NotificationType type in registry.Types.Where(type =>
+                !type.PublisherTexts
+            )
+        )
         {
             foreach (string locale in texts.Locales.Allowed)
             {

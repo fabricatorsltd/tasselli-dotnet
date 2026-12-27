@@ -299,6 +299,10 @@ internal sealed class EfNotificationWriter(
                 "Params is an object of at most 20 string or safe integer values in 2048 bytes."
             );
         }
+        if (texts.Refuse(type, publication.Texts) is { } refused)
+        {
+            throw Invalid(refused);
+        }
         if (
             publication.Link is not null
             && !IsLink(publication.Link, settings.AllowedLinkOrigins)
@@ -396,6 +400,10 @@ internal sealed class EfNotificationWriter(
         CancellationToken cancellationToken
     )
     {
+        if (type.PublisherTexts)
+        {
+            return (texts.Carried(publication.Texts), null);
+        }
         // Tasselli's types read the base catalogs only, so a tenant cannot
         // rewrite a security notice.
         string? tenant =

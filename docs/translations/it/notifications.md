@@ -26,7 +26,7 @@ Cinque termini reggono il resto di questa guida.
 | Termine | Significato |
 | --- | --- |
 | Scope | Un confine che il tuo prodotto possiede, come un'azienda o uno spazio di lavoro, scritto come stringa opaca. `tasselli:account` è lo scope di Tasselli per gli avvisi di sicurezza e viene unito a ogni scope che un'inbox legge |
-| Tipo | Una chiave registrata come `helpdesk.ticket.assigned`, con una categoria, i valori predefiniti dei canali e le chiavi di catalogo di titolo e testo |
+| Tipo | Una chiave registrata come `helpdesk.ticket.assigned`, con una categoria, i valori predefiniti dei canali e le chiavi di catalogo di titolo e testo, a meno che [li porti ogni pubblicazione](doc:notifications#texts-in-the-publication) |
 | App publisher | Il chiamante che pubblica, a cui sono concessi i prefissi di tipo che può usare |
 | Pubblico | Un soggetto, oppure un gruppo che il tuo prodotto espande in soggetti |
 | Canale | In-app (l'inbox e l'avviso in tempo reale) o posta (immediata o digest) |
@@ -83,7 +83,8 @@ Poi percorri la [lista di controllo prima della produzione](doc:notifications#go
 ## Registrare tipi e concessioni
 
 Ogni tipo che il prodotto pubblica viene registrato all'avvio, con le chiavi
-del catalogo di traduzioni del titolo e del testo, e concesso alle app
+del catalogo di traduzioni del titolo e del testo o con `PublisherTexts()`, e
+concesso alle app
 publisher che possono pubblicarlo:
 
 ```csharp
@@ -111,6 +112,9 @@ services.AddTasselliNotificationTypes(types => types
   un digest. Un valore predefinito diverso viene rifiutato.
 - `Sample` fornisce i parametri che il controllo dei pattern all'avvio
   formatta; i loro nomi sono i parametri dichiarati.
+- `PublisherTexts()` al posto di `Catalog(...)` registra un tipo le cui
+  [pubblicazioni portano i propri testi](doc:notifications#texts-in-the-publication).
+  Un tipo con entrambi, o senza nessuno dei due, viene rifiutato.
 
 ## Chiavi e scope
 
@@ -171,7 +175,7 @@ aggiungere colonne shadow.
 | Tabella | Contiene |
 | --- | --- |
 | `notifications` | Una riga per pubblicazione; univoca su scope, app publisher e chiave di origine |
-| `notification_texts` | Titolo e testo per locale memorizzato, con la revisione del catalogo |
+| `notification_texts` | Titolo e testo per locale memorizzato, con la revisione del catalogo (null per i testi di una pubblicazione) |
 | `notification_mentions` | I soggetti menzionati |
 | `notification_reads` | Le letture singole per soggetto |
 | `notification_read_marks` | I watermark di "segna tutto come letto" per soggetto e scope |
@@ -197,7 +201,8 @@ dispatcher la consegna dopo.
 
 `InboxPublication(Scope, PublisherApp, Type, Audience, SourceKey)` porta un
 tono, i parametri, un link, un attore (escluso dal pubblico), al massimo 8
-menzioni e una durata facoltativa. `InboxAudience.ForSubject` e
+menzioni, una durata facoltativa e, per un tipo con `PublisherTexts`, i suoi
+testi. `InboxAudience.ForSubject` e
 `InboxAudience.ForGroup` costruiscono il pubblico. `IInboxPublisher` pubblica
 e salva nel proprio contesto e risponde `Duplicate = true` per una chiave di
 origine già pubblicata dalla stessa app nello stesso scope.
@@ -218,7 +223,8 @@ volta prima che il duplicato venga trovato.
 `PublishAsync` verifica, in quest'ordine:
 
 1. La forma: scope, app publisher, chiave di origine, un tipo registrato e
-   concesso all'app, parametri, link, attore, al massimo 8 menzioni, durata e
+   concesso all'app, testi adatti al tipo, parametri, link, attore, al massimo
+   8 menzioni, durata e
    nessun gruppo nello scope dell'account. Un errore lancia
    `ArgumentException` e non aggiunge nulla. I tipi sotto `tasselli.` e gli
    scope sotto `tasselli:` sono rifiutati: solo il publisher di sicurezza di
@@ -233,7 +239,8 @@ volta prima che il duplicato venga trovato.
    catalogo o uso del budget.
 4. I testi, se non preparati. Un `IInboxCatalogScope` che risponde con un
    tenant vuoto lancia `InvalidOperationException`; null significa solo
-   cataloghi di base.
+   cataloghi di base. Un tipo con `PublisherTexts` qui non interroga porte e
+   non legge cataloghi.
 5. `PublishBudget`, se impostato: oltre il budget lancia
    `ActionLimit.Exceeded` prima di aggiungere qualcosa. Una pubblicazione il
    cui pattern predefinito fallisce non consuma budget, e gli avvisi di
@@ -286,6 +293,9 @@ una tua colonna `TraceId`.
 
 ### Testi
 
+Questa sezione riguarda i tipi con un catalogo; per gli altri vedi
+[Testi nella pubblicazione](doc:notifications#texts-in-the-publication).
+
 I testi sono memorizzati nel locale predefinito più i locale dei destinatari:
 il locale della directory per un pubblico soggetto, oppure
 `IInboxAccess.GroupLocalesAsync` per un gruppo, al massimo 16 in tutto. Per
@@ -310,7 +320,7 @@ contiene al massimo 1.024 voci; oltre, vengono scartate prima quelle non
 richieste negli ultimi 10 minuti, poi le meno usate di recente, e una chiave
 scartata non ha un ultimo snapshot valido da servire se la sorgente poi fallisce.
 
-All'avvio l'host formatta i pattern di base di ogni tipo registrato in ogni
+All'avvio l'host formatta i pattern di base di ogni tipo con un catalogo in ogni
 locale configurato con il `Sample` del tipo. Un errore nel locale predefinito
 ferma l'avvio; uno in un altro locale registra un avviso e incrementa
 `tasselli.notifications.start_check_warnings`, perché le pubblicazioni
@@ -325,6 +335,48 @@ del plurale, vedi [presentazione e localizzazione](doc:presentation-localization
 con `NotificationOptions.PluralRules`, per impostazione predefinita la tabella
 CLDR generata; l'host si ferma all'avvio quando un locale configurato non ha
 una regola del plurale.
+
+### Testi nella pubblicazione
+
+Alcuni testi non stanno in un catalogo, perché vengono scritti mentre l'applicazione è in
+funzione: per esempio un amministratore ne scrive uno per ogni passo di un flusso di
+lavoro. Registra il tipo con `PublisherTexts()` e passa i testi con ogni pubblicazione:
+
+```csharp
+services.AddTasselliNotificationTypes(types => types
+    .Add("helpdesk.workflow", t => t
+        .PublisherTexts()
+        .Allow(InboxChannel.InApp, InboxChannel.Mail))
+    .Grant("helpdesk", "helpdesk."));
+
+var publication = new InboxPublication(scope, "helpdesk", "helpdesk.workflow", audience, sourceKey)
+{
+    Texts =
+    [
+        new InboxPublicationText("en", "Closed: Printer on fire", "Ada closed the ticket."),
+        new InboxPublicationText("it", "Chiuso: Stampante in fiamme", "Ada ha chiuso il ticket."),
+    ],
+};
+```
+
+- **Locale.** Un testo per ogni locale, ognuno tra quelli di `NotificationOptions.Locales`,
+  e uno nel locale predefinito. Vengono memorizzati tutti, qualunque siano i locale dei
+  destinatari. Chi legge in un locale senza testo riceve quello del locale genitore, poi
+  quello predefinito.
+- **Testo semplice.** Il writer non sostituisce segnaposto: `{name}` resta com'è. I
+  `Params` sono memorizzati come per ogni tipo, ma non cambiano il testo. Scrivi i valori
+  nel testo prima di pubblicare.
+- **Limiti.** Come per un pattern formattato: un titolo è una riga di al massimo 160
+  caratteri, un testo ne ha al massimo 1.000, i caratteri di controllo vengono tolti e un
+  testo più lungo viene tagliato e finisce con `...`.
+- **Rifiutati** con `ArgumentException`, prima di leggere qualsiasi cosa: una pubblicazione
+  di questo tipo senza testi, senza il locale predefinito, con un locale non configurato o
+  presente due volte, o con un titolo vuoto. Lo è anche una pubblicazione con testi per un
+  tipo che ha un catalogo.
+
+Preferenze, digest, segnale realtime e mail funzionano come per ogni tipo. Il controllo
+all'avvio non ha pattern da verificare per esso. L'host registra comunque un
+`ITranslationCatalogSource`, anche quando ogni tipo ha `PublisherTexts`.
 
 ### Scrivere pattern per i traduttori
 
@@ -1292,7 +1344,8 @@ Controlla ogni punto prima che la prima notifica raggiunga una persona.
 
 **Testi**
 
-- Il catalogo contiene ogni chiave in ogni locale configurato, il controllo
+- Il catalogo contiene ogni chiave dei tipi che lo usano, in ogni locale
+  configurato, il controllo
   all'avvio non segnala avvisi e i traduttori conoscono la regola
   dell'apostrofo
   ([Scrivere pattern per i traduttori](doc:notifications#write-patterns-for-translators)).

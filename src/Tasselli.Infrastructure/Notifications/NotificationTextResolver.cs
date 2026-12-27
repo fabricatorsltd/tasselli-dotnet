@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Localization;
@@ -101,6 +102,64 @@ internal sealed class NotificationTextResolver(
         }
         return texts;
     }
+
+    // Why the texts a publication carries cannot be stored, or null.
+    public string? Refuse(
+        NotificationType type,
+        ImmutableArray<InboxPublicationText> carried
+    )
+    {
+        if (!type.PublisherTexts)
+        {
+            return carried.IsDefaultOrEmpty
+                ? null
+                : "The notification type reads its texts from a catalog; the publication carries texts of its own.";
+        }
+        if (carried.IsDefaultOrEmpty)
+        {
+            return "The notification type is registered with PublisherTexts; the publication carries no texts.";
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (InboxPublicationText item in carried)
+        {
+            if (
+                item is null
+                || item.Text is null
+                || item.Title is null
+                || string.IsNullOrWhiteSpace(
+                    InboxText.CleanOutput(item.Title, InboxFormatLimits.Title)
+                )
+            )
+            {
+                return "Each text of a publication needs a title that is not blank and a text that is not null.";
+            }
+            if (Locales.Canonical(item.Locale) is not { } locale)
+            {
+                return "The locale of a publication text is not one of NotificationOptions.Locales.";
+            }
+            if (!seen.Add(locale))
+            {
+                return "A publication has at most one text for each locale.";
+            }
+        }
+        return seen.Contains(Locales.Default)
+            ? null
+            : "The texts of a publication need one in the default locale.";
+    }
+
+    // The texts a publication carries, which Refuse accepted, with the
+    // cleaning and the limits of a formatted pattern.
+    public IReadOnlyList<NotificationText> Carried(
+        ImmutableArray<InboxPublicationText> carried
+    ) =>
+        [
+            .. carried.Select(item => new NotificationText(
+                Locales.Canonical(item.Locale)!,
+                InboxText.CleanOutput(item.Title, InboxFormatLimits.Title),
+                InboxText.CleanOutput(item.Text, InboxFormatLimits.Text),
+                null
+            )),
+        ];
 
     // Checks the base pattern of one locale with the type's sample; the start
     // check reports the reason, never a value.

@@ -589,6 +589,15 @@
   store, quindi un host non ha nulla da installare.
 - `ValidationError` ha un costruttore con codice e descrizione, per un 422 con un codice
   diverso da `Validation.General`.
+- Una notifica può portare i propri testi (RFC 0023). Un tipo registrato con
+  `PublisherTexts()` al posto di `Catalog(...)` non ha chiavi di catalogo, e ogni sua
+  `InboxPublication` porta titolo e testo per lingua in `Texts`, uno dei quali nel locale
+  predefinito. I limiti dei testi, le preferenze, i digest, il realtime e la mail sono
+  quelli di ogni tipo. Una pubblicazione senza testi per un tipo del genere, o con testi
+  per un tipo con un catalogo, lancia `ArgumentException`. Nessuna tabella cambia, e i
+  tipi con un catalogo si comportano come prima. Su un tipo del genere le proprietà di
+  catalogo di `NotificationType` sono stringhe vuote e `PublisherTexts` è true. Vedi la
+  guida `notifications`.
 
 ## 0.39.2 (2026-12-24)
 
