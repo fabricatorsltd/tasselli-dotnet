@@ -621,10 +621,13 @@ if (file is not null)
 `OpenOriginalAsync` restituisce i byte che il server conserva, necessari per la
 posta firmata. Tasselli non verifica alcuna firma.
 
-**Esegui sempre il dispose di un download.** Occupa una delle due connessioni che
-un nodo apre per una connessione di posta. Se ne restano aperte due, la chiamata
-successiva attende e fallisce con `Unavailable`. Un download dimenticato termina da
-solo soltanto dopo 10 minuti.
+**Esegui sempre il dispose di un download.** Un nodo apre due connessioni per una
+connessione di casella, e solo una per un download, così intanto l'importazione va
+avanti. Con un download lasciato aperto, il successivo aspetta e fallisce come
+`Unavailable`. Un download dimenticato finisce da solo solo dopo 10 minuti.
+
+**Copia prima il file nel tuo archivio**, poi invialo al browser da lì. Altrimenti una
+persona con una linea lenta terrebbe fermi gli altri download di quella casella.
 
 ## Limiti
 
@@ -645,7 +648,7 @@ solo soltanto dopo 10 minuti.
 | Una chiamata | 30 secondi; il reader IMAP si ferma a 27, e dopo 22 inizia nuovo lavoro solo se non ha ancora nulla da restituire |
 | Risoluzione del nome e connessione | 10 secondi |
 | Download | 30 secondi senza un byte, 10 minuti in tutto; poi la sua connessione viene chiusa |
-| Connessioni per un id di connessione e un database | 2 su ogni nodo |
+| Connessioni per un id di connessione e un database | 2 su ogni nodo, di cui 1 per i download |
 
 ## Che cosa può farti il server
 
@@ -701,7 +704,7 @@ backend di tracing.
 | `InvalidConfiguration`, senza causa | Il cursore o la chiave salvati appartengono a un'altra connessione, database, casella, cartella o account, o la tua autorità ha risposto da un altro database | Controlla che cosa è cambiato; azzera il cursore per rileggere |
 | `AuthenticationRequired` | Il server ha rifiutato l'accesso, anche per un limite sugli accessi, o non c'è un token OAuth valido | Cerca un limite sugli accessi, poi chiedi di nuovo la password o il consenso |
 | `Unavailable`, causa `Tls` | Il certificato non è valido per il nome, o la catena è incompleta | Correggi il certificato sul server |
-| `Unavailable`, causa `Timeout` | Server lento, o due download ancora aperti | Riprova; esegui il dispose dei download |
+| `Unavailable`, causa `Timeout` | Server lento, o un altro download ancora aperto | Riprova; esegui il dispose dei download |
 | `Unavailable`, causa `Socket` o `Io` | Problema di rete | Riprova |
 | `Unavailable`, causa `Protocol` | Il server ha violato il protocollo o un limite, o ha rifiutato un comando | Riprova più tardi; se persiste, controlla il server |
 | `Unavailable`, senza causa | L'autorità non conosce la connessione, o non è registrato un reader per il suo provider | Controlla l'id e la registrazione |

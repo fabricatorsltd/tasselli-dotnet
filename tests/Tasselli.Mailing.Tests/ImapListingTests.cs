@@ -528,12 +528,15 @@ public sealed class ImapListingTests
         }
         MailboxItemKey key = await mailbox.KeyAsync(1);
         await using MailboxDownload first = (await mailbox.OriginalAsync(key))!;
-        await using MailboxDownload second = (
-            await mailbox.OriginalAsync(key)
-        )!;
+        using IDisposable second = await mailbox.Places.TakeAsync(
+            "fixture",
+            null,
+            download: false,
+            CancellationToken.None
+        );
         Task<MailboxReadPage> call = mailbox.ReadAsync();
         mailbox.Clock.Advance(late);
-        await second.DisposeAsync();
+        second.Dispose();
         Assert.Equal(["1", "2"], Uids(await call));
     }
 

@@ -204,9 +204,14 @@ if (file is not null)
 `OpenOriginalAsync` gives the bytes the server stores, which you need for signed
 mail. Tasselli verifies no signature.
 
-**Always dispose a download.** It holds one of the two connections that a node
-opens for a mailbox connection. With two left open, the next call waits and fails
-as `Unavailable`. A forgotten download ends by itself only after 10 minutes.
+**Always dispose a download.** A node opens two connections for a mailbox
+connection, and only one of them for a download, so that the import goes on
+meanwhile. With a download left open, the next one waits and fails as
+`Unavailable`. A forgotten download ends by itself only after 10 minutes.
+
+**Copy the file to your own storage first**, then send it to the browser from
+there. A person with a slow line would otherwise hold back the other downloads of
+that mailbox.
 
 ## Limits
 
@@ -227,7 +232,7 @@ as `Unavailable`. A forgotten download ends by itself only after 10 minutes.
 | One call | 30 seconds; the IMAP reader stops at 27, and after 22 only starts new work when it has nothing to return yet |
 | Resolving the name and connecting | 10 seconds |
 | Download | 30 seconds without a byte, 10 minutes in all; then its connection is closed |
-| Connections for one connection id and database | 2 on each node |
+| Connections for one connection id and database | 2 on each node, 1 of them for downloads |
 
 ## What the server can do to you
 
@@ -279,7 +284,7 @@ it. If you subscribe it, or every source, those names reach your tracing backend
 | `InvalidConfiguration`, no cause | The saved cursor or key belongs to another connection, database, mailbox, folder or account, or your authority answered from another database | Check what changed; clear the cursor to read again |
 | `AuthenticationRequired` | The server refused the sign-in, for a limit on sign-ins too, or there is no valid OAuth token | Look for a sign-in limit, then ask for the password or consent again |
 | `Unavailable`, cause `Tls` | The certificate is not valid for the name, or the chain is incomplete | Fix the certificate on the server |
-| `Unavailable`, cause `Timeout` | A slow server, or two downloads still open | Retry; dispose your downloads |
+| `Unavailable`, cause `Timeout` | A slow server, or another download still open | Retry; dispose your downloads |
 | `Unavailable`, cause `Socket` or `Io` | Network failure | Retry |
 | `Unavailable`, cause `Protocol` | The server broke the protocol or a limit, or refused a command | Retry later; if it persists, check the server |
 | `Unavailable`, no cause | The authority knows no such connection, or no reader is registered for its provider | Check the id and the registration |

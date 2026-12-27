@@ -51,6 +51,7 @@ internal sealed class ImapMailboxReader(
                 using IDisposable place = await places.TakeAsync(
                     connection.Id,
                     connection.DatabaseIndex,
+                    download: false,
                     token
                 );
                 ResolvedImapConnection profile = await _access.ResolveAsync(
@@ -86,6 +87,7 @@ internal sealed class ImapMailboxReader(
                 (ImapMailbox mailbox, string account) = await PrepareAsync(
                     connection,
                     request.FolderId,
+                    download: false,
                     token
                 );
                 await using ImapMailbox _ = mailbox;
@@ -134,6 +136,7 @@ internal sealed class ImapMailboxReader(
                 WithMessageAsync(
                     connection,
                     key,
+                    download: false,
                     async (mailbox, uid) =>
                     {
                         await using ImapMailbox _ = mailbox;
@@ -169,6 +172,7 @@ internal sealed class ImapMailboxReader(
                     WithMessageAsync(
                         connection,
                         key,
+                        download: true,
                         async (mailbox, uid) =>
                         {
                             BodyPart root =
@@ -210,6 +214,7 @@ internal sealed class ImapMailboxReader(
                 WithMessageAsync(
                     connection,
                     key,
+                    download: true,
                     (mailbox, uid) =>
                         DownloadAsync(
                             mailbox,
@@ -267,6 +272,7 @@ internal sealed class ImapMailboxReader(
     private async Task<(ImapMailbox Mailbox, string Account)> PrepareAsync(
         MailConnection connection,
         string folderId,
+        bool download,
         CancellationToken cancellationToken
     )
     {
@@ -274,6 +280,7 @@ internal sealed class ImapMailboxReader(
         IDisposable place = await places.TakeAsync(
             connection.Id,
             connection.DatabaseIndex,
+            download,
             cancellationToken
         );
 #pragma warning restore CA2000
@@ -327,6 +334,7 @@ internal sealed class ImapMailboxReader(
     private async Task<T?> WithMessageAsync<T>(
         MailConnection connection,
         MailboxItemKey key,
+        bool download,
         Func<ImapMailbox, uint, Task<T?>> run,
         CancellationToken cancellationToken
     )
@@ -335,6 +343,7 @@ internal sealed class ImapMailboxReader(
         (ImapMailbox mailbox, string account) = await PrepareAsync(
             connection,
             key.FolderId,
+            download,
             cancellationToken
         );
         T? result = null;

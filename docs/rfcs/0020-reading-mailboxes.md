@@ -349,7 +349,8 @@ database that ignores case would otherwise take two messages for one.
   is cut beyond either limit.
 - **Connections.** One per call. A download owns its connection until it is
   disposed or its 10 minutes are over. The reader opens at most two at once for a connection id and
-  database on each node; a third call waits within its deadline.
+  database on each node, one of them for a download; a call without a place waits within
+  its deadline.
 
 ### Starting again
 

@@ -550,18 +550,15 @@ public sealed class ImapConnectionTests
     }
 
     [Fact]
-    public async Task AThirdConnectionWaitsForAPlace()
+    public async Task ASecondDownloadWaitsAndTheImportGoesOn()
     {
         await using var mailbox = new ImapFixture();
         mailbox.Server.Deliver("Subject: a\n\nbody");
         MailboxItemKey key = await mailbox.KeyAsync(1);
         await using MailboxDownload first = (await mailbox.OriginalAsync(key))!;
-        await using MailboxDownload second = (
-            await mailbox.OriginalAsync(key)
-        )!;
         int credentials = mailbox.Authority.Credentials;
 
-        Task<MailboxReadPage> late = mailbox.ReadAsync();
+        Task<MailboxDownload?> late = mailbox.OriginalAsync(key);
         Assert.False(late.IsCompleted);
         mailbox.Clock.Advance(ImapTimeouts.Default.Hard);
         await ImapFixture.FailsAsync(
@@ -570,13 +567,17 @@ public sealed class ImapConnectionTests
             () => late
         );
 
-        Task<MailboxReadPage> third = mailbox.ReadAsync();
-        Assert.False(third.IsCompleted);
+        Task<MailboxDownload?> second = mailbox.OriginalAsync(key);
+        Assert.False(second.IsCompleted);
         // The password is fetched when there is a place, not before.
         Assert.Equal(credentials, mailbox.Authority.Credentials);
-        await second.DisposeAsync();
-        await second.DisposeAsync();
-        Assert.Single((await third).Messages);
+        // Neither the open download nor the one that waits holds this back.
+        Assert.Single((await mailbox.ReadAsync()).Messages);
+        Assert.NotNull(await mailbox.ContentAsync(key));
+        Assert.False(second.IsCompleted);
+        await first.DisposeAsync();
+        await first.DisposeAsync();
+        await (await second)!.DisposeAsync();
 
         // Another database has places of its own.
         MailConnection connection = mailbox.Authority.Connection;
@@ -598,11 +599,11 @@ public sealed class ImapConnectionTests
         mailbox.Server.Deliver("Subject: a\n\nbody");
         MailboxItemKey key = await mailbox.KeyAsync(1);
         await using MailboxDownload first = (await mailbox.OriginalAsync(key))!;
+        mailbox.Clock.Advance(TimeSpan.FromMinutes(10));
         await using MailboxDownload second = (
             await mailbox.OriginalAsync(key)
         )!;
-        mailbox.Clock.Advance(TimeSpan.FromMinutes(10));
-        Assert.Single((await mailbox.ReadAsync()).Messages);
+        await second.DisposeAsync();
         await mailbox.Server.DrainAsync();
         Assert.Equal(0, mailbox.Places.Count);
         Assert.Equal(0, mailbox.Server.OpenConnections);

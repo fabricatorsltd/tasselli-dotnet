@@ -2,12 +2,14 @@ namespace Tasselli.Mailing.MailKit;
 
 /// <summary>
 /// The connections this node has open for each connection id and database, at
-/// most Maximum. A caller that finds no place waits until its token ends. An
-/// entry lives only while someone holds or waits for a place in it.
+/// most Maximum, of which MaximumDownloads for downloads: a slow one must not
+/// hold back the import. A caller that finds no place waits until its token
+/// ends. An entry lives only while someone holds or waits for a place in it.
 /// </summary>
 internal sealed class ImapConnectionPlaces
 {
     public const int Maximum = 2;
+    public const int MaximumDownloads = 1;
 
     private readonly Dictionary<(string, short?), Entry> _entries = [];
 
@@ -26,6 +28,7 @@ internal sealed class ImapConnectionPlaces
     public async Task<IDisposable> TakeAsync(
         string connectionId,
         short? databaseIndex,
+        bool download,
         CancellationToken cancellationToken
     )
     {
@@ -42,14 +45,27 @@ internal sealed class ImapConnectionPlaces
         }
         try
         {
-            await entry.Free.WaitAsync(cancellationToken);
+            // First, so that a download that waits holds no other place.
+            if (download)
+            {
+                await entry.Downloads.WaitAsync(cancellationToken);
+            }
+            try
+            {
+                await entry.Free.WaitAsync(cancellationToken);
+            }
+            catch when (download)
+            {
+                entry.Downloads.Release();
+                throw;
+            }
         }
         catch
         {
             Leave(key, entry);
             throw;
         }
-        return new Place(this, key, entry);
+        return new Place(this, key, entry, download);
     }
 
     private void Leave((string, short?) key, Entry entry)
@@ -63,18 +79,22 @@ internal sealed class ImapConnectionPlaces
             _entries.Remove(key);
         }
         entry.Free.Dispose();
+        entry.Downloads.Dispose();
     }
 
     private sealed class Entry
     {
         public SemaphoreSlim Free { get; } = new(Maximum, Maximum);
+        public SemaphoreSlim Downloads { get; } =
+            new(MaximumDownloads, MaximumDownloads);
         public int Users { get; set; }
     }
 
     private sealed class Place(
         ImapConnectionPlaces places,
         (string, short?) key,
-        Entry entry
+        Entry entry,
+        bool download
     ) : IDisposable
     {
         private int _disposed;
@@ -84,6 +104,10 @@ internal sealed class ImapConnectionPlaces
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
                 entry.Free.Release();
+                if (download)
+                {
+                    entry.Downloads.Release();
+                }
                 places.Leave(key, entry);
             }
         }
