@@ -328,13 +328,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             currentPassword,
             credential?.Hash,
             cancellationToken
-        )
-            ?? throw new StrongAuthenticationException(
-                "Authentication.AttemptsExceeded"
-            )
-            {
-                RetryAfterSeconds = 1,
-            };
+        ) ?? throw await BusyAsync(keys, now);
         if (verified == PasswordVerification.Failed || credential is null)
         {
             await _passwords.RecordRejectionAsync(
@@ -347,12 +341,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         }
         await _policy.RequireAsync(subject, newPassword, cancellationToken);
         string hash = await _verifier.HashAsync(newPassword, cancellationToken)
-            ?? throw new StrongAuthenticationException(
-                "Authentication.AttemptsExceeded"
-            )
-            {
-                RetryAfterSeconds = 1,
-            };
+            ?? throw await BusyAsync(keys, now);
         // RevokeOthers only reaches a store that declared it, so a store
         // that switches on SessionEffect never misreads it.
         bool revokeOthers =
@@ -656,13 +645,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             password,
             credential?.Hash,
             cancellationToken
-        )
-            ?? throw new StrongAuthenticationException(
-                "Authentication.AttemptsExceeded"
-            )
-            {
-                RetryAfterSeconds = 1,
-            };
+        ) ?? throw await BusyAsync(keys, now);
         if (verified == PasswordVerification.Failed || credential is null)
         {
             await _passwords.RecordRejectionAsync(
@@ -1235,6 +1218,20 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             RecheckFailures.Add(1);
         }
+    }
+
+    // Every verification is busy: the person tries again with the same attempts.
+    // That of the network stays spent, since it limits who fills the gate.
+    private async Task<StrongAuthenticationException> BusyAsync(
+        List<ActionLimitKey> keys,
+        DateTimeOffset acquiredAt
+    )
+    {
+        await ReleaseNamesAsync(
+            [.. keys.Where(key => key.Name != NetworkLimitKey)],
+            acquiredAt
+        );
+        return new("Authentication.AttemptsExceeded") { RetryAfterSeconds = 1 };
     }
 
     private async Task ReleaseNamesAsync(

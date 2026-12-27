@@ -752,6 +752,66 @@ public sealed class PasswordCredentialTests
         Assert.True(full.RetryAfterSeconds > 1);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AVerificationTheGateRefusesGivesBackAllButItsNetworkAttempt(
+        bool change
+    )
+    {
+        await using var f = new PasswordFixture(configure: options =>
+        {
+            options.MaximumConcurrentVerifications = 1;
+            options.ReauthSubjectLimits = [new(TimeSpan.FromMinutes(15), 1)];
+            options.NetworkLimit = new(TimeSpan.FromMinutes(15), 2);
+        });
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        await f.SessionActorAsync();
+        using var block = new ManualResetEventSlim(false);
+        var entered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        f.Hasher.Block = block;
+        f.Hasher.OnVerify = () => entered.TrySetResult();
+        Task<PasswordLoginResult> other = Task.Run(() =>
+            f.LoginAsync("nobody@example.com", network: "203.0.113.50")
+        );
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(1, (await RefusedAsync()).RetryAfterSeconds);
+        }
+        finally
+        {
+            block.Set();
+        }
+        await other;
+
+        await RunAsync();
+        // The refused one and the one that succeeded: the network is full.
+        StrongAuthenticationException full = await RefusedAsync();
+        Assert.Equal("Authentication.AttemptsExceeded", full.Code);
+        Assert.True(full.RetryAfterSeconds > 1);
+        await f.SessionActorAsync();
+
+        Task RunAsync() =>
+            change
+                ? f.Passwords.ChangePasswordAsync(
+                    PasswordFixture.Password,
+                    "another long password",
+                    PasswordFixture.Network,
+                    Guid.NewGuid()
+                )
+                : f.Passwords.ReauthenticateAsync(
+                    PasswordFixture.Password,
+                    PasswordFixture.Network
+                );
+
+        Task<StrongAuthenticationException> RefusedAsync() =>
+            Assert.ThrowsAsync<StrongAuthenticationException>(RunAsync);
+    }
+
     [Fact]
     public async Task SetPasswordAppliesTheLengthPolicyAndTheSessionEffect()
     {
