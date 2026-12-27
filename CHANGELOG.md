@@ -624,6 +624,10 @@
   the end fails.
 - After a failed read of the access policy of a tenant, its requests get the same
   answer for 2 seconds before the store is read again.
+- In a workflow condition `contains` looks at the first 4,000 characters of a value
+  (RFC 0023).
+- With the audit trail, the entry of a seeded or published workflow has
+  `definition-sha256`, the SHA-256 of the stored definition (RFC 0023).
 
 ## 0.39.2 (2026-12-24)
 

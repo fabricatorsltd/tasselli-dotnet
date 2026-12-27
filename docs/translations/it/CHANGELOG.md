@@ -682,6 +682,10 @@
   solo per maiuscole o spazi finali fallisce.
 - Dopo una lettura fallita della regola di accesso di un tenant, le sue richieste
   ricevono la stessa risposta per 2 secondi prima che lo store venga riletto.
+- In una condizione di un workflow `contains` guarda i primi 4.000 caratteri di un
+  valore (RFC 0023).
+- Con l'audit trail, la voce di un workflow creato con il seed o pubblicato ha
+  `definition-sha256`, lo SHA-256 della definizione conservata (RFC 0023).
 
 ## 0.39.2 (2026-12-24)
 
