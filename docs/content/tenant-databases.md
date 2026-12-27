@@ -785,6 +785,7 @@ database runs inside that tenant, so your code called from it can use
 | Data that all tenants share | Data of the tenant |
 | Accounts, sessions, access policies, provider grants | |
 | API keys, detection, presence, webhook receipts, mail templates | Mail outbox, through the tenant dispatcher |
+| Requests with an `Idempotency-Key` outside a tenant | Requests with an `Idempotency-Key` in a tenant |
 | Account notifications and audit | Notifications, audit and webhooks of a tenant scope |
 | The catalog and the key ring | The identity row |
 

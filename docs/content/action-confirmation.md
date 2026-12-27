@@ -507,7 +507,10 @@ is 16 to 128 characters of `[A-Za-z0-9_-]`; another value answers 400
 `Authentication.InvalidInput`. A browser client that calls the API directly
 allows the ticket and key headers in the CORS policy of its product endpoints;
 the identity CORS policy already allows them on the identity routes. The ticket
-is not a CSRF token: the action endpoint keeps its own antiforgery gate.
+is not a CSRF token: the action endpoint keeps its own antiforgery gate. To give
+a repeat the recorded response of the action, add
+[AcceptTasselliIdempotencyKey](doc:idempotency-key#with-an-action-confirmation),
+which reads the same header.
 
 A ticket the server finds unusable gets a fresh challenge instead of the effect:
 one from another session or subject, one with the wrong secret, one for another

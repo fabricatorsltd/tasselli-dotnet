@@ -33,6 +33,8 @@ public sealed class ClosedTenantDatabaseRouterTests
         [
             .. typeof(ITenantDatabaseRouter)
                 .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
+                // One with a body of its own needs none in a host.
+                .Where(method => method.IsAbstract)
                 .Select(method =>
                     method.Name.Replace("get_", "", StringComparison.Ordinal)
                 )

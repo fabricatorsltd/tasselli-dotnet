@@ -286,6 +286,21 @@
       ]
     },
     {
+      "id": "idempotency-key",
+      "title": "Run a request once with Idempotency-Key",
+      "summary": "Give a repeated write the recorded response of the first one, refuse a key used for another request, and know what each answer lets a client conclude.",
+      "group": "Application contracts",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/idempotency-key.md",
+      "keywords": [
+        "Idempotency-Key",
+        "retry",
+        "duplicate",
+        "idempotency"
+      ]
+    },
+    {
       "id": "action-confirmation",
       "title": "Confirm a sensitive action and reauthenticate its user",
       "summary": "Declare an action on an endpoint, answer a challenge with a typed phrase and fresh authentication, and spend a one-use ticket in the handler's transaction.",

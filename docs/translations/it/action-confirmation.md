@@ -524,7 +524,10 @@ risponde 400 `Authentication.InvalidInput`. Un client browser che chiama
 direttamente l'API consente gli header del ticket e della chiave nella policy CORS
 dei propri endpoint di prodotto; la policy CORS di identità li consente già sulle
 route di identità. Il ticket non è un token CSRF: l'endpoint dell'azione mantiene il
-proprio controllo antiforgery.
+proprio controllo antiforgery. Per dare a una ripetizione la risposta registrata
+dell'azione, aggiungi
+[AcceptTasselliIdempotencyKey](doc:idempotency-key#with-an-action-confirmation),
+che legge lo stesso header.
 
 Un ticket che il server giudica inutilizzabile riceve una nuova challenge invece
 dell'effetto: uno di un'altra sessione o di un altro soggetto, uno con il segreto

@@ -71,6 +71,11 @@ internal sealed class CatalogTenantRouter<TAccount, TTenant>(
             : null;
     }
 
+    public async ValueTask<TenantDatabase?> ForTenantAsync(
+        string tenantId,
+        CancellationToken cancellationToken
+    ) => (await catalog.FindAsync(tenantId, cancellationToken))?.Database;
+
     public async ValueTask<TenantDatabase?> ForIndexAsync(
         short index,
         CancellationToken cancellationToken

@@ -546,6 +546,20 @@
   può salvare, l'elemento raggiunge il suo stato finale e l'observer viene richiamato
   più tardi, come quando solleva un'eccezione. Note di aggiornamento: nessuna modifica
   da fare.
+- Gli endpoint di scrittura possono eseguire una richiesta una volta sola con l'header
+  `Idempotency-Key`. `AcceptTasselliIdempotencyKey("orders.create")` su un endpoint
+  minimal API dà a una ripetizione la risposta registrata, rifiuta la chiave per
+  un'altra richiesta con 422 `Idempotency.KeyReused` e risponde 409
+  `Idempotency.InProgress` mentre la prima è in corso. Una risposta registrata va solo
+  allo stesso chiamante, nello stesso tenant e per la stessa operazione, ed è cifrata.
+  Viene registrato solo un 2xx o un 3xx, e non una risposta a cui l'endpoint aggiunge
+  un cookie o `Cache-Control: no-store`. Quando il processo muore tra la tua modifica
+  e la registrazione, una ripetizione esegue di nuovo l'operazione dopo `Lease`: salva
+  `IIdempotencyFeature.Id` con la modifica per escluderlo. Note di aggiornamento:
+  niente cambia per un host che non marca nessun endpoint. Per usarla, chiama
+  `AddTasselliIdempotency` e `AddTasselliIdempotencyStore<TContext>`, applica
+  `ApplyTasselliIdempotency` nel modello, anche in quello dei database dei tenant, e
+  genera la migrazione di `idempotency_requests`. Vedi la guida `idempotency-key`.
 
 ## 0.39.2 (2026-12-24)
 

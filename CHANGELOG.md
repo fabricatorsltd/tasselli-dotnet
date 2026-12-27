@@ -506,6 +506,19 @@
 - Mail outbox: when a change that an `IMailOutboxObserver` added cannot be saved, the
   item reaches its final state and the observer is called again later, as when it
   throws. Upgrade notes: no change to make.
+- Write endpoints can run a request once with an `Idempotency-Key` header.
+  `AcceptTasselliIdempotencyKey("orders.create")` on a minimal API endpoint gives a
+  repeat the recorded response, refuses the key for another request with 422
+  `Idempotency.KeyReused` and answers 409 `Idempotency.InProgress` while the first one
+  runs. A recorded response goes only to the same caller, in the same tenant and for
+  the same operation, and is encrypted. Only a 2xx or a 3xx is recorded, and not a
+  response to which the endpoint adds a cookie or `Cache-Control: no-store`. When the
+  process dies between your change and the record, a repeat runs the operation again
+  after `Lease`: save `IIdempotencyFeature.Id` with the change to exclude it. Upgrade
+  notes: nothing changes for a host that marks no endpoint. To use it, call
+  `AddTasselliIdempotency` and `AddTasselliIdempotencyStore<TContext>`, apply
+  `ApplyTasselliIdempotency` in the model, also in that of the tenant databases, and
+  generate the migration of `idempotency_requests`. See the guide `idempotency-key`.
 
 ## 0.39.2 (2026-12-24)
 

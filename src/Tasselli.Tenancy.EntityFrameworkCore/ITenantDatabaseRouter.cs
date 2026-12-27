@@ -53,6 +53,13 @@ public interface ITenantDatabaseRouter
 
     // The members below also keep other assemblies from implementing this.
 
+    // The database of a tenant id, which is not a product scope: a catalog can
+    // map scopes to tenants in its own way. Null when unknown.
+    internal ValueTask<TenantDatabase?> ForTenantAsync(
+        string tenantId,
+        CancellationToken cancellationToken
+    ) => ForScopeAsync(tenantId, cancellationToken);
+
     // Runs work in the frame of a database, which host code called from it
     // sees and which ends with it: work that goes on afterwards needs a frame
     // of its own. A router that opens no frame runs the work as it is. The

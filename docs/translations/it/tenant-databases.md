@@ -816,6 +816,7 @@ codice chiamato da lì può usare `IDbContextFactory<TenantDb>`.
 | Dati che tutti i tenant condividono | Dati del tenant |
 | Account, sessioni, policy di accesso, concessioni dei provider | |
 | API key, detection, presence, ricevute dei webhook, template di posta | Outbox della posta, tramite il dispatcher per tenant |
+| Richieste con una `Idempotency-Key` fuori da un tenant | Richieste con una `Idempotency-Key` in un tenant |
 | Notifiche e audit a livello di account | Notifiche, audit e webhook di uno scope di tenant |
 | Il catalogo e il key ring | La riga di identità |
 

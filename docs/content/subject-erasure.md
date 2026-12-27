@@ -284,6 +284,7 @@ of every slice: the erasure is complete when each part of it was.
 | Usage memory rows of the subject and its opt-out flag (`usage_entries`, `usage_opt_outs`) | Deleted by account key at the `Product` stage when `AddTasselliUsageStore` (or `AddTasselliUsageErasure`) is registered; the report asks for a rerun after `ErasureRerunAfter` (see [Search and usage memory](doc:search#subject-erasure-tenant-removal-and-export)) |
 | Verifications in the background (`audit_verifications`) of the subject or started while impersonating it, also by one of `ActorKeys` | Deleted by the `tasselli.audit-verifications` participant at the `Product` stage when `AddTasselliAuditVerifications` is registered (see [the audit trail](doc:audit-trail#verify-a-long-chain-in-the-background)) |
 | Webhook messages that name the subject in `SubjectKeys`, with their deliveries and attempts, in every database the router lists | Deleted by the `tasselli.webhooks` participant at the `Notifications` stage when `AddTasselliWebhookStore` is registered; subscription authors that name the subject are replaced with `[erased]`. A message published without `SubjectKeys` stays until `Retention` (see [Send webhooks to your tenants](doc:outbound-webhooks#tenancy-and-erasure)) |
+| Recorded requests with an `Idempotency-Key` (`idempotency_requests`) of the subject, also those made while impersonating it, in every database the router lists | Deleted by the `tasselli.idempotency` participant at the `Notifications` stage when `AddTasselliIdempotencyStore` is registered |
 | Legacy `RefreshSessions` and `UserSessionCounters` | Deleted for `LegacyTokenUserId` |
 | `authentication_audit`, `authentication_audit_action`, `authentication_audit_access`, access chain | Kept; one `Authentication.SubjectErased` event added. The action detail rows hold digests and codes only, and redacting them would break the chain hash |
 | Audit trail entries (change log) | Kept until their chain is retired; actor keys stay computable from the user id (see [the audit trail](doc:audit-trail#erasure-and-the-audit-trail)) |
@@ -573,6 +574,7 @@ party's address with mail can see it, and the attempt still raises
 | Previews of other people's mail that mention the subject, names you did not pass | Preview retention, at most 365 days |
 | Previews of the subject's mail whose outbox row was already purged, including a row held for an undecryptable preview | Preview retention, at most 365 days; new previews mask the item's addresses by default |
 | Signals under a rotated detection key | Counted `Unreadable`; delete them as the detection guide says |
+| Recorded responses of API keys and of other people that mention the subject (`idempotency_requests`) | `TasselliIdempotencyOptions.Window`, 24 hours by default |
 | A BFF assertion issued before the identity stage | `AccessLifetime`, at most 15 minutes |
 | Challenges that fail to decrypt | Their expiry and the next session prune, or your own delete where no prune reaches them. Every erasure still decrypts the whole table |
 

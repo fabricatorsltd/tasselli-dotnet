@@ -107,6 +107,8 @@ public sealed partial class RecoveryCoverageTests
         ["NotificationDigestSettingRecord"] = Told,
         ["NotificationUnsubscribeTargetRecord"] = Told,
         ["PresenceEntryRecord"] = "It expires in minutes.",
+        ["IdempotencyRecord"] =
+            "Goes back with what the requests changed in the same database, so a repeat runs again exactly where the change is gone; it expires.",
         ["UsageEntryRecord"] = "Counts of use; nothing is sent from them.",
         ["UsageOptOutRecord"] = Told,
         ["ServerSetting"] = "A view of the server, not a table.",
@@ -173,6 +175,7 @@ public sealed partial class RecoveryCoverageTests
             "Deletes expired rows, and records refusals of this process.",
         ["DrillJanitor"] =
             "Deletes what a drill left more than an hour ago, by its age, only where drills may run.",
+        ["IdempotencyPurge"] = Cleans,
         ["IdentityCleaner"] = Cleans,
         ["PresenceSweep"] = Cleans,
         ["SessionPruner"] = Cleans,

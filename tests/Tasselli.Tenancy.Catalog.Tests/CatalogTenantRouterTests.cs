@@ -347,6 +347,8 @@ public sealed class CatalogTenantRouterTests
         );
         int reads = fixture.Account.Opened;
         Assert.Null(await router.ForScopeAsync("a", None));
+        // A tenant id is not a scope.
+        Assert.Equal((short)1, (await router.ForTenantAsync("a", None))!.Index);
         Assert.Null(await router.ForScopeAsync(" /orders", None));
         Assert.Equal(reads, fixture.Account.Opened);
     }
