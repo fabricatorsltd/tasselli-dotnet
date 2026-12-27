@@ -605,26 +605,29 @@
   contesto di chi chiama. Una mossa viene salvata con tutto il resto di quel contesto,
   e di due mosse nello stesso momento una riceve `Workflows.Changed`. Un salvataggio
   che imposta uno stato senza il suo workflow lancia un'eccezione, e così il
-  salvataggio di una mossa in una transazione dell'host senza savepoint: con
-  `Database.AutoSavepointsEnabled` spento, o su SQL Server con
-  `MultipleActiveResultSets`. `SeedAsync` pubblica la prima versione, e
-  `IWorkflowManagement` contiene le bozze, i loro problemi, la pubblicazione e le
-  versioni precedenti. Il nuovo pacchetto `Tasselli.Workflows.AspNetCore` dà lo stesso
-  a un editor via HTTP: `MapTasselliWorkflows` mappa le route, che hanno bisogno di un
-  `IWorkflowAccess` dell'host, e restituisce la route `Publish` per uno step-up o una
-  conferma. Con l'audit trail registrato, un seed, una pubblicazione e
-  `RemoveScopeAsync` scrivono una voce e hanno bisogno di un attore, quindi un job
-  apre `IAuditScope.RunAs`; un resolver delle partizioni di audit riceve `Scope`,
-  `Kind` e `Variant` come valori. Una transizione può anche notificare persone e
-  ruoli, inviare una mail a un indirizzo dell'entità e pubblicare un webhook, quando
-  il tipo dichiara `Notifications`, `Mail` o `Webhook` e l'host ha registrato quella
-  funzione; ciò che aggiunge viene salvato con la mossa o per niente. La persona che
-  ha fatto la mossa non riceve nulla, e un destinatario vuoto, o con un indirizzo che
-  la outbox della posta rifiuta, viene saltato e contato in
-  `tasselli.workflows.recipients.skipped`. Un effetto di notifica avvisa al massimo
-  1.000 persone, tra cui un ruolo non conta, e una mossa con più persone fallisce; le
-  notifiche di una mossa non consumano `NotificationOptions.PublishBudget`. Con
-  l'audit trail ogni mossa, avvio e collocazione aggiunge una voce con gli stati, la
+  salvataggio di una mossa dove un salvataggio fallito potrebbe lasciare delle righe:
+  in una transazione con `Database.AutoSavepointsEnabled` spento o, su SQL Server,
+  `MultipleActiveResultSets` acceso, in un `TransactionScope`, dopo
+  `Database.EnlistTransaction` e con `AutoTransactionBehavior.Never`. `SeedAsync`
+  pubblica la prima versione, e `IWorkflowManagement` contiene le bozze, i loro
+  problemi, la pubblicazione e le versioni precedenti. Il nuovo pacchetto
+  `Tasselli.Workflows.AspNetCore` dà lo stesso a un editor via HTTP:
+  `MapTasselliWorkflows` mappa le route, che hanno bisogno di un `IWorkflowAccess`
+  dell'host, e restituisce la route `Publish` per uno step-up o una conferma. Con
+  l'audit trail registrato, un seed, una pubblicazione e `RemoveScopeAsync` scrivono
+  una voce e hanno bisogno di un attore, quindi un job apre `IAuditScope.RunAs`; un
+  resolver delle partizioni di audit riceve `Scope`, `Kind` e `Variant` come valori.
+  Una transizione può anche notificare persone e ruoli, inviare una mail a un
+  indirizzo dell'entità e pubblicare un webhook, quando il tipo dichiara
+  `Notifications`, `Mail` o `Webhook` e l'host ha registrato quella funzione; ciò che
+  aggiunge viene salvato con la mossa o per niente. La persona che ha fatto la mossa
+  non riceve nulla, e un destinatario vuoto, o con un indirizzo che la outbox della
+  posta rifiuta, viene saltato e contato in `tasselli.workflows.recipients.skipped`.
+  Un effetto di notifica avvisa al massimo 1.000 persone, tra cui un ruolo non conta,
+  e una mossa con più persone fallisce; le notifiche di una mossa non consumano
+  `NotificationOptions.PublishBudget` e passano dal writer di Tasselli: un
+  `INotificationWriter` che l'host ha sostituito o decorato non le vede. Con l'audit
+  trail ogni mossa, avvio e collocazione aggiunge una voce con gli stati, la
   transizione, la versione e ciò che l'ha ammessa; il contesto deve mappare le tabelle
   dell'audit. Un'entità la cui chiave è creata dal database non riceve questa voce
   prima del primo salvataggio, ma solo quella catturata se è un record sottoposto ad

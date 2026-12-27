@@ -91,6 +91,27 @@ public sealed class WorkflowServerTests
     public Task A_savepoint_takes_a_move_back() =>
         WorkflowScenarios.A_savepoint_takes_a_move_back(server: true);
 
+    [PostgresFact]
+    public Task A_lost_race_in_a_transaction_scope() =>
+        WorkflowScenarios.A_lost_race_that_nothing_takes_back(
+            "scope",
+            server: true
+        );
+
+    [PostgresFact]
+    public Task A_lost_race_in_an_enlisted_transaction() =>
+        WorkflowScenarios.A_lost_race_that_nothing_takes_back(
+            "enlisted",
+            server: true
+        );
+
+    [PostgresFact]
+    public Task A_lost_race_without_a_transaction() =>
+        WorkflowScenarios.A_lost_race_that_nothing_takes_back(
+            "never",
+            server: true
+        );
+
     // Both transactions are open: the second save waits for the row until the first commits.
     [PostgresFact]
     public async Task Two_open_transactions_move_one_entity()

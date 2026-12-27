@@ -362,6 +362,8 @@ public sealed class WorkflowKindBuilder<TEntity>
     /// One effect notifies at most 1,000 persons, and more make the move fail
     /// with InvalidOperationException: use a role for so many. The
     /// notifications of a move do not spend NotificationOptions.PublishBudget.
+    /// A move publishes with the writer of Tasselli: an INotificationWriter
+    /// that the host replaced or decorated does not see it.
     /// </summary>
     /// <param name="publisherApp">The app that publishes.</param>
     /// <param name="type">The notification type.</param>

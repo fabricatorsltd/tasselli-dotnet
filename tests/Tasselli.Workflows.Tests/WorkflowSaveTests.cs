@@ -304,7 +304,7 @@ public sealed class WorkflowSaveTests
                     }
                 )
                 {
-                    Assert.Contains("savepoints", error.Message);
+                    Assert.Contains("AutoSavepointsEnabled", error.Message);
                 }
                 Assert.Empty(host.Commands);
                 await transaction.CommitAsync();
@@ -319,6 +319,15 @@ public sealed class WorkflowSaveTests
         Assert.Equal("closed", (await host.StoredAsync(id)).State);
         Assert.Single(await host.NotesAsync());
     }
+
+    [Theory]
+    [InlineData("scope")]
+    [InlineData("never")]
+    public Task A_lost_race_that_nothing_takes_back(string how) =>
+        WorkflowScenarios.A_lost_race_that_nothing_takes_back(
+            how,
+            server: false
+        );
 
     private static Task<HelpdeskHost<MainDb>> StartAsync(SaveStep step) =>
         HelpdeskHost<MainDb>.CreateAsync(

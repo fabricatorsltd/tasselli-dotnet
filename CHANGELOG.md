@@ -561,25 +561,28 @@
   registers the store, and `IWorkflows` shows the transitions of an entity and makes
   them in the context of the caller. A move is saved with everything else in that
   context, and of two moves at the same time one gets `Workflows.Changed`. A save that
-  sets a state without its workflow throws, and so does the save of a move in a
-  transaction of the host without savepoints: with `Database.AutoSavepointsEnabled`
-  off, or on SQL Server with `MultipleActiveResultSets`. `SeedAsync` publishes the
-  first version, and `IWorkflowManagement` holds the drafts, their problems,
-  publishing and the earlier versions. The new package `Tasselli.Workflows.AspNetCore`
-  gives an editor the same over HTTP: `MapTasselliWorkflows` maps the routes, which
-  need an `IWorkflowAccess` of the host, and returns the route `Publish` for a step-up
-  or a confirmation. With the audit trail registered, a seed, a publication and
-  `RemoveScopeAsync` write an entry and need an actor, so a job opens
-  `IAuditScope.RunAs`; an audit partition resolver gets `Scope`, `Kind` and `Variant`
-  as values. A transition can also notify people and roles, send mail to an address of
-  the entity and publish a webhook, when the kind declares `Notifications`, `Mail` or
-  `Webhook` and the host registered that feature; what it adds is saved with the move
-  or not at all. The person who made the move is told nothing, and a recipient that is
-  empty, or whose address the mail outbox refuses, is skipped and counted in
-  `tasselli.workflows.recipients.skipped`. One notify effect tells at most 1,000
-  persons, a role counting as none of them, and a move with more fails; the
-  notifications of a move do not spend `NotificationOptions.PublishBudget`. With the
-  audit trail each move, start and placement appends an entry with the states, the
+  sets a state without its workflow throws, and so does the save of a move where a
+  failed save could leave rows behind: in a transaction with
+  `Database.AutoSavepointsEnabled` off or, on SQL Server, `MultipleActiveResultSets`
+  on, in a `TransactionScope`, after `Database.EnlistTransaction`, and with
+  `AutoTransactionBehavior.Never`. `SeedAsync` publishes the first version, and
+  `IWorkflowManagement` holds the drafts, their problems, publishing and the earlier
+  versions. The new package `Tasselli.Workflows.AspNetCore` gives an editor the same
+  over HTTP: `MapTasselliWorkflows` maps the routes, which need an `IWorkflowAccess`
+  of the host, and returns the route `Publish` for a step-up or a confirmation. With
+  the audit trail registered, a seed, a publication and `RemoveScopeAsync` write an
+  entry and need an actor, so a job opens `IAuditScope.RunAs`; an audit partition
+  resolver gets `Scope`, `Kind` and `Variant` as values. A transition can also notify
+  people and roles, send mail to an address of the entity and publish a webhook, when
+  the kind declares `Notifications`, `Mail` or `Webhook` and the host registered that
+  feature; what it adds is saved with the move or not at all. The person who made the
+  move is told nothing, and a recipient that is empty, or whose address the mail
+  outbox refuses, is skipped and counted in `tasselli.workflows.recipients.skipped`.
+  One notify effect tells at most 1,000 persons, a role counting as none of them, and
+  a move with more fails; the notifications of a move do not spend
+  `NotificationOptions.PublishBudget`, and go through the writer of Tasselli: an
+  `INotificationWriter` that the host replaced or decorated does not see them. With
+  the audit trail each move, start and placement appends an entry with the states, the
   transition, the version and what admitted it; the context must map the audit tables.
   An entity whose key the database makes gets no such entry before its first save,
   only the captured one if it is an audited record. A host that registers nothing sees

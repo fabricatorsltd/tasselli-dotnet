@@ -225,7 +225,7 @@ internal sealed class EfWorkflows(
         if (moved.Count > 0)
         {
             // Here too, because a refusal below blocks the context.
-            WorkflowTracking.RequireSavepoints(db);
+            WorkflowTracking.RequireWholeSave(db);
         }
         try
         {

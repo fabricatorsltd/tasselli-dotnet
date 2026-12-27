@@ -1,5 +1,7 @@
 using System.Linq.Expressions;
+using System.Transactions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Auditing;
@@ -94,6 +96,92 @@ internal static class WorkflowScenarios
                 db.SaveChangesAsync()
             );
         });
+    }
+
+    // Where EF Core has no transaction of its own and no savepoint: the host catches the failure and commits.
+    public static async Task A_lost_race_that_nothing_takes_back(
+        string how,
+        bool server
+    )
+    {
+        await using HelpdeskHost<MainDb> host =
+            await HelpdeskHost<MainDb>.CreateAsync(
+                new HelpdeskSetup
+                {
+                    Server = server,
+                    // SQLite takes no part in such a transaction, and says so unless the host turns that off.
+                    After = services =>
+                        services.ConfigureDbContext<MainDb>(options =>
+                            options.ConfigureWarnings(warnings =>
+                                warnings.Ignore(
+                                    RelationalEventId.AmbientTransactionWarning
+                                )
+                            )
+                        ),
+                }
+            );
+        Guid id = await host.TicketAsync(change: Closable);
+        var read = new TransactionOptions
+        {
+            IsolationLevel = IsolationLevel.ReadCommitted,
+        };
+
+        await host.WorkAsync(async workflows =>
+        {
+            await using MainDb db = host.Context();
+            using TransactionScope? scope =
+                how == "scope"
+                    ? new TransactionScope(
+                        TransactionScopeOption.Required,
+                        read,
+                        TransactionScopeAsyncFlowOption.Enabled
+                    )
+                    : null;
+            using CommittableTransaction? enlisted =
+                how == "enlisted" ? new CommittableTransaction(read) : null;
+            if (enlisted is not null)
+            {
+                await db.Database.OpenConnectionAsync();
+                db.Database.EnlistTransaction(enlisted);
+            }
+            if (how == "never")
+            {
+                db.Database.AutoTransactionBehavior =
+                    AutoTransactionBehavior.Never;
+            }
+            Ticket ticket = await ReadAsync(db, id);
+            await workflows.MoveAsync(db, ticket, "close", Anna, null, default);
+            using (
+                var other = new TransactionScope(
+                    TransactionScopeOption.Suppress,
+                    TransactionScopeAsyncFlowOption.Enabled
+                )
+            )
+            {
+                await MoveAsync(host, id, "close");
+                other.Complete();
+            }
+
+            Exception? error = await Record.ExceptionAsync(() =>
+                workflows.SaveAsync(db, default)
+            );
+            Exception? plain = await Record.ExceptionAsync(() =>
+                db.SaveChangesAsync()
+            );
+            scope?.Complete();
+            enlisted?.Commit();
+
+            Assert.Contains(
+                "TransactionScope",
+                Assert.IsType<InvalidOperationException>(error).Message
+            );
+            Assert.Equal(
+                error!.Message,
+                Assert.IsType<InvalidOperationException>(plain).Message
+            );
+        });
+
+        Assert.Single(await host.NotesAsync());
     }
 
     public static async Task A_publication_between_the_read_and_the_save(

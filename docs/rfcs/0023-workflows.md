@@ -431,7 +431,7 @@ answer to one trigger, the first whose conditions are met is made.
 
 | Entry | Does |
 | --- | --- |
-| `notify` | Publishes with `INotificationWriter` to persons in fields and to roles. The person who made the move gets none |
+| `notify` | Publishes with the notification writer of Tasselli, not with an `INotificationWriter` of the host, to persons in fields and to roles. The person who made the move gets none |
 | `mail` | Adds an item with `IMailOutboxWriter`, to a field declared with `Address`: someone without an account. The others get mail through the mail channel of their notifications |
 | `webhook` | Publishes with `IWebhookWriter` ([RFC 0013](0013-outbound-webhooks.md)) a type that the host registered with `AddTasselliWebhooks`. The code builds the data, because receivers depend on its shape |
 | `action` | Runs an `IWorkflowAction` of the host, with the values the administrator chose for its parameters |
@@ -483,11 +483,13 @@ would send it for a ticket that stayed open. A retry needs a new context, or
 `ChangeTracker.Clear()` and the entity read again. The mark follows `ContextId`, so a pooled
 context starts clean.
 
-**In a transaction of the host a move needs savepoints**, which take back what a failed save
-had already written. Without them a host that catches the failure and commits would store the
-mail and not the move. So `SaveAsync` and `SaveChangesAsync` refuse a move before they write
-when `Database.AutoSavepointsEnabled` is off, or the transaction supports none, as on SQL
-Server with `MultipleActiveResultSets`.
+**A move is saved only where a failed save takes back every row.** EF Core does that with a
+transaction of its own, or with a savepoint in the one from `Database.BeginTransaction`.
+Elsewhere a host that catches the failure and commits would store the mail and not the move,
+so `SaveAsync` and `SaveChangesAsync` refuse a move before they write: when
+`Database.AutoSavepointsEnabled` is off or the transaction supports no savepoints, as on SQL
+Server with `MultipleActiveResultSets`; in a `TransactionScope` or after
+`Database.EnlistTransaction`; and with `AutoTransactionBehavior.Never` and no transaction.
 
 A move is saved under the version it read, also when another one is published before the save.
 A second move of the same entity before the save is refused: from "new" to "waiting" and back

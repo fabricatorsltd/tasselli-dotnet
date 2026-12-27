@@ -1,7 +1,9 @@
 using System.Runtime.CompilerServices;
+using System.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Tasselli.Workflows.EntityFrameworkCore;
@@ -63,22 +65,28 @@ internal sealed class WorkflowTracking
         }
     }
 
-    // In a transaction of the host only a savepoint takes back the rows that a failed save had already written. Without
-    // one, a host that catches the failure and commits stores what a move had added, and not the move.
-    public static void RequireSavepoints(DbContext context)
+    // A failed save has to take back every row it had already written: a host that catches the failure and commits would
+    // otherwise store what a move had added, and not the move. EF Core does so with a transaction of its own, or with a
+    // savepoint in the one it began or was given. It makes neither in a transaction of System.Transactions, nor when it
+    // is told to begin none.
+    public static void RequireWholeSave(DbContext context)
     {
+        DatabaseFacade database = context.Database;
         if (
-            context.Database.CurrentTransaction is { } transaction
-            && !(
-                context.Database.AutoSavepointsEnabled
-                && transaction.SupportsSavepoints
-            )
+            database.CurrentTransaction is { } transaction
+                ? database.AutoSavepointsEnabled
+                    && transaction.SupportsSavepoints
+                : Transaction.Current is null
+                    && database.GetEnlistedTransaction() is null
+                    && database.AutoTransactionBehavior
+                        != AutoTransactionBehavior.Never
         )
         {
-            throw new InvalidOperationException(
-                "A workflow move cannot be saved in a transaction without savepoints: after a failed save, a commit would store its notifications and mails without the move. Leave Database.AutoSavepointsEnabled on, turn MultipleActiveResultSets off on SQL Server, or save without a transaction of your own. Nothing was saved."
-            );
+            return;
         }
+        throw new InvalidOperationException(
+            "A workflow move cannot be saved here: a failed save could leave its notifications and mails without the move. Use the transaction of SaveChanges or of Database.BeginTransaction, with Database.AutoSavepointsEnabled on and, on SQL Server, MultipleActiveResultSets off; not a TransactionScope, Database.EnlistTransaction or AutoTransactionBehavior.Never. Nothing was saved."
+        );
     }
 
     public IReadOnlySet<object> Moved() =>
@@ -138,7 +146,7 @@ internal sealed class WorkflowTracking
         }
         if (_moves.Count > 0)
         {
-            RequireSavepoints(context);
+            RequireWholeSave(context);
             // A save that was not accepted runs again: its moves are to be written once more.
             Mark(context);
             context.Entry(_marker!).State = EntityState.Unchanged;
