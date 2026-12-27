@@ -66,9 +66,10 @@ internal sealed class RecoveryRunner(
             newest = await NewestAsync(known, cancellationToken);
             RecoveryRules.CheckNewest(newest, request, _options);
         }
+        RecoveryHistoryReading? read = null;
         if (_history is not null && request.Purpose != RecoveryPurpose.Copy)
         {
-            await CheckHistoryAsync(
+            read = await CheckHistoryAsync(
                 _history,
                 request,
                 known.Erases
@@ -129,8 +130,11 @@ internal sealed class RecoveryRunner(
             ]
         )
         {
+            HistoryEvents = read?.Events,
+            NewestHistoryEntry = read?.Newest,
             First = RecoveryNotes.First(run, known),
-            Unknown = RecoveryNotes.Unknown(run, known, plan.Repeats),
+            Short = RecoveryNotes.Short(run, read, _options.MaxClockSkew),
+            Unknown = RecoveryNotes.Unknown(run, known, plan.Repeats, read),
         };
     }
 
@@ -200,7 +204,7 @@ internal sealed class RecoveryRunner(
 
     // Reads all of it: a log that does not reach back far enough can say so at
     // its end.
-    private async Task CheckHistoryAsync(
+    private async Task<RecoveryHistoryReading> CheckHistoryAsync(
         IRecoveryHistory log,
         RecoveryRequest request,
         bool erases,
@@ -208,6 +212,8 @@ internal sealed class RecoveryRunner(
     )
     {
         bool erased = false;
+        long events = 0;
+        DateTimeOffset? newest;
         try
         {
             await foreach (
@@ -217,8 +223,10 @@ internal sealed class RecoveryRunner(
                 )
             )
             {
+                events++;
                 erased |= item is SubjectErased;
             }
+            newest = await log.NewestAsync(cancellationToken);
         }
         catch (Exception error)
             when (!cancellationToken.IsCancellationRequested)
@@ -237,6 +245,7 @@ internal sealed class RecoveryRunner(
                 "The history has erased people and this process has no ISubjectEraser. Run the recovery from the process that erases."
             );
         }
+        return new(events, newest);
     }
 
     // False when a step failed. The report has every step that this call

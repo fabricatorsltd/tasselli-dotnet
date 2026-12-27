@@ -118,10 +118,23 @@ riporta indietro.
 | Evento | Scrivilo quando | Il recupero poi |
 | --- | --- | --- |
 | `SubjectErased` | Una persona viene cancellata | Cancella di nuovo la persona |
-| `SubjectToSecure` | Una password, un fattore o i codici di recupero vengono sostituiti | Imposta una password casuale e azzera i fattori che indichi |
+| `SubjectToSecure` | Una password viene cambiata, reimpostata o rimossa; un fattore o i codici di recupero vengono sostituiti, rimossi o azzerati | Imposta una password casuale quando `Password` è true, azzera ogni fattore dei tipi che indichi |
 | `ApiKeyRevoked` | Una API key viene revocata | La revoca di nuovo |
 | `WebhookWithdrawn` | Una sottoscrizione viene eliminata, disabilitata o spostata a un altro URL | La disabilita |
 | `MailboxDisconnected` | Una [casella collegata](doc:connecting-mailboxes#after-a-restore) viene scollegata, o passa da messaggi grandi a piccoli | Chiude quel consenso |
+
+**Un fattore rimosso conta quanto uno sostituito.** Una passkey rubata che la persona
+ha rimosso torna con il ripristino, e funziona di nuovo se il log non indica la
+persona. Scrivi `SubjectToSecure` per:
+
+- un fattore rimosso dalla persona o da un amministratore, e un azzeramento dei
+  fattori, con il tipo in `Factors`: `Passkeys`, `Totp`, `DeviceKeys` o `Recovery`.
+  L'azzeramento non sceglie un singolo fattore: la persona perde tutte le passkey e
+  registra di nuovo le altre;
+- codici di recupero nuovi, con `Recovery`;
+- una password cambiata, reimpostata o rimossa, e una che il prodotto o un
+  amministratore ha reso non valida finché non viene cambiata, con
+  `Password = true`.
 
 Regole del log:
 
@@ -133,6 +146,11 @@ Regole del log:
   anche una cancellazione chiesta prima del punto di ripristino e finita dopo.
 - `ReadAsync` restituisce gli eventi dall'istante che riceve, e lancia
   un'eccezione quando il log non arriva così indietro.
+- `NewestAsync` restituisce l'istante della voce più recente, di qualunque tipo.
+  Scrivi una volta al giorno una voce con il solo `At`, così un log tranquillo e uno
+  che ha perso la fine sono diversi: il report mostra l'istante e avvisa quando il
+  vecchio sistema si è fermato più di un giorno dopo. Senza il metodo il report dice
+  `not known`.
 - Conservalo più a lungo del backup più vecchio che potresti ripristinare. Una
   cancellazione uscita dal log non si può ripetere.
 - Contiene login e indirizzi di persone cancellate, e chi lo può scrivere può
@@ -231,6 +249,19 @@ public sealed class SecurityLogHistory(SecurityLog log) : IRecoveryHistory
                 "The security log does not reach back far enough.");
         }
     }
+
+    public async Task<DateTimeOffset?> NewestAsync(
+        CancellationToken cancellationToken)
+    {
+        DateTimeOffset? newest = null;
+        await foreach (string line in log.ReadAsync(cancellationToken))
+        {
+            DateTimeOffset at =
+                JsonSerializer.Deserialize<SecurityLogEntry>(line)!.At;
+            newest = at < newest ? newest : at;
+        }
+        return newest;
+    }
 }
 ```
 
@@ -244,7 +275,8 @@ perso. Il prezzo:
 
 - ogni sottoscrizione webhook viene disabilitata;
 - le persone cancellate dopo il punto di ripristino tornano, e restano;
-- password, fattori e API key sostituiti o revocati dopo tornano a funzionare;
+- password e fattori sostituiti, rimossi o azzerati dopo, e API key revocate dopo,
+  tornano a funzionare;
 - le [caselle](doc:connecting-mailboxes#after-a-restore) scollegate dopo sono di
   nuovo collegate, e quelle passate ai messaggi piccoli hanno di nuovo il
   permesso più ampio. Il report dice cosa controllare prima di avviare i processi.
@@ -507,9 +539,17 @@ Controlla questi casi prima di modificare qualcosa, e dice quale si applica:
 La prima riga dice `succeeded` o `failed`, oppure che era una prova a vuoto e non è
 stato scritto nulla. `RecoveryReport.Applied` lo dice al tuo codice: solo
 un'esecuzione applicata e riuscita lascia partire gli host. Poi il report ha una
-riga per ogni passo, la riga più recente che i passi hanno trovato, l'`ErasureId` di
+riga per ogni passo, gli eventi e la voce più recente della history, la riga più
+recente che i passi hanno trovato, l'`ErasureId` di
 ogni cancellazione incompleta e ciò che devi controllare a mano. Non contiene
 indirizzi, persone o chiavi.
+
+**Controlla la riga `History` prima di applicare.** Un log che ha perso le ultime voci, o
+che è tornato indietro insieme al database, dà meno eventi e nient'altro lo mostra. Un
+avviso dice che il vecchio sistema si è fermato più di un giorno dopo la voce più
+recente, e una riga dei controlli a mano dice che non c'era alcun evento. Nessuno dei
+due ferma l'esecuzione: quando non è successo nulla, sono entrambi corretti.
+`HistoryEvents` e `NewestHistoryEntry` di `RecoveryReport` lo dicono al tuo codice.
 
 `Newest row: not known` dice solo che nessun passo ha saputo dirlo. La cercano solo
 una prima esecuzione e una ricominciata con un altro punto di ripristino:

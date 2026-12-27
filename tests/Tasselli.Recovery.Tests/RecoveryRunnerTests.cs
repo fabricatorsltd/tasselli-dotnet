@@ -317,9 +317,9 @@ public sealed class RecoveryRunnerTests
         );
 
         string[] lines = report.ToText().Split(Environment.NewLine);
-        Assert.Equal("Newest row: not known", lines[1]);
-        Assert.Equal("mail: Done (ended 2)", lines[2]);
-        Assert.Equal("unmapped: NotApplicable", lines[3]);
+        Assert.Equal("Newest row: not known", lines[2]);
+        Assert.Equal("mail: Done (ended 2)", lines[3]);
+        Assert.Equal("unmapped: NotApplicable", lines[4]);
         Assert.Contains(lines, line =>
             line.StartsWith("- Recovery codes", StringComparison.Ordinal)
         );

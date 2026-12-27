@@ -725,6 +725,8 @@
   voce di un inserimento quando un altro interceptor salva di nuovo.
 - Un CSV dell'audit salta solo voci sotto un ritiro verificato e segna ogni formula.
   Nota di aggiornamento: `AuditChainVerifier.VerifyAsync` segnala voci non firmate.
+- Il recupero dopo un ripristino dice quanti eventi ha la history e quanto è recente,
+  e avvisa quando finisce molto prima dell'arresto (RFC 0021).
 
 ## 0.39.2 (2026-12-24)
 

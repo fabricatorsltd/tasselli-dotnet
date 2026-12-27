@@ -1,7 +1,14 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Tasselli.Application.Recovery;
 
 namespace Tasselli.Recovery;
+
+// What a run read of the history before its first step.
+internal sealed record RecoveryHistoryReading(
+    long Events,
+    DateTimeOffset? Newest
+);
 
 // What the report says besides the steps: a database that went back does not
 // show what it lost, so an operator checks it by hand.
@@ -20,9 +27,19 @@ internal static class RecoveryNotes
         "External login providers and mailbox connections that the host manages at run time went back too.",
     ];
 
+    private const string Unnamed =
+        "Passwords and factors replaced, removed or reset after the restore point work again for each person that the history does not name, a stolen passkey included.";
+
+    private const string NoEvents =
+        "The history has no event since the restore point. That is right only when no person was erased and no password, factor, API key, webhook subscription or mailbox was changed or removed since.";
+
+    // Longer than a quiet night, and than the interval at which the guide has
+    // the host write to the log.
+    private static readonly TimeSpan Gap = TimeSpan.FromDays(1);
+
     private static readonly ImmutableArray<string> NoHistory =
     [
-        "Passwords and factors replaced after the restore point: the old ones work again.",
+        "Passwords and factors replaced, removed or reset after the restore point: the old ones work again.",
         "API keys revoked after the restore point work again.",
         "Webhook subscriptions withdrawn after the restore point are back, disabled like all the others: confirm each endpoint before you enable it.",
     ];
@@ -49,12 +66,28 @@ internal static class RecoveryNotes
                 + (HasMailboxes(run, known) ? ErasedMailboxes : "")
         : null;
 
+    // Why the history can have lost its end, or null. Never a reason to stop:
+    // it can also be that nothing happened.
+    public static string? Short(
+        RecoveryRun run,
+        RecoveryHistoryReading? history,
+        TimeSpan skew
+    ) =>
+        history?.Newest is { } newest
+        && run.Request.StoppedAt - newest > Gap + skew
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"Warning: the history ends at {newest.UtcDateTime:u} and the old system stopped at {run.Request.StoppedAt!.Value.UtcDateTime:u}. When its last entries are lost, or it went back with the database, what they said is not repeated: compare it with its source before you start the hosts."
+            )
+            : null;
+
     // A copy goes on in another environment, where none of this matters. The
     // marks speak for the earlier attempts and the other processes.
     public static ImmutableArray<string> Unknown(
         RecoveryRun run,
         RecoverySteps known,
-        bool repeats
+        bool repeats,
+        RecoveryHistoryReading? history
     )
     {
         if (run.Request.Purpose == RecoveryPurpose.Copy)
@@ -68,7 +101,11 @@ internal static class RecoveryNotes
         return
         [
             .. repeats ? [Repeated] : (string[])[],
-            .. without ? NoHistory : [],
+            .. without ? NoHistory : [Unnamed],
+            .. history is { Events: 0 }
+            && !(history.Newest > run.Request.RestorePoint)
+                ? [NoEvents]
+                : (string[])[],
             .. without && mailboxes ? [NoHistoryOfMailboxes] : (string[])[],
             .. Always,
             .. mailboxes ? [Mailboxes] : (string[])[],

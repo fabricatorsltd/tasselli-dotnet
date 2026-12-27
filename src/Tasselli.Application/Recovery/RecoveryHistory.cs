@@ -15,6 +15,10 @@ public interface IRecoveryHistory
         DateTimeOffset since,
         CancellationToken cancellationToken
     );
+
+    /// <summary>The instant of the newest entry of the log, of any kind and also when it is before the restore point; null, as by default, when the log cannot say. The report shows it, and warns when the old system stopped more than a day after it.</summary>
+    Task<DateTimeOffset?> NewestAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<DateTimeOffset?>(null);
 }
 
 /// <summary>Something that happened after the restore point and that the restored database does not know. ToString is redacted.</summary>
@@ -29,10 +33,10 @@ public abstract record RecoveryEvent
 public sealed record SubjectErased(SubjectErasureRequest Request)
     : RecoveryEvent;
 
-/// <summary>The password or some factors of a person were replaced, so the old ones must not work again.</summary>
+/// <summary>The password or some factors of a person were replaced, removed or reset, so the old ones must not work again.</summary>
 /// <param name="Subject">The person.</param>
-/// <param name="Password">Whether the password was replaced.</param>
-/// <param name="Factors">The factors that were replaced; None when only the password was.</param>
+/// <param name="Password">Whether the password was changed, reset or removed.</param>
+/// <param name="Factors">The kinds of the factors that were replaced, removed or reset; None when only the password was. The recovery resets every factor of these kinds.</param>
 public sealed record SubjectToSecure(
     AuthenticationSubject Subject,
     bool Password,

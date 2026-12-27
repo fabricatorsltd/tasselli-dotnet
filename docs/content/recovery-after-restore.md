@@ -115,10 +115,21 @@ The restored database cannot: the rows that said it are gone. So the log lives
 | Event | Write it when | The recovery then |
 | --- | --- | --- |
 | `SubjectErased` | A person is erased | Erases the person again |
-| `SubjectToSecure` | A password, a factor or the recovery codes are replaced | Sets a random password, resets the factors you name |
+| `SubjectToSecure` | A password is changed, reset or removed; a factor or the recovery codes are replaced, removed or reset | Sets a random password when `Password` is true, resets every factor of the kinds you name |
 | `ApiKeyRevoked` | An API key is revoked | Revokes it again |
 | `WebhookWithdrawn` | A subscription is deleted, disabled or moved to another URL | Disables it |
 | `MailboxDisconnected` | A [connected mailbox](doc:connecting-mailboxes#after-a-restore) is disconnected, or changed from large to small messages | Ends that consent |
+
+**A removed factor counts as much as a replaced one.** A stolen passkey that its
+owner removed is back after the restore, and works again unless the log names the
+person. Write `SubjectToSecure` for:
+
+- a factor removed by the person or by an administrator, and a factor reset, with
+  the kind in `Factors`: `Passkeys`, `Totp`, `DeviceKeys` or `Recovery`. A reset has
+  no single factor: the person loses all the passkeys and enrolls the others again;
+- new recovery codes, with `Recovery`;
+- a password changed, reset or removed, and one that your product or an
+  administrator made invalid until it is changed, with `Password = true`.
 
 Rules for the log:
 
@@ -130,6 +141,10 @@ Rules for the log:
   asked for before the restore point and finished after it is returned too.
 - `ReadAsync` returns the events since the instant it receives, and throws when
   the log does not reach back that far.
+- `NewestAsync` returns the instant of the newest entry, of any kind. Write an entry
+  with only `At` once a day, so that a quiet log and one that lost its end look
+  different: the report shows the instant and warns when the old system stopped more
+  than a day after it. Without the method the report says `not known`.
 - Keep it longer than the oldest backup you may restore. An erasure that left
   the log cannot be repeated.
 - It holds logins and addresses of erased people, and whoever can write it can
@@ -228,6 +243,19 @@ public sealed class SecurityLogHistory(SecurityLog log) : IRecoveryHistory
                 "The security log does not reach back far enough.");
         }
     }
+
+    public async Task<DateTimeOffset?> NewestAsync(
+        CancellationToken cancellationToken)
+    {
+        DateTimeOffset? newest = null;
+        await foreach (string line in log.ReadAsync(cancellationToken))
+        {
+            DateTimeOffset at =
+                JsonSerializer.Deserialize<SecurityLogEntry>(line)!.At;
+            newest = at < newest ? newest : at;
+        }
+        return newest;
+    }
 }
 ```
 
@@ -241,7 +269,8 @@ The price:
 
 - every webhook subscription is disabled;
 - people erased after the restore point are back, and stay;
-- passwords, factors and API keys replaced or revoked after it work again;
+- passwords and factors replaced, removed or reset after it, and API keys revoked
+  after it, work again;
 - [mailboxes](doc:connecting-mailboxes#after-a-restore) disconnected after it are
   connected again, and those changed to small messages have the larger
   permission again. The report says what to check before you start the processes.
@@ -501,8 +530,15 @@ It checks these before it changes anything, and says which one applies:
 The first line says `succeeded` or `failed`, or that it was a dry run and nothing
 was written. `RecoveryReport.Applied` says the same to your code: only a run that
 applied and succeeded lets the hosts start. Then the report has one line for each
-step, the newest row the steps found, the `ErasureId` of each incomplete erasure
-and what you have to check by hand. It holds no address, person or key.
+step, the events and the newest entry of the history, the newest row the steps found,
+the `ErasureId` of each incomplete erasure and what you have to check by hand. It holds no address, person or key.
+
+**Check the `History` line before you apply.** A log that lost its last entries, or
+that went back together with the database, gives fewer events and nothing else shows
+it. A warning says that the old system stopped more than a day after the newest entry,
+and a line of the manual checks says that there was no event at all. Neither stops the
+run: when nothing happened, both are correct. `HistoryEvents` and `NewestHistoryEntry`
+of `RecoveryReport` tell your code the same.
 
 `Newest row: not known` only says that no step could tell. Only a first run looks
 for it, and a restart with another restore point: a resumed run and a run of missing

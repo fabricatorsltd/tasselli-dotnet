@@ -4140,10 +4140,7 @@
   "Something that happened after the restore point and that the restored database does not know. ToString is redacted.": "Qualcosa che è accaduto dopo il punto di ripristino e che il database ripristinato non conosce. ToString è oscurato.",
   "A person was erased.": "Una persona è stata cancellata.",
   "The original request, with its ErasureId.": "La richiesta originale, con il suo ErasureId.",
-  "The password or some factors of a person were replaced, so the old ones must not work again.": "La password o alcuni fattori di una persona sono stati sostituiti, quindi quelli vecchi non devono più funzionare.",
   "The person.": "La persona.",
-  "Whether the password was replaced.": "Indica se la password è stata sostituita.",
-  "The factors that were replaced; None when only the password was.": "I fattori sostituiti; None quando è stata sostituita solo la password.",
   "An API key was revoked.": "Una chiave API è stata revocata.",
   "The id of the key, never the key.": "L'id della chiave, mai la chiave.",
   "A webhook subscription was deleted, disabled or moved to another URL.": "Una sottoscrizione webhook è stata eliminata, disabilitata o spostata su un altro URL.",
@@ -4699,5 +4696,11 @@
   "Stores the password of an SMTP or IMAP connection together with the server it was typed for, so that it is never sent to another one.": "Salva la password di una connessione SMTP o IMAP insieme al server per cui è stata scritta, così non viene mai inviata a un altro.",
   "Protects the password for this host, port and user name. Store the result where the output of ISecretProtector.Protect was; it is about 120 characters longer.": "Protegge la password per questo host, questa porta e questo nome utente. Salva il risultato dove stava quello di ISecretProtector.Protect; è più lungo di circa 120 caratteri.",
   "The password, for the host, port and user name the connection has now. Sealed for others, it fails with MailSubmissionException and InvalidConfiguration: ask the person for the password again. The case of the host and a final point do not matter. A value that ISecretProtector.Protect made names no server and is opened for any.": "La password, per l'host, la porta e il nome utente che la connessione ha ora. Se è stata sigillata per altri, fallisce con MailSubmissionException e InvalidConfiguration: chiedi di nuovo la password alla persona. Maiuscole e minuscole dell'host e un punto finale non contano. Un valore creato da ISecretProtector.Protect non indica un server e si apre per tutti.",
-  "Verifies entries that the caller read. As from a source, a range whose last entry no checkpoint signed by one of the keys covers is Unauthenticated.": "Verifica le voci che il chiamante ha letto. Come da una sorgente, un intervallo la cui ultima voce non è coperta da un checkpoint firmato con una delle chiavi è Unauthenticated."
+  "Verifies entries that the caller read. As from a source, a range whose last entry no checkpoint signed by one of the keys covers is Unauthenticated.": "Verifica le voci che il chiamante ha letto. Come da una sorgente, un intervallo la cui ultima voce non è coperta da un checkpoint firmato con una delle chiavi è Unauthenticated.",
+  "The password or some factors of a person were replaced, removed or reset, so the old ones must not work again.": "La password o alcuni fattori di una persona sono stati sostituiti, rimossi o azzerati, quindi quelli vecchi non devono più funzionare.",
+  "Whether the password was changed, reset or removed.": "Indica se la password è stata cambiata, reimpostata o rimossa.",
+  "The kinds of the factors that were replaced, removed or reset; None when only the password was. The recovery resets every factor of these kinds.": "I tipi dei fattori sostituiti, rimossi o azzerati; None quando lo è stata solo la password. Il recupero azzera ogni fattore di questi tipi.",
+  "The instant of the newest entry of the log, of any kind and also when it is before the restore point; null, as by default, when the log cannot say. The report shows it, and warns when the old system stopped more than a day after it.": "L'istante della voce più recente del log, di qualunque tipo e anche quando precede il punto di ripristino; null, come per impostazione predefinita, quando il log non lo sa dire. Il report lo mostra, e avvisa quando il vecchio sistema si è fermato più di un giorno dopo.",
+  "The events that the history returned, repeated ones included; null without a history and in a copy, which reads none.": "Gli eventi restituiti dalla history, compresi quelli ripetuti; null senza una history e in una copia, che non ne legge.",
+  "The newest entry of the history, or null when it cannot say.": "La voce più recente della history, o null quando non lo sa dire."
 }

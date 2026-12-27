@@ -4102,10 +4102,7 @@
   "Something that happened after the restore point and that the restored database does not know. ToString is redacted.",
   "A person was erased.",
   "The original request, with its ErasureId.",
-  "The password or some factors of a person were replaced, so the old ones must not work again.",
   "The person.",
-  "Whether the password was replaced.",
-  "The factors that were replaced; None when only the password was.",
   "An API key was revoked.",
   "The id of the key, never the key.",
   "A webhook subscription was deleted, disabled or moved to another URL.",
@@ -4661,5 +4658,11 @@
   "Stores the password of an SMTP or IMAP connection together with the server it was typed for, so that it is never sent to another one.",
   "Protects the password for this host, port and user name. Store the result where the output of ISecretProtector.Protect was; it is about 120 characters longer.",
   "The password, for the host, port and user name the connection has now. Sealed for others, it fails with MailSubmissionException and InvalidConfiguration: ask the person for the password again. The case of the host and a final point do not matter. A value that ISecretProtector.Protect made names no server and is opened for any.",
-  "Verifies entries that the caller read. As from a source, a range whose last entry no checkpoint signed by one of the keys covers is Unauthenticated."
+  "Verifies entries that the caller read. As from a source, a range whose last entry no checkpoint signed by one of the keys covers is Unauthenticated.",
+  "The password or some factors of a person were replaced, removed or reset, so the old ones must not work again.",
+  "Whether the password was changed, reset or removed.",
+  "The kinds of the factors that were replaced, removed or reset; None when only the password was. The recovery resets every factor of these kinds.",
+  "The instant of the newest entry of the log, of any kind and also when it is before the restore point; null, as by default, when the log cannot say. The report shows it, and warns when the old system stopped more than a day after it.",
+  "The events that the history returned, repeated ones included; null without a history and in a copy, which reads none.",
+  "The newest entry of the history, or null when it cannot say."
 ]

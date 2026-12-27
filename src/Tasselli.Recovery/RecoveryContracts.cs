@@ -48,8 +48,17 @@ public sealed record RecoveryReport(
     ImmutableArray<Guid> IncompleteErasures
 )
 {
+    /// <summary>The events that the history returned, repeated ones included; null without a history and in a copy, which reads none.</summary>
+    public long? HistoryEvents { get; init; }
+
+    /// <summary>The newest entry of the history, or null when it cannot say.</summary>
+    public DateTimeOffset? NewestHistoryEntry { get; init; }
+
     // The line that comes before the rest, or null.
     internal string? First { get; init; }
+
+    // Why the history can have lost its end, or null.
+    internal string? Short { get; init; }
 
     // What the restored database cannot show, for ToText.
     internal ImmutableArray<string> Unknown { get; init; } = [];
@@ -75,6 +84,18 @@ public sealed record RecoveryReport(
         if (First is not null)
         {
             text.AppendLine(First);
+        }
+        if (Short is not null)
+        {
+            text.AppendLine(Short);
+        }
+        if (HistoryEvents is { } events)
+        {
+            text.Append(culture, $"History: {events} events, newest entry ")
+                .AppendLine(
+                    NewestHistoryEntry?.UtcDateTime.ToString("u", culture)
+                        ?? "not known"
+                );
         }
         text.Append("Newest row: ")
             .AppendLine(
