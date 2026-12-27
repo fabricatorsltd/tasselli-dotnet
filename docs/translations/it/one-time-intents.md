@@ -263,23 +263,29 @@ persona in un altro modo:
 1. **Indirizzo.** Controlla che l'indirizzo salvato sia della persona e che solo lei
    legga quella casella. Altrimenti salva prima quello giusto: ogni link successivo
    arriva lì.
-2. **Link.** `OneTimeIntentService.RevokeForSubjectAsync(subject)` chiude ogni link
+2. **Blocco.** [Segnala l'account come bloccato](doc:passwords#report-a-blocked-account),
+   così nessuno accede e aggiunge di nuovo un fattore mentre lavori.
+3. **Password e sessioni.** `PasswordCredentialService.SetPasswordAsync(subject,
+   password, actorKey)` con una password casuale lunga toglie valore alla vecchia e
+   chiude ogni sessione. Per un account senza password chiudi le sessioni con
+   `InteractiveSessionService.InvalidateSubjectAsync(subject, eventId, actorKey)`.
+4. **Link.** `OneTimeIntentService.RevokeForSubjectAsync(subject)` chiude ogni link
    ancora aperto.
-3. **Fattori.** Mostra l'elenco alla persona e rimuovi ciò che non conosce. Nel dubbio,
-   `StrongAuthenticationService.ResetFactorsAsync(subject, eventId,
-   FactorResetScope.All, actorKey)` li rimuove tutti, con i codici di recupero, e chiude
-   le sessioni; consulta
-   [azzerare i fattori di un soggetto](doc:strong-authentication#reset-a-subjects-factors).
-4. **Provider collegati.** Leggi `ILoginProviderLinks.ListLinkedProvidersAsync` e chiama
+5. **Provider collegati.** Leggi `ILoginProviderLinks.ListLinkedProvidersAsync` e chiama
    `UnlinkAsync` per ogni account di provider che la persona non conosce. Un provider
-   collegato accede senza la password.
-5. **Chiavi.** Revoca le chiavi API e i token personali creati dall'account.
-6. **Password.** `PasswordResetService.IssueForSubjectAsync(subject, actorKey)` chiude le
-   sessioni e invia un link. La vecchia password funziona finché la persona non lo usa,
-   quindi quando conta impostane prima una casuale con
-   `PasswordCredentialService.SetPasswordAsync`.
-7. **Dati del prodotto.** Cerca nell'[audit trail](doc:audit-trail) che cosa è cambiato
+   collegato accede senza la password. Questa chiamata rimuove solo il collegamento: se
+   conservi i grant dei provider, chiama anche `IProviderGrantStore.QueueRevocationAsync`,
+   come fa la [route di scollegamento](doc:identity-http#unlink-a-login-provider).
+6. **Fattori.** Mostra l'elenco alla persona e rimuovi ciò che non conosce. Nel dubbio,
+   `StrongAuthenticationService.ResetFactorsAsync(subject, eventId,
+   FactorResetScope.All, actorKey)` li rimuove tutti, con i codici di recupero; consulta
+   [azzerare i fattori di un soggetto](doc:strong-authentication#reset-a-subjects-factors).
+7. **Chiavi.** Revoca le chiavi API e i token personali creati dall'account.
+8. **Dati del prodotto.** Cerca nell'[audit trail](doc:audit-trail) che cosa è cambiato
    nel frattempo: regole di inoltro, membri, dati di pagamento.
+9. **Ritorno.** Togli il blocco, poi invia un link con
+   `PasswordResetService.IssueForSubjectAsync(subject, actorKey)`. Nell'ordine inverso un
+   link aperto mentre l'account è bloccato viene consumato.
 
 Lo stesso vale per un account che qualcuno ha registrato con l'indirizzo di un'altra
 persona e mai confermato. Il primo link di accesso o reset prova che adesso c'è chi

@@ -251,23 +251,29 @@ who verified the person in another way do all of this, in this order:
 
 1. **Address.** Check that the stored address is the person's and that they alone read
    that mailbox. If not, store the right one first: every later link goes there.
-2. **Links.** `OneTimeIntentService.RevokeForSubjectAsync(subject)` ends every link that
+2. **Block.** [Report the account as blocked](doc:passwords#report-a-blocked-account),
+   so nobody signs in and adds a factor again while you work.
+3. **Password and sessions.** `PasswordCredentialService.SetPasswordAsync(subject,
+   password, actorKey)` with a long random password ends the use of the old one and
+   every session. For an account without a password, end the sessions with
+   `InteractiveSessionService.InvalidateSubjectAsync(subject, eventId, actorKey)`.
+4. **Links.** `OneTimeIntentService.RevokeForSubjectAsync(subject)` ends every link that
    is still open.
-3. **Factors.** Show the person the list and remove what they do not know. When in
-   doubt, `StrongAuthenticationService.ResetFactorsAsync(subject, eventId,
-   FactorResetScope.All, actorKey)` removes them all, with the recovery codes, and ends
-   the sessions; see
-   [reset a subject's factors](doc:strong-authentication#reset-a-subjects-factors).
-4. **Linked providers.** Read `ILoginProviderLinks.ListLinkedProvidersAsync` and call
+5. **Linked providers.** Read `ILoginProviderLinks.ListLinkedProvidersAsync` and call
    `UnlinkAsync` for each provider account the person does not know. A linked provider
-   signs in without the password.
-5. **Keys.** Revoke the API keys and personal tokens the account made.
-6. **Password.** `PasswordResetService.IssueForSubjectAsync(subject, actorKey)` ends
-   the sessions and mails a link. The old password works until the person uses it, so
-   when that matters set a random one first with
-   `PasswordCredentialService.SetPasswordAsync`.
-7. **Product data.** Look in the [audit trail](doc:audit-trail) for what was changed
+   signs in without the password. This call only removes the link: when you keep
+   provider grants, also call `IProviderGrantStore.QueueRevocationAsync`, as the
+   [unlink route](doc:identity-http#unlink-a-login-provider) does.
+6. **Factors.** Show the person the list and remove what they do not know. When in
+   doubt, `StrongAuthenticationService.ResetFactorsAsync(subject, eventId,
+   FactorResetScope.All, actorKey)` removes them all, with the recovery codes; see
+   [reset a subject's factors](doc:strong-authentication#reset-a-subjects-factors).
+7. **Keys.** Revoke the API keys and personal tokens the account made.
+8. **Product data.** Look in the [audit trail](doc:audit-trail) for what was changed
    meanwhile: forwarding rules, members, payment details.
+9. **Way back.** Remove the block, then send a link with
+   `PasswordResetService.IssueForSubjectAsync(subject, actorKey)`. In the other order a
+   link opened while the account is blocked is spent.
 
 The same holds for an account that somebody registered with the address of another
 person and never confirmed. The first login link or reset proves that the owner of the
