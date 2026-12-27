@@ -12,7 +12,7 @@ internal static class WorkflowTelemetry
 
     private static readonly Counter<long> Skipped = Meter.CreateCounter<long>(
         "tasselli.workflows.recipients.skipped",
-        description: "Fields of a recipient that were empty when a move ran, by effect: notify or mail."
+        description: "Fields of a recipient that were empty, or held an address that the mail outbox refuses, when a move ran, by effect: notify or mail."
     );
 
     public static void Skip(string effect) =>

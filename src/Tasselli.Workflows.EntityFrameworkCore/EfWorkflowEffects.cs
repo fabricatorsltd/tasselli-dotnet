@@ -213,14 +213,15 @@ internal sealed class EfWorkflowEffects(
     )
     {
         WorkflowValue address = run.Values.Current(mail.To);
-        if (address.IsEmpty)
+        // An address that the outbox refuses, from the profile of somebody, does not stop the move either.
+        if (address.IsEmpty || !EfMailOutboxWriter.IsRecipient(address.AsText))
         {
             WorkflowTelemetry.Skip(WorkflowTelemetry.Mail);
             return;
         }
         object entity = run.Entry.Entity;
         WorkflowMailSource source = run.Kind.Mail!;
-        // A locale that is none, from the profile of somebody, does not stop the move.
+        // Nor does a locale that is none.
         string? locale = ((WorkflowAddress)run.Kind.Fields[mail.To]).Locale(
             entity
         );

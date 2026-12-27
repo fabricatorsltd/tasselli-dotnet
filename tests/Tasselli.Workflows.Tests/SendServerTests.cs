@@ -25,6 +25,10 @@ public sealed class SendServerTests
         SendScenarios.An_empty_recipient_is_skipped_and_counted(server: true);
 
     [PostgresFact]
+    public Task An_address_the_outbox_refuses_is_skipped() =>
+        SendScenarios.An_address_the_outbox_refuses_is_skipped(server: true);
+
+    [PostgresFact]
     public Task Recipients_are_those_after_the_action() =>
         SendScenarios.Recipients_are_those_after_the_action(server: true);
 

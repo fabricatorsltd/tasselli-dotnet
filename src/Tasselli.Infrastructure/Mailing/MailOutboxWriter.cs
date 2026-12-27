@@ -365,6 +365,9 @@ internal sealed class EfMailOutboxWriter(
         return keys.Where(found.Contains).ToHashSet(StringComparer.Ordinal);
     }
 
+    // What the outbox asks of a recipient alone.
+    internal static bool IsRecipient(string? address) => Text(address, 320);
+
     internal static void Validate(
         MailOutboxItem item,
         MailOutboxOptions options,
@@ -374,7 +377,7 @@ internal sealed class EfMailOutboxWriter(
         bool valid =
             LocalizedMailTemplates.IsIdentifier(item.AppId)
             && LocalizedMailTemplates.IsIdentifier(item.TemplateKey)
-            && Text(item.Recipient, 320)
+            && IsRecipient(item.Recipient)
             && (
                 item.Locale is null || MailTemplateLocales.IsLocale(item.Locale)
             )

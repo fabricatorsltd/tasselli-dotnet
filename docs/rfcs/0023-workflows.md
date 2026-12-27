@@ -472,7 +472,8 @@ answer to one trigger, the first whose conditions are met is made.
    custom field is read once for each call. Up to here a refusal changes nothing in the
    context.
 6. The state is set, the actions run in order, and the rows of notifications, mails and
-   webhooks are added. An empty recipient is skipped and counted.
+   webhooks are added. A recipient that is empty, or whose address the outbox refuses, is
+   skipped and counted.
 7. `SaveAsync` saves. The state is a concurrency token, so of two moves at the same time
    one gets `Workflows.Changed`.
 

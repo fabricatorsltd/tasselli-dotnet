@@ -4619,7 +4619,7 @@
   "Lets a transition notify persons and roles, with texts of the administrator. The type is registered with PublisherTexts and granted to the app; start fails otherwise. Without AddTasselliNotifications the editor does not offer it. The person who made the move is told nothing. One effect notifies at most 1,000 persons, and more make the move fail with InvalidOperationException: use a role for so many. The notifications of a move do not spend NotificationOptions.PublishBudget.",
   "The app that publishes.",
   "The notification type.",
-  "Lets a transition send mail to a field declared with Address. The template gets the values \"title\", \"text\" and \"link\", the last one as Link returns it or null. Without AddTasselliMailOutbox the editor does not offer it.",
+  "Lets a transition send mail to a field declared with Address. The template gets the values \"title\", \"text\" and \"link\", the last one as Link returns it or null. An address that is empty, or that the outbox refuses, is skipped and counted, and the move goes on. Without AddTasselliMailOutbox the editor does not offer it.",
   "The app of the template.",
   "The key of the template.",
   "Changes each item before it is added, such as its sender. A SupersedeKey makes the move fail.",

@@ -386,8 +386,9 @@ public sealed class WorkflowKindBuilder<TEntity>
     /// <summary>
     /// Lets a transition send mail to a field declared with Address. The
     /// template gets the values "title", "text" and "link", the last one as
-    /// Link returns it or null. Without AddTasselliMailOutbox the editor does
-    /// not offer it.
+    /// Link returns it or null. An address that is empty, or that the outbox
+    /// refuses, is skipped and counted, and the move goes on. Without
+    /// AddTasselliMailOutbox the editor does not offer it.
     /// </summary>
     /// <param name="appId">The app of the template.</param>
     /// <param name="template">The key of the template.</param>

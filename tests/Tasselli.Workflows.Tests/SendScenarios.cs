@@ -218,43 +218,67 @@ internal static class SendScenarios
         Guid id = await host.TicketAsync(change: ticket =>
             ticket.RequesterEmail = "  "
         );
-        // Only what this test counts: the others run at the same time.
-        var mine = new AsyncLocal<bool> { Value = true };
-        var skipped = new List<string>();
-        using var listener = new MeterListener
-        {
-            InstrumentPublished = (instrument, target) =>
-            {
-                if (instrument.Name == "tasselli.workflows.recipients.skipped")
-                {
-                    target.EnableMeasurementEvents(instrument);
-                }
-            },
-        };
-        listener.SetMeasurementEventCallback<long>(
-            (_, value, tags, _) =>
-            {
-                if (mine.Value)
-                {
-                    skipped.Add(
-                        tags[0].Key + " " + tags[0].Value + " " + value
-                    );
-                }
-            }
-        );
-        listener.Start();
+        using var skipped = new Skipped();
 
         await MoveAsync(host, id);
 
         Assert.Equal(
             ["effect notify 1", "effect notify 1", "effect mail 1"],
-            skipped
+            skipped.Lines
         );
         Sent sent = await SentAsync(host);
         Assert.Empty(sent.Notifications);
         Assert.Empty(sent.Mails);
         Assert.Single(sent.Webhooks);
         Assert.Equal("waiting", (await host.StoredAsync(id)).State);
+    }
+
+    public static async Task An_address_the_outbox_refuses_is_skipped(
+        bool server
+    )
+    {
+        var parts = new SendParts();
+        await using HelpdeskHost<SendDb> host = await StartAsync(
+            parts,
+            server,
+            Everything
+        );
+        string longest = new string('a', 308) + "@example.com";
+        foreach (
+            string address in new[]
+            {
+                "a" + longest,
+                "rita@example.com\r\nBcc: all@example.com",
+                "rita@example.com\u0085",
+            }
+        )
+        {
+            Guid id = await host.TicketAsync(change: ticket =>
+            {
+                Whole(ticket);
+                ticket.RequesterEmail = address;
+            });
+            using var skipped = new Skipped();
+
+            await MoveAsync(host, id);
+
+            Assert.Equal(["effect mail 1"], skipped.Lines);
+            Assert.Equal("waiting", (await host.StoredAsync(id)).State);
+        }
+        Guid last = await host.TicketAsync(change: ticket =>
+        {
+            Whole(ticket);
+            ticket.RequesterEmail = longest;
+        });
+        await MoveAsync(host, last);
+
+        Sent sent = await SentAsync(host);
+        Assert.Equal((4, 4), (sent.Notifications.Length, sent.Webhooks.Length));
+        Assert.StartsWith(
+            longest,
+            Assert.Single(sent.Mails),
+            StringComparison.Ordinal
+        );
     }
 
     public static async Task Recipients_are_those_after_the_action(bool server)
@@ -1214,6 +1238,41 @@ internal static class SendScenarios
                 .UnreadAsync(principal, Scope)
         ).Unread;
     }
+}
+
+// The recipients that the test which made it has skipped: others run at the same time.
+internal sealed class Skipped : IDisposable
+{
+    private readonly AsyncLocal<bool> _mine = new() { Value = true };
+    private readonly MeterListener _listener;
+
+    public List<string> Lines { get; } = [];
+
+    public Skipped()
+    {
+        _listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, target) =>
+            {
+                if (instrument.Name == "tasselli.workflows.recipients.skipped")
+                {
+                    target.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        _listener.SetMeasurementEventCallback<long>(
+            (_, value, tags, _) =>
+            {
+                if (_mine.Value)
+                {
+                    Lines.Add(tags[0].Key + " " + tags[0].Value + " " + value);
+                }
+            }
+        );
+        _listener.Start();
+    }
+
+    public void Dispose() => _listener.Dispose();
 }
 
 // The databases of the tenants "a" and "b".
