@@ -39,6 +39,7 @@ only in the integration layer that actually needs it.
 | Requests run once with an `Idempotency-Key` | `Tasselli.Authentication.AspNetCore`, `Tasselli.Infrastructure` | [Run a request once](doc:idempotency-key) |
 | Definitions of workflows drawn at run time, without the store and the routes yet | `Tasselli.Workflows` | [Reference](doc:api.tasselli.workflows) |
 | Workflows drawn at run time: definitions, and the store that moves entities, without drafts and routes yet | `Tasselli.Workflows`, `Tasselli.Workflows.EntityFrameworkCore` | [Reference](doc:api.tasselli.workflows) |
+| Workflows drawn at run time: definitions, the store that moves entities, and the routes of an editor | `Tasselli.Workflows`, `Tasselli.Workflows.EntityFrameworkCore`, `Tasselli.Workflows.AspNetCore` | [Reference](doc:api.tasselli.workflows) |
 | Intrusion detection | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
 | Security drill CLI | `Tasselli.Detection.Drill.Tool` | [Drill](doc:security-drill) |
 | Offline audit export verification CLI | `Tasselli.Auditing.Tool` | [Verify an export](doc:audit-trail#verify-an-export) |

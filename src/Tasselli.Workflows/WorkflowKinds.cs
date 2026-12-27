@@ -39,6 +39,10 @@ public sealed record WorkflowKindInfo(string Key)
 
     /// <summary>Whether something can happen at the start; not when the database generates the key of the entity.</summary>
     public bool StartEffects { get; init; }
+
+    /// <summary>The most workflows of the kind in the scope.</summary>
+    public int MaximumWorkflows { get; init; } =
+        WorkflowLimits.DefaultWorkflows;
 }
 
 /// <summary>A mark or a trigger that the code declares.</summary>

@@ -564,12 +564,17 @@ internal static class WorkflowScenarios
                 new HelpdeskSetup
                 {
                     Server = server,
+                    Seed = false,
                     Before = auditFirst ? Audit : null,
                     After = auditFirst ? null : Audit,
                 }
             );
-        Guid id = await host.TicketAsync(change: Closable);
         IAuditScope audits = host.Services.GetRequiredService<IAuditScope>();
+        using (audits.RunAs(new AuditActor("anna", AuditActorKind.User)))
+        {
+            Assert.True(await host.SeedAsync(Definition()));
+        }
+        Guid id = await host.TicketAsync(change: Closable);
 
         await host.WorkAsync(async workflows =>
         {

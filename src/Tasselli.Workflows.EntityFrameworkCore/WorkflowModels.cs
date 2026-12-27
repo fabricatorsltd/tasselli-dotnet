@@ -106,6 +106,7 @@ internal sealed class WorkflowModels(
                 effects.Offer(kind, type.Model) with
                 {
                     Languages = [.. options.Value.Languages],
+                    MaximumWorkflows = options.Value.MaximumWorkflows,
                     StartEffects = !key.Properties.Any(property =>
                         IsGenerated(context, property)
                     ),

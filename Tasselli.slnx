@@ -27,6 +27,7 @@
     <Project Path="src/Tasselli.Webhooks.AspNetCore/Tasselli.Webhooks.AspNetCore.csproj" />
     <Project Path="src/Tasselli.Webhooks.EntityFrameworkCore/Tasselli.Webhooks.EntityFrameworkCore.csproj" />
     <Project Path="src/Tasselli.Workflows/Tasselli.Workflows.csproj" />
+    <Project Path="src/Tasselli.Workflows.AspNetCore/Tasselli.Workflows.AspNetCore.csproj" />
     <Project Path="src/Tasselli.Workflows.EntityFrameworkCore/Tasselli.Workflows.EntityFrameworkCore.csproj" />
     <Project Path="src/Tasselli.Authoring/Tasselli.Authoring.csproj" />
     <Project Path="src/Tasselli.Mcp.Contracts/Tasselli.Mcp.Contracts.csproj" />

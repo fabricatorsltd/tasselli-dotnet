@@ -53,6 +53,9 @@ public static class WorkflowLimits
 
 internal static class WorkflowKeys
 {
+    // Of a stored draft, so that it can be read and written again whatever it holds. A valid one needs about half.
+    public const int MaximumDepth = 32;
+
     public const string CustomPrefix = "custom.";
     public const string MoveFrom = "move.from";
     public const string MoveTo = "move.to";

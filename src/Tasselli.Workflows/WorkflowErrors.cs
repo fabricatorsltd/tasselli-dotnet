@@ -29,6 +29,9 @@ public static class WorkflowErrors
     /// <summary>The definition has problems, listed. 422.</summary>
     public const string Invalid = "Workflows.Invalid";
 
+    /// <summary>The request cannot be read, or names a variant the kind does not offer. 400.</summary>
+    public const string InvalidRequest = "Workflows.InvalidRequest";
+
     /// <summary>One of WorkflowLimits. 409.</summary>
     public const string LimitReached = "Workflows.LimitReached";
 
@@ -94,6 +97,10 @@ public sealed class WorkflowException : Exception, IClientErrorException
                         problem.Max
                     )),
                 ]
+            ),
+            WorkflowErrors.InvalidRequest => Error.Failure(
+                Code,
+                "The request is not valid."
             ),
             WorkflowErrors.LimitReached => Error.Conflict(
                 Code,

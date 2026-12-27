@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>HTTP routes for workflows drawn at run time: what an editor can offer, drafts with their problems, publishing and earlier versions.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Tasselli.Workflows/Tasselli.Workflows.csproj" />
+    <ProjectReference Include="../Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

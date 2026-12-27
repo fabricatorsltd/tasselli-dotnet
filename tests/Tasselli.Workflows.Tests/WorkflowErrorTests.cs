@@ -15,6 +15,7 @@ public sealed class WorkflowErrorTests
     [InlineData(WorkflowErrors.NotConfigured, ErrorType.Conflict)]
     [InlineData(WorkflowErrors.DraftChanged, ErrorType.Conflict)]
     [InlineData(WorkflowErrors.Invalid, ErrorType.Validation)]
+    [InlineData(WorkflowErrors.InvalidRequest, ErrorType.Failure)]
     [InlineData(WorkflowErrors.LimitReached, ErrorType.Conflict)]
     [InlineData(WorkflowErrors.NotFound, ErrorType.NotFound)]
     [InlineData(WorkflowErrors.WrongStore, null)]

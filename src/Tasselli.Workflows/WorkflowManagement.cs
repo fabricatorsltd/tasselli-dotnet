@@ -9,20 +9,36 @@ namespace Tasselli.Workflows;
 /// </summary>
 public interface IWorkflowManagement
 {
-    /// <summary>What the editor can offer for each kind; the custom fields are those of the variant.</summary>
-    Task<IReadOnlyList<WorkflowKindInfo>> KindsAsync(
+    /// <summary>The keys of the kinds the code declares, in its order.</summary>
+    IReadOnlyList<string> Kinds { get; }
+
+    /// <summary>What the editor can offer for a kind; the custom fields are those of the variant, which a kind without variants ignores.</summary>
+    Task<WorkflowKindInfo> KindAsync(
         string scope,
+        string kind,
         string? variant,
         CancellationToken cancellationToken
     );
 
-    /// <summary>The workflows of the scope.</summary>
+    /// <summary>The workflows of the scope, by kind and variant.</summary>
     Task<IReadOnlyList<WorkflowSummary>> ListAsync(
         string scope,
         CancellationToken cancellationToken
     );
 
-    /// <summary>Creates a workflow for a variant, with a draft that is a copy of the workflow without variant.</summary>
+    /// <summary>A workflow without its definitions, or null when the scope has none with this id. It asks the host for nothing.</summary>
+    Task<WorkflowSummary?> FindAsync(
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// Creates a workflow for a variant, with a draft that is a copy of the
+    /// version in force of the workflow without variant. Until it is published
+    /// that one still decides. When the variant already has a workflow, returns
+    /// it unchanged.
+    /// </summary>
     Task<WorkflowDetail> CreateAsync(
         string scope,
         string kind,
@@ -37,7 +53,12 @@ public interface IWorkflowManagement
         CancellationToken cancellationToken
     );
 
-    /// <summary>Saves the draft, also with problems. Workflows.DraftChanged when the revision is not the one read.</summary>
+    /// <summary>
+    /// Saves the draft, also with problems. Workflows.DraftChanged when the
+    /// revision is not the one read. Workflows.Invalid, with nothing saved, for
+    /// what is no JSON object, is larger than WorkflowLimits.MaximumBytes, goes
+    /// deeper than 32 levels or has a text that is no valid Unicode.
+    /// </summary>
     Task<WorkflowDetail> SaveDraftAsync(
         string scope,
         Guid id,
@@ -46,7 +67,7 @@ public interface IWorkflowManagement
         CancellationToken cancellationToken
     );
 
-    /// <summary>Throws the draft away. Workflows.DraftChanged when the revision is not the one read.</summary>
+    /// <summary>Throws the draft away, and with it a workflow that was never published. Workflows.DraftChanged when the revision is not the one read.</summary>
     Task DiscardDraftAsync(
         string scope,
         Guid id,
@@ -54,7 +75,7 @@ public interface IWorkflowManagement
         CancellationToken cancellationToken
     );
 
-    /// <summary>Validates and publishes the draft with this revision, the one the person looked at. Workflows.Invalid lists its problems.</summary>
+    /// <summary>Validates and publishes the draft with this revision, the one the person looked at. Workflows.Invalid lists its problems. With the audit trail registered, an entry has both version numbers, and needs an actor.</summary>
     Task<WorkflowVersion> PublishAsync(
         string scope,
         Guid id,
@@ -77,7 +98,12 @@ public interface IWorkflowManagement
         CancellationToken cancellationToken
     );
 
-    /// <summary>Publishes version 1 when there is no workflow yet, and otherwise does nothing, also when two nodes call it at once.</summary>
+    /// <summary>
+    /// Publishes version 1 when no version is published yet, and otherwise
+    /// does nothing, also when two nodes call it at once. The draft of a
+    /// variant that was never published stays. With the audit trail registered
+    /// a publication needs an actor: a job opens IAuditScope.RunAs.
+    /// </summary>
     /// <returns>Whether this call published it.</returns>
     Task<bool> SeedAsync(
         string scope,
@@ -87,7 +113,7 @@ public interface IWorkflowManagement
         CancellationToken cancellationToken
     );
 
-    /// <summary>Deletes the workflows of a tenant that leaves.</summary>
+    /// <summary>Deletes the workflows of a tenant that leaves. With the audit trail registered each one has an entry, which needs an actor.</summary>
     Task RemoveScopeAsync(string scope, CancellationToken cancellationToken);
 }
 
