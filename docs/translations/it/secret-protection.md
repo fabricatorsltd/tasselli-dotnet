@@ -175,9 +175,10 @@ keys.CreateNewKey(from, from.AddDays(90));
 ```
 
 Diventa la chiave corrente dopo due giorni. Ogni processo rilegge il ring entro un
-giorno, quindi allora tutti leggono ciò che protegge, e l'avviso finisce. Non eliminare e non revocare la chiave vecchia: serve a ciò che ha
-protetto. I valori che non devono più dipendere da lei vanno letti e protetti di nuovo
-dal prodotto, e le vecchie copie del database contengono ancora quella chiave in chiaro.
+giorno, quindi allora tutti leggono ciò che protegge, e l'avviso finisce. Non eliminare
+e non revocare la chiave vecchia: serve a ciò che ha protetto. I valori che non devono
+più dipendere da lei vanno letti e protetti di nuovo dal prodotto, e le vecchie copie
+del database contengono ancora quella chiave in chiaro.
 
 ## Verificare e inviare senza riavvio
 

@@ -531,7 +531,8 @@ The first line says `succeeded` or `failed`, or that it was a dry run and nothin
 was written. `RecoveryReport.Applied` says the same to your code: only a run that
 applied and succeeded lets the hosts start. Then the report has one line for each
 step, the events and the newest entry of the history, the newest row the steps found,
-the `ErasureId` of each incomplete erasure and what you have to check by hand. It holds no address, person or key.
+the `ErasureId` of each incomplete erasure and what you have to check by hand. It holds
+no address, person or key.
 
 **Check the `History` line before you apply.** A log that lost its last entries, or
 that went back together with the database, gives fewer events and nothing else shows
