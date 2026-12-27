@@ -352,6 +352,9 @@ of these reasons:
 | `IdentityMissing`, `Identity` | No identity row where one is due; the database of another tenant |
 | `Schema`, `Unreachable`, `Timeout`, `Credential` | A stored connection opens a database that is behind, or does not open |
 
+Two adoptions that run at the same moment, with two chosen indexes, do not see each
+other's id: run them one after the other when their ids are similar.
+
 The other operations throw `TenantProvisioningException`, whose `Reason` holds
 the same words and three more: `NotReady` (the creation has not ended),
 `NotSuspended` and `ResealIncomplete`. They throw `TenantUnknownException` for a

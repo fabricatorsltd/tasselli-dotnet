@@ -358,6 +358,9 @@ di un errore dell'audit, oppure uno di questi motivi:
 | `IdentityMissing`, `Identity` | Manca la riga di identità dove dovrebbe esserci; il database è di un altro tenant |
 | `Schema`, `Unreachable`, `Timeout`, `Credential` | Una connessione memorizzata apre un database indietro di schema, o non si apre |
 
+Due adozioni eseguite nello stesso momento, con due indici scelti, non vedono l'id
+l'una dell'altra: eseguile una dopo l'altra quando gli id sono simili.
+
 Le altre operazioni lanciano `TenantProvisioningException`, il cui `Reason`
 contiene le stesse parole e altre tre: `NotReady` (la creazione non è terminata),
 `NotSuspended` e `ResealIncomplete`. Lanciano `TenantUnknownException` per un
