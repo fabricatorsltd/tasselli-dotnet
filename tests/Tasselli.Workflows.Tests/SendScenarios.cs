@@ -810,7 +810,9 @@ internal static class SendScenarios
             "answer",
             (
                 await read.Set<AuditEntryRecord>()
-                    .SingleAsync(row => row.Authority != "place")
+                    .SingleAsync(row =>
+                        row.EntityType == "ticket" && row.Authority != "place"
+                    )
             ).ReasonCode
         );
     }
@@ -918,10 +920,14 @@ internal static class SendScenarios
             StringComparison.Ordinal
         );
         // The partition was resolved from the values of the ticket.
-        AuditEntryRecord entry = await second
+        // That of the workflow from its scope.
+        AuditEntryRecord[] entries = await second
             .Set<AuditEntryRecord>()
-            .SingleAsync();
-        Assert.EndsWith("s1.c-b", entry.ChainId, StringComparison.Ordinal);
+            .ToArrayAsync();
+        Assert.Equal(2, entries.Length);
+        Assert.All(entries, entry =>
+            Assert.EndsWith("s1.c-b", entry.ChainId, StringComparison.Ordinal)
+        );
     }
 
     private static string Starting(string effects) =>
@@ -1140,7 +1146,10 @@ internal sealed class SendTenants : IAsyncDisposable, IAuditPartitionResolver
         CancellationToken cancellationToken
     )
     {
-        string company = (string)request.Values!["CompanyId"]!;
+        string company =
+            request.EntityType == "tasselli.workflow"
+                ? ((string)request.Values!["Scope"]!)["company:".Length..]
+                : (string)request.Values!["CompanyId"]!;
         return ValueTask.FromResult(
             AuditPartitions.Company(
                 company == "a" ? (short)0 : (short)1,

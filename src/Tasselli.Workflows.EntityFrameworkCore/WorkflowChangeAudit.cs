@@ -57,6 +57,13 @@ internal static class WorkflowChangeAudit
                         )
                     ),
                     Reason = new AuditReason(reason),
+                    // For a host that divides its entries, for example by the company in the scope.
+                    PartitionValues = new Dictionary<string, object?>
+                    {
+                        [nameof(workflow.Scope)] = workflow.Scope,
+                        [nameof(workflow.Kind)] = workflow.Kind,
+                        [nameof(workflow.Variant)] = workflow.Variant,
+                    },
                 },
                 cancellationToken
             )

@@ -611,25 +611,25 @@
   `MapTasselliWorkflows` mappa le route, che hanno bisogno di un `IWorkflowAccess`
   dell'host, e restituisce la route `Publish` per uno step-up o una conferma. Con
   l'audit trail registrato, un seed, una pubblicazione e `RemoveScopeAsync` scrivono
-  una voce e hanno bisogno di un attore, quindi un job apre `IAuditScope.RunAs`. Una
-  transizione può anche notificare persone e ruoli, inviare una mail a un indirizzo
-  dell'entità e pubblicare un webhook, quando il tipo dichiara `Notifications`, `Mail`
-  o `Webhook` e l'host ha registrato quella funzione; ciò che aggiunge viene salvato
-  con la mossa o per niente. La persona che ha fatto la mossa non riceve nulla, e un
-  destinatario vuoto viene saltato e contato in
+  una voce e hanno bisogno di un attore, quindi un job apre `IAuditScope.RunAs`; un
+  resolver delle partizioni di audit riceve `Scope`, `Kind` e `Variant` come valori.
+  Una transizione può anche notificare persone e ruoli, inviare una mail a un
+  indirizzo dell'entità e pubblicare un webhook, quando il tipo dichiara
+  `Notifications`, `Mail` o `Webhook` e l'host ha registrato quella funzione; ciò che
+  aggiunge viene salvato con la mossa o per niente. La persona che ha fatto la mossa
+  non riceve nulla, e un destinatario vuoto viene saltato e contato in
   `tasselli.workflows.recipients.skipped`. Quando il budget delle notifiche è
   esaurito, una mossa che notifica viene rifiutata con un 429. Con l'audit trail ogni
   mossa, avvio e collocazione aggiunge una voce con gli stati, la transizione, la
   versione e ciò che l'ha ammessa; il contesto deve mappare le tabelle dell'audit.
   Un'entità la cui chiave è creata dal database non riceve questa voce prima del primo
   salvataggio, ma solo quella catturata se è un record sottoposto ad audit. Un host
-  che non registra
-  nulla non vede cambiamenti. Note di aggiornamento, per un host che lo usa: mappa le
-  tabelle `workflows` e `workflow_versions` con `ApplyTasselliWorkflows` e ogni stato
-  con `HasWorkflowState`, e genera la migrazione. Lo stato diventa un token di
-  concorrenza, quindi ogni altro salvataggio dell'entità può incontrare
-  `DbUpdateConcurrencyException`. Chiama `AddTasselliWorkflowStore` prima di
-  `AddTasselliTenantRows`.
+  che non registra nulla non vede cambiamenti. Note di aggiornamento, per un host che
+  lo usa: mappa le tabelle `workflows` e `workflow_versions` con
+  `ApplyTasselliWorkflows` e ogni stato con `HasWorkflowState`, e genera la
+  migrazione. Lo stato diventa un token di concorrenza, quindi ogni altro salvataggio
+  dell'entità può incontrare `DbUpdateConcurrencyException`. Chiama
+  `AddTasselliWorkflowStore` prima di `AddTasselliTenantRows`.
 
 ## 0.39.2 (2026-12-24)
 

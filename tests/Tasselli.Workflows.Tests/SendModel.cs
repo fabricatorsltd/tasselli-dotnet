@@ -351,8 +351,10 @@ internal sealed record Sent(
             await db.Set<WebhookMessageSubjectRecord>()
                 .AsNoTracking()
                 .ToArrayAsync();
+        // Those of the entities; a seed has an entry of its own.
         AuditEntryRecord[] entries = await db.Set<AuditEntryRecord>()
             .AsNoTracking()
+            .Where(entry => entry.EntityType != "tasselli.workflow")
             .ToArrayAsync();
         return new Sent(
             [

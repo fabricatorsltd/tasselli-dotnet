@@ -945,12 +945,7 @@ internal sealed class WorkflowHttpFixture : IAsyncDisposable
                         new AuthenticationTicket(
                             new ClaimsPrincipal(
                                 new ClaimsIdentity(
-                                    [
-                                        new Claim(
-                                            ClaimTypes.Name,
-                                            user.ToString()
-                                        ),
-                                    ],
+                                    [new(ClaimTypes.Name, user.ToString())],
                                     "test"
                                 )
                             ),
