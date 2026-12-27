@@ -2719,6 +2719,25 @@ public sealed partial class AuditChainTests
     }
 
     [Fact]
+    public async Task ARangeThatEndsBeforeItsStartIsRefused()
+    {
+        await using AuditFixture f = await SealedAsync(false, 6);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            new AuditChainVerifier([]).VerifySourceAsync(
+                f.Source,
+                "Records:default",
+                f.Signer.PublicKeys,
+                new AuditVerificationOptions
+                {
+                    FromSequence = 5,
+                    ToSequence = 4,
+                }
+            )
+        );
+    }
+
+    [Fact]
     public async Task ARangeOfOneSequenceIsValidOnlyWhenACheckpointSignsIt()
     {
         await using AuditFixture f = await SealedAsync(false, 6);

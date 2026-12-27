@@ -531,6 +531,10 @@
   e non più `UnknownOutcome`: nulla è partito, quindi la outbox ritenta la mail. Un
   server che a quel punto chiede l'accesso dà `AuthenticationRequired`. Note di
   aggiornamento: nessuna modifica da fare.
+- Audit: una verifica il cui `ToSequence` viene prima del suo `FromSequence` è
+  rifiutata, con 400 sulle route di verifica e con una `ArgumentException` da
+  `VerifySourceAsync`. Finora non controllava alcuna voce. Note di aggiornamento: chi
+  chiede `ToSequence` 0 su una chain vuota lo omette.
 
 ## 0.39.2 (2026-12-24)
 

@@ -246,6 +246,11 @@ public sealed partial class SessionHttpTests
             }
         );
         await RefusedAsync(
+            HttpStatusCode.BadRequest,
+            Verifications,
+            new { fromSequence = 3, toSequence = 2 }
+        );
+        await RefusedAsync(
             HttpStatusCode.RequestEntityTooLarge,
             Verifications,
             new RawJson("{\"pad\":\"" + new string('x', 256 * 1024) + "\"}")

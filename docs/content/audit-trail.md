@@ -1552,8 +1552,13 @@ app.UseRateLimiter();
   (sequences), `fromUtc` and `toUtc`, and `protected=true`. Verify takes
   `partition` in the query and an optional JSON body with `fromSequence`,
   `toSequence` and `trustedCheckpoints` (checkpoints kept outside the
-  database, as an export writes them, at most 256; more fail with 400). There
-  is no "all partitions" route.
+  database, as an export writes them, at most 256; more fail with 400). A
+  `toSequence` before `fromSequence` is 400 too. There is no "all partitions"
+  route.
+- The verify route answers with every issue it finds, without a limit: a chain
+  damaged in many places gives a long report, held in memory until it is sent.
+  [A verification in the background](doc:audit-trail#verify-a-long-chain-in-the-background)
+  keeps the first 1,000 and counts them all.
 - Both routes carry the partition in the query string, so your permission
   binder reads it from the `HttpContext` it receives (`Request.Query["partition"]`)
   and decides per partition before the handler runs; write that decision.

@@ -493,6 +493,10 @@
   `UnknownOutcome`: nothing was sent, so the outbox tries the mail again. A server
   that asks for a sign-in at that point gives `AuthenticationRequired`. Upgrade notes:
   no change to make.
+- Audit: a verification whose `ToSequence` is before its `FromSequence` is refused,
+  with 400 on the verify routes and an `ArgumentException` from `VerifySourceAsync`.
+  Until now it checked no entry. Upgrade notes: a caller that asks for `ToSequence` 0
+  on an empty chain leaves it out.
 
 ## 0.39.2 (2026-12-24)
 

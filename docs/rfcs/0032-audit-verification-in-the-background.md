@@ -253,5 +253,4 @@ Where the code differs from the text above or goes beyond it:
   has the grant for separate logins.
 - **`issueCounts`** has the names of the kinds as keys, while `issues[].kind` is a number with the
   default JSON options, as on the synchronous route.
-- **A range that ends before its start** is not refused, because the synchronous route does not refuse
-  it either.
+- **A range that ends before its start** is 400, as on the synchronous route.

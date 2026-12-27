@@ -130,10 +130,7 @@ public static class AuditVerificationEndpoints
         {
             return invalid!;
         }
-        if (
-            input.TrustedCheckpoints?.Count
-            > AuditVerifyInput.MaxTrustedCheckpoints
-        )
+        if (!input.IsValid())
         {
             return Results.BadRequest();
         }

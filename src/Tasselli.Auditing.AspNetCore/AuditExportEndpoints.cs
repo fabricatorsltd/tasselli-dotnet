@@ -69,6 +69,10 @@ public sealed record AuditVerifyInput(
 {
     /// <summary>Each one costs a signature check.</summary>
     public const int MaxTrustedCheckpoints = 256;
+
+    internal bool IsValid() =>
+        !(TrustedCheckpoints?.Count > MaxTrustedCheckpoints)
+        && !((FromSequence ?? 1) > ToSequence);
 }
 
 public static class AuditExportEndpoints
@@ -314,10 +318,7 @@ public static class AuditExportEndpoints
                         return Results.BadRequest();
                     }
                     input ??= new AuditVerifyInput();
-                    if (
-                        input.TrustedCheckpoints?.Count
-                        > AuditVerifyInput.MaxTrustedCheckpoints
-                    )
+                    if (!input.IsValid())
                     {
                         return Results.BadRequest();
                     }

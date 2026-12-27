@@ -493,6 +493,15 @@ public sealed class AuditChainVerifier
     {
         ArgumentNullException.ThrowIfNull(source);
         options ??= new AuditVerificationOptions();
+        // Asked of the range of the caller: one that ends before the origin of
+        // the chain is a report with RangeRetired.
+        if (options.FromSequence > options.ToSequence)
+        {
+            throw new ArgumentException(
+                "FromSequence must not be greater than ToSequence.",
+                nameof(options)
+            );
+        }
         // Read before the head: an entry sealed meanwhile is counted here and
         // checked below, never missed.
         AuditPendingCount? waiting = await source.CountPendingAsync(

@@ -1645,7 +1645,13 @@ app.UseRateLimiter();
   `partition` nella query e un corpo JSON facoltativo con `fromSequence`,
   `toSequence` e `trustedCheckpoints` (checkpoint conservati fuori dal
   database, come li scrive un export, al massimo 256; di più fallisce con
-  400). Non esiste una route "tutte le partizioni".
+  400). Anche un `toSequence` prima di `fromSequence` è 400. Non esiste una
+  route "tutte le partizioni".
+- La route di verifica risponde con ogni problema che trova, senza un limite:
+  una chain danneggiata in molti punti dà un report lungo, tenuto in memoria
+  finché non è inviato.
+  [Una verifica in background](doc:audit-trail#verify-a-long-chain-in-the-background)
+  conserva i primi 1.000 e li conta tutti.
 - Entrambe le route portano la partizione nella query string, quindi il tuo
   permission binder la legge dall'`HttpContext` che riceve
   (`Request.Query["partition"]`) e decide per partizione prima che venga

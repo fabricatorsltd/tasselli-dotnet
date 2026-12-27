@@ -363,6 +363,22 @@ public sealed partial class SessionHttpTests
         {
             Assert.Equal(HttpStatusCode.BadRequest, tooMany.StatusCode);
         }
+        // Without fromSequence the range starts at 1.
+        foreach (
+            object range in new object[]
+            {
+                new { fromSequence = 3, toSequence = 2 },
+                new { toSequence = 0 },
+            }
+        )
+        {
+            using HttpResponseMessage reversed = await caller.SendAsync(
+                "/audit/access/verify?partition=default",
+                range,
+                (StepUpHeader, await StepUpAsync(caller))
+            );
+            Assert.Equal(HttpStatusCode.BadRequest, reversed.StatusCode);
+        }
         using (
             HttpResponseMessage most = await caller.SendAsync(
                 "/audit/access/verify?partition=default",
