@@ -51,31 +51,38 @@ public static class AuditModelSnapshot
             )
         )
         {
-            AuditedRecordSettings settings = group.Key;
-            text.Append(settings.EntityType).Append('\n');
-            var lines = new SortedDictionary<string, string>(
-                StringComparer.Ordinal
-            );
-            foreach (IEntityType type in group.Value)
-            {
-                foreach ((string path, _) in Paths(type))
-                {
-                    AuditFieldDeclaration? field = settings.Declaration(path);
-                    lines[field?.Key ?? path] = Line(
-                        settings.Capture(path),
-                        field?.Hint
-                    );
-                }
-            }
-            foreach (KeyValuePair<string, string> line in lines)
-            {
-                text.Append("  ")
-                    .Append(line.Key)
-                    .Append(' ')
-                    .Append(line.Value)
-                    .Append('\n');
-            }
+            Append(text, group.Key, group.Value);
         }
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// The block of one audited entity, as Describe(model) writes it. A derived
+    /// type without settings of its own gives the block of the base type it is
+    /// audited with. Validates the whole model and throws
+    /// InvalidOperationException when it is wrong; a type that is not audited
+    /// throws ArgumentException.
+    /// </summary>
+    public static string Describe(IEntityType type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var audited = AuditModel.For(
+            type.Model,
+            AuditDisconnectedUpdates.Refuse
+        );
+        AuditedRecordSettings settings = audited.Settings(type)
+            ?? throw new ArgumentException(
+                $"{type.DisplayName()} is not an audited record.",
+                nameof(type)
+            );
+        var text = new StringBuilder();
+        Append(
+            text,
+            settings,
+            audited
+                .Types.Where(pair => ReferenceEquals(pair.Value, settings))
+                .Select(pair => pair.Key)
+        );
         return text.ToString();
     }
 
@@ -108,6 +115,37 @@ public static class AuditModelSnapshot
             CollectKeys(keys, member, "");
         }
         return keys;
+    }
+
+    private static void Append(
+        StringBuilder text,
+        AuditedRecordSettings settings,
+        IEnumerable<IEntityType> types
+    )
+    {
+        text.Append(settings.EntityType).Append('\n');
+        var lines = new SortedDictionary<string, string>(
+            StringComparer.Ordinal
+        );
+        foreach (IEntityType type in types)
+        {
+            foreach ((string path, _) in Paths(type))
+            {
+                AuditFieldDeclaration? field = settings.Declaration(path);
+                lines[field?.Key ?? path] = Line(
+                    settings.Capture(path),
+                    field?.Hint
+                );
+            }
+        }
+        foreach (KeyValuePair<string, string> line in lines)
+        {
+            text.Append("  ")
+                .Append(line.Key)
+                .Append(' ')
+                .Append(line.Value)
+                .Append('\n');
+        }
     }
 
     private static string Line(AuditFieldCapture capture, AuditFieldHint? hint)

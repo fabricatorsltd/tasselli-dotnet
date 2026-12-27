@@ -4265,5 +4265,6 @@
   "Publishes the documents and the page to everybody, in every environment: their endpoints allow anonymous access, also under a fallback policy. Together with AuthorizationPolicy it throws ArgumentException. Off by default.",
   "Documents written by hand. With one or more, the page shows only these and the generated document is not published. Names are unique whatever their case.",
   "Keeps the page to its own origin: no remote fonts, telemetry, assistant or link to the hosted client, and a Content-Security-Policy with a nonce for each response. Test requests then reach only this origin. Off by default.",
-  "False hides the test requests on the page. It changes the page only: the API accepts the same requests. True by default."
+  "False hides the test requests on the page. It changes the page only: the API accepts the same requests. True by default.",
+  "The block of one audited entity, as Describe(model) writes it. A derived type without settings of its own gives the block of the base type it is audited with. Validates the whole model and throws InvalidOperationException when it is wrong; a type that is not audited throws ArgumentException."
 ]

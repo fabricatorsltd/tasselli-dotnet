@@ -424,6 +424,63 @@ public sealed partial class AuditCaptureRuleTests
     }
 
     [Fact]
+    public void OneEntityIsDescribedAsInTheWholeModel()
+    {
+        using var tree = new RuleTreeContext(
+            root => root.EntityType("root").Protect(row => row.Secret),
+            leaf => leaf.EntityType("leaf").Exclude(row => row.Extra)
+        );
+        string leaf = AuditModelSnapshot.Describe(
+            tree.Model.FindEntityType(typeof(RuleLeaf))!
+        );
+        string root = AuditModelSnapshot.Describe(
+            tree.Model.FindEntityType(typeof(RuleRoot))!
+        );
+        Assert.StartsWith("leaf\n", leaf, StringComparison.Ordinal);
+        Assert.StartsWith("root\n", root, StringComparison.Ordinal);
+        Assert.Equal(AuditModelSnapshot.Describe(tree.Model), leaf + root);
+    }
+
+    [Fact]
+    public async Task ADerivedEntityIsDescribedWithTheBaseItIsAuditedWith()
+    {
+        await using var f = new AuditFixture();
+        await using AuditTestContext db = f.CreateDbContext();
+        string document = AuditModelSnapshot.Describe(
+            db.Model.FindEntityType(typeof(AuditDocument))!
+        );
+        Assert.Contains(
+            document,
+            AuditModelSnapshot.Describe(db.Model),
+            StringComparison.Ordinal
+        );
+        Assert.Equal(
+            document,
+            AuditModelSnapshot.Describe(
+                db.Model.FindEntityType(typeof(AuditInvoice))!
+            )
+        );
+        Assert.Contains("  Amount plain\n", document, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnEntityThatIsNotAuditedHasNoDescription()
+    {
+        await using var f = new AuditFixture();
+        await using AuditTestContext db = f.CreateDbContext();
+        foreach (
+            Type type in new[] { typeof(AuditEntryRecord), typeof(AuditLine) }
+        )
+        {
+            ArgumentException error = Assert.Throws<ArgumentException>(() =>
+                AuditModelSnapshot.Describe(db.Model.FindEntityType(type)!)
+            );
+            Assert.Equal("type", error.ParamName);
+            Assert.Contains(type.Name, error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task AnExplicitDraftKeepsTheRulesOfItsEntityType()
     {
         await using var f = new AuditFixture();

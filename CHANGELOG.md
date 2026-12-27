@@ -465,6 +465,8 @@
   `ContinueLoginAsync`, after the account. That call still judges the rules that name
   roles. An `IAccessPolicyEvaluator` of your own gets a `Login` request without a
   subject here. A host without access sees no change.
+- `AuditModelSnapshot.Describe` also takes one entity type and returns the block of that
+  record alone, for a test that pins a single record. The whole model is still checked.
 
 ## 0.39.2 (2026-12-24)
 

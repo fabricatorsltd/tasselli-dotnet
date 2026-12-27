@@ -261,6 +261,12 @@ fails the build:
 Assert.Equal(File.ReadAllText("audit-model.txt"), AuditModelSnapshot.Describe(db.Model));
 ```
 
+To pin one record on its own, pass its entity type:
+`AuditModelSnapshot.Describe(db.Model.FindEntityType(typeof(Batch))!)` returns the
+block of that record alone. The whole model is still checked. A derived type without
+settings of its own gives the block of its audited base type, and a type that is not
+audited throws `ArgumentException`.
+
 ### Updates of detached entities
 
 The audit trail knows the old values of an entity only when the current

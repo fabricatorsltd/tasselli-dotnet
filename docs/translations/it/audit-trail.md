@@ -278,6 +278,12 @@ build:
 Assert.Equal(File.ReadAllText("audit-model.txt"), AuditModelSnapshot.Describe(db.Model));
 ```
 
+Per fissare un solo record, passa il suo tipo di entità:
+`AuditModelSnapshot.Describe(db.Model.FindEntityType(typeof(Batch))!)` restituisce
+solo il blocco di quel record. L'intero modello viene comunque controllato. Un tipo
+derivato senza impostazioni proprie dà il blocco del suo tipo base sottoposto ad audit,
+e un tipo che non è sottoposto ad audit lancia `ArgumentException`.
+
 ### Aggiornamenti di entità scollegate
 
 L'audit trail conosce i vecchi valori di un'entità solo quando il lease

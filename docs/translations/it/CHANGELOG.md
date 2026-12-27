@@ -500,6 +500,9 @@
   `ContinueLoginAsync`, dopo l'account. Quella chiamata valuta ancora le regole che
   indicano dei ruoli. Un tuo `IAccessPolicyEvaluator` riceve qui una richiesta `Login`
   senza soggetto. Un host senza accesso condizionale non vede differenze.
+- `AuditModelSnapshot.Describe` accetta anche un solo tipo di entità e restituisce il
+  blocco di quel record, per un test che ne fissa uno solo. L'intero modello viene
+  comunque controllato.
 
 ## 0.39.2 (2026-12-24)
 
