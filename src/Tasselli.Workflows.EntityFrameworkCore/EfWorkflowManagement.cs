@@ -10,7 +10,7 @@ using Tasselli.Tenancy;
 namespace Tasselli.Workflows.EntityFrameworkCore;
 
 // The workflows of a scope, in contexts of its own. The drafts, the versions and what the editor offers are in
-// EfWorkflowDrafts.cs.
+// EfWorkflowDrafts.cs, and what works in the transaction of the caller in EfWorkflowWriter.cs.
 internal sealed partial class EfWorkflowManagement(
     ITenantDatabaseRouter router,
     IServiceProvider services,
@@ -20,7 +20,7 @@ internal sealed partial class EfWorkflowManagement(
     WorkflowScopes scopes,
     IOptions<WorkflowOptions> options,
     TimeProvider clock
-) : IWorkflowManagement
+) : IWorkflowManagement, IWorkflowWriter
 {
     // Null without the audit trail.
     private const int Page = 500;
@@ -34,14 +34,7 @@ internal sealed partial class EfWorkflowManagement(
         CancellationToken cancellationToken
     )
     {
-        string name = variant ?? "";
-        if (name.Length > 0 && !WorkflowKeys.IsKey(name))
-        {
-            throw new ArgumentException(
-                "A variant with a workflow of its own has 1 to 64 letters, digits, '-' or '_'.",
-                nameof(variant)
-            );
-        }
+        string name = SeededVariant(variant);
         bool? published;
         do
         {
@@ -176,14 +169,7 @@ internal sealed partial class EfWorkflowManagement(
                 .ConfigureAwait(false)
         )
         {
-            WorkflowKindModel mapped = Find(context, kind);
-            if (variant.Length > 0 && mapped.Variant is null)
-            {
-                throw new ArgumentException(
-                    "The workflow kind '" + kind + "' has no variants.",
-                    nameof(variant)
-                );
-            }
+            WorkflowKindModel mapped = Seeded(context, kind, variant);
             Stored? found = await ByHashAsync(context, hash, cancellationToken)
                 .ConfigureAwait(false);
             if (found is { Version: > 0 })
@@ -223,17 +209,7 @@ internal sealed partial class EfWorkflowManagement(
             {
                 return await InsertAsync(
                         context,
-                        new Stored(
-                            id,
-                            scope,
-                            kind,
-                            variant,
-                            Version: 0,
-                            PublishedUtcTicks: null,
-                            Revision: 0,
-                            HasDraft: false,
-                            Draft: null
-                        ),
+                        Stored.New(id, scope, kind, variant),
                         inForce,
                         version,
                         json,
@@ -300,11 +276,12 @@ internal sealed partial class EfWorkflowManagement(
                         .Database.BeginTransactionAsync(cancellationToken)
                         .ConfigureAwait(false);
                 if (
-                    inForce is not null
-                    && !await HoldAsync(
+                    !await AddWorkflowAsync(
                             context,
                             seeded,
                             inForce,
+                            version,
+                            json,
                             cancellationToken
                         )
                         .ConfigureAwait(false)
@@ -312,46 +289,6 @@ internal sealed partial class EfWorkflowManagement(
                 {
                     return false;
                 }
-                var workflow = new WorkflowRecord
-                {
-                    Id = seeded.Id,
-                    KeyHash = WorkflowRecord.Hash(
-                        seeded.Scope,
-                        seeded.Kind,
-                        seeded.Variant
-                    ),
-                    Scope = seeded.Scope,
-                    Kind = seeded.Kind,
-                    Variant = seeded.Variant,
-                    Version = version.Number,
-                };
-                context.Add(workflow);
-                context.Add(
-                    new WorkflowVersionRecord
-                    {
-                        Id = Guid.NewGuid(),
-                        WorkflowId = seeded.Id,
-                        Number = version.Number,
-                        Definition = json,
-                        PublishedUtcTicks = version.At.UtcTicks,
-                    }
-                );
-                await WorkflowChangeAudit
-                    .AppendAsync(
-                        _audit,
-                        context,
-                        "workflows.seeded",
-                        AuditAction.Created,
-                        workflow,
-                        0,
-                        version.Number,
-                        json,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
-                await context
-                    .SaveChangesAsync(cancellationToken)
-                    .ConfigureAwait(false);
                 if (transaction is not null)
                 {
                     await transaction
@@ -361,6 +298,90 @@ internal sealed partial class EfWorkflowManagement(
                 return true;
             })
             .ConfigureAwait(false);
+    }
+
+    // In the transaction of the context, unless there is nothing to hold. False when what it was compared with is no
+    // longer in force.
+    private async Task<bool> AddWorkflowAsync(
+        DbContext context,
+        Stored seeded,
+        WorkflowInForce? inForce,
+        WorkflowVersion version,
+        string json,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            inForce is not null
+            && !await HoldAsync(context, seeded, inForce, cancellationToken)
+                .ConfigureAwait(false)
+        )
+        {
+            return false;
+        }
+        var workflow = new WorkflowRecord
+        {
+            Id = seeded.Id,
+            KeyHash = WorkflowRecord.Hash(
+                seeded.Scope,
+                seeded.Kind,
+                seeded.Variant
+            ),
+            Scope = seeded.Scope,
+            Kind = seeded.Kind,
+            Variant = seeded.Variant,
+            Version = version.Number,
+        };
+        context.Add(workflow);
+        context.Add(
+            new WorkflowVersionRecord
+            {
+                Id = Guid.NewGuid(),
+                WorkflowId = seeded.Id,
+                Number = version.Number,
+                Definition = json,
+                PublishedUtcTicks = version.At.UtcTicks,
+            }
+        );
+        await WorkflowChangeAudit
+            .AppendAsync(
+                _audit,
+                context,
+                "workflows.seeded",
+                AuditAction.Created,
+                workflow,
+                0,
+                version.Number,
+                json,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    // Empty for the workflow without variant.
+    private static string SeededVariant(string? variant) =>
+        string.IsNullOrEmpty(variant) || WorkflowKeys.IsKey(variant)
+            ? variant ?? ""
+            : throw new ArgumentException(
+                "A variant with a workflow of its own has 1 to 64 letters, digits, '-' or '_'.",
+                nameof(variant)
+            );
+
+    private WorkflowKindModel Seeded(
+        DbContext context,
+        string kind,
+        string variant
+    )
+    {
+        WorkflowKindModel mapped = Find(context, kind);
+        return variant.Length > 0 && mapped.Variant is null
+            ? throw new ArgumentException(
+                "The workflow kind '" + kind + "' has no variants.",
+                nameof(variant)
+            )
+            : mapped;
     }
 
     // The database of the scope. A scope without one is as unknown as a workflow that does not exist.

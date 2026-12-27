@@ -341,7 +341,7 @@ public sealed class WorkflowSaveTests
         );
 
     // Transactions as those of SQL Server with several active result sets.
-    private sealed class NoSavepoints(
+    internal sealed class NoSavepoints(
         RelationalTransactionFactoryDependencies dependencies
     ) : RelationalTransactionFactory(dependencies)
     {

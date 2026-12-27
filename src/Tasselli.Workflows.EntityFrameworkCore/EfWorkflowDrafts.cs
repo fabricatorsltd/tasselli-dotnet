@@ -333,32 +333,13 @@ internal sealed partial class EfWorkflowManagement
                 cancellationToken
             )
             .ConfigureAwait(false);
-        Stored stored = await RequireAsync(
-                context,
-                scope,
-                id,
-                texts: true,
-                cancellationToken
-            )
+        (
+            Stored stored,
+            WorkflowInForce? inForce,
+            WorkflowVersion version,
+            string json
+        ) = await CheckedAsync(context, scope, id, revision, cancellationToken)
             .ConfigureAwait(false);
-        if (stored.Revision != revision || stored.Draft is not { } json)
-        {
-            throw new WorkflowException(WorkflowErrors.DraftChanged);
-        }
-        // The host is asked before the transaction. A revision has one draft, so this is what gets published.
-        WorkflowInForce? inForce = await ValidateAsync(
-                context,
-                Find(context, stored.Kind),
-                scope,
-                stored.Variant,
-                json,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-        var version = new WorkflowVersion(
-            stored.Version + 1,
-            clock.GetUtcNow().ToUniversalTime()
-        );
         if (
             !await PublishAsync(
                     context,
@@ -436,6 +417,53 @@ internal sealed partial class EfWorkflowManagement
         );
     }
 
+    // The draft that a publication names, with what it was compared with and the version it becomes.
+    private async Task<(
+        Stored Stored,
+        WorkflowInForce? InForce,
+        WorkflowVersion Version,
+        string Json
+    )> CheckedAsync(
+        DbContext context,
+        string scope,
+        Guid id,
+        int revision,
+        CancellationToken cancellationToken
+    )
+    {
+        Stored stored = await RequireAsync(
+                context,
+                scope,
+                id,
+                texts: true,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (stored.Revision != revision || stored.Draft is not { } json)
+        {
+            throw new WorkflowException(WorkflowErrors.DraftChanged);
+        }
+        // The host is asked before anything is held. A revision has one draft, so this is what gets published.
+        WorkflowInForce? inForce = await ValidateAsync(
+                context,
+                Find(context, stored.Kind),
+                scope,
+                stored.Variant,
+                json,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return (
+            stored,
+            inForce,
+            new WorkflowVersion(
+                stored.Version + 1,
+                clock.GetUtcNow().ToUniversalTime()
+            ),
+            json
+        );
+    }
+
     // Adds a version to a stored workflow. False when the row is no longer the one that was read.
     private async Task<bool> PublishAsync(
         DbContext context,
@@ -470,10 +498,13 @@ internal sealed partial class EfWorkflowManagement
                     .Database.BeginTransactionAsync(cancellationToken)
                     .ConfigureAwait(false);
                 if (
-                    !await TakeAsync(
+                    !await AddVersionAsync(
                             context,
                             stored,
                             inForce,
+                            version,
+                            versionId,
+                            json,
                             seed,
                             cancellationToken
                         )
@@ -482,46 +513,66 @@ internal sealed partial class EfWorkflowManagement
                 {
                     return false;
                 }
-                context.Add(
-                    new WorkflowVersionRecord
-                    {
-                        Id = versionId,
-                        WorkflowId = stored.Id,
-                        Number = version.Number,
-                        Definition = json,
-                        PublishedUtcTicks = version.At.UtcTicks,
-                    }
-                );
-                await WorkflowChangeAudit
-                    .AppendAsync(
-                        _audit,
-                        context,
-                        seed ? "workflows.seeded" : "workflows.published",
-                        stored.Version == 0
-                            ? AuditAction.Created
-                            : AuditAction.Modified,
-                        new WorkflowRecord
-                        {
-                            Id = stored.Id,
-                            Scope = stored.Scope,
-                            Kind = stored.Kind,
-                            Variant = stored.Variant,
-                        },
-                        stored.Version,
-                        version.Number,
-                        json,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
-                await context
-                    .SaveChangesAsync(cancellationToken)
-                    .ConfigureAwait(false);
                 await transaction
                     .CommitAsync(cancellationToken)
                     .ConfigureAwait(false);
                 return true;
             })
             .ConfigureAwait(false);
+    }
+
+    // In the transaction of the context. False when the row is no longer the one that was read.
+    private async Task<bool> AddVersionAsync(
+        DbContext context,
+        Stored stored,
+        WorkflowInForce? inForce,
+        WorkflowVersion version,
+        Guid versionId,
+        string json,
+        bool seed,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            !await TakeAsync(context, stored, inForce, seed, cancellationToken)
+                .ConfigureAwait(false)
+        )
+        {
+            return false;
+        }
+        context.Add(
+            new WorkflowVersionRecord
+            {
+                Id = versionId,
+                WorkflowId = stored.Id,
+                Number = version.Number,
+                Definition = json,
+                PublishedUtcTicks = version.At.UtcTicks,
+            }
+        );
+        await WorkflowChangeAudit
+            .AppendAsync(
+                _audit,
+                context,
+                seed ? "workflows.seeded" : "workflows.published",
+                stored.Version == 0
+                    ? AuditAction.Created
+                    : AuditAction.Modified,
+                new WorkflowRecord
+                {
+                    Id = stored.Id,
+                    Scope = stored.Scope,
+                    Kind = stored.Kind,
+                    Variant = stored.Variant,
+                },
+                stored.Version,
+                version.Number,
+                json,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     // The states of the first version of a variant come from the workflow without variant, which must not publish another
@@ -860,6 +911,25 @@ internal sealed partial class EfWorkflowManagement
         string? Draft
     )
     {
+        // One that is not stored yet.
+        public static Stored New(
+            Guid id,
+            string scope,
+            string kind,
+            string variant
+        ) =>
+            new(
+                id,
+                scope,
+                kind,
+                variant,
+                Version: 0,
+                PublishedUtcTicks: null,
+                Revision: 0,
+                HasDraft: false,
+                Draft: null
+            );
+
         public WorkflowSummary ToSummary() =>
             new(Id, Kind)
             {

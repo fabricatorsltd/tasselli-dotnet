@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Kernel.Security.Authorization;
 
@@ -110,6 +111,51 @@ public interface IWorkflows
         CancellationToken cancellationToken
     )
         where TEntity : class;
+}
+
+/// <summary>
+/// Publishes workflows in the context and the open transaction of the caller,
+/// so that they commit or roll back with its other changes. It does no
+/// authorization, as IWorkflowManagement. It needs a transaction of
+/// Database.BeginTransaction or Database.UseTransaction with savepoints:
+/// otherwise, and in a TransactionScope or after Database.EnlistTransaction,
+/// it throws InvalidOperationException before anything is read. Before it
+/// writes, it saves the pending changes of the context, as IWorkflows.SaveAsync
+/// does; they stay in the transaction also when the publication is then
+/// refused. It never commits and never tries again. After a failure nothing of
+/// the publication is left, and the caller rolls back. The row of the workflow
+/// stays locked until the transaction ends, and for the first version of a
+/// variant the one of the workflow without variant too. Others see the version
+/// after the commit.
+/// </summary>
+public interface IWorkflowWriter
+{
+    /// <summary>IWorkflowManagement.PublishAsync in the transaction of the caller. Workflows.DraftChanged when the revision is not the one read, or when another publication came first. Workflows.WrongStore when the context is not the database of the scope.</summary>
+    Task<WorkflowVersion> PublishAsync(
+        DbContext db,
+        string scope,
+        Guid id,
+        int revision,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// IWorkflowManagement.SeedAsync in the transaction of the caller. When
+    /// a version is already published it writes nothing, and leaves the pending
+    /// changes to the caller. Workflows.Changed when another request seeded,
+    /// published or changed the draft at the same time: roll back, and call it
+    /// again in a new transaction. Workflows.WrongStore when the context is not
+    /// the database of the scope.
+    /// </summary>
+    /// <returns>Whether this call published it.</returns>
+    Task<bool> SeedAsync(
+        DbContext db,
+        string scope,
+        string kind,
+        string? variant,
+        JsonElement definition,
+        CancellationToken cancellationToken
+    );
 }
 
 /// <summary>A move that was made, saved with the context.</summary>

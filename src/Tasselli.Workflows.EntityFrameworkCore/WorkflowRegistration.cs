@@ -56,8 +56,8 @@ public static class WorkflowRegistration
     }
 
     /// <summary>
-    /// Registers IWorkflows and IWorkflowManagement as scoped services over the
-    /// databases of the ITenantDatabaseRouter (a host with one database
+    /// Registers IWorkflows, IWorkflowManagement and IWorkflowWriter as scoped
+    /// services over the databases of the ITenantDatabaseRouter (a host with one database
     /// registers AddTasselliSingleTenantDatabase), and the check of every save
     /// of TContext, which refuses a state that was set without its workflow.
     /// Call it for each context that maps a kind, after AddTasselliWorkflows
@@ -111,6 +111,7 @@ public static class WorkflowRegistration
         services.TryAddScoped<WorkflowScopes>();
         services.TryAddScoped<IWorkflows, EfWorkflows>();
         services.TryAddScoped<IWorkflowManagement, EfWorkflowManagement>();
+        services.TryAddScoped<IWorkflowWriter, EfWorkflowManagement>();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IHostedService, WorkflowStartCheck>()
         );

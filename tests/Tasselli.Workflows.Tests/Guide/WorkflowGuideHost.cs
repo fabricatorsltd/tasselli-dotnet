@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -35,7 +36,8 @@ using Tasselli.Workflows.EntityFrameworkCore;
 
 namespace Tasselli.Workflows.Tests.Guide;
 
-// The test of the example comes first and is not in the guide, which starts at TicketPriority.
+// The test of the example comes first and is not in the guide, which starts at TicketPriority. OnboardAsync is on its
+// own under "In a transaction of yours".
 public sealed class WorkflowGuideHostTests
 {
     private static readonly Guid Anna = Guid.Parse(
@@ -109,6 +111,33 @@ public sealed class WorkflowGuideHostTests
         }
         await app.StartAsync();
         await HelpdeskApp.SeedAsync(app.Services, "acme", default);
+        await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
+        {
+            await OnboardAsync(
+                scope.ServiceProvider.GetRequiredService<HelpdeskDb>(),
+                scope.ServiceProvider.GetRequiredService<IWorkflowWriter>(),
+                scope.ServiceProvider.GetRequiredService<IAuditScope>(),
+                new Agent { Id = Guid.CreateVersion7(), CompanyId = "new" },
+                await scope
+                    .ServiceProvider.GetRequiredService<IWorkflowManagement>()
+                    .VersionAsync(
+                        "company:acme",
+                        (
+                            await scope
+                                .ServiceProvider.GetRequiredService<IWorkflowManagement>()
+                                .ListAsync("company:acme", default)
+                        )[0].Id,
+                        1,
+                        default
+                    ),
+                default
+            );
+            Assert.Single(
+                await scope
+                    .ServiceProvider.GetRequiredService<IWorkflowManagement>()
+                    .ListAsync("company:new", default)
+            );
+        }
         using HttpClient client = app.GetTestClient();
 
         client.DefaultRequestHeaders.Add("X-User", Anna.ToString());
@@ -155,10 +184,10 @@ public sealed class WorkflowGuideHostTests
             new MoveTicket("close", null)
         );
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
-        Assert.Contains(
-            "Workflows.ConditionNotMet",
-            await refused.Content.ReadAsStringAsync()
-        );
+        string refusal = await refused.Content.ReadAsStringAsync();
+        Assert.Contains("Workflows.ConditionNotMet", refusal);
+        // What is not met stays in the exception.
+        Assert.DoesNotContain("not-empty", refusal);
         using HttpResponseMessage moved = await client.PostAsJsonAsync(
             ticket + "/moves",
             new MoveTicket("close", "Replaced the toner.")
@@ -209,6 +238,33 @@ public sealed class WorkflowGuideHostTests
             "/api/workflow-editor/kinds?scope=company:acme"
         );
         Assert.Equal(HttpStatusCode.OK, kinds.StatusCode);
+    }
+
+    private static async Task OnboardAsync(
+        HelpdeskDb db,
+        IWorkflowWriter workflows,
+        IAuditScope audits,
+        Agent first,
+        JsonElement definition,
+        CancellationToken cancellationToken
+    )
+    {
+        using IDisposable actor = audits.RunAs(
+            new AuditActor("job:onboarding", AuditActorKind.Service)
+        );
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync(cancellationToken);
+        db.Add(first);
+        await workflows.SeedAsync(
+            db,
+            "company:" + first.CompanyId,
+            "ticket",
+            null,
+            definition,
+            cancellationToken
+        );
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     private static string[] Buttons(JsonElement view) =>
