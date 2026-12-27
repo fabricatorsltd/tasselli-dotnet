@@ -25,6 +25,12 @@ inoltro. L'inoltro autenticato da un BFF si abilita esplicitamente e richiede
 una prova su un'intestazione IP sovrascritta. Tasselli rimuove la prova di
 inoltro prima del middleware successivo.
 
+Un BFF può aggiungere `X-Forwarded-Proto` e `X-Forwarded-Host` nel punto in cui invia
+le sue richieste all'API. Prendi entrambi dall'indirizzo pubblico nella sua
+configurazione, mai dalla richiesta del browser. L'API li accetta solo dai proxy che
+elenchi in `CreateForwardedHeadersOptions`. Non inviare l'indirizzo del client in
+`X-Forwarded-For`: lì Tasselli non lo legge.
+
 ## Chiavi API
 
 IApiKeyManager restituisce il materiale casuale della chiave una sola volta. La

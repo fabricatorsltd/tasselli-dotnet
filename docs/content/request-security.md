@@ -21,6 +21,12 @@ Never interpret raw Cloudflare or forwarded headers as authority. Authenticated
 BFF forwarding is explicitly enabled and requires proof over an overwritten IP
 header. Tasselli strips forwarding proof before downstream middleware.
 
+A BFF may add `X-Forwarded-Proto` and `X-Forwarded-Host` where it sends its requests
+to the API. Take both from the public address in its own configuration, never from the
+request of the browser. The API believes them only from the proxies you list in
+`CreateForwardedHeadersOptions`. Do not send the client address in `X-Forwarded-For`:
+Tasselli does not read it there.
+
 ## API keys
 
 IApiKeyManager returns random key material once. Persistence stores hashes. The
