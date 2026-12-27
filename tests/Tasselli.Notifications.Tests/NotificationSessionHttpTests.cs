@@ -1,10 +1,13 @@
 using System.Net;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Notifications;
 using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
 using Tasselli.Notifications.AspNetCore;
 
 namespace Tasselli.Integrations.Tests;
@@ -17,11 +20,13 @@ public sealed partial class SessionHttpTests
     public async Task NotificationWritesNeedTheBrowserWriteCheck()
     {
         var inbox = new CountingInbox();
+        var staff = new StaffClaim();
         await using var host = new HttpFixture();
         await host.StartAsync(
             services: services =>
             {
                 services.AddSingleton<INotificationInbox>(inbox);
+                services.AddSingleton<IClaimsTransformation>(staff);
                 services.AddSingleton<IInboxAccess>(
                     new NotificationStoreFixture.FakeAccess()
                 );
@@ -109,6 +114,52 @@ public sealed partial class SessionHttpTests
             Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
         }
         Assert.Equal(1 + writes.Length, inbox.Calls);
+
+        // A staff member who impersonates the person reads and writes nothing.
+        staff.Active = true;
+        foreach ((string path, object body, HttpMethod method) in writes)
+        {
+            using HttpResponseMessage refused = await browser.SendAsync(
+                path,
+                body,
+                method: method
+            );
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            using var envelope = JsonDocument.Parse(
+                await refused.Content.ReadAsStringAsync()
+            );
+            JsonElement error = envelope.RootElement.GetProperty("error");
+            Assert.Equal(
+                "Impersonation.ActorRefused",
+                error.GetProperty("code").GetString()
+            );
+            Assert.Equal(
+                "tasselli.notifications",
+                error.GetProperty("action").GetString()
+            );
+        }
+        Assert.Equal(1 + writes.Length, inbox.Calls);
+        using HttpResponseMessage seen = await browser.SendAsync(
+            "/notifications/unread?scope=a/1"
+        );
+        Assert.Equal(HttpStatusCode.OK, seen.StatusCode);
+    }
+
+    // The claim of an impersonation session.
+    private sealed class StaffClaim : IClaimsTransformation
+    {
+        public bool Active { get; set; }
+
+        public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+        {
+            if (Active)
+            {
+                ((ClaimsIdentity)principal.Identity!).AddClaim(
+                    new(InteractiveSessionDefaults.ActorKeyClaim, "staff")
+                );
+            }
+            return Task.FromResult(principal);
+        }
     }
 
     private sealed class CountingInbox : INotificationInbox

@@ -18,6 +18,13 @@ public static class NotificationEndpoints
 
     private const int MaximumBodyBytes = 8192;
 
+    // The action that the refusal of a write under impersonation names.
+    private const string WriteAction = "tasselli.notifications";
+
+    // An impersonation session carries the staff account key in this claim
+    // (InteractiveSessionDefaults.ActorKeyClaim).
+    private const string ActorKeyClaim = "tasselli:actor_key";
+
     private static readonly JsonSerializerOptions Json = new(
         JsonSerializerDefaults.Web
     );
@@ -32,7 +39,9 @@ public static class NotificationEndpoints
     /// InvalidOperationException. Bodies are JSON of at most 8 KiB; success
     /// bodies are the value of the Tasselli result envelope and failures the
     /// envelope with Notifications.NotFound (404), Notifications.InvalidSetting
-    /// (400) or Notifications.Mandatory (409) and the trace id. The session
+    /// (400) or Notifications.Mandatory (409) and the trace id. In an
+    /// impersonation session the four writes answer 409
+    /// Impersonation.ActorRefused and change nothing. The session
     /// handler checks X-Session-CSRF on browser writes before any route runs.
     /// </summary>
     public static RouteGroupBuilder MapTasselliNotifications(
@@ -108,7 +117,7 @@ public static class NotificationEndpoints
         group.MapPost(
             "/read-all",
             (HttpContext http, INotificationInbox inbox) =>
-                HandleAsync(http, async () =>
+                WriteAsync(http, async () =>
                 {
                     await ReadObjectAsync(http);
                     await inbox.ReadAllAsync(
@@ -122,7 +131,7 @@ public static class NotificationEndpoints
         group.MapPost(
             "/{id}/read",
             (HttpContext http, string id, INotificationInbox inbox) =>
-                HandleAsync(http, async () =>
+                WriteAsync(http, async () =>
                 {
                     // A malformed id is as unknown as a guessed one.
                     if (!Guid.TryParseExact(id, "D", out Guid parsed))
@@ -208,7 +217,7 @@ public static class NotificationEndpoints
         group.MapPut(
             "/preferences/digest",
             (HttpContext http, INotificationInbox inbox) =>
-                HandleAsync(http, async () =>
+                WriteAsync(http, async () =>
                 {
                     JsonElement body = await ReadObjectAsync(http);
                     var settings = new InboxDigestSettings(
@@ -228,7 +237,7 @@ public static class NotificationEndpoints
         group.MapPut(
             "/preferences/{type}",
             (HttpContext http, string type, INotificationInbox inbox) =>
-                HandleAsync(http, async () =>
+                WriteAsync(http, async () =>
                 {
                     JsonElement body = await ReadObjectAsync(http);
                     InboxChannel channel = Parse<InboxChannel>(body, "channel");
@@ -246,6 +255,26 @@ public static class NotificationEndpoints
         );
         return group;
     }
+
+    // The inbox and its settings belong to the person: a staff member who
+    // impersonates it reads them and changes nothing.
+    private static Task<IResult> WriteAsync(
+        HttpContext http,
+        Func<Task<IResult>> action
+    ) =>
+        HandleAsync(
+            http,
+            http.User.HasClaim(claim => claim.Type == ActorKeyClaim)
+                ? () =>
+                    Task.FromResult(
+                        Result
+                            .Failure(
+                                new ImpersonationRefusedError(WriteAction, null)
+                            )
+                            .ToApiResult()
+                    )
+                : action
+        );
 
     private static async Task<IResult> HandleAsync(
         HttpContext http,

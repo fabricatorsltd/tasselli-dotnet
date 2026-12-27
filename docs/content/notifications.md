@@ -456,6 +456,10 @@ value; a missing, empty, malformed or `tasselli:` scope answers 404.
 | `PUT /notifications/preferences/{type}?scope=` | `{ channel, setting }` | 204; 400 `Notifications.InvalidSetting`; 409 `Notifications.Mandatory`; 404 for an invisible type |
 | `PUT /notifications/preferences/digest?scope=` | `{ enabled, hour, weekday }` | 204; 400 out of range |
 
+In a [staff impersonation](doc:strong-authentication#impersonate-a-user-as-staff) the
+four writes answer 409 `Impersonation.ActorRefused` with the action
+`tasselli.notifications`; the reads work.
+
 `tone` is `info`, `success`, `warning` or `error`; `channel` is `inApp` or
 `mail`; `setting` is `on` or `off` for `inApp` and `immediate`, `daily`,
 `weekly` or `off` for `mail`. Other spellings and numbers answer 400. A 200

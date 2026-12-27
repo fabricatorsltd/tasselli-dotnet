@@ -485,6 +485,10 @@ come un valore della query ripetuto, `scope` compreso, su ogni route.
 | `PUT /notifications/preferences/{type}?scope=` | `{ channel, setting }` | 204; 400 `Notifications.InvalidSetting`; 409 `Notifications.Mandatory`; 404 per un tipo non visibile |
 | `PUT /notifications/preferences/digest?scope=` | `{ enabled, hour, weekday }` | 204; 400 fuori intervallo |
 
+In una [impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-as-staff)
+le quattro scritture rispondono 409 `Impersonation.ActorRefused` con l'azione
+`tasselli.notifications`; le letture funzionano.
+
 `tone` è `info`, `success`, `warning` o `error`; `channel` è `inApp` o `mail`;
 `setting` è `on` o `off` per `inApp` e `immediate`, `daily`, `weekly` o `off`
 per `mail`. Altre grafie e i numeri rispondono 400. Un corpo 200 è il `value`
