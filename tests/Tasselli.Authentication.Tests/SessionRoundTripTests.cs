@@ -71,6 +71,38 @@ public sealed class SessionRoundTripTests
         );
     }
 
+    // Only a login with its proof takes the account row.
+    [Fact]
+    public async Task ALoginWithoutAProofLocksNothing()
+    {
+        await using var h = new Harness();
+        await h.InitializeAsync();
+        await h.LoginAsync();
+        using IServiceScope scope = h.Base.NewScope();
+        InteractiveSessionService sessions =
+            scope.ServiceProvider.GetRequiredService<InteractiveSessionService>();
+        h.Commands.Clear();
+
+        Assert.Equal(
+            "Authentication.InvalidSession",
+            await CodeAsync(() =>
+                sessions.LoginAsync(
+                    h.Subject,
+                    AuthenticationRules.Token(),
+                    InteractiveSessionService.NewRequestId(),
+                    new(
+                        SessionProfile.Native,
+                        "ios",
+                        AuthenticationRules.Token()
+                    )
+                )
+            )
+        );
+
+        Assert.NotEqual(0, h.Commands.Count);
+        Assert.Equal(0, h.Commands.Of("UPDATE", ""));
+    }
+
     // Two authentications in one scope: the second does not reuse what the
     // first read.
     [Fact]
@@ -343,7 +375,7 @@ public sealed class SessionRoundTripTests
     }
 
     // As many statements as with the summary: the account is read in its
-    // place, then once more under the lock.
+    // place, then once for the proof and once more under the lock.
     [Fact]
     public async Task ASessionStartReadsTheAccountInPlaceOfItsSummary()
     {
@@ -353,7 +385,7 @@ public sealed class SessionRoundTripTests
 
         await h.LoginAsync(proven: ClearAsync);
 
-        Assert.True(h.Commands.Count == 11, h.Commands.ToString());
+        Assert.True(h.Commands.Count == 12, h.Commands.ToString());
 
         Task ClearAsync()
         {

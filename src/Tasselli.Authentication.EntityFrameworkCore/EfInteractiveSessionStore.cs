@@ -246,11 +246,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             cancellationToken
         );
 
-    public Task<SessionGrant> StartSessionAsync(
+    public async Task<SessionGrant> StartSessionAsync(
         SessionStart request,
         CancellationToken cancellationToken
-    ) =>
-        SessionTransactionAsync(
+    )
+    {
+        await RequireProofAsync(request, cancellationToken);
+        return await SessionTransactionAsync(
             async context =>
             {
                 string key = AuthenticationRules.SubjectKey(request.Subject);
@@ -512,6 +514,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             },
             cancellationToken
         );
+    }
 
     public Task<SessionGrant?> RefreshSessionAsync(
         SessionRefresh request,
@@ -1852,6 +1855,43 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             },
             cancellationToken
         );
+
+    // Read without a lock: only a login with its proof takes the account row.
+    // The transaction checks everything again under the lock.
+    private async Task RequireProofAsync(
+        SessionStart request,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.SubjectKey(request.Subject);
+        string receipt = AuthenticationRules.Hash("login:" + request.ProofHash);
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        var found = await context
+            .Set<AuthenticationAccountRecord>()
+            .AsNoTracking()
+            .Where(row => row.Key == key)
+            .Select(row => new
+            {
+                Account = row,
+                Replay = context
+                    .Set<InteractiveSessionTokenRecord>()
+                    .Any(token => token.Hash == receipt),
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (
+            found is null
+            || !found.Replay
+                && !DecodeAccount(found.Account)
+                    .Completions.Any(value =>
+                        value.TokenHash == request.ProofHash
+                    )
+        )
+        {
+            throw InvalidSession();
+        }
+    }
 
     // Revokes every live impersonation the staff account started and writes
     // ImpersonationEnded on both accounts of each: a staff credential change
