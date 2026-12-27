@@ -159,6 +159,23 @@ app.MapGet("/api/hello", () => "Hello")
 app.Run();
 ```
 
+`/api/hello` indica lo schema di sessione nella sua policy. Quando un endpoint e il suo
+gruppo chiamano entrambi `RequireAuthorization`, ASP.NET Core unisce le policy in una:
+
+- Ogni requisito di ogni policy deve essere soddisfatto.
+- Gli schemi si sommano, e ne basta uno che autentica. Un gruppo con lo schema di
+  sessione e un endpoint con uno schema API key accettano l'una o l'altra credenziale,
+  non le chiedono insieme. Quando un endpoint accetta un solo tipo di chiamante, tienilo
+  fuori dal gruppo dell'altro, o richiedi un claim che solo quello schema emette.
+- `RequireAuthorization()` senza una policy aggiunge la policy predefinita dell'host, ma
+  solo finché all'endpoint non è collegata una policy costruita nel codice, come quella
+  di `/api/hello`: questa toglie la policy predefinita, anche quella chiesta dal gruppo.
+  Quando ogni endpoint di un gruppo deve rispettare una regola, dai al gruppo una policy
+  con un nome.
+- La policy di fallback vale solo per un endpoint senza alcuna autorizzazione propria, e
+  non viene mai unita.
+- `AllowAnonymous()`, sull'endpoint o sul suo gruppo, le disattiva tutte.
+
 `Authority` è il nome della tua directory utenti. Fa parte di ogni account
 salvato, quindi sceglilo una volta sola e usa lo stesso valore in entrambe le
 opzioni e in ogni `AuthenticationSubject`. `ApplicationId` è il nome

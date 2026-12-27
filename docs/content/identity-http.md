@@ -152,6 +152,22 @@ app.MapGet("/api/hello", () => "Hello")
 app.Run();
 ```
 
+`/api/hello` names the session scheme in its policy. When an endpoint and its group
+both call `RequireAuthorization`, ASP.NET Core merges the policies into one:
+
+- Every requirement of every policy must pass.
+- The schemes add up, and one that signs in is enough. A group with the session
+  scheme and an endpoint with an API key scheme accept either credential, not both
+  together. When an endpoint takes one kind of caller, keep it out of the group of
+  the other, or require a claim that only that scheme issues.
+- `RequireAuthorization()` without a policy adds the default policy of the host, but
+  only while no policy built in code, such as the one of `/api/hello`, is attached to
+  the endpoint: that one drops the default policy, also the one the group asked for.
+  When every endpoint of a group must meet a rule, give the group a policy with a name.
+- The fallback policy applies only to an endpoint without any authorization of its
+  own, and is never merged.
+- `AllowAnonymous()`, on the endpoint or its group, switches all of them off.
+
 `Authority` names your user directory. It is part of every stored account, so
 choose it once and use the same value in both options and in every
 `AuthenticationSubject`. `ApplicationId` names the application a session belongs
