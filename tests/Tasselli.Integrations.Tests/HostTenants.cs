@@ -173,6 +173,9 @@ internal sealed class HostTenants : IAsyncDisposable
     // Answers in place of the adapter.
     public Func<TenantDatabaseEntry, DbContext?>? Opens { get; set; }
 
+    // Answers in place of the contexts.
+    public Func<DbContext, string?>? Names { get; set; }
+
     public Func<string, string?> ScopeMap { get; set; } = scope => scope;
 
     public Func<string?>? RunningTenant { get; set; }
@@ -448,12 +451,15 @@ internal sealed class HostTenantDirectory(
     }
 
     public string? TenantOf(DbContext context) =>
+        tenants.Names is { } names ? names(context) : Named(context);
+
+    public string? TenantOfScope(string scope) => tenants.ScopeMap(scope);
+
+    private static string? Named(DbContext context) =>
         context switch
         {
             SessionDb session => session.Tenant,
             WorkerDb worker => worker.Tenant,
             _ => null,
         };
-
-    public string? TenantOfScope(string scope) => tenants.ScopeMap(scope);
 }

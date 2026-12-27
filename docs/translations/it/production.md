@@ -386,6 +386,9 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   catalogo, pure con `accountOnly`. Chiama il controllo senza `accountOnly` più
   di rado, su un endpoint di monitoraggio: apre una connessione a ogni database
   di tenant.
+- Con `AddTasselliTenantDatabaseSource` vale lo stesso per l'elenco del tuo host, e i
+  motivi sono `unreachable`, `timeout` e `refused`. Solo un elenco più vecchio di
+  `MaximumStaleness` provoca una nuova lettura.
 - Aggiungi `AddTasselliDbContext` per un database che il router non conosce, come
   quello di un modulo. La sua voce si chiama `tasselli-database:` seguito dal nome del
   tipo del contesto; passa `name` quando due contesti hanno lo stesso. I contesti di

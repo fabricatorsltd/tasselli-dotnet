@@ -1232,7 +1232,9 @@ non inviano posta.
 
 Un host con un database per tenant chiama
 [`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant)
-prima di `AddTasselliNotifications`, una sola volta per tutte le funzionalità.
+prima di `AddTasselliNotifications`, una sola volta per tutte le funzionalità, o
+[`AddTasselliTenantDatabaseSource`](doc:tenant-databases#your-own-list-of-tenants)
+quando tiene un proprio elenco dei tenant.
 Ogni database elencato dal router mappa le undici tabelle, compreso il
 database dell'account; il database dell'account può usare un tipo di
 `DbContext` diverso da quello dei database dei tenant, perché il router

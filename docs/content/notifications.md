@@ -1152,7 +1152,9 @@ no mail.
 
 A host with a database per tenant calls
 [`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant)
-before `AddTasselliNotifications`, once for all features. Every
+before `AddTasselliNotifications`, once for all features, or
+[`AddTasselliTenantDatabaseSource`](doc:tenant-databases#your-own-list-of-tenants)
+when it keeps its own list of tenants. Every
 database the router lists maps the eleven tables, the account database
 included; the account database may use another `DbContext` type than the
 tenant databases, since the router hands out plain `DbContext` instances.

@@ -26,6 +26,23 @@ public sealed class TenantDatabaseSourceTests
     private static readonly CancellationToken None = CancellationToken.None;
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
+    public static TheoryData<string, string> BrokenLists =>
+        new()
+        {
+            { "null", "The list is null" },
+            { "null entry", "is null" },
+            { "zero", "index 0" },
+            { "negative", "Index -3 is negative" },
+            { "index twice", "Index 2 is listed twice" },
+            { "id twice", "of index 3 is listed twice" },
+            { "case", "of index 3 is listed twice" },
+            { "trailing space", "of index 3 is listed twice" },
+            { "blank", "of index 3 is not valid" },
+            { "control", "of index 3 is not valid" },
+            { "long", "of index 3 is not valid" },
+            { "null id", "of index 3 is not valid" },
+        };
+
     [Fact]
     public Task Every_member_answers_from_the_host() => MembersAsync(false);
 
@@ -156,23 +173,6 @@ public sealed class TenantDatabaseSourceTests
         host.Reading = _ => throw new IOException("down");
         await ThrowsUnavailableAsync(() => host.StartAsync());
     }
-
-    public static TheoryData<string, string> BrokenLists =>
-        new()
-        {
-            { "null", "The list is null" },
-            { "null entry", "is null" },
-            { "zero", "index 0" },
-            { "negative", "Index -3 is negative" },
-            { "index twice", "Index 2 is listed twice" },
-            { "id twice", "of index 3 is listed twice" },
-            { "case", "of index 3 is listed twice" },
-            { "trailing space", "of index 3 is listed twice" },
-            { "blank", "of index 3 is not valid" },
-            { "control", "of index 3 is not valid" },
-            { "long", "of index 3 is not valid" },
-            { "null id", "of index 3 is not valid" },
-        };
 
     [Theory]
     [MemberData(nameof(BrokenLists))]
@@ -478,6 +478,91 @@ public sealed class TenantDatabaseSourceTests
             Assert.ThrowsAsync<InvalidOperationException>(() =>
                 router.OpenAsync(new(1), default, None).AsTask()
             );
+    }
+
+    [Fact]
+    public async Task A_context_with_two_answers_belongs_to_nobody()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a",
+            "b"
+        );
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+        await using DbContext opened = await router.OpenAsync(
+            new(1),
+            default,
+            None
+        );
+        await using ControlDb control = host.Control();
+
+        host.Names = _ => "b";
+        Assert.Null(await router.IndexOfAsync(opened, None));
+        Assert.Null(await router.IndexOfAsync(control, None));
+
+        host.Names = context => context == opened ? "a" : null;
+        Assert.Equal((short)1, await router.IndexOfAsync(opened, None));
+        Assert.Equal((short)0, await router.IndexOfAsync(control, None));
+    }
+
+    [Fact]
+    public async Task A_read_has_a_limit_and_carries_no_tenant()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        IHost app = await host.StartAsync();
+        ITenantDatabaseRouter router = Router(app);
+        ITenantScope scope = app.Services.GetRequiredService<ITenantScope>();
+        string? tenant = "none";
+        host.Reading = _ =>
+        {
+            tenant = scope.Current;
+            return Task.CompletedTask;
+        };
+        await scope.RunAsync("a", _ => IndexesAsync(router), None);
+        Assert.Null(tenant);
+
+        // A driver that goes on after the cancellation.
+        var hung = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        host.Reading = _ => hung.Task;
+        app.Services.GetRequiredService<HostTenantList>().ReadLimit =
+            TimeSpan.FromMilliseconds(20);
+        int reads = host.Reads;
+        for (int index = 0; index < 5; index++)
+        {
+            await ThrowsUnavailableAsync(() =>
+                IndexesAsync(router).WaitAsync(Wait)
+            );
+        }
+        // The fifth one did not reach the host.
+        Assert.Equal(reads + 4, host.Reads);
+        Assert.Equal(TenantListState.Unread, router.ListState);
+        hung.SetResult();
+    }
+
+    [Fact]
+    public async Task The_list_is_read_again_by_itself()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        await host.StartAsync(options =>
+            options.RefreshInterval = TimeSpan.FromSeconds(1)
+        );
+        var read = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        host.Reading = _ =>
+        {
+            read.TrySetResult();
+            return Task.CompletedTask;
+        };
+        await read.Task.WaitAsync(Wait);
     }
 
     [Fact]

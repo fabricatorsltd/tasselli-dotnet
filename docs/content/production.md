@@ -369,6 +369,9 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
   `timeout`, `identity`, `schema` or `credential`. It also reports the catalog,
   with `accountOnly` too. Call the check without `accountOnly` less often, on an
   endpoint for monitoring: it opens a connection to every tenant database.
+- With `AddTasselliTenantDatabaseSource` the same holds for the list of your host, and
+  the reasons are `unreachable`, `timeout` and `refused`. Only a list older than
+  `MaximumStaleness` causes a new read.
 - Add `AddTasselliDbContext` for a database that the router does not know, such as
   the one of a module. Its entry is named `tasselli-database:` with the type name of
   the context; pass `name` when two contexts have the same one. The contexts of

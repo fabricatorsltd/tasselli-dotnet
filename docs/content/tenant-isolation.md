@@ -42,7 +42,8 @@ ends with the work it was opened for: a task that is still running afterwards
 has no tenant, and gets `TenantRequiredException`.
 
 `AddTasselliTenantScope()` registers it. `AddTasselliTenantRows` and
-`AddTasselliTenantDatabases` register it too, so a worker needs no other call.
+`AddTasselliTenantDatabases` register it too, and so does
+`AddTasselliTenantDatabaseSource`, so a worker needs no other call.
 
 A tenant id has 1 to 128 characters, is not blank, has no control characters and
 is compared exactly. Entering the same tenant again is allowed. Entering another

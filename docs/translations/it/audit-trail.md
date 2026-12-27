@@ -479,8 +479,9 @@ public sealed class TenantPartitions : IAuditPartitionResolver
 ### Database per tenant: il prefisso del database
 
 Un host con un database per tenant registra
-[`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant), e
-ogni partizione dell'audit nomina il suo database: `s{Index}.c-{companyKey}` oppure
+[`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant), o
+[`AddTasselliTenantDatabaseSource`](doc:tenant-databases#your-own-list-of-tenants) con
+un proprio elenco dei tenant, e ogni partizione dell'audit nomina il suo database: `s{Index}.c-{companyKey}` oppure
 `s{Index}.c-{companyKey}.{retentionClass}`, costruita con
 `AuditPartitions.Company(index, companyKey, retentionClass)`. `companyKey` è
 `[a-z0-9_-]{1,64}` senza `.`, `retentionClass` è `[a-z][a-z0-9_-]{0,15}`,
@@ -524,6 +525,8 @@ sull'applicazione. Gli serve anche il login applicativo di ogni tenant, per
 controllare che il database sia quello giusto. Legge il catalogo con il proprio
 login degli account, perché quello dell'applicazione
 [non ha alcun diritto sulle connessioni del sealer](doc:tenant-databases#logins-and-connections).
+Con un proprio elenco dei tenant l'host
+[dichiara il ruolo](doc:tenant-databases#roles) e apre con esso ogni database.
 
 ```csharp
 services.AddTasselliTenantDatabases<AccountDb, TenantDbContext>(
@@ -2430,8 +2433,9 @@ indicando la correzione:
 | --- | --- |
 | `AddTasselliAuditTrail` | Un contrassegno, una regola o un campo dichiarato di un record è rifiutato (vedi "Cosa controlla l'host all'avvio") |
 | `AddTasselliAuditTenantSealer` | `PrefixedPartitionsOnly` è false, o è registrato anche `AddTasselliAuditSealer` |
-| `AddTasselliAuditSealer` | L'host registra `AddTasselliTenantDatabases`; sigilla un solo database, e lì le partizioni nominano i database |
+| `AddTasselliAuditSealer` | L'host registra `AddTasselliTenantDatabases` o `AddTasselliTenantDatabaseSource`; sigilla un solo database, e lì le partizioni nominano i database |
 | `AddTasselliTenantDatabases` | È registrato un sealer senza `AccountSealerContextFactory` |
+| `AddTasselliTenantDatabaseSource` | È registrato un sealer o la retention e `Roles` non ha il suo ruolo |
 | `AuditPartitionOptions.PrefixedPartitionsOnly` | Non è registrato nessun `ITenantDatabaseRouter` |
 | `AddTasselliAuditRetention` | Non c'è una chiave di retention valida adesso, o nessun principal di retention (`retentionContextFactory`, o `AccountRetentionContextFactory` con un database per tenant), nello stesso container c'è un sealer o un signer di checkpoint, una chiave di retention condivide id o chiave pubblica con una chiave di checkpoint, o mancano sorgente e recorder della chain di accesso |
 

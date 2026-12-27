@@ -89,7 +89,8 @@ modelBuilder.ApplyTasselliWebhooks();
 dispatcher, the work hint and the subject erasure. It needs an
 `ITenantDatabaseRouter` (a host with one database registers
 `AddTasselliSingleTenantDatabase`, one with a database per tenant
-[`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant)), an `ISecretProtector` and an
+[`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant) or
+[`AddTasselliTenantDatabaseSource`](doc:tenant-databases#your-own-list-of-tenants)), an `ISecretProtector` and an
 `IBinarySecretProtector`; start fails without them. You generate your own
 migrations: Tasselli maps six tables (`webhook_subscriptions`,
 `webhook_secrets`, `webhook_messages`, `webhook_message_subjects`,

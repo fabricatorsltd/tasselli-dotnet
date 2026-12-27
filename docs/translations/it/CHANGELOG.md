@@ -767,6 +767,16 @@
 - L'emissione di una chiave API tiene aperta una sola connessione, quindi a SQL Server
   fuori da Windows non serve mai una transazione distribuita. Note di aggiornamento:
   nessuna modifica da fare.
+- Aggiunto `AddTasselliTenantDatabaseSource`, opt-in, per un host con un database per
+  ogni tenant che tiene un proprio elenco dei tenant e apre i propri contesti (RFC
+  0017). Scrive `ITenantDatabaseSource`, e Tasselli ci fa girare sopra il router: ogni
+  lettura dell'elenco è controllata, il lavoro gira nel contesto del suo tenant e
+  un'apertura rifiutata ferma un solo database fino alla passata successiva.
+  `Tasselli.Tenancy.EntityFrameworkCore` ora fa riferimento a `Tasselli.Application`.
+  Note di aggiornamento: un host che aveva un proprio `ITenantDatabaseRouter` sposta
+  nella fonte le sue query e il codice che apre, tiene nell'elenco i tenant sospesi,
+  aggiunge i suggerimenti di lavoro ai propri contesti e mantiene i suoi indici; un host
+  che non lo chiama non cambia nulla.
 
 ## 0.39.2 (2026-12-24)
 

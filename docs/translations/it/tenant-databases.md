@@ -3,10 +3,16 @@
 `ITenantDatabaseRouter` (pacchetto `Tasselli.Tenancy.EntityFrameworkCore`,
 namespace `Tasselli.Tenancy`) è il modo in cui notifiche, audit trail, webhook e
 outbox della posta trovano il database di uno scope, di un indice o di un
-contesto. Tasselli lo implementa due volte: per un solo database, e per un
-database per tenant sopra un catalogo. Un host registra una delle due. Non può
-implementare l'interfaccia, nemmeno nei suoi test: lì registra un solo database
-su un database di prova.
+contesto. Lo implementa Tasselli, e un host fa una di tre chiamate:
+
+| Il tuo host | Chiamata |
+| --- | --- |
+| Ha un solo database | [`AddTasselliSingleTenantDatabase`](doc:tenant-databases#one-database) |
+| Ha un database per tenant e non ha ancora un elenco dei tenant | [`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant): Tasselli tiene il catalogo e le connessioni, controlla ogni database e ne crea di nuovi con il tuo codice |
+| Ha un database per tenant, un proprio elenco dei tenant e un proprio modo di aprire i loro database | [`AddTasselliTenantDatabaseSource`](doc:tenant-databases#your-own-list-of-tenants): tu elenchi e apri, Tasselli mantiene le regole |
+
+Un host non può implementare l'interfaccia, nemmeno nei suoi test: lì registra un
+solo database su un database di prova.
 
 Per scegliere tra le disposizioni, parti da
 [Tenere separati i dati di ogni tenant](doc:tenant-isolation).
@@ -799,6 +805,131 @@ e fino a quando `MigrateAllAsync` non scrive la versione che ha raggiunto. Un
 database che ha una riga con un altro `InstanceId` ha bisogno di entrambe le
 istruzioni, in quest'ordine.
 
+## Un tuo elenco dei tenant
+
+Un host che ha già una tabella dei tenant, un pool di connessioni per ognuno e
+contesti propri li tiene. Non registra alcun catalogo, e non gli serve altro
+pacchetto oltre a `Tasselli.Tenancy.EntityFrameworkCore`. Preferisci il catalogo se
+parti da zero: fa di più al posto tuo, come dice la fine di questa sezione.
+
+Scrivi un `ITenantDatabaseSource` e registralo prima delle funzionalità che usano il
+router:
+
+```csharp
+public sealed class TenantSource(
+    IDbContextFactory<AccountDb> accounts, TenantPools pools) : ITenantDatabaseSource
+{
+    public async ValueTask<IReadOnlyList<TenantDatabaseEntry>> ListAsync(
+        CancellationToken cancellationToken)
+    {
+        await using AccountDb db = await accounts.CreateDbContextAsync(cancellationToken);
+        return await db.Tenants
+            .Where(tenant => tenant.DatabaseReady)
+            .Select(tenant => new TenantDatabaseEntry(tenant.Id, tenant.DatabaseIndex)
+            {
+                Suspended = !tenant.Enabled,
+            })
+            .ToListAsync(cancellationToken);
+    }
+
+    public async ValueTask<DbContext> OpenAsync(
+        TenantDatabaseEntry tenant,
+        TenantDatabaseAccess access,
+        CancellationToken cancellationToken) =>
+        await pools.OpenAsync(tenant.TenantId, access, cancellationToken);
+
+    public string? TenantOf(DbContext context) => (context as RequestDb)?.TenantId;
+}
+
+builder.Services.AddTasselliTenantDatabaseSource<AccountDb, TenantSource>();
+```
+
+`AccountDb` è il contesto del database degli account, indice 0, preso dalla sua
+`IDbContextFactory` registrata. `TenantPools` sta per il codice che hai già. La fonte
+è un singleton; registrala tu prima quando le serve una factory propria.
+
+### Che cosa rispondi
+
+- `ListAsync` elenca ogni tenant il cui database è pronto. **Tieni nell'elenco un
+  tenant sospeso** e imposta `Suspended`. Una cancellazione, il sealer e la
+  conservazione saltano un tenant che manca, e nessun errore te lo dice. Lancia
+  un'eccezione quando l'elenco non si può leggere, e non rispondere mai con una parte.
+- `OpenAsync` crea un contesto nuovo, con il principal del ruolo di accesso. Può tenere
+  ciò che ti serve, come un blocco o una connessione del tuo pool: Tasselli rilascia
+  il contesto, e il suo `DisposeAsync` li restituisce. Lancia un'eccezione per
+  rifiutare, per esempio mentre cambi le tabelle: si ferma solo quel database, per
+  `FailureDelay`, e la passata successiva chiede di nuovo. Rilascia ciò che hai preso
+  prima di lanciarla.
+- `TenantOf` dice il tenant di un contesto che hai aperto tu, come quello di una
+  richiesta, così una notifica, una mail o una voce di audit entra nella sua
+  transazione. Leggilo dal contesto, senza una query. Il contesto può avere un tipo
+  diverso da quello di `OpenAsync`, e mappa le stesse tabelle di Tasselli.
+- `TenantOfScope` porta da uno scope del prodotto a un tenant, di norma quello con lo
+  stesso id. Rispondi null se il tuo host non usa gli scope.
+
+### Che cosa controlla Tasselli
+
+Ogni lettura dell'elenco è controllata, e una voce che viola una regola fa rifiutare
+l'elenco intero:
+
+- un indice è 1 o più, perché 0 è il database degli account;
+- nessun indice e nessun id di tenant compare due volte, nemmeno id che differiscono
+  solo per maiuscole o per spazi alla fine;
+- un id ha da 1 a 128 caratteri, non è vuoto e non ha caratteri di controllo;
+- un indice non passa mai a un secondo tenant, nemmeno quando il primo non c'è più.
+  Tasselli lo ricorda fino alla fine del processo; la tua tabella deve ricordarlo per
+  sempre, perché i token di disiscrizione e le partizioni dell'audit nominano l'indice.
+
+Un elenco rifiutato vale come uno che non si può leggere: l'host non si avvia, e uno
+già avviato tiene l'ultimo elenco, come nelle
+[interruzioni del catalogo](doc:tenant-databases#catalog-outages). Il log dice la
+regola e l'indice, mai il tenant. `RefreshInterval` e `MaximumStaleness` hanno i valori
+predefiniti e gli intervalli del catalogo.
+
+Un contesto restituito da `OpenAsync` è rifiutato quando è null, ha il tipo del
+contesto degli account, era già stato dato, o secondo `TenantOf` è di un altro tenant.
+
+`ITenantScope.RunAsync` rifiuta un tenant che non è nell'elenco, con
+`TenantUnknownException`, e uno sospeso, con `TenantSuspendedException`. Non apre
+alcun database.
+
+### Ruoli
+
+L'host parte con il solo ruolo dell'applicazione. Un processo che sigilla l'audit trail
+o ne esegue la conservazione dichiara il ruolo e dà la factory del database degli
+account; uno senza l'altra ferma l'avvio:
+
+```csharp
+builder.Services.AddTasselliTenantDatabaseSource<AccountDb, TenantSource>(options =>
+{
+    options.Roles.Add(TenantDatabaseAccess.Sealer);
+    options.AccountSealerContextFactory = provider =>
+        provider.GetRequiredService<AccountSealerContextFactory>();
+});
+```
+
+`OpenAsync` riceve allora quel ruolo per ogni tenant. Connettiti con il principal del
+ruolo: Tasselli non può vedere quale login hai usato, e nulla ripiega su quello
+dell'applicazione.
+
+### Che cosa resta a te
+
+- **Interceptor.** Tasselli non aggiunge nulla alle opzioni dei tuoi contesti. Aggiungi
+  l'interceptor dell'audit e i suggerimenti di lavoro a entrambi i tipi di contesto, per
+  la posta:
+
+  ```csharp
+  options.AddInterceptors(provider.GetRequiredService<MailOutboxWorkHintForwarder>());
+  ```
+
+  Senza il suggerimento una mail attende la passata successiva, fino a `IdleInterval`.
+- **L'identità di un database.** Tasselli non controlla che una connessione raggiunga il
+  database del suo tenant. Controllalo in `OpenAsync`, per esempio con una riga che
+  nomina il tenant.
+- **Richieste.** Nessuna `IDbContextFactory` segue il tenant in corso, e un contesto di
+  un tenant usato dentro un altro non è fermato.
+- **Provisioning, migrazioni e rotazione** dei database dei tenant.
+
 ## Lavoro in background e sospensione
 
 | Lavoro | Tenant sospeso |
@@ -811,7 +942,9 @@ istruzioni, in quest'ordine.
 Un tenant la cui creazione non è terminata, e uno ritirato, non sono elencati:
 nessuna richiesta e nessun lavoro in background li raggiunge. Una passata o una
 cancellazione sul database di un tenant gira dentro quel tenant, quindi il tuo
-codice chiamato da lì può usare `IDbContextFactory<TenantDb>`.
+codice chiamato da lì può usare `IDbContextFactory<TenantDb>`. Con un tuo elenco dei
+tenant questa factory, `MigrateAllAsync` e `RunMaintenanceAsync` non ci sono; il resto
+è uguale.
 
 ## Cosa sta dove
 
@@ -1199,18 +1332,21 @@ quindi i job lunghi usano la chiamata asincrona.
 `AddTasselliDatabases` prende l'elenco dei tenant dall'ultima lettura del
 catalogo. Un database di tenant che non risponde rende il risultato Degraded, e i
 dati ne nominano l'indice con `unreachable`, `timeout`, `identity`, `schema` o
-`credential`. Vedi [gli health check](doc:production#health-checks) per le
+`credential`. Con un tuo elenco dei tenant le parole sono `unreachable`, `timeout` e
+`refused`, per un'eccezione tua, e `catalog` sta per il tuo elenco. Vedi
+[gli health check](doc:production#health-checks) per le
 regole, e usa `accountOnly: true` per un controllo di readiness con molti tenant.
 
 ## Controlli all'avvio
 
-`AddTasselliSingleTenantDatabase`, `AddTasselliTenantDatabases` e
-`RequireTenantDatabaseAccess(access)` (che le funzionalità chiamano per i ruoli
+`AddTasselliSingleTenantDatabase`, `AddTasselliTenantDatabases`,
+`AddTasselliTenantDatabaseSource` e `RequireTenantDatabaseAccess(access)` (che le funzionalità chiamano per i ruoli
 che usano) registrano un controllo che viene eseguito prima dell'avvio di
 qualsiasi servizio ospitato. L'host rifiuta di avviarsi quando:
 
 - non è registrato alcun router;
-- il catalogo non si può leggere;
+- il catalogo o il tuo elenco dei tenant non si può leggere, o il tuo elenco viola una
+  regola;
 - `Retention` è richiesto e non c'è una factory di conservazione;
 - `Sealer` è richiesto con un database per tenant e non c'è
   `AccountSealerContextFactory`.
@@ -1285,7 +1421,8 @@ dispatcher per tenant](doc:background-work#dispatch-the-outbox-of-every-tenant-d
   Vedi [indice del database](doc:connected-mail#database-index).
 - Con un database per tenant, il writer rifiuta un elemento, con
   `InvalidOperationException`, su un contesto di tenant che il router non ha
-  aperto, perché l'elemento registra il database in cui è stato scritto.
+  aperto, perché l'elemento registra il database in cui è stato scritto. Con un tuo
+  elenco dei tenant accetta anche un contesto di cui `TenantOf` dice il tenant.
 
 ## Suggerimenti di lavoro
 
@@ -1302,7 +1439,9 @@ options.AddInterceptors(new TenantDatabaseWorkHintInterceptor<OutboxRow>(router,
 
 Con un database per tenant, i contesti che il router apre applicano ogni
 `ConfigureDbContext<TenantDb>`, quindi i suggerimenti che una funzionalità
-registra per `TenantDb` sono già presenti.
+registra per `TenantDb` sono già presenti. I contesti che apri tu, come con
+[un tuo elenco dei tenant](doc:tenant-databases#your-own-list-of-tenants), hanno
+bisogno dell'interceptor nelle loro opzioni.
 
 Un suggerimento non fa mai fallire il salvataggio: quando il router non riesce a
 rispondere, o risponde null, non si invia alcun suggerimento. Una transazione

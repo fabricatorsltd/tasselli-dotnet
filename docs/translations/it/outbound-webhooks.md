@@ -89,7 +89,8 @@ modelBuilder.ApplyTasselliWebhooks();
 ospitato, il suggerimento di lavoro e la cancellazione del soggetto. Richiede un
 `ITenantDatabaseRouter` (un host con un solo database registra
 `AddTasselliSingleTenantDatabase`, uno con un database per tenant
-[`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant)), un `ISecretProtector` e un
+[`AddTasselliTenantDatabases`](doc:tenant-databases#a-database-per-tenant) o
+[`AddTasselliTenantDatabaseSource`](doc:tenant-databases#your-own-list-of-tenants)), un `ISecretProtector` e un
 `IBinarySecretProtector`; l'avvio fallisce senza. Le migrazioni le generi tu:
 Tasselli mappa sei tabelle (`webhook_subscriptions`, `webhook_secrets`,
 `webhook_messages`, `webhook_message_subjects`, `webhook_deliveries` e

@@ -696,6 +696,15 @@
   notes: a pipeline that runs `tasselli-drill` may now see exit code 1.
 - Issuing an API key keeps one connection open, so SQL Server outside Windows is never
   asked for a distributed transaction. Upgrade notes: no change to make.
+- Add `AddTasselliTenantDatabaseSource`, opt-in, for a host with a database for each
+  tenant that keeps its own list of tenants and opens its own contexts (RFC 0017). It
+  writes `ITenantDatabaseSource`, and Tasselli runs the router over it: every read of
+  the list is checked, work runs in the frame of its tenant and a refused opening stops
+  one database until the next pass. `Tasselli.Tenancy.EntityFrameworkCore` now
+  references `Tasselli.Application`. Upgrade notes: a host that had its own
+  `ITenantDatabaseRouter` moves its queries and its opening code to the source, keeps
+  suspended tenants in the list, adds the work hints to its own contexts and keeps its
+  indexes; a host that does not call it changes nothing.
 
 ## 0.39.2 (2026-12-24)
 

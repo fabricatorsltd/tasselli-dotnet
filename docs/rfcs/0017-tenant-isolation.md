@@ -17,7 +17,8 @@ An explicit tenant scope serves two layouts:
   database, and a check that a connection reaches the database it was meant for.
   It also covers how tenant databases are created, migrated, suspended and
   retired, how their credentials rotate, and what happens when the catalog
-  cannot be read.
+  cannot be read. A host that already keeps its own list of tenants gives that
+  list and its contexts to the same router instead, without the catalog.
 - **One database for all tenants.** A filter on the rows of each query and a
   check of each save.
 
@@ -185,7 +186,8 @@ Tasselli are out of scope.
    does not identify itself and a catalog that is too old all stop the
    operation.
 2. **Tasselli owns the router.** The host supplies the provider, the
-   membership rule and the provisioning code.
+   membership rule and the provisioning code. One with its own list of tenants
+   supplies facts, the list and the contexts, and Tasselli keeps the rules.
 3. **Entering a tenant does the asynchronous work.** Catalog, credentials and
    identity are settled there, so creating a context stays synchronous and
    ordinary EF Core code works unchanged.
@@ -205,7 +207,8 @@ Tasselli are out of scope.
 | Part | Package |
 | --- | --- |
 | `ITenantScope`, the exceptions | `Tasselli.Application`, namespace `Tasselli.Application.Scoping`, next to `WorkScope` |
-| `ITenantDatabaseRouter`, the single-database router, the identity mapping | `Tasselli.Tenancy.EntityFrameworkCore`, still without a reference to another Tasselli package |
+| `ITenantDatabaseRouter`, the single-database router, the identity mapping | `Tasselli.Tenancy.EntityFrameworkCore` |
+| `ITenantDatabaseSource`, the router over it | `Tasselli.Tenancy.EntityFrameworkCore`, so that the host takes no catalog. It references `Tasselli.Application`, where the frame of the running tenant lives: a frame of its own would not be the one that the other packages see |
 | Catalog, router, provisioning | New: `Tasselli.Tenancy.Catalog.EntityFrameworkCore`. References the package above, `Tasselli.Application` for `ISecretProtector` and `Tasselli.Auditing.EntityFrameworkCore` |
 | Row filter and save check | New: `Tasselli.Tenancy.Rows.EntityFrameworkCore`. References `Tasselli.Application` only |
 | `AddTasselliTenantScope`, `UseTasselliTenant`, `RequireTasselliTenant`, `RunInTasselliTenantAsync` | `Tasselli.Authentication.AspNetCore`, which already has the session and depends on no database package. `AddTasselliTenantRows` and `AddTasselliTenantDatabases` register the scope too, so a worker does not need this package |
@@ -253,6 +256,36 @@ public interface ITenantRows
 }
 
 public sealed class TenantRowException : InvalidOperationException;      // a row or context of another tenant
+
+// Tasselli.Tenancy, for a host with its own list of tenants
+public sealed record TenantDatabaseEntry(string TenantId, short Index)
+{
+    public bool Suspended { get; init; }
+}
+
+public interface ITenantDatabaseSource                                   // implemented by the host
+{
+    /// <summary>Every tenant whose database is ready, a suspended one too.</summary>
+    ValueTask<IReadOnlyList<TenantDatabaseEntry>> ListAsync(CancellationToken cancellationToken);
+
+    /// <summary>A new context as the principal of the role; throws to refuse.</summary>
+    ValueTask<DbContext> OpenAsync(TenantDatabaseEntry tenant, TenantDatabaseAccess access, CancellationToken cancellationToken);
+
+    /// <summary>The tenant of a context that the host opened itself.</summary>
+    string? TenantOf(DbContext context) => null;
+    string? TenantOfScope(string scope) => scope;
+}
+
+public sealed class TenantDatabaseSourceOptions<TAccount> where TAccount : DbContext
+{
+    public ISet<TenantDatabaseAccess> Roles { get; }                     // Application
+    public TimeSpan RefreshInterval { get; set; }                        // as for the catalog
+    public TimeSpan MaximumStaleness { get; set; }                       // as for the catalog
+    public Func<IServiceProvider, IDbContextFactory<TAccount>>? AccountSealerContextFactory { get; set; }
+    public Func<IServiceProvider, IDbContextFactory<TAccount>>? AccountRetentionContextFactory { get; set; }
+}
+
+// services.AddTasselliTenantDatabaseSource<TAccount, TSource>(options => ...)
 
 // Tasselli.Tenancy.Catalog
 public sealed class TenantCatalogOptions<TAccount> where TAccount : DbContext
@@ -610,6 +643,27 @@ over a test database.
   cannot answer throws `TenantUnavailableException`, so a writer does not report
   `WrongStore` during an outage.
 
+A host that keeps its own list of tenants and opens its own contexts calls
+`AddTasselliTenantDatabaseSource`. Its router differs from the one of the catalog in
+these points:
+
+| Point | Router over the host's list |
+| --- | --- |
+| `IndexOfAsync` | The tag of a context that the router opened, 0 for `TAccount`, then `TenantOf` translated with the list. Synchronous while the list knows the tenant. A tenant that is not in the list causes one new read |
+| Tag and `TenantOf` that disagree | Null, so writers refuse. A pooled context loses its tag with its lease |
+| `RunAsync` | Opens the frame and no context: an opening can hold a lock of the host |
+| `OpenAsync` | The host's context, refused when it has the account type, was given before or belongs to another tenant. An exception of the host goes on as it is and stops that database only |
+| Roles | Declared by the host, so that a missing one is known without opening. Sealer and retention also need the account factory, and nothing falls back |
+| List | The reads of the catalog: `AllAsync` always reads, unknown is answered only by a new read, one that fails throws |
+| Tenant scope | Refuses an unknown and a suspended tenant, and opens no database |
+
+Every read checks the list: no index 0 or below, no index or id twice, no ids that
+differ only in case or trailing spaces, no index that belonged to another tenant
+earlier in the process. One fault refuses the whole list, because using the rest
+would leave a tenant out of an erasure in silence. For the same reason a suspended
+tenant stays in the list. Tasselli does not check the identity of these databases,
+does not add interceptors to these contexts and cannot see which login the host used.
+
 ### Catalog
 
 Four tables in the account context, applied with `ApplyTasselliTenantCatalog()`:
@@ -904,7 +958,7 @@ With one database for all tenants the check does not change.
 | `AddTasselliDatabases` | Reads the list and the age of the snapshot through an internal member of the router; reports a reason for each index |
 | Mapping methods of the features | None. The start check of the rows knows the packages whose tables it leaves out, and a test fails when one is missing |
 | [Subject erasure](../content/subject-erasure.md) | How a participant reaches every tenant database, or the rows of every tenant |
-| [Tenant databases](../content/tenant-databases.md), [audit trail](../content/audit-trail.md) | The router a host writes is replaced by the registration |
+| [Tenant databases](../content/tenant-databases.md), [audit trail](../content/audit-trail.md) | The router a host writes is replaced by one of the two registrations |
 
 ### Test plan
 
@@ -949,6 +1003,10 @@ With one database for all tenants the check does not change.
 - Health check: every tenant database down, more databases than one run can
   reach, a wrong identity, an old schema.
 - The existing suites of the four features, run over the catalog router.
+- The host's own list, on SQLite and both servers: two context types on one
+  database, mail in the transaction of a host context and its rollback, a refused
+  opening, a suspended tenant. On SQLite: a tenant added after the read, a list that
+  cannot be read, each rule of the list, a missing role, index 0 inside a tenant.
 
 ### Delivery plan
 
@@ -1008,7 +1066,8 @@ database per tenant without a router.
   `CanSelectContextAsync` is felt on every request. The tenant's MFA rule is
   read each time as well.
 - A host with another source of truth for its tenants copies them into the
-  catalog.
+  catalog, or keeps its list and does without the identity check, the ambient
+  factory and provisioning.
 - Four kinds of process, each with its own database login, is more to set up
   than one connection string.
 - With a database per tenant, an application with one context type for accounts
@@ -1020,8 +1079,12 @@ database per tenant without a router.
 
 - **Keep the router open and add a reference implementation.** Hosts could still
   write one that breaks the rules, and every new member would be a breaking
-  change. No known host has its own router today, so closing it is cheap now
-  and expensive later.
+  change. Closing it is cheap now and expensive later. An earlier text of this
+  RFC said that no known host has its own router. That was wrong: a host with
+  its own list of tenants, its own pools and a lock on each context had one, and
+  the catalog would have made it keep two lists.
+  `AddTasselliTenantDatabaseSource` gives such a host the router without
+  opening the interface.
 - **A scoped service for the tenant.** Safer by nature, but singleton factories
   cannot see it and child service scopes lose it. Closing the frame removes the
   main risk of `AsyncLocal`.

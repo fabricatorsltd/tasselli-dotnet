@@ -43,7 +43,8 @@ termina con il lavoro per cui è stato aperto: un task ancora in esecuzione dopo
 non ha alcun tenant e riceve `TenantRequiredException`.
 
 `AddTasselliTenantScope()` lo registra. Lo registrano anche
-`AddTasselliTenantRows` e `AddTasselliTenantDatabases`, quindi a un worker non
+`AddTasselliTenantRows`, `AddTasselliTenantDatabases` e
+`AddTasselliTenantDatabaseSource`, quindi a un worker non
 serve altra chiamata.
 
 Un id di tenant ha da 1 a 128 caratteri, non è composto solo da spazi, non ha
