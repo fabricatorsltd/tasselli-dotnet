@@ -41,8 +41,16 @@ public sealed class SendTests
         );
 
     [Fact]
-    public Task A_used_up_budget_refuses_the_move() =>
-        SendScenarios.A_used_up_budget_refuses_the_move(server: false);
+    public Task Moves_do_not_spend_the_budget() =>
+        SendScenarios.Moves_do_not_spend_the_budget(server: false);
+
+    [Fact]
+    public Task Many_people_cost_no_more_commands() =>
+        SendScenarios.Many_people_cost_no_more_commands(server: false);
+
+    [Fact]
+    public Task Too_many_people_refuse_the_move() =>
+        SendScenarios.Too_many_people_refuse_the_move(server: false);
 
     [Theory]
     [InlineData("action")]

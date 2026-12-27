@@ -21,13 +21,16 @@ internal sealed class EfWorkflowEffects(
     IServiceProviderIsService registered
 ) : IWorkflowEffects
 {
+    // The persons that one notify effect tells, each with a notification of their own. A role is one, whoever has it.
+    public const int MaximumPeople = 1000;
+
     // A writer that is not registered is not offered. With the writer, a declaration that every move would trip over
     // stops the start.
     public WorkflowKindInfo Offer(WorkflowKind kind, IModel model)
     {
         bool notifications =
             kind.Notifications is not null
-            && registered.IsService(typeof(INotificationWriter));
+            && registered.IsService(typeof(EfNotificationWriter));
         bool mail =
             kind.Mail is not null
             && registered.IsService(typeof(IMailOutboxWriter));
@@ -129,7 +132,7 @@ internal sealed class EfWorkflowEffects(
             source.PublisherApp,
             source.Type,
             audiences[0],
-            ""
+            SourceKey(run, notify)
         )
         {
             Texts = Texts(run, notify),
@@ -139,26 +142,10 @@ internal sealed class EfWorkflowEffects(
                 ? actor.Person
                 : null,
         };
-        INotificationWriter writer =
-            run.Services.GetRequiredService<INotificationWriter>();
-        string key = SourceKey(run, notify);
-        for (int index = 0; index < audiences.Count; index++)
-        {
-            await writer
-                .PublishAsync(
-                    publication with
-                    {
-                        Audience = audiences[index],
-                        SourceKey =
-                            key
-                            + ":"
-                            + index.ToString(CultureInfo.InvariantCulture),
-                    },
-                    run.Db,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
+        await run
+            .Services.GetRequiredService<EfNotificationWriter>()
+            .PublishAllAsync(publication, audiences, run.Db, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static List<InboxAudience> Audiences(
@@ -189,6 +176,12 @@ internal sealed class EfWorkflowEffects(
                     )
                     .Select(InboxAudience.ForSubject)
             );
+            if (told.Count > MaximumPeople)
+            {
+                throw new InvalidOperationException(
+                    $"A transition of the workflow kind {run.Kind.Key} notifies more than {MaximumPeople} persons at once: notify a role instead, which is one notification for everyone who has it."
+                );
+            }
         }
         return audiences;
     }

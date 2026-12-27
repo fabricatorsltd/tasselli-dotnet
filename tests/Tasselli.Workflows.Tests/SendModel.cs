@@ -9,13 +9,12 @@ using Tasselli.Application.Auditing;
 using Tasselli.Application.Localization;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
-using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Infrastructure.Mailing;
 using Tasselli.Infrastructure.Notifications;
-using Tasselli.Kernel.Common;
 using Tasselli.Webhooks;
 using Tasselli.Webhooks.EntityFrameworkCore;
 using Tasselli.Workflows.EntityFrameworkCore;
@@ -49,6 +48,7 @@ internal sealed class SendDb(DbContextOptions<SendDb> options)
         modelBuilder
             .ApplyTasselliNotifications()
             .ApplyConfiguration(new MailOutboxConfiguration())
+            .ApplyConfiguration(new ActionLimitConfiguration())
             .ApplyTasselliWebhooks();
         modelBuilder.Entity<Claim>(claim =>
         {
@@ -73,7 +73,6 @@ internal sealed class SendDb(DbContextOptions<SendDb> options)
 // What the host has beside the workflows, and what a test changes in it.
 internal sealed class SendParts
     : IAuditActorSource,
-        IActionLimiter,
         ITranslationCatalogSource,
         IBinarySecretProtector,
         ISecretProtector,
@@ -115,8 +114,8 @@ internal sealed class SendParts
     public AuditActor? Actor { get; set; } =
         new("the-host", AuditActorKind.Service);
 
-    // The publications left in the budget.
-    public int Budget { get; set; } = 1000;
+    // The publications of an hour.
+    public int Budget { get; init; } = 1000;
 
     public HelpdeskSetup Setup(bool server) =>
         new()
@@ -138,14 +137,16 @@ internal sealed class SendParts
         if (Notifications)
         {
             services.AddSingleton<ITranslationCatalogSource>(this);
-            services.AddSingleton<IActionLimiter>(this);
+            services.AddTasselliActionLimiter<TContext>(options =>
+                options.PartitionKey = [.. new byte[32]]
+            );
             services.AddSingleton<IInboxAccess>(this);
             services.AddTasselliNotificationTypes(Types);
             services.AddTasselliNotifications<TContext>(options =>
             {
                 options.Locales = Locales;
                 options.DefaultLocale = Locales[0];
-                options.PublishBudget = new(TimeSpan.FromHours(1), 1000);
+                options.PublishBudget = new(TimeSpan.FromHours(1), Budget);
             });
         }
         if (Mail)
@@ -209,19 +210,6 @@ internal sealed class SendParts
     public ValueTask<AuditActor?> GetCurrentAsync(
         CancellationToken cancellationToken
     ) => ValueTask.FromResult(Actor);
-
-    public Task<Result> TryAcquireAsync(
-        IReadOnlyList<ActionLimitKey> keys,
-        DateTimeOffset now,
-        CancellationToken cancellationToken = default
-    ) =>
-        Task.FromResult(
-            Budget-- > 0
-                ? Result.Success()
-                : Result.Failure(
-                    new RetryAfterError(ActionLimits.ErrorCode, "Full.", 9)
-                )
-        );
 
     public Task<TranslationCatalogSnapshot?> ReadAsync(
         TranslationCatalogScope scope,

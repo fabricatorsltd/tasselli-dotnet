@@ -6,3 +6,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Tasselli.Presence.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Search.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Recovery.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Workflows.EntityFrameworkCore")]

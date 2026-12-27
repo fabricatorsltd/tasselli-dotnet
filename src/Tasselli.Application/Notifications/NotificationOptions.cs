@@ -62,7 +62,8 @@ public sealed class NotificationOptions
     /// <summary>
     /// An optional budget per publisher app, kept by the registered
     /// IActionLimiter; null, the default, turns it off. A publication over the
-    /// budget throws ActionLimit.Exceeded before anything is added.
+    /// budget throws ActionLimit.Exceeded before anything is added. The moves of
+    /// workflows and Tasselli's own notices do not spend it.
     /// </summary>
     public NotificationPublishBudget? PublishBudget { get; set; }
 

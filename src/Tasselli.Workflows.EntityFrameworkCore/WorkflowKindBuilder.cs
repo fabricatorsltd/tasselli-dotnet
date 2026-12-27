@@ -359,6 +359,9 @@ public sealed class WorkflowKindBuilder<TEntity>
     /// administrator. The type is registered with PublisherTexts and granted
     /// to the app; start fails otherwise. Without AddTasselliNotifications the
     /// editor does not offer it. The person who made the move is told nothing.
+    /// One effect notifies at most 1,000 persons, and more make the move fail
+    /// with InvalidOperationException: use a role for so many. The
+    /// notifications of a move do not spend NotificationOptions.PublishBudget.
     /// </summary>
     /// <param name="publisherApp">The app that publishes.</param>
     /// <param name="type">The notification type.</param>

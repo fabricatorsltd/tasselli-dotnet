@@ -37,8 +37,16 @@ public sealed class SendServerTests
         SendScenarios.Texts_follow_the_languages_the_host_has_now(server: true);
 
     [PostgresFact]
-    public Task A_used_up_budget_refuses_the_move() =>
-        SendScenarios.A_used_up_budget_refuses_the_move(server: true);
+    public Task Moves_do_not_spend_the_budget() =>
+        SendScenarios.Moves_do_not_spend_the_budget(server: true);
+
+    [PostgresFact]
+    public Task Many_people_cost_no_more_commands() =>
+        SendScenarios.Many_people_cost_no_more_commands(server: true);
+
+    [PostgresFact]
+    public Task Too_many_people_refuse_the_move() =>
+        SendScenarios.Too_many_people_refuse_the_move(server: true);
 
     [PostgresFact]
     public Task An_action_that_fails_leaves_nothing() =>

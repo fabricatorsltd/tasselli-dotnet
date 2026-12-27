@@ -448,8 +448,11 @@ answer to one trigger, the first whose conditions are met is made.
 - **A floor for actions.** `a.Requires("orders.refund")` asks for that permission at the
   move, whatever `who` says, and the administrator cannot lower it. An action that needs none
   says `a.Unrestricted()`. Start refuses one that says neither.
-- **Budget.** `NotificationOptions.PublishBudget` counts for the whole application. When it is
-  used up, moves that notify are refused with a 429, for every tenant.
+- **Budget.** The notifications of a move do not spend `NotificationOptions.PublishBudget`. It
+  counts for the whole application, so one busy tenant could stop the moves of all the others.
+- **At most 1,000 persons.** One `notify` publishes a notification for each person, and a
+  move with more of them fails before the effect adds anything. A role is one notification,
+  whoever has it.
 - **An action cannot start a move.** Code that closes the subtasks of a task moves them
   itself, in the same save.
 

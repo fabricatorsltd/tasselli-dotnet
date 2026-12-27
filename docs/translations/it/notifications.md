@@ -241,12 +241,12 @@ volta prima che il duplicato venga trovato.
    tenant vuoto lancia `InvalidOperationException`; null significa solo
    cataloghi di base. Un tipo con `PublisherTexts` qui non interroga porte e
    non legge cataloghi.
-5. `PublishBudget`, se impostato: oltre il budget lancia
-   `ActionLimit.Exceeded` prima di aggiungere qualcosa. Una pubblicazione il
-   cui pattern predefinito fallisce non consuma budget, e gli avvisi di
-   sicurezza di Tasselli non lo consumano mai. Il budget è per app publisher,
-   non per scope: uno scope molto attivo può usare tutto il budget di un'app,
-   un compromesso accettato che mantiene il limitatore su una sola chiave.
+5. `PublishBudget`, se impostato: oltre il budget lancia `ActionLimit.Exceeded`
+   prima di aggiungere qualcosa. Una pubblicazione il cui pattern predefinito
+   fallisce non consuma budget, e gli avvisi di sicurezza di Tasselli e le mosse
+   dei workflow non lo consumano mai. Il budget è per app publisher, non per
+   scope: uno scope molto attivo può usare tutto il budget di un'app, un
+   compromesso accettato che mantiene il limitatore su una sola chiave.
    L'`IActionLimiter` registrato memorizza l'acquisizione nel proprio storage,
    quindi non viene annullata con la transazione del chiamante.
 6. Le righe: la notifica, i suoi testi e le menzioni, e una consegna in attesa

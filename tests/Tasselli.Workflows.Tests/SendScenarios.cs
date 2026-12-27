@@ -9,8 +9,8 @@ using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Infrastructure.Notifications;
 using Tasselli.Integrations.Tests;
-using Tasselli.Kernel.Common;
 using Tasselli.Tenancy;
 using Tasselli.Workflows.EntityFrameworkCore;
 using static Tasselli.Workflows.Tests.Helpdesk;
@@ -420,32 +420,162 @@ internal static class SendScenarios
         Assert.True((await SentAsync(host)).IsEmpty);
     }
 
-    public static async Task A_used_up_budget_refuses_the_move(bool server)
+    // The limiter that ships takes no context with changes, and none without a transaction.
+    public static async Task Moves_do_not_spend_the_budget(bool server)
     {
         var parts = new SendParts { Budget = 1 };
         await using HelpdeskHost<SendDb> host = await StartAsync(
             parts,
             server,
-            Letter + "," + Hook + "," + Notify(Assignee, Lead)
+            Notify(Assignee, Lead)
         );
-        Guid id = await host.TicketAsync(change: Whole);
+        await using AsyncServiceScope request =
+            host.Services.CreateAsyncScope();
+        SendDb scoped = request.ServiceProvider.GetRequiredService<SendDb>();
+        INotificationWriter writer =
+            request.ServiceProvider.GetRequiredService<INotificationWriter>();
+        InboxPublication own = new(
+            Scope,
+            SendParts.App,
+            SendParts.Type,
+            InboxAudience.ForGroup("lead"),
+            "first"
+        )
+        {
+            Texts = [new InboxPublicationText("en", "First", "")],
+        };
+        await using (
+            IDbContextTransaction transaction =
+                await scoped.Database.BeginTransactionAsync()
+        )
+        {
+            await writer.PublishAsync(own, scoped);
+            await scoped.SaveChangesAsync();
+            NotificationException full =
+                await Assert.ThrowsAsync<NotificationException>(() =>
+                    writer.PublishAsync(
+                        own with
+                        {
+                            SourceKey = "second",
+                        },
+                        scoped
+                    )
+                );
+            Assert.Equal(ActionLimits.ErrorCode, full.Code);
+            await transaction.CommitAsync();
+        }
+        IWorkflows workflows =
+            request.ServiceProvider.GetRequiredService<IWorkflows>();
+        await using SendDb made = host.Context();
 
+        foreach (SendDb db in new[] { scoped, made })
+        {
+            foreach (bool open in new[] { true, false })
+            {
+                Guid id = await host.TicketAsync(change: Whole);
+                await using IDbContextTransaction? transaction = open
+                    ? await db.Database.BeginTransactionAsync()
+                    : null;
+                await workflows.MoveAsync(
+                    db,
+                    await ReadAsync(db, id),
+                    "go",
+                    Anna,
+                    null,
+                    default
+                );
+                await workflows.SaveAsync(db, default);
+                if (transaction is not null)
+                {
+                    await transaction.CommitAsync();
+                }
+                Assert.Equal("waiting", (await host.StoredAsync(id)).State);
+            }
+        }
+
+        // One of the host, and for each move Bruno and the role.
+        Assert.Equal(9, (await SentAsync(host)).Notifications.Length);
+    }
+
+    public static async Task Many_people_cost_no_more_commands(bool server)
+    {
+        var parts = new SendParts();
+        await using HelpdeskHost<SendDb> host = await StartAsync(
+            parts,
+            server,
+            Notify("""{ "person": "team" }""")
+        );
+        var commands = new List<int>();
+        // The first move also reads the definition.
+        foreach (int people in new[] { 1, 1, 100 })
+        {
+            Guid team = await TeamAsync(host, people);
+            Guid id = await host.TicketAsync(change: ticket =>
+                ticket.TeamId = team
+            );
+            await host.WorkAsync(async workflows =>
+            {
+                await using SendDb db = host.Context();
+                Ticket ticket = await ReadAsync(db, id);
+                host.Commands.Clear();
+                await workflows.MoveAsync(
+                    db,
+                    ticket,
+                    "go",
+                    Anna,
+                    null,
+                    default
+                );
+                commands.Add(host.Commands.Count);
+                await workflows.SaveAsync(db, default);
+            });
+        }
+
+        Assert.Equal(commands[1], commands[2]);
+        Assert.Equal(102, (await SentAsync(host)).Notifications.Length);
+    }
+
+    // The person who makes the move and one named twice do not count.
+    public static async Task Too_many_people_refuse_the_move(bool server)
+    {
+        var parts = new SendParts();
+        await using HelpdeskHost<SendDb> host = await StartAsync(
+            parts,
+            server,
+            Notify(Assignee, """{ "person": "team" }""", Lead)
+        );
+        Guid team = await TeamAsync(
+            host,
+            998,
+            WorkflowFixture.Anna,
+            WorkflowFixture.Bruno
+        );
+        void Join(Ticket ticket)
+        {
+            ticket.TeamId = team;
+            ticket.AssigneeId = WorkflowFixture.Bruno;
+        }
+        Guid over = await host.TicketAsync(change: Join);
+        Guid most = await host.TicketAsync(change: Join);
+        await AddAsync(host, team, Guid.NewGuid());
+
+        await MoveAsync(host, most);
+
+        Assert.Equal(1001, (await SentAsync(host)).Notifications.Length);
+        await AddAsync(host, team, Guid.NewGuid());
         await host.WorkAsync(async workflows =>
         {
             await using SendDb db = host.Context();
-            Ticket ticket = await ReadAsync(db, id);
-            NotificationException error =
-                await Assert.ThrowsAsync<NotificationException>(() =>
+            Ticket ticket = await ReadAsync(db, over);
+            InvalidOperationException error =
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     workflows.MoveAsync(db, ticket, "go", Anna, null, default)
                 );
-            Assert.Equal(ActionLimits.ErrorCode, error.Code);
-            // The handler answers it with a 429.
-            Assert.IsType<RetryAfterError>(error.ClientError);
+            Assert.Contains("notify a role instead", error.Message);
+            Assert.Empty(db.ChangeTracker.Entries<NotificationRecord>());
             await AssertBlockedAsync(workflows, db);
         });
-
-        Assert.True((await SentAsync(host)).IsEmpty);
-        Assert.Equal("new", (await host.StoredAsync(id)).State);
+        Assert.Equal("new", (await host.StoredAsync(over)).State);
     }
 
     // The one that fails is the last, so the rows of all the others are already there.
@@ -966,6 +1096,42 @@ internal static class SendScenarios
             await host.DisposeAsync();
             throw;
         }
+    }
+
+    // A team of so many people, and of those named.
+    private static async Task<Guid> TeamAsync(
+        HelpdeskHost<SendDb> host,
+        int people,
+        params Guid[] named
+    )
+    {
+        var team = Guid.NewGuid();
+        await AddAsync(
+            host,
+            team,
+            [
+                .. Enumerable.Range(0, people).Select(_ => Guid.NewGuid()),
+                .. named,
+            ]
+        );
+        return team;
+    }
+
+    private static async Task AddAsync(
+        HelpdeskHost<SendDb> host,
+        Guid team,
+        params Guid[] people
+    )
+    {
+        await using SendDb db = host.Context();
+        db.AddRange(
+            people.Select(person => new TeamMember
+            {
+                TeamId = team,
+                UserId = person,
+            })
+        );
+        await db.SaveChangesAsync();
     }
 
     private static Task MoveAsync(HelpdeskHost<SendDb> host, Guid id) =>

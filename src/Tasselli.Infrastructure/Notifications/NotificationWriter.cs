@@ -171,6 +171,48 @@ internal sealed class EfNotificationWriter(
         );
     }
 
+    // One publication with texts of its own to many audiences, for a workflow
+    // move; the place of the audience goes after the source key. The key is new
+    // for each move, so no duplicate is looked for. The context already holds
+    // changes, which no limiter accepts: the move bounds the audiences instead
+    // of spending the budget.
+    internal async Task PublishAllAsync(
+        InboxPublication publication,
+        IReadOnlyList<InboxAudience> audiences,
+        DbContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        InboxPublication[] all =
+        [
+            .. audiences.Select(
+                (audience, index) =>
+                    publication with
+                    {
+                        Audience = audience,
+                        SourceKey =
+                            publication.SourceKey
+                            + ":"
+                            + index.ToString(CultureInfo.InvariantCulture),
+                    }
+            ),
+        ];
+        NotificationType[] types = Array.ConvertAll(all, item =>
+            Validate(item, false)
+        );
+        await GuardAsync(publication.Scope, context, cancellationToken);
+        DateTimeOffset now = clock.GetUtcNow();
+        // Validate refused texts for a type with a catalog.
+        IReadOnlyList<NotificationText> carried = texts.Carried(
+            publication.Texts
+        );
+        for (int index = 0; index < all.Length; index++)
+        {
+            Add(context, all[index], types[index], carried, null, now);
+        }
+    }
+
     // The stored or added notification with this source key.
     internal static async Task<Guid?> FindAsync(
         DbContext context,

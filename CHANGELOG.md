@@ -573,15 +573,16 @@
   the entity and publish a webhook, when the kind declares `Notifications`, `Mail` or
   `Webhook` and the host registered that feature; what it adds is saved with the move
   or not at all. The person who made the move is told nothing, and an empty recipient
-  is skipped and counted in `tasselli.workflows.recipients.skipped`. When the
-  notification budget is used up, a move that notifies is refused with a 429. With the
-  audit trail each move, start and placement appends an entry with the states, the
-  transition, the version and what admitted it; the context must map the audit tables.
-  An entity whose key the database makes gets no such entry before its first save,
-  only the captured one if it is an audited record. A host that registers nothing sees
-  no change. Upgrade notes, for a host that uses it: map the tables `workflows` and
-  `workflow_versions` with `ApplyTasselliWorkflows` and each state with
-  `HasWorkflowState`, and generate the migration. The state becomes a concurrency
+  is skipped and counted in `tasselli.workflows.recipients.skipped`. One notify effect
+  tells at most 1,000 persons, a role counting as none of them, and a move with more
+  fails; the notifications of a move do not spend `NotificationOptions.PublishBudget`.
+  With the audit trail each move, start and placement appends an entry with the
+  states, the transition, the version and what admitted it; the context must map the
+  audit tables. An entity whose key the database makes gets no such entry before its
+  first save, only the captured one if it is an audited record. A host that registers
+  nothing sees no change. Upgrade notes, for a host that uses it: map the tables
+  `workflows` and `workflow_versions` with `ApplyTasselliWorkflows` and each state
+  with `HasWorkflowState`, and generate the migration. The state becomes a concurrency
   token, so every other save of the entity can meet `DbUpdateConcurrencyException`.
   Call `AddTasselliWorkflowStore` before `AddTasselliTenantRows`.
 

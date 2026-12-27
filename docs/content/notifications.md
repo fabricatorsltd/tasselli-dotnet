@@ -228,11 +228,11 @@ catalogs once before the duplicate is found.
    A type with `PublisherTexts` asks no port and reads no catalog here.
 5. `PublishBudget`, when set: over budget throws `ActionLimit.Exceeded` before
    anything is added. A publication whose default pattern fails spends no
-   budget, and Tasselli's own security notices never spend it. The budget is
-   per publisher app, not per scope: one busy scope can use an app's whole
-   budget, an accepted trade-off that keeps the limiter to one key. The
-   registered `IActionLimiter` records the acquisition in its own storage, so
-   it is not rolled back with the caller's transaction.
+   budget, and Tasselli's own security notices and the moves of workflows never
+   spend it. The budget is per publisher app, not per scope: one busy scope can
+   use an app's whole budget, an accepted trade-off that keeps the limiter to
+   one key. The registered `IActionLimiter` records the acquisition in its own
+   storage, so it is not rolled back with the caller's transaction.
 6. The rows: the notification, its texts and mentions, and one pending
    delivery per channel the type allows.
 
