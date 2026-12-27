@@ -46,6 +46,18 @@ public sealed class WorkflowGuideHostTests
         "0197f000-0000-7000-8000-000000000002"
     );
 
+    private static readonly Guid Stranger = Guid.Parse(
+        "0197f000-0000-7000-8000-000000000003"
+    );
+
+    [Fact]
+    public void ACallerWithoutACompanySharesNoScope()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            new ClaimsPrincipal(new ClaimsIdentity()).Company()
+        );
+    }
+
     [Fact]
     public async Task TheExampleSeedsMovesATicketAndShowsItsButtons()
     {
@@ -84,13 +96,15 @@ public sealed class WorkflowGuideHostTests
         await using (HelpdeskDb db = await databases.CreateDbContextAsync())
         {
             await db.Database.EnsureCreatedAsync();
-            db.Add(
+            db.AddRange(
+                new Agent { Id = Anna, CompanyId = "acme" },
                 new Agent
                 {
                     Id = Bruno,
                     CompanyId = "acme",
                     MayClose = true,
-                }
+                },
+                new Agent { Id = Stranger, CompanyId = "other" }
             );
             await db.SaveChangesAsync();
         }
@@ -101,13 +115,26 @@ public sealed class WorkflowGuideHostTests
         client.DefaultRequestHeaders.Add("X-User", Anna.ToString());
         using HttpResponseMessage created = await client.PostAsJsonAsync(
             "/api/tickets",
-            new NewTicket("Printer on fire", Anna, "carla@example.test")
+            new NewTicket("Printer on fire", Anna)
         );
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         Guid id = (await created.Content.ReadFromJsonAsync<JsonElement>())
             .GetProperty("id")
             .GetGuid();
         string ticket = "/api/tickets/" + id;
+        using HttpResponseMessage foreign = await client.PostAsJsonAsync(
+            "/api/tickets",
+            new NewTicket("Printer on fire", Stranger)
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, foreign.StatusCode);
+        await using (HelpdeskDb db = await databases.CreateDbContextAsync())
+        {
+            // The address was confirmed.
+            Ticket confirmed = await db.Tickets.SingleAsync();
+            Assert.Null(confirmed.RequesterEmail);
+            confirmed.RequesterEmail = "carla@example.test";
+            await db.SaveChangesAsync();
+        }
 
         // Bruno may close by permission, and Anna, the assignee, is told.
         client.DefaultRequestHeaders.Remove("X-User");
@@ -161,11 +188,12 @@ public sealed class WorkflowGuideHostTests
         view = await client.GetFromJsonAsync<JsonElement>(ticket + "/workflow");
         Assert.Equal(["reopen True "], Buttons(view));
 
-        using HttpResponseMessage answered = await client.PostAsync(
-            ticket + "/customer-answers",
-            null
+        await HelpdeskApp.CustomerAnsweredAsync(
+            app.Services,
+            "acme",
+            id,
+            default
         );
-        Assert.Equal(HttpStatusCode.NoContent, answered.StatusCode);
         using HttpResponseMessage renamed = await client.PutAsJsonAsync(
             ticket + "/subject",
             new RenameTicket("Printer still on fire")
@@ -458,7 +486,11 @@ internal sealed class HelpdeskInbox(IDbContextFactory<HelpdeskDb> databases)
 internal static class Caller
 {
     public static string Company(this ClaimsPrincipal user) =>
-        user.FindFirstValue("company") ?? "";
+        user.FindFirstValue("company") is { Length: > 0 } company
+            ? company
+            : throw new InvalidOperationException(
+                "The caller belongs to no company."
+            );
 
     public static PermissionActor Actor(this ClaimsPrincipal user) =>
         new(
@@ -468,11 +500,7 @@ internal static class Caller
         );
 }
 
-internal sealed record NewTicket(
-    string Subject,
-    Guid? AssigneeId,
-    string? RequesterEmail
-);
+internal sealed record NewTicket(string Subject, Guid? AssigneeId);
 
 internal sealed record MoveTicket(string Transition, string? Resolution);
 
@@ -652,6 +680,49 @@ internal static class HelpdeskApp
             );
     }
 
+    // The customer answered. The code that stored the answer calls this, such as your mail intake or a job. It is no
+    // route: a trigger does not ask who.
+    public static async Task CustomerAnsweredAsync(
+        IServiceProvider services,
+        string companyId,
+        Guid ticketId,
+        CancellationToken cancellationToken
+    )
+    {
+        await using AsyncServiceScope scope = services.CreateAsyncScope();
+        // A context of its own, so that the ticket is read after the answer was saved.
+        HelpdeskDb db = scope.ServiceProvider.GetRequiredService<HelpdeskDb>();
+        Ticket? ticket = await db.Tickets.SingleOrDefaultAsync(
+            t => t.Id == ticketId && t.CompanyId == companyId,
+            cancellationToken
+        );
+        if (ticket is null)
+        {
+            return;
+        }
+        using IDisposable actor = scope
+            .ServiceProvider.GetRequiredService<IAuditScope>()
+            .RunAs(new AuditActor("job:answers", AuditActorKind.Service));
+        IWorkflows workflows =
+            scope.ServiceProvider.GetRequiredService<IWorkflows>();
+        WorkflowMove? move = await workflows.TriggerAsync(
+            db,
+            ticket,
+            "customer-answered",
+            new PermissionActor(
+                "helpdesk",
+                "answers",
+                PermissionActorKind.Workload
+            ),
+            cancellationToken
+        );
+        if (move is not null)
+        {
+            // Workflows.Changed when somebody moved the ticket first: call this again.
+            await workflows.SaveAsync(db, cancellationToken);
+        }
+    }
+
     private static void MapTickets(WebApplication app)
     {
         RouteGroupBuilder tickets = app.MapGroup("/api/tickets");
@@ -669,12 +740,25 @@ internal static class HelpdeskApp
                 CancellationToken cancellationToken
             ) =>
             {
+                string company = user.Company();
+                // The assignee may close the ticket, so it is an agent of this company.
+                if (
+                    body.AssigneeId is { } assignee
+                    && !await db.Agents.AnyAsync(
+                        agent =>
+                            agent.Id == assignee && agent.CompanyId == company,
+                        cancellationToken
+                    )
+                )
+                {
+                    return Results.BadRequest();
+                }
+                // RequesterEmail stays null: your code sets it when the address is confirmed.
                 Ticket ticket = new()
                 {
-                    CompanyId = user.Company(),
+                    CompanyId = company,
                     Subject = body.Subject,
                     AssigneeId = body.AssigneeId,
-                    RequesterEmail = body.RequesterEmail,
                     TimerRunning = true,
                 };
                 db.Add(ticket);
@@ -751,53 +835,6 @@ internal static class HelpdeskApp
                     cancellationToken
                 );
                 await workflows.SaveAsync(db, cancellationToken);
-                return Results.NoContent();
-            }
-        );
-
-        // The customer answered: save the answer, then report it.
-        tickets.MapPost(
-            "/{id:guid}/customer-answers",
-            async (
-                Guid id,
-                ClaimsPrincipal user,
-                IDbContextFactory<HelpdeskDb> databases,
-                IWorkflows workflows,
-                IAuditScope audit,
-                CancellationToken cancellationToken
-            ) =>
-            {
-                // Here your code saves the answer.
-
-                // Then it reads the ticket again, in a context of its own.
-                await using HelpdeskDb db =
-                    await databases.CreateDbContextAsync(cancellationToken);
-                Ticket? ticket = await db.Tickets.SingleOrDefaultAsync(
-                    t => t.Id == id && t.CompanyId == user.Company(),
-                    cancellationToken
-                );
-                if (ticket is null)
-                {
-                    return Results.NotFound();
-                }
-                using IDisposable actor = audit.RunAs(
-                    new AuditActor("job:answers", AuditActorKind.Service)
-                );
-                WorkflowMove? move = await workflows.TriggerAsync(
-                    db,
-                    ticket,
-                    "customer-answered",
-                    new PermissionActor(
-                        "helpdesk",
-                        "answers",
-                        PermissionActorKind.Workload
-                    ),
-                    cancellationToken
-                );
-                if (move is not null)
-                {
-                    await workflows.SaveAsync(db, cancellationToken);
-                }
                 return Results.NoContent();
             }
         );

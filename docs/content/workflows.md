@@ -57,6 +57,9 @@ Tasselli cannot decide these for you:
   you give the management of users.
 - **What a workflow may read.** Whoever draws can learn every declared field,
   for example by watching where a button appears.
+- **Who may assign.** With `{ "person": "assignee" }` in `who`, whoever may set
+  the assignee also decides who may close. Check that the assignee belongs to
+  the tenant.
 - **Who may call `PlaceAsync`**, which sets a state without any rule.
 - **Which address is confirmed.** Return null from `Address` until it is, or
   anyone who opens a ticket with the address of another person makes your
@@ -355,7 +358,11 @@ internal sealed class HelpdeskInbox(IDbContextFactory<HelpdeskDb> databases)
 internal static class Caller
 {
     public static string Company(this ClaimsPrincipal user) =>
-        user.FindFirstValue("company") ?? "";
+        user.FindFirstValue("company") is { Length: > 0 } company
+            ? company
+            : throw new InvalidOperationException(
+                "The caller belongs to no company."
+            );
 
     public static PermissionActor Actor(this ClaimsPrincipal user) =>
         new(
@@ -365,11 +372,7 @@ internal static class Caller
         );
 }
 
-internal sealed record NewTicket(
-    string Subject,
-    Guid? AssigneeId,
-    string? RequesterEmail
-);
+internal sealed record NewTicket(string Subject, Guid? AssigneeId);
 
 internal sealed record MoveTicket(string Transition, string? Resolution);
 
@@ -556,6 +559,49 @@ internal static class HelpdeskApp
             );
     }
 
+    // The customer answered. The code that stored the answer calls this, such as your mail intake or a job. It is no
+    // route: a trigger does not ask who.
+    public static async Task CustomerAnsweredAsync(
+        IServiceProvider services,
+        string companyId,
+        Guid ticketId,
+        CancellationToken cancellationToken
+    )
+    {
+        await using AsyncServiceScope scope = services.CreateAsyncScope();
+        // A context of its own, so that the ticket is read after the answer was saved.
+        HelpdeskDb db = scope.ServiceProvider.GetRequiredService<HelpdeskDb>();
+        Ticket? ticket = await db.Tickets.SingleOrDefaultAsync(
+            t => t.Id == ticketId && t.CompanyId == companyId,
+            cancellationToken
+        );
+        if (ticket is null)
+        {
+            return;
+        }
+        using IDisposable actor = scope
+            .ServiceProvider.GetRequiredService<IAuditScope>()
+            .RunAs(new AuditActor("job:answers", AuditActorKind.Service));
+        IWorkflows workflows =
+            scope.ServiceProvider.GetRequiredService<IWorkflows>();
+        WorkflowMove? move = await workflows.TriggerAsync(
+            db,
+            ticket,
+            "customer-answered",
+            new PermissionActor(
+                "helpdesk",
+                "answers",
+                PermissionActorKind.Workload
+            ),
+            cancellationToken
+        );
+        if (move is not null)
+        {
+            // Workflows.Changed when somebody moved the ticket first: call this again.
+            await workflows.SaveAsync(db, cancellationToken);
+        }
+    }
+
     private static void MapTickets(WebApplication app)
     {
         RouteGroupBuilder tickets = app.MapGroup("/api/tickets");
@@ -573,12 +619,25 @@ internal static class HelpdeskApp
                 CancellationToken cancellationToken
             ) =>
             {
+                string company = user.Company();
+                // The assignee may close the ticket, so it is an agent of this company.
+                if (
+                    body.AssigneeId is { } assignee
+                    && !await db.Agents.AnyAsync(
+                        agent =>
+                            agent.Id == assignee && agent.CompanyId == company,
+                        cancellationToken
+                    )
+                )
+                {
+                    return Results.BadRequest();
+                }
+                // RequesterEmail stays null: your code sets it when the address is confirmed.
                 Ticket ticket = new()
                 {
-                    CompanyId = user.Company(),
+                    CompanyId = company,
                     Subject = body.Subject,
                     AssigneeId = body.AssigneeId,
-                    RequesterEmail = body.RequesterEmail,
                     TimerRunning = true,
                 };
                 db.Add(ticket);
@@ -655,53 +714,6 @@ internal static class HelpdeskApp
                     cancellationToken
                 );
                 await workflows.SaveAsync(db, cancellationToken);
-                return Results.NoContent();
-            }
-        );
-
-        // The customer answered: save the answer, then report it.
-        tickets.MapPost(
-            "/{id:guid}/customer-answers",
-            async (
-                Guid id,
-                ClaimsPrincipal user,
-                IDbContextFactory<HelpdeskDb> databases,
-                IWorkflows workflows,
-                IAuditScope audit,
-                CancellationToken cancellationToken
-            ) =>
-            {
-                // Here your code saves the answer.
-
-                // Then it reads the ticket again, in a context of its own.
-                await using HelpdeskDb db =
-                    await databases.CreateDbContextAsync(cancellationToken);
-                Ticket? ticket = await db.Tickets.SingleOrDefaultAsync(
-                    t => t.Id == id && t.CompanyId == user.Company(),
-                    cancellationToken
-                );
-                if (ticket is null)
-                {
-                    return Results.NotFound();
-                }
-                using IDisposable actor = audit.RunAs(
-                    new AuditActor("job:answers", AuditActorKind.Service)
-                );
-                WorkflowMove? move = await workflows.TriggerAsync(
-                    db,
-                    ticket,
-                    "customer-answered",
-                    new PermissionActor(
-                        "helpdesk",
-                        "answers",
-                        PermissionActorKind.Workload
-                    ),
-                    cancellationToken
-                );
-                if (move is not null)
-                {
-                    await workflows.SaveAsync(db, cancellationToken);
-                }
                 return Results.NoContent();
             }
         );
@@ -904,9 +916,12 @@ An entity moves once for each save. A second move before the save throws
 `SaveAsync` turns a conflict into `Workflows.Changed` only when the conflict is
 on an entity you moved in that context. In a serializable or snapshot
 transaction the database refuses the later save itself, as a
-`DbUpdateException`. Inside a transaction of yours, `SaveAsync` needs
-savepoints: it refuses to save moves when `AutoSavepointsEnabled` is false, or
-on SQL Server with MARS.
+`DbUpdateException`. A move is saved only where a failed save takes back every
+row, so begin a transaction of yours with `Database.BeginTransaction`.
+`SaveAsync` and `SaveChangesAsync` throw `InvalidOperationException` when
+`AutoSavepointsEnabled` is false, on SQL Server with `MultipleActiveResultSets`,
+in a `TransactionScope`, after `Database.EnlistTransaction`, and with
+`AutoTransactionBehavior.Never` and no transaction.
 
 The state is the concurrency token, so it does not cover the rest of the row:
 somebody can empty the resolution between the check of the conditions and the
@@ -1009,12 +1024,13 @@ in the order drawn.
 | `action` | Runs your `IWorkflowAction`, with the parameters the administrator chose |
 
 - **Notifications.** There is one publication for each person and each role, so
-  someone named and also in the role gets two. The person who made the move
-  gets none. The type has `PublisherTexts`, and a role is a group of your
+  someone named and also in the role gets two. The person who made the move gets
+  none. The type has `PublisherTexts`, and a role is a group of your
   `IInboxAccess`. One `notify` reaches at most 1,000 persons; more makes the
   move fail with `InvalidOperationException`, so use a role for a large group.
-  The notifications of a move do not spend
-  `NotificationOptions.PublishBudget`.
+  The notifications of a move do not spend `NotificationOptions.PublishBudget`.
+  A move publishes with the writer of Tasselli: an `INotificationWriter` that
+  you replaced or decorated does not see it.
 - **Mail.** `Mail` can adjust each item, for example to choose the sender. A
   `SupersedeKey` makes the move fail: it would replace an earlier mail even
   when the move does not commit.
@@ -1065,12 +1081,13 @@ context returned to a pool starts clean.
 ## Triggers, and why the order matters
 
 Your code cannot know the transitions somebody drew, so it reports what
-happened, and the administrator decides which transition answers. A trigger
-does not ask `who`: your code decided. Conditions still apply. Of several
-transitions from a state that answer to one trigger, the first whose conditions
-are met is made; one that cannot be checked throws `Workflows.Broken` and stops
-the search. A trigger the kind does not declare throws
-`InvalidOperationException`.
+happened, and the administrator decides which transition answers. A trigger does
+not ask `who`: your code decided. Whoever can make your code report a trigger
+passes `who`, so report it from the mail intake or a job, not from a route that
+any person can call. Conditions still apply. Of several transitions from a state
+that answer to one trigger, the first whose conditions are met is made; one that
+cannot be checked throws `Workflows.Broken` and stops the search. A trigger the
+kind does not declare throws `InvalidOperationException`.
 
 **Save the fact first, then read the entity again and report it.** With a
 ticket read before the answer was saved, the trigger could find nothing to do
