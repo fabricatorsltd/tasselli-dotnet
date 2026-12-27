@@ -127,7 +127,12 @@ Con queste opzioni:
   Un utente senza fattore viene trattato come se per questo login fosse richiesta
   l'MFA: una sessione con restrizioni SetupRequired, oppure
   `Authentication.MfaSetupRequired` quando `RestrictSetupRequiredSessions` è
-  disattivato.
+  disattivato. Nella sessione con restrizioni basta la password per registrare il
+  primo fattore, anche da fuori ufficio. Con `Mfa.RestrictSetupRequiredSessions`
+  disattivato, e l'MFA non richiesta da `Mfa.Required` o da un ruolo, una persona
+  senza fattore accede solo dall'ufficio, e registra il fattore da quella sessione.
+  L'impostazione decide sui login: una sessione già aperta può registrarlo da
+  ovunque venga usata.
 - Un utente con il ruolo `admin` viene rifiutato fuori dall'ufficio, al login e
   alla verifica rafforzata. Al login il rifiuto arriva dopo il secondo fattore, o
   sembra una password errata per un utente che non ne ha uno.
@@ -1865,7 +1870,8 @@ audit e di dettaglio, come fa per ogni tabella di audit. Vedi
   MultiFactor, e una sessione avviata con un codice di recupero ha garanzia
   Recovery. Una persona che ha perso ogni fattore accede con un codice di recupero
   da dentro una zona, oppure ottiene un reset dallo staff. Un soggetto senza
-  fattore può comunque registrare un primo fattore da qualsiasi luogo.
+  fattore può comunque registrare un primo fattore da ogni sua sessione, ovunque
+  venga usata.
 - **Le route che solo accettano sono punti di verifica rafforzata.** Le route di
   registrazione dei fattori, di rimozione dei fattori e dei codici di recupero
   dichiarano il solo `AcceptTasselliStepUp`, quindi sono anch'esse punti

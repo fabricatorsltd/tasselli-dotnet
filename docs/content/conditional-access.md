@@ -117,7 +117,12 @@ With these options:
 - A user signing in from anywhere else matches `mfa-outside-office`. A user
   without a factor is treated as MFA required for this login: a restricted
   setup session, or `Authentication.MfaSetupRequired` when
-  `RestrictSetupRequiredSessions` is off.
+  `RestrictSetupRequiredSessions` is off. In the setup session the password alone
+  enrolls the first factor, from outside the office too. With
+  `Mfa.RestrictSetupRequiredSessions` off, and MFA not required by `Mfa.Required` or a
+  role, a person without a factor signs in only from the office, and enrolls the
+  factor from that session. The setting decides about logins: a session that is
+  already open can enroll from wherever it is used.
 - A user with the `admin` role is refused outside the office, at login and at
   step-up. At login the refusal comes after the second factor, or looks like a
   wrong password for a user without one.
@@ -1724,7 +1729,7 @@ subject, and keeps audit and detail rows, as it does for every audit table. See
   asks MultiFactor, and a session started with a recovery code has Recovery
   assurance. A person who lost every factor signs in with a recovery code from
   inside a zone, or gets a staff reset. A subject with no factor can still enroll a
-  first factor from anywhere.
+  first factor from any session it has, wherever that session is used.
 - **Accept-only routes are step-up points.** The factor enrollment, factor removal
   and recovery code routes declare `AcceptTasselliStepUp` alone, so they are
   `StepUp` points too. In an impersonation session a staff `Deny` answers 403
