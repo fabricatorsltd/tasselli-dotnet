@@ -701,8 +701,11 @@
 - Una richiesta di un link di reset o di accesso conta sul limite della rete anche
   quando il login non può esistere, per esempio se è vuoto, e può allora rispondere
   429.
-- Un login con password rifiutato perché ogni verifica è occupata restituisce i suoi
-  tentativi, tranne quello della rete.
+- Un login, un cambio o una riautenticazione con password rifiutati perché ogni
+  verifica è occupata restituiscono i tentativi, tranne quello della rete.
+- Un accesso con un provider fisso prosegue quando il nodo che lo ha iniziato ha
+  l'orologio avanti fino a 30 secondi. Note di aggiornamento: nessuna modifica da
+  fare.
 - Aggiunta `PasswordCredentialOptions.ResetRequiresPassword`, da attivare: un account
   senza password, come uno che accede solo con una passkey, non riceve link di reset.
 - `Email.Create` rifiuta i caratteri di controllo e invisibili, un a capo finale e

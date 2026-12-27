@@ -640,8 +640,10 @@
   Call `RevokeForSubjectAsync(subject)` too, after your code moved the address.
 - A request for a reset or login link counts on the network limit also when the login
   cannot exist, for example an empty one, and can then answer 429.
-- A password login that is refused because every verification is busy gives back its
-  attempts, except the one of the network.
+- A password login, change or reauthentication refused because every verification is
+  busy gives back its attempts, except the one of the network.
+- A sign-in through a fixed provider goes on when the node that began it has a clock
+  up to 30 seconds ahead. Upgrade notes: no change to make.
 - Add `PasswordCredentialOptions.ResetRequiresPassword`, opt-in: an account without a
   password, such as one that signs in only with a passkey, gets no reset link.
 - `Email.Create` refuses control and invisible characters, a final line break and
