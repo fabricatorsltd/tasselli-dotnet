@@ -858,7 +858,8 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   the database, such as a time-stamping authority or write-once storage. The
   receipt is saved in `ExternalReceipt`. Tasselli ships no anchor. Without one,
   removal of the newest entries and the head is not detectable beyond the last
-  checkpoint someone kept elsewhere.
+  checkpoint someone kept elsewhere, and the hosted sealer says so in an
+  information log when it starts.
 - The hosted sealer also runs maintenance every `MaintenanceInterval` (1 day),
   also when a chain fails (then again after `OrphanAge`, when that is shorter): it
   reports orphaned entries
@@ -866,7 +867,9 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   removes pending rows that match no entry (`tasselli.audit.pending_rejected`),
   whatever their date. Both leave the last `OrphanAge` (1 hour) alone. An entry
   and its pending row are written by one transaction, so a transaction still open
-  never looks like either. After a pending row was deleted by hand, call
+  never looks like either. An orphan is counted at each run until it is older than
+  `OrphanWindow`, then no more: raise the value once, also to years, to look at older
+  entries. After a pending row was deleted by hand, call
   `AuditTrailMaintenance<TContext>.RequeueOrphansAsync` to re-insert it. The
   orphan count and the requeue run on the application factory, or on the
   `maintenanceContextFactory` passed to `AddTasselliAuditSealer`; the cleanup

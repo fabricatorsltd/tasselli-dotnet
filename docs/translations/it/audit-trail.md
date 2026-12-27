@@ -919,7 +919,7 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   storage write-once. La ricevuta viene salvata in `ExternalReceipt`. Tasselli
   non fornisce nessun anchor. Senza, la rimozione delle voci più recenti e della
   testa non è rilevabile oltre l'ultimo checkpoint che qualcuno ha conservato
-  altrove.
+  altrove, e il sealer ospitato lo dice in un log informativo quando parte.
 - Il sealer ospitato esegue anche la manutenzione ogni `MaintenanceInterval` (1
   giorno), anche quando una chain fallisce (allora di nuovo dopo `OrphanAge`, quando
   è più breve): segnala le voci orfane
@@ -928,7 +928,9 @@ builder.Services.AddTasselliAuditSealer<AppDbContext>(
   (`tasselli.audit.pending_rejected`), qualunque sia la loro data. Entrambe le
   operazioni lasciano stare l'ultima `OrphanAge` (1 ora). Una voce e la sua riga
   pending sono scritte da una sola transazione, quindi una transazione ancora
-  aperta non sembra mai né l'una né l'altra cosa. Dopo che una riga pending è stata
+  aperta non sembra mai né l'una né l'altra cosa. Un'orfana viene contata a ogni
+  esecuzione finché non è più vecchia di `OrphanWindow`, poi non più: alza il valore
+  una volta, anche ad anni, per guardare voci più vecchie. Dopo che una riga pending è stata
   cancellata a mano, chiama `AuditTrailMaintenance<TContext>.RequeueOrphansAsync`
   per reinserirla. Il conteggio degli orfani e la rimessa in coda usano la
   factory dell'applicazione, oppure la `maintenanceContextFactory` passata ad

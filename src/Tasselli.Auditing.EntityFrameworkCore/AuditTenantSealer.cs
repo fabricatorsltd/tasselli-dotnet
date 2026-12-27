@@ -106,6 +106,7 @@ public sealed class AuditTenantSealer : BackgroundService
     private readonly AuditChainSealer _sealer;
     private readonly ChainFailureLog _failures;
     private readonly long _started;
+    private readonly bool _anchored;
 
     /// <summary>Unique per sealer instance; the lease owner.</summary>
     public string Owner { get; } =
@@ -135,6 +136,8 @@ public sealed class AuditTenantSealer : BackgroundService
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(logger);
+        IAuditCheckpointAnchor[] kept = [.. anchors];
+        _anchored = kept.Length > 0;
         _router = router;
         _targets = [.. targets];
         _turns = [.. _targets.Select(_ => new SealingTurns())];
@@ -152,7 +155,7 @@ public sealed class AuditTenantSealer : BackgroundService
         _sealer = new AuditChainSealer(
             _options.Settings(),
             signer,
-            anchors,
+            kept,
             clock,
             keys?.Keys
         );
@@ -236,6 +239,7 @@ public sealed class AuditTenantSealer : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using OldestPendingAge ages = Ages;
+        SealingTargets.LogAnchors(_logger, _anchored);
         Task targets =
             _targets.Length == 0 && _maintenance.Length == 0
                 ? Task.CompletedTask

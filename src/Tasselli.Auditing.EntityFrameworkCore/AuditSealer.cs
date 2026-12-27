@@ -128,6 +128,7 @@ public sealed class AuditSealer(
         .. targets.Select(_ => new SealingTurns()),
     ];
     private readonly IAuditMaintenance[] _maintenance = [.. maintenance];
+    private readonly bool _anchored = anchors.Any();
     private readonly AuditChainSealer _sealer = new(
         options.Value.Settings(),
         signer,
@@ -190,6 +191,7 @@ public sealed class AuditSealer(
     {
         AuditSealerOptions settings = options.Value;
         using OldestPendingAge ages = Ages;
+        SealingTargets.LogAnchors(logger, _anchored);
         CheckpointScanGate[] scans =
         [
             .. _targets.Select(_ => new CheckpointScanGate()),
@@ -594,6 +596,18 @@ internal static class SealingTargets
     // Failures in a row that end a page of checkpoints: the cause is then
     // likely not a chain but what all share, such as the signer.
     public const int MostFailures = 3;
+
+    // Once at the start of a hosted sealer. Checkpoints kept by hand serve as
+    // well as an anchor, so it is no warning.
+    public static void LogAnchors(ILogger logger, bool anchored)
+    {
+        if (!anchored)
+        {
+            logger.LogInformation(
+                "No IAuditCheckpointAnchor is registered: checkpoints removed from the database are missed unless copies of them are kept elsewhere and given to the verification."
+            );
+        }
+    }
 
     // The most skipped or late chains a page makes room for.
     private const int MostSkipped = 10_000;

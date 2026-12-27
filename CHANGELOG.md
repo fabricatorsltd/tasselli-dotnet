@@ -657,8 +657,8 @@
   your verifier follows it, change it and the app; it can accept both for a while.
 - The audit trail compares the keys of owners as EF Core does, and keeps the entry of
   an insert when another interceptor saves again.
-- An audit CSV leaves entries out only for a retirement your keys verify, and marks
-  every formula; `AuditChainVerifier.VerifyAsync` reports unsigned entries.
+- An audit CSV skips only entries under a verified retirement and marks every formula.
+  Upgrade note: `AuditChainVerifier.VerifyAsync` reports unsigned entries.
 
 ## 0.39.2 (2026-12-24)
 
