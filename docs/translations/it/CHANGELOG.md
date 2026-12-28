@@ -853,6 +853,9 @@
 - La modifica, l'attivazione e la disattivazione di un'iscrizione webhook leggono il
   risultato prima del commit: se quella lettura fallisce non cambia nulla e la chiamata si
   può ripetere.
+- Su SQL Server la creazione di un'iscrizione webhook e l'aggiunta di una chiave API non
+  lasciano più la connessione del pool a `SERIALIZABLE`, dove le letture successive
+  dell'host potevano tenere più lock del necessario.
 
 ## 0.39.2 (2026-12-24)
 

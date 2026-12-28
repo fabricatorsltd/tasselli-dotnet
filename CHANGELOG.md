@@ -767,6 +767,9 @@
   Tasselli repeats after a deadlock.
 - Updating, enabling or disabling a webhook subscription reads the result before the
   commit: when that read fails, nothing is changed and the call can be repeated.
+- On SQL Server, creating a webhook subscription or adding an API key no longer leaves the
+  pooled connection at `SERIALIZABLE`, where later reads of the host could hold more locks
+  than they need.
 
 ## 0.39.2 (2026-12-24)
 

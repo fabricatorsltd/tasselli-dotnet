@@ -120,6 +120,36 @@ public sealed class WebhookManagementTests
     public Task ServerConcurrentCreatesNeverPassTheLimit() =>
         CreateRaceAsync(true);
 
+    // The connection goes back to the pool of the host as it came, also after
+    // a refused create.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task ServerACreateLeavesNoStricterIsolationInThePool()
+    {
+        if (!TestServer.UsesSqlServer)
+        {
+            return;
+        }
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(
+                server: true,
+                configure: options => options.MaximumSubscriptionsPerScope = 1
+            );
+        IWebhookSubscriptions service = Service(fixture);
+        await service.CreateAsync("tenant", Request(), default);
+        Assert.All(
+            await PooledIsolation.LevelsAsync(() => fixture.Open()),
+            level => Assert.Equal(PooledIsolation.ReadCommitted, level)
+        );
+
+        await Assert.ThrowsAsync<WebhookException>(() =>
+            service.CreateAsync("tenant", Request(), default)
+        );
+        Assert.All(
+            await PooledIsolation.LevelsAsync(() => fixture.Open()),
+            level => Assert.Equal(PooledIsolation.ReadCommitted, level)
+        );
+    }
+
     [Fact]
     public Task ConcurrentCreatesWithOneRequestKeyMakeOneSubscription() =>
         RequestKeyRaceAsync(false);

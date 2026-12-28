@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -65,14 +66,6 @@ public sealed class EfApiConsumerStore<TContext>(
         IExecutionStrategy strategy = strategyContext.Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async () =>
         {
-            using TransactionScope transaction = new(
-                TransactionScopeOption.Required,
-                new TransactionOptions
-                {
-                    IsolationLevel = IsolationLevel.Serializable,
-                    Timeout = TransactionManager.DefaultTimeout,
-                },
-                TransactionScopeAsyncFlowOption.Enabled);
             await using TContext context = await factory.CreateDbContextAsync(cancellationToken);
             // Kept open: a connection reopened here can be another one, and SQL Server then
             // asks for a distributed transaction, which only Windows has.
@@ -80,29 +73,15 @@ public sealed class EfApiConsumerStore<TContext>(
             {
                 await context.Database.OpenConnectionAsync(cancellationToken);
             }
-            bool consumerEnabled = await consumerSetSelector(context).AnyAsync(
-                consumer => consumer.Id == key.ConsumerId && consumer.Enabled,
-                cancellationToken);
-            if (!consumerEnabled)
-            {
-                return false;
-            }
 
-            DbSet<ApiKeyRecord> keys = keySetSelector(context);
-            int activeCount = await keys.CountAsync(
-                candidate => candidate.ConsumerId == key.ConsumerId
-                    && candidate.RevokedUtc == null
-                    && candidate.ExpiresUtc > nowUtc,
-                cancellationToken);
-            if (activeCount >= maximumActiveKeys)
+            try
             {
-                return false;
+                return await TryAddKeyAsync(context, key, maximumActiveKeys, nowUtc, cancellationToken);
             }
-
-            await keys.AddAsync(key, cancellationToken);
-            await context.SaveChangesAsync(cancellationToken);
-            transaction.Complete();
-            return true;
+            finally
+            {
+                await RestoreIsolationAsync(context);
+            }
         });
     }
 
@@ -149,6 +128,71 @@ public sealed class EfApiConsumerStore<TContext>(
         }
 
         await context.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<bool> TryAddKeyAsync(
+        TContext context,
+        ApiKeyRecord key,
+        int maximumActiveKeys,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        using TransactionScope transaction = new(
+            TransactionScopeOption.Required,
+            new TransactionOptions
+            {
+                IsolationLevel = IsolationLevel.Serializable,
+                Timeout = TransactionManager.DefaultTimeout,
+            },
+            TransactionScopeAsyncFlowOption.Enabled);
+        bool consumerEnabled = await consumerSetSelector(context).AnyAsync(
+            consumer => consumer.Id == key.ConsumerId && consumer.Enabled,
+            cancellationToken);
+        if (!consumerEnabled)
+        {
+            return false;
+        }
+
+        DbSet<ApiKeyRecord> keys = keySetSelector(context);
+        int activeCount = await keys.CountAsync(
+            candidate => candidate.ConsumerId == key.ConsumerId
+                && candidate.RevokedUtc == null
+                && candidate.ExpiresUtc > nowUtc,
+            cancellationToken);
+        if (activeCount >= maximumActiveKeys)
+        {
+            return false;
+        }
+
+        await keys.AddAsync(key, cancellationToken);
+        await context.SaveChangesAsync(cancellationToken);
+        transaction.Complete();
+        return true;
+    }
+
+    // SQL Server keeps the level of a transaction on the pooled connection, and the next
+    // reads of the host would be serializable: the last transaction sets it back. Inside a
+    // transaction of the host the level is the host's.
+    private static async Task RestoreIsolationAsync(TContext context)
+    {
+        if (Transaction.Current is not null
+            || context.Database.ProviderName?.EndsWith(".SqlServer", StringComparison.Ordinal) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            // Not with the token of the caller: a cancelled call leaves the level too.
+            await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(
+                System.Data.IsolationLevel.ReadCommitted,
+                CancellationToken.None);
+        }
+        catch (Exception error) when (error is DbException or InvalidOperationException)
+        {
+            // A broken connection never goes back to the pool, and the outcome of the call
+            // counts more.
+        }
     }
 
     private async Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadSnapshotAsync(

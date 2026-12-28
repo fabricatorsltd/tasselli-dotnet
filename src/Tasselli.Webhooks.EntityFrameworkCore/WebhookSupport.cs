@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Data;
+using System.Data.Common;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -149,6 +151,69 @@ internal static class WebhookStrategy
         IExecutionStrategy strategy =
             context.Database.CreateExecutionStrategy();
         return strategy.RetriesOnFailure ? strategy.ExecuteAsync(unit) : unit();
+    }
+
+    // One attempt in a serializable transaction. SQL Server keeps that level on
+    // the pooled connection, and the next reads of the host would run with it:
+    // the last transaction on the connection sets it back.
+    public static async Task<T> SerializableAsync<T>(
+        DbContext context,
+        Func<IDbContextTransaction, Task<T>> attempt,
+        CancellationToken cancellationToken
+    )
+    {
+        // Kept open, so that the last transaction runs on the same connection.
+        bool relational = context.Database.IsRelational();
+        if (relational)
+        {
+            await context.Database.OpenConnectionAsync(cancellationToken);
+        }
+        try
+        {
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(
+                    IsolationLevel.Serializable,
+                    cancellationToken
+                );
+            return await attempt(transaction);
+        }
+        finally
+        {
+            await ReadCommittedAsync(context);
+            if (relational)
+            {
+                await context.Database.CloseConnectionAsync();
+            }
+        }
+    }
+
+    private static async Task ReadCommittedAsync(DbContext context)
+    {
+        if (
+            context.Database.ProviderName?.EndsWith(
+                ".SqlServer",
+                StringComparison.Ordinal
+            ) != true
+        )
+        {
+            return;
+        }
+        try
+        {
+            // Not with the token of the caller: a cancelled call leaves the
+            // level too.
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(
+                    IsolationLevel.ReadCommitted,
+                    CancellationToken.None
+                );
+        }
+        catch (Exception error)
+            when (error is DbException or InvalidOperationException)
+        {
+            // A broken connection never goes back to the pool, and the
+            // outcome of the attempt counts more.
+        }
     }
 }
 

@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -1019,71 +1018,72 @@ internal sealed partial class EfWebhookSubscriptions(
                 // A retrying execution strategy runs one attempt again, from
                 // a cleared tracker; the attempts keep their count and their
                 // Conflict.
-                bool stored = await WebhookStrategy.RunAsync(
-                    context,
-                    async () =>
-                    {
-                        context.ChangeTracker.Clear();
-                        await using IDbContextTransaction transaction =
-                            await context.Database.BeginTransactionAsync(
-                                IsolationLevel.Serializable,
-                                cancellationToken
-                            );
-                        try
-                        {
-                            created = keyed
-                                ? await RepeatedAsync(
-                                    context,
-                                    scope,
-                                    id,
-                                    request,
-                                    issued,
-                                    cancellationToken
-                                )
-                                : null;
-                            if (created is not null)
-                            {
-                                return true;
-                            }
-                            issued = await InsertAsync(
-                                context,
-                                database,
-                                scope,
-                                id,
-                                actor,
-                                now,
-                                request,
-                                checkedRequest,
-                                cancellationToken
-                            );
-                            // Read before the commit: SQL Server can pick
-                            // this read as the victim of a deadlock too, and
-                            // here the attempt runs again.
-                            WebhookSubscription subscription = await ReadAsync(
-                                context,
-                                scope,
-                                id,
-                                cancellationToken
-                            )
-                                ?? throw new WebhookException(
-                                    WebhookErrors.NotFound
-                                );
-                            await transaction.CommitAsync(cancellationToken);
-                            created = new(subscription, issued);
-                            return true;
-                        }
-                        catch (Exception error) when (LostCreate(error))
+                bool stored = await WebhookStrategy.RunAsync(context, () =>
+                    WebhookStrategy.SerializableAsync(
+                        context,
+                        async transaction =>
                         {
                             context.ChangeTracker.Clear();
-                            if (attempt >= CreateAttempts)
+                            try
                             {
-                                throw new WebhookException(
-                                    WebhookErrors.Conflict
+                                created = keyed
+                                    ? await RepeatedAsync(
+                                        context,
+                                        scope,
+                                        id,
+                                        request,
+                                        issued,
+                                        cancellationToken
+                                    )
+                                    : null;
+                                if (created is not null)
+                                {
+                                    return true;
+                                }
+                                issued = await InsertAsync(
+                                    context,
+                                    database,
+                                    scope,
+                                    id,
+                                    actor,
+                                    now,
+                                    request,
+                                    checkedRequest,
+                                    cancellationToken
                                 );
+                                // Read before the commit: SQL Server can pick
+                                // this read as the victim of a deadlock too, and
+                                // here the attempt runs again.
+                                WebhookSubscription subscription =
+                                    await ReadAsync(
+                                        context,
+                                        scope,
+                                        id,
+                                        cancellationToken
+                                    )
+                                    ?? throw new WebhookException(
+                                        WebhookErrors.NotFound
+                                    );
+                                await transaction.CommitAsync(
+                                    cancellationToken
+                                );
+                                created = new(subscription, issued);
+                                return true;
                             }
-                            return false;
-                        }
-                    }
+                            catch (Exception error) when (LostCreate(error))
+                            {
+                                context.ChangeTracker.Clear();
+                                if (attempt >= CreateAttempts)
+                                {
+                                    throw new WebhookException(
+                                        WebhookErrors.Conflict
+                                    );
+                                }
+                                return false;
+                            }
+                        },
+                        cancellationToken
+                    )
                 );
                 if (stored)
                 {

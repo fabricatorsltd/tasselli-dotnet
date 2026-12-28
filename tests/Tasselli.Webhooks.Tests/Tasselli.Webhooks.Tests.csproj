@@ -28,10 +28,17 @@
   <ItemGroup>
     <Compile Include="../Tasselli.Testing/CatalogTenants.cs" Link="Shared/CatalogTenants.cs" />
     <Compile Include="../Tasselli.Testing/CountingLogger.cs" Link="Shared/CountingLogger.cs" />
-    <Compile Include="../Tasselli.Testing/FakeRecoveryContext.cs" Link="Shared/FakeRecoveryContext.cs" />
+    <Compile
+      Include="../Tasselli.Testing/FakeRecoveryContext.cs"
+      Link="Shared/FakeRecoveryContext.cs"
+    />
     <Compile Include="../Tasselli.Testing/FakeTenantRouter.cs" Link="Shared/FakeTenantRouter.cs" />
     <Compile Include="../Tasselli.Testing/ListedTenants.cs" Link="Shared/ListedTenants.cs" />
-    <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
+    <Compile Include="../Tasselli.Testing/PooledIsolation.cs" Link="Shared/PooledIsolation.cs" />
+    <Compile
+      Include="../Tasselli.Testing/PostgresFactAttribute.cs"
+      Link="Shared/PostgresFactAttribute.cs"
+    />
     <Compile Include="../Tasselli.Testing/RetryingStrategy.cs" Link="Shared/RetryingStrategy.cs" />
     <Compile Include="../Tasselli.Testing/SavepointCounter.cs" Link="Shared/SavepointCounter.cs" />
     <Compile Include="../Tasselli.Testing/SentCommands.cs" Link="Shared/SentCommands.cs" />
