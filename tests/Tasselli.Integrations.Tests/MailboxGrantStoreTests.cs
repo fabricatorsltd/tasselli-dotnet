@@ -268,6 +268,44 @@ public sealed class MailboxGrantStoreTests
         Assert.Null((await f.GrantAsync("a"))!.EndedUtcTicks);
     }
 
+    // The same race with one person and two mailboxes.
+    [Theory]
+    [InlineData(null, "sales@example.com")]
+    [InlineData("sales@example.com", null)]
+    [InlineData("sales@example.com", "support@example.com")]
+    public async Task AConsentForAnotherMailboxIsNeverReplaced(
+        string? first,
+        string? second
+    )
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        await node.ConnectAsync(For(first));
+        MailboxGrantRecord before = (await f.GrantAsync("a"))!;
+        await using (MailboxGrantContext context = f.CreateDbContext())
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                node.Writer.SaveAsync(For(second), context)
+            );
+            Assert.False(context.ChangeTracker.HasChanges());
+        }
+        MailboxGrantRecord after = (await f.GrantAsync("a"))!;
+        Assert.Equal(before.Version, after.Version);
+        Assert.Equal(before.ProtectedPayload, after.ProtectedPayload);
+
+        await node.ConnectAsync(For(first?.ToUpperInvariant()));
+        await node.DisconnectAsync("a");
+        await node.ConnectAsync(For(second));
+
+        MailboxConsent For(string? mailbox) =>
+            f.Consent(
+                "a",
+                provider: MailboxGrantFixture.Microsoft,
+                sharedMailbox: mailbox
+            );
+    }
+
     [Fact]
     public async Task OnlyTheConsentOfThisDatabaseAndPersonIsSaved()
     {

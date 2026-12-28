@@ -114,6 +114,18 @@ internal sealed class GraphConnectionTokenSource(
             : Task.FromResult<bool?>(null);
     }
 
+    public Task<bool?> AllowsAsync(
+        MailConnection connection,
+        MailCapability capability,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        return !IsOwn(connection) && Behind is { } host
+            ? host.AllowsAsync(connection, capability, cancellationToken)
+            : Task.FromResult<bool?>(null);
+    }
+
     public void Invalidate(MailAccessToken token)
     {
         cache.Invalidate(token);

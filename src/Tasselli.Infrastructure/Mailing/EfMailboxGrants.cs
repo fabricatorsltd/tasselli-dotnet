@@ -404,6 +404,16 @@ internal sealed class EfMailboxGrantWriter(
                 "The mailbox has a consent of another account; disconnect it first."
             );
         }
+        if (
+            row?.ProtectedPayload is { } stored
+            && context.Entry(row).State != EntityState.Deleted
+            && !IsSameMailbox(stored, consent.Grant)
+        )
+        {
+            throw new InvalidOperationException(
+                "The connection has a consent for another mailbox, or one that cannot be read; disconnect it first."
+            );
+        }
         // Microsoft revokes nothing, so its rows are left to the pass.
         if (!MailboxRevocations.IsMicrosoft(consent.Account))
         {
@@ -493,6 +503,19 @@ internal sealed class EfMailboxGrantWriter(
     }
 
     public override string ToString() => "[mailbox grant writer]";
+
+    // Own and shared, or two shared ones: the account is the same.
+    private bool IsSameMailbox(string stored, MailboxGrant grant)
+    {
+        SecretProtectionScope seal = MailboxGrantSeal.Grant(
+            grant.ConnectionId,
+            grant.DatabaseIndex
+        );
+        return MailboxGrantSeal.Open(protector, seal, stored) is { } before
+            && MailboxGrantSeal.Open(protector, seal, grant.ProtectedPayload!)
+                is { } after
+            && before.IsSameMailbox(after.SharedMailbox);
+    }
 
     // The waiting revocations of the account would end the new consent. Each
     // of them is written here, so one that a node claims before the host saves

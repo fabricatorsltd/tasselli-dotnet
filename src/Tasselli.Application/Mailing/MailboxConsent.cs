@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using Tasselli.Application.Notifications;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -8,7 +9,8 @@ namespace Tasselli.Application.Mailing;
 /// The mailbox a signed-in person is about to connect. Build it on the server,
 /// after the host has checked that the person may connect this mailbox.
 /// ReturnPath is a path of this site without a query. Capabilities is
-/// MailCapability.Send, the only one supported.
+/// MailCapability.Send, Read or both; ListFolders goes with Read or alone.
+/// Google supports Send only.
 /// </summary>
 /// <param name="ProviderId">The id of a provider of AddTasselliMailboxProviders.</param>
 /// <param name="ConnectionId">The id of the host's mailbox, the one of MailConnection.Id; at most 200 characters.</param>
@@ -34,9 +36,18 @@ public sealed record MailboxConsentRequest(
 
     /// <summary>
     /// Asks Microsoft for Mail.ReadWrite too, which a mail over about 2 MB
-    /// needs. False asks for Mail.Send alone. Changes nothing at Google.
+    /// needs. False leaves it out. Changes nothing at Google, and nothing
+    /// without MailCapability.Send.
     /// </summary>
     public bool LargeMessages { get; init; } = true;
+
+    /// <summary>
+    /// The address of a shared Microsoft 365 mailbox the person has rights on,
+    /// to connect in place of their own; null for their own. Take it from the
+    /// host's own data. The consent stays that of the person. It has at most
+    /// 320 characters: ASCII letters, digits and . - _ + around one @.
+    /// </summary>
+    public string? SharedMailbox { get; init; }
 
     public override string ToString() => "[mailbox consent request]";
 
@@ -45,7 +56,8 @@ public sealed record MailboxConsentRequest(
         && MailboxGrant.IsConnectionId(ConnectionId)
         && DatabaseIndex is null or >= 0
         && ConnectionRevision >= 0
-        && Capabilities == MailCapability.Send
+        && MailboxCapabilities.AreSupported(Capabilities)
+        && (SharedMailbox is null || IsSharedMailbox(SharedMailbox))
         && OidcReturnPaths.IsLocal(ReturnPath, allowQuery: false)
         && (
             LoginHint is null
@@ -53,6 +65,16 @@ public sealed record MailboxConsentRequest(
                 && LoginHint.Length <= 320
                 && !LoginHint.Any(char.IsControl)
         );
+
+    // An address that is also a mailbox id in the path of a Graph request.
+    internal static bool IsSharedMailbox(string value) =>
+        value.Length <= 320
+        && value.All(character =>
+            char.IsAsciiLetterOrDigit(character)
+            || character is '@' or '.' or '-' or '_' or '+'
+        )
+        && MailAddress.TryCreate(value, out MailAddress? address)
+        && address.Address == value;
 }
 
 /// <summary>
@@ -66,8 +88,8 @@ public sealed record MailboxConsentRequest(
 /// <param name="Subject">The signed-in person, the same at the begin and at the finish.</param>
 /// <param name="Account">The account at the provider. For Microsoft the issuer names the directory and the subject is the oid of the person, not the sub.</param>
 /// <param name="Provider">The provider for MailConnection.Provider.</param>
-/// <param name="MailboxId">The value for MailConnection.MailboxId.</param>
-/// <param name="Address">The address the mailbox sends from, for MailConnection.AllowedSenders.</param>
+/// <param name="MailboxId">The value for MailConnection.MailboxId; for a shared mailbox its address, in lower case.</param>
+/// <param name="Address">The address the mailbox sends from, for MailConnection.AllowedSenders; for a shared mailbox the one of the request, in lower case.</param>
 /// <param name="Capabilities">What the person agreed to.</param>
 /// <param name="StartedAt">When the flow began.</param>
 /// <param name="Grant">The consent to store as it is.</param>

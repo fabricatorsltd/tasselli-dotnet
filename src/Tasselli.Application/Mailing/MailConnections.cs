@@ -162,6 +162,13 @@ public sealed class MailAccessToken(
     public MailTokenAudience Audience { get; } = audience;
     public DateTimeOffset ExpiresAt { get; } = expiresAt;
 
+    // What the consent behind the token covers; null when nobody knows. A
+    // token can carry more, such as a permission given to an earlier consent.
+    internal MailCapability? Consented { get; init; }
+
+    // The one mailbox that consent is for; null when nobody knows.
+    internal string? ConsentedMailbox { get; init; }
+
     public string Reveal() => _value;
 
     public override string ToString() => "[mail access token]";
@@ -185,6 +192,19 @@ public interface IMailAccessTokenSource
     /// </summary>
     Task<bool?> AllowsLargeMessagesAsync(
         MailConnection connection,
+        CancellationToken cancellationToken
+    ) => Task.FromResult<bool?>(null);
+
+    /// <summary>
+    /// Whether the consent of this connection covers a capability; null when
+    /// that is unknown, and then the provider decides. The Graph reader asks
+    /// before it asks for a token, and fails with AuthenticationRequired on
+    /// false. A source that passes requests on to another one passes this one
+    /// on too.
+    /// </summary>
+    Task<bool?> AllowsAsync(
+        MailConnection connection,
+        MailCapability capability,
         CancellationToken cancellationToken
     ) => Task.FromResult<bool?>(null);
 }

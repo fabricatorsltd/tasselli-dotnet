@@ -150,6 +150,15 @@ public sealed class MailboxTokenTests
         Assert.True(await LargeAsync(smtp));
         Assert.Equal([smtp], host.Asked);
 
+        Task<bool?> ReadAsync(MailConnection connection) =>
+            source.AllowsAsync(connection, MailCapability.Read, default);
+        Assert.False(await ReadAsync(graph));
+        Assert.False(await ReadAsync(gmail));
+        Assert.Null(await ReadAsync(app));
+        Assert.Empty(host.Questions);
+        Assert.True(await ReadAsync(smtp));
+        Assert.Equal([(smtp, MailCapability.Read)], host.Questions);
+
         MailAccessToken refused = await source.GetAsync(
             smtp,
             MailTokenAudience.Smtp,
@@ -176,6 +185,9 @@ public sealed class MailboxTokenTests
             );
         Assert.Equal(MailFailure.AuthenticationRequired, error.Failure);
         Assert.Null(await source.AllowsLargeMessagesAsync(app, default));
+        Assert.Null(
+            await source.AllowsAsync(app, MailCapability.Read, default)
+        );
     }
 
     [Fact]
@@ -490,6 +502,124 @@ public sealed class MailboxTokenTests
         Assert.Empty(f.GraphServer.Requests);
     }
 
+    // A token of Microsoft can carry permissions of an earlier consent, so the
+    // stored one decides, and the connection of the host still says Send.
+    [Fact]
+    public async Task AConsentThatOnlyReadsSendsNothingAndGoesOn()
+    {
+        await using Fixture f = await Fixture.StartAsync();
+        await using ServiceProvider provider = f.Build();
+        MailboxGrant grant = f.Grant(
+            Graph,
+            large: false,
+            capabilities: MailCapability.Read
+        );
+        for (int mail = 0; mail < 2; mail++)
+        {
+            MailSubmissionException error = await FailureAsync(provider, Graph);
+            Assert.Equal(MailFailure.AuthenticationRequired, error.Failure);
+            // It has not ended, so nobody knows until when to wait.
+            Assert.False(error.Hold);
+        }
+        Assert.Empty(f.GraphServer.Requests);
+        // The token is good: the refusal did not drop it.
+        Assert.Single(f.Provider.Seen);
+        Assert.Equal(grant, f.Store.Get(Graph));
+    }
+
+    [Theory]
+    [InlineData(MailCapability.Send, false, false)]
+    [InlineData(MailCapability.Read, true, true)]
+    [InlineData(MailCapability.Send | MailCapability.Read, true, true)]
+    // The names of the folders alone.
+    [InlineData(MailCapability.ListFolders, false, true)]
+    public async Task TheStoredConsentSaysWhatItCovers(
+        MailCapability consented,
+        bool read,
+        bool list
+    )
+    {
+        await using Fixture f = await Fixture.StartAsync();
+        await using ServiceProvider provider = f.Build();
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+        IMailAccessTokenSource source =
+            scope.ServiceProvider.GetRequiredService<IMailAccessTokenSource>();
+        MailConnection graph = f.Mailboxes.Connections[Graph];
+        f.Grant(Graph, capabilities: consented);
+        Assert.Equal(
+            read,
+            await source.AllowsAsync(graph, MailCapability.Read, default)
+        );
+        Assert.Equal(
+            list,
+            await source.AllowsAsync(graph, MailCapability.ListFolders, default)
+        );
+        Assert.Empty(f.Provider.Seen);
+        // Without a consent the request for the token says so.
+        f.Store.Remove(Graph);
+        Assert.Null(
+            await source.AllowsAsync(graph, MailCapability.Read, default)
+        );
+    }
+
+    [Fact]
+    public async Task TheTokenOfASharedMailboxIsForThatMailboxAlone()
+    {
+        await using Fixture f = await Fixture.StartAsync();
+        await using ServiceProvider provider = f.Build();
+        f.Grant(Graph, sharedMailbox: "sales@example.test");
+        // The host names the mailbox of the person, or of someone else.
+        MailSubmissionException error = await FailureAsync(provider, Graph);
+        Assert.Equal(MailFailure.InvalidConfiguration, error.Failure);
+        Assert.DoesNotContain("sales", error.ToString());
+        Assert.Empty(f.GraphServer.Requests);
+
+        f.Mailboxes.Connections[Graph] = f.Mailboxes.Connections[Graph] with
+        {
+            Revision = 2,
+            MailboxId = "Sales@example.test",
+        };
+        await SendAsync(provider, Graph);
+        Assert.Single(f.GraphServer.Requests);
+    }
+
+    // The token of Microsoft can open a shared mailbox the person connected
+    // elsewhere, so their own consent must not reach it.
+    [Fact]
+    public async Task TheTokenOfTheOwnMailboxOpensNoSharedOne()
+    {
+        await using Fixture f = await Fixture.StartAsync();
+        await using ServiceProvider provider = f.Build();
+        f.Grant(Graph);
+        MailConnection own = f.Mailboxes.Connections[Graph];
+        f.Mailboxes.Connections[Graph] = own with
+        {
+            Revision = 2,
+            MailboxId = "sales@example.test",
+        };
+        MailSubmissionException error = await FailureAsync(provider, Graph);
+        Assert.Equal(MailFailure.InvalidConfiguration, error.Failure);
+        Assert.Empty(f.GraphServer.Requests);
+
+        f.Mailboxes.Connections[Graph] = own with
+        {
+            Revision = 3,
+            MailboxId = own.MailboxId.ToUpperInvariant(),
+        };
+        await SendAsync(provider, Graph);
+        Assert.Single(f.GraphServer.Requests);
+
+        // The token is kept, and the host forgot to raise the revision.
+        f.Mailboxes.Connections[Graph] = own with
+        {
+            Revision = 3,
+            MailboxId = "sales@example.test",
+        };
+        error = await FailureAsync(provider, Graph);
+        Assert.Equal(MailFailure.InvalidConfiguration, error.Failure);
+        Assert.Single(f.GraphServer.Requests);
+    }
+
     [Fact]
     public async Task TheStoreRunsInItsOwnScopeWithoutTheCallersContext()
     {
@@ -644,6 +774,10 @@ public sealed class MailboxTokenTests
     {
         public ConcurrentQueue<MailConnection> Asked { get; } = new();
         public ConcurrentQueue<MailAccessToken> Refused { get; } = new();
+        public ConcurrentQueue<(
+            MailConnection,
+            MailCapability
+        )> Questions { get; } = new();
 
         public Task<MailAccessToken> GetAsync(
             MailConnection connection,
@@ -667,6 +801,16 @@ public sealed class MailboxTokenTests
         )
         {
             Asked.Enqueue(connection);
+            return Task.FromResult<bool?>(true);
+        }
+
+        public Task<bool?> AllowsAsync(
+            MailConnection connection,
+            MailCapability capability,
+            CancellationToken cancellationToken
+        )
+        {
+            Questions.Enqueue((connection, capability));
             return Task.FromResult<bool?>(true);
         }
 
@@ -836,7 +980,9 @@ public sealed class MailboxTokenTests
             string id,
             string? provider = null,
             bool large = true,
-            short? databaseIndex = null
+            short? databaseIndex = null,
+            MailCapability capabilities = MailCapability.Send,
+            string? sharedMailbox = null
         )
         {
             provider ??= id == Graph ? "microsoft-mail" : "google-mail";
@@ -850,7 +996,7 @@ public sealed class MailboxTokenTests
                 ),
                 provider,
                 new string('a', 64),
-                MailCapability.Send,
+                capabilities,
                 large,
                 Clock.Now,
                 null,
@@ -863,17 +1009,21 @@ public sealed class MailboxTokenTests
                             google
                                 ? "https://accounts.google.com"
                                 : "https://login.microsoftonline.com/0b3f0f5c-2f8e-4a57-9d5e-3c1b7a9d2e11/v2.0",
-                            "account"
+                            google
+                                ? "account"
+                                : Mailboxes.Connections[id].MailboxId
                         ),
                         google ? GoogleClient : MicrosoftClient,
                         MailboxScopes.For(
                             google
                                 ? OidcProviderProfile.Google
                                 : OidcProviderProfile.Microsoft,
-                            MailCapability.Send,
-                            large
+                            capabilities,
+                            large,
+                            sharedMailbox is not null
                         ),
-                        "refresh-" + id
+                        "refresh-" + id,
+                        sharedMailbox
                     )
                 )
             );

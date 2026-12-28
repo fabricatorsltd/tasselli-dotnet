@@ -363,6 +363,60 @@ public sealed class MailboxProviderTests
         );
     }
 
+    [Theory]
+    [InlineData(MailCapability.Send, false, "Send")]
+    [InlineData(MailCapability.Send, true, "Send ReadWrite")]
+    [InlineData(MailCapability.Read, false, "Read")]
+    // Large messages mean nothing to a mailbox that only reads.
+    [InlineData(MailCapability.Read, true, "Read")]
+    [InlineData(MailCapability.ListFolders, true, "Read")]
+    [InlineData(MailCapability.Read | MailCapability.ListFolders, true, "Read")]
+    [InlineData(MailCapability.Send | MailCapability.Read, false, "Send Read")]
+    [InlineData(
+        MailCapability.Send | MailCapability.Read,
+        true,
+        "Send ReadWrite Read"
+    )]
+    public void MicrosoftIsAskedForWhatTheCapabilitiesNeedAndNoMore(
+        MailCapability capabilities,
+        bool large,
+        string mail
+    )
+    {
+        foreach (bool shared in new[] { false, true })
+        {
+            Assert.Equal<string>(
+                [
+                    "openid",
+                    "profile",
+                    "offline_access",
+                    "User.Read",
+                    .. mail.Split(' ')
+                        .Select(name =>
+                            "Mail." + name + (shared ? ".Shared" : "")
+                        ),
+                ],
+                MailboxScopes.For(
+                    OidcProviderProfile.Microsoft,
+                    capabilities,
+                    large,
+                    shared
+                )
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData(MailCapability.None)]
+    [InlineData(MailCapability.VerifyConnection)]
+    [InlineData(MailCapability.Send | MailCapability.ListFolders)]
+    [InlineData(MailCapability.Read | MailCapability.VerifyConnection)]
+    [InlineData((MailCapability)16)]
+    public void OtherCapabilitiesHaveNoScopes(MailCapability capabilities) =>
+        Assert.Throws<ArgumentException>(() =>
+            MailboxScopes.For(OidcProviderProfile.Microsoft, capabilities, true)
+        );
+
     [Fact]
     public async Task TheEndpointReadsACodeAnswerAndKeepsOneClientForMicrosoft()
     {

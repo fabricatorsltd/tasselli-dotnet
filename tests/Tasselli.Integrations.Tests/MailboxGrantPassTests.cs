@@ -508,6 +508,82 @@ public sealed class MailboxGrantPassTests
         }
     }
 
+    // An authority that looks at the capability returns no mailbox for one it
+    // does not have, and its consent would run out.
+    [Fact]
+    public async Task SqliteAnIdleConsentIsAskedForWithACapabilityItHas()
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        MailCapability[] all =
+        [
+            MailCapability.Send,
+            MailCapability.Read,
+            MailCapability.ListFolders,
+            MailCapability.Send | MailCapability.Read,
+        ];
+        foreach (MailCapability capabilities in all)
+        {
+            string id = "box-" + (int)capabilities;
+            await node.ConnectAsync(
+                f.Consent(
+                    id,
+                    "account-" + id,
+                    provider: MailboxGrantFixture.Microsoft,
+                    capabilities: capabilities
+                )
+            );
+            Assert.Equal(
+                capabilities,
+                (await node.Store.FindAsync(id, null, default))!.Capabilities
+            );
+        }
+        f.Clock.Advance(TimeSpan.FromDays(31));
+
+        await node.PassAsync();
+
+        Assert.Equal(
+            [
+                ("box-1", MailCapability.Send),
+                ("box-2", MailCapability.Read),
+                ("box-3", MailCapability.Send),
+                ("box-8", MailCapability.ListFolders),
+            ],
+            f.Authority.Asked.Select(asked => (asked.Item1, asked.Item3))
+                .OrderBy(asked => asked.Item1, StringComparer.Ordinal)
+        );
+        Assert.Equal(4, f.Renewal.Grants.Count);
+    }
+
+    [Fact]
+    public async Task SqliteAConsentStaysAliveWhileTheHostOnlyReads()
+    {
+        await using MailboxGrantFixture f =
+            await MailboxGrantFixture.CreateAsync(false);
+        await using MailboxGrantFixture.Node node = f.Start();
+        await node.ConnectAsync(
+            f.Consent(
+                "both",
+                provider: MailboxGrantFixture.Microsoft,
+                capabilities: MailCapability.Send | MailCapability.Read
+            )
+        );
+        await node.ConnectAsync(
+            f.Consent(
+                "send",
+                "account-2",
+                provider: MailboxGrantFixture.Microsoft
+            )
+        );
+        f.Authority.Off = MailCapability.Send;
+        f.Clock.Advance(TimeSpan.FromDays(31));
+
+        await node.PassAsync();
+
+        Assert.Equal("both", Assert.Single(f.Renewal.Grants).ConnectionId);
+    }
+
     // A consent of an account of its own, disconnected and due.
     private static async Task WaitingAsync(
         MailboxGrantFixture f,

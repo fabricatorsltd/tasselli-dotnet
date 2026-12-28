@@ -203,38 +203,40 @@ internal sealed class MailboxProviderStart;
 // What a consent asks for. The whole set each time: a later flow replaces it.
 internal static class MailboxScopes
 {
+    private const string Shared = ".Shared";
+
     internal static ImmutableArray<string> For(
         OidcProviderProfile profile,
         MailCapability capabilities,
-        bool largeMessages
+        bool largeMessages,
+        bool sharedMailbox = false
     )
     {
-        if (capabilities != MailCapability.Send)
+        if (!MailboxCapabilities.AreSupported(capabilities))
         {
             throw new ArgumentException(
-                "Only MailCapability.Send is supported.",
+                "A consent covers MailCapability.Send, Read or both; ListFolders goes with Read or alone.",
                 nameof(capabilities)
             );
         }
         return profile switch
         {
-            OidcProviderProfile.Microsoft when largeMessages =>
-            [
-                "openid",
-                "profile",
-                "offline_access",
-                "User.Read",
-                "Mail.Send",
-                "Mail.ReadWrite",
-            ],
-            OidcProviderProfile.Microsoft =>
-            [
-                "openid",
-                "profile",
-                "offline_access",
-                "User.Read",
-                "Mail.Send",
-            ],
+            OidcProviderProfile.Microsoft => Microsoft(
+                capabilities,
+                largeMessages,
+                sharedMailbox ? Shared : ""
+            ),
+            OidcProviderProfile.Google when sharedMailbox =>
+                throw new ArgumentException(
+                    "Only Microsoft has shared mailboxes.",
+                    nameof(sharedMailbox)
+                ),
+            OidcProviderProfile.Google
+                when capabilities != MailCapability.Send =>
+                throw new ArgumentException(
+                    "A Google mailbox can only send: nothing reads Gmail with a consent.",
+                    nameof(capabilities)
+                ),
             OidcProviderProfile.Google =>
             [
                 "openid",
@@ -246,5 +248,33 @@ internal static class MailboxScopes
                 nameof(profile)
             ),
         };
+    }
+
+    private static ImmutableArray<string> Microsoft(
+        MailCapability capabilities,
+        bool largeMessages,
+        string suffix
+    )
+    {
+        List<string> scopes =
+        [
+            "openid",
+            "profile",
+            "offline_access",
+            "User.Read",
+        ];
+        if (capabilities.HasFlag(MailCapability.Send))
+        {
+            scopes.Add("Mail.Send" + suffix);
+            if (largeMessages)
+            {
+                scopes.Add("Mail.ReadWrite" + suffix);
+            }
+        }
+        if (MailboxCapabilities.NeedReading(capabilities))
+        {
+            scopes.Add("Mail.Read" + suffix);
+        }
+        return [.. scopes];
     }
 }

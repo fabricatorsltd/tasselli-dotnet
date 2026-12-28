@@ -35,6 +35,9 @@ internal sealed record MailboxConsentState(
 {
     private const string Property = "tasselli.mailbox";
 
+    // Null for the mailbox of the account.
+    public string? SharedMailbox { get; init; }
+
     public override string ToString() => "[mailbox consent state]";
 
     internal AuthenticationSubject Subject() => new(Authority, UserId);
@@ -175,7 +178,8 @@ internal static class MailboxConsentScheme
             MailboxScopes.For(
                 provider.Profile,
                 state.Capabilities,
-                state.LargeMessages
+                state.LargeMessages,
+                state.SharedMailbox is not null
             )
         );
         // The person always chooses the account.

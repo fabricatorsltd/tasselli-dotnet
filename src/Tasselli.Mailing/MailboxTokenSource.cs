@@ -52,6 +52,22 @@ internal sealed class MailboxTokenSource(
             : Task.FromResult<bool?>(null);
     }
 
+    public Task<bool?> AllowsAsync(
+        MailConnection connection,
+        MailCapability capability,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (Audience(connection) is not null)
+        {
+            return cache.AllowsAsync(connection, capability, cancellationToken);
+        }
+        return Behind is { } host
+            ? host.AllowsAsync(connection, capability, cancellationToken)
+            : Task.FromResult<bool?>(null);
+    }
+
     public void Invalidate(MailAccessToken token)
     {
         cache.Invalidate(token);
@@ -106,10 +122,29 @@ internal sealed class MailboxTokenCache
 
     public override string ToString() => "[mailbox token cache]";
 
-    internal Task<MailAccessToken> GetAsync(
+    // A token of Microsoft can open every shared mailbox the person has rights
+    // on, also when this consent did not ask for it, so the connection has to
+    // name the mailbox of the consent. Asked of a kept token too: a host can
+    // change the mailbox and forget to raise the revision.
+    internal async Task<MailAccessToken> GetAsync(
         MailConnection connection,
         CancellationToken cancellationToken
-    ) => _tokens.GetAsync(connection, cancellationToken);
+    )
+    {
+        MailAccessToken token = await _tokens.GetAsync(
+            connection,
+            cancellationToken
+        );
+        return
+            token.ConsentedMailbox is not { } consented
+            || string.Equals(
+                consented,
+                connection.MailboxId,
+                StringComparison.OrdinalIgnoreCase
+            )
+            ? token
+            : throw NotConfigured();
+    }
 
     internal void Invalidate(MailAccessToken token) =>
         _tokens.Invalidate(token);
@@ -124,6 +159,19 @@ internal sealed class MailboxTokenCache
                 (
                     await FindAsync(services, connection, deadline)
                 )?.LargeMessages,
+            cancellationToken
+        );
+
+    internal Task<bool?> AllowsAsync(
+        MailConnection connection,
+        MailCapability capability,
+        CancellationToken cancellationToken
+    ) =>
+        InScopeAsync<bool?>(
+            async (services, deadline) =>
+                await FindAsync(services, connection, deadline) is { } grant
+                    ? MailboxCapabilities.Cover(grant.Capabilities, capability)
+                    : null,
             cancellationToken
         );
 
@@ -174,13 +222,18 @@ internal sealed class MailboxTokenCache
                 renewal.ExpiresAt,
                 renewal.RevealAccessToken()
             )
-            : throw new MailSubmissionException(
-                MailFailure.InvalidConfiguration
-            )
             {
-                Diagnostics = new(MailTransportCause.Configuration),
-            };
+                Consented = renewal.Capabilities,
+                ConsentedMailbox = renewal.MailboxId,
+            }
+            : throw NotConfigured();
     }
+
+    private static MailSubmissionException NotConfigured() =>
+        new(MailFailure.InvalidConfiguration)
+        {
+            Diagnostics = new(MailTransportCause.Configuration),
+        };
 
     private MailSubmissionException Ended(DateTimeOffset endedAt) =>
         new(MailFailure.AuthenticationRequired)

@@ -105,7 +105,12 @@ internal sealed partial class MailboxGrantRenewal(
             );
             if (!EndsConsent(provider, answer))
             {
-                MailboxRenewal renewal = Read(provider, answer);
+                MailboxRenewal renewal = Read(
+                    provider,
+                    answer,
+                    grant.Capabilities,
+                    consent.SharedMailbox ?? consent.Account.Subject
+                );
                 await StoreAsync(grant, consent, answer, cancellationToken);
                 return renewal;
             }
@@ -301,7 +306,9 @@ internal sealed partial class MailboxGrantRenewal(
 
     private static MailboxRenewal Read(
         OidcProvider provider,
-        MailboxTokenAnswer answer
+        MailboxTokenAnswer answer,
+        MailCapability capabilities,
+        string mailboxId
     )
     {
         if (answer.StatusCode == 200)
@@ -316,6 +323,13 @@ internal sealed partial class MailboxGrantRenewal(
                     token,
                     expiresAt
                 )
+                {
+                    Capabilities = capabilities,
+                    MailboxId =
+                        provider.Profile == OidcProviderProfile.Google
+                            ? null
+                            : mailboxId,
+                }
                 : throw new MailSubmissionException(
                     MailFailure.Unavailable,
                     statusCode: 200

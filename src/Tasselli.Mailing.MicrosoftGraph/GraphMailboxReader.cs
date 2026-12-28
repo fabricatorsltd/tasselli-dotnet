@@ -340,11 +340,27 @@ internal sealed class GraphMailboxReader(
             capability,
             async cancellation =>
             {
+                // Not one that ended: sending goes on, and a person who
+                // connects the mailbox again can add reading.
+                if (
+                    await tokens.AllowsAsync(
+                        connection,
+                        capability,
+                        cancellation
+                    ) == false
+                )
+                {
+                    throw new MailboxReadException(
+                        MailFailure.AuthenticationRequired
+                    );
+                }
                 MailAccessToken access = await tokens.GetAsync(
                     connection,
                     MailTokenAudience.MicrosoftGraph,
                     cancellation
                 );
+                // The consent can have changed since the question above.
+                MailMessageComposer.RequireConsent(access, capability);
                 MailMessageComposer.RequireToken(
                     access,
                     connection,

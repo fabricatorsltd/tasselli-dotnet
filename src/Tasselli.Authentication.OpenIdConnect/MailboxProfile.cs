@@ -13,9 +13,11 @@ internal static class MailboxProfile
 
     private const int MaximumBody = 16 * 1024;
 
-    // Null when the answer is not about objectId or names no address. The
-    // client is pinned to the endpoint and follows no redirect.
-    internal static async Task<string?> AddressAsync(
+    // The status of the answer and its address. The address is null when the
+    // answer is not about objectId, empty when it names none: whoever connects
+    // a shared mailbox may have none. The client is pinned to the endpoint and
+    // follows no redirect.
+    internal static async Task<(int Status, string? Address)> AddressAsync(
         FixedRevocationTransport transport,
         string accessToken,
         string objectId,
@@ -33,24 +35,26 @@ internal static class MailboxProfile
         byte[] body = await response.Content.ReadAsByteArrayAsync(
             cancellationToken
         );
-        if ((int)response.StatusCode != 200 || body.Length > MaximumBody)
+        int status = (int)response.StatusCode;
+        if (status != 200 || body.Length > MaximumBody)
         {
-            return null;
+            return (status, null);
         }
         using var document = JsonDocument.Parse(
             body,
             new JsonDocumentOptions { MaxDepth = 8 }
         );
         JsonElement root = document.RootElement;
-        return
+        string? address =
             root.ValueKind == JsonValueKind.Object
             && string.Equals(
                 Text(root, "id"),
                 objectId,
                 StringComparison.OrdinalIgnoreCase
             )
-            ? Text(root, "mail")
-            : null;
+                ? Text(root, "mail") ?? ""
+                : null;
+        return (status, address);
     }
 
     private static string? Text(JsonElement root, string name) =>

@@ -991,6 +991,43 @@ public sealed class GraphMailboxReaderTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task AConsentWithoutReadingFailsBeforeATokenAndARequest()
+    {
+        MailboxItemKey key = await DeliverAsync();
+        var tokens = new LimitedTokens(_authority) { Answer = false };
+        _reader = Facade(_server.CreateReader(_authority, tokens));
+        foreach (
+            Func<Task> call in new Func<Task>[]
+            {
+                () => ReadAsync(null),
+                () => ContentAsync(key),
+                () => AttachmentAsync(key, "AAMkAttachment="),
+                () => OriginalAsync(key),
+                () => _reader.ListFoldersAsync("fixture", 3),
+            }
+        )
+        {
+            await FailsAsync(MailFailure.AuthenticationRequired, call);
+        }
+        Assert.Equal(
+            [
+                MailCapability.Read,
+                MailCapability.Read,
+                MailCapability.Read,
+                MailCapability.Read,
+                MailCapability.ListFolders,
+            ],
+            tokens.Asked
+        );
+        Assert.Equal(0, _authority.Credentials);
+        Assert.Equal(0, _server.Requests);
+
+        tokens.Answer = true;
+        Assert.NotNull(await ContentAsync(key));
+        Assert.Equal(1, _authority.Credentials);
+    }
+
     private static async Task<MailboxReadException> FailsAsync(
         MailFailure failure,
         Func<Task> call
@@ -1057,6 +1094,29 @@ public sealed class GraphMailboxReaderTests : IAsyncLifetime
 
     private Task<MailboxDownload?> OriginalAsync(MailboxItemKey key) =>
         _reader.OpenOriginalAsync("fixture", 3, key, 10_000);
+
+    private sealed class LimitedTokens(IMailAccessTokenSource tokens)
+        : IMailAccessTokenSource
+    {
+        public bool? Answer { get; set; }
+        public List<MailCapability> Asked { get; } = [];
+
+        public Task<MailAccessToken> GetAsync(
+            MailConnection connection,
+            MailTokenAudience audience,
+            CancellationToken cancellationToken
+        ) => tokens.GetAsync(connection, audience, cancellationToken);
+
+        public Task<bool?> AllowsAsync(
+            MailConnection connection,
+            MailCapability capability,
+            CancellationToken cancellationToken
+        )
+        {
+            Asked.Add(capability);
+            return Task.FromResult(Answer);
+        }
+    }
 
     private sealed class RefusingTokens(IMailAccessTokenSource tokens)
         : IMailAccessTokenSource,

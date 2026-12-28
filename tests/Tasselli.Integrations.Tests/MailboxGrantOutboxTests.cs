@@ -134,6 +134,7 @@ public sealed class MailboxGrantOutboxTests
     {
         private readonly MailOutboxFixture _mail = new();
         private MailboxGrantFixture _grants = null!;
+        private readonly Host _host = new();
         private WebApplication _server = null!;
         private ServiceProvider _provider = null!;
         private int _sent;
@@ -191,6 +192,7 @@ public sealed class MailboxGrantOutboxTests
                     context
                 );
             await context.SaveChangesAsync();
+            _host.MailboxId = account;
         }
 
         public Task<MailEnqueueResult> QueueAsync() =>
@@ -250,7 +252,7 @@ public sealed class MailboxGrantOutboxTests
             services.AddSingleton<IDbContextFactory<MailboxGrantContext>>(
                 _grants
             );
-            services.AddSingleton<IMailConnectionAuthority, Host>();
+            services.AddSingleton<IMailConnectionAuthority>(_host);
             services.AddSingleton<IOidcClientSecretSource, Secrets>();
             services.AddSingleton(_ => new FixedRevocationTransport(_ =>
                 Network
@@ -325,6 +327,9 @@ public sealed class MailboxGrantOutboxTests
 
     private sealed class Host : IMailConnectionAuthority
     {
+        // The one of the consent, as a completion stores it.
+        public string MailboxId { get; set; } = "account-1";
+
         public Task<MailConnection?> ResolveAsync(
             string connectionId,
             short? databaseIndex,
@@ -338,7 +343,7 @@ public sealed class MailboxGrantOutboxTests
                     MailProvider.MicrosoftGraph,
                     MailboxOwnership.User,
                     MailAuthentication.DelegatedOAuth,
-                    "noreply@app.test",
+                    MailboxId,
                     MailCapability.Send,
                     ["noreply@app.test"]
                 )

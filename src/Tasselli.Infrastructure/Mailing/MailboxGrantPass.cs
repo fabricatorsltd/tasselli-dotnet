@@ -770,21 +770,32 @@ internal sealed class MailboxGrantPass(
                     cancellationToken
                 );
         }
-        if (
-            row is not null
-            && await authority.ResolveAsync(
-                row.ConnectionId,
-                database.Index,
-                MailCapability.Send,
-                cancellationToken
+        if (row is null)
+        {
+            return;
+        }
+        foreach (
+            MailCapability capability in MailboxCapabilities.Each(
+                row.Capabilities
             )
-                is not null
         )
         {
-            await renewal.RenewAsync(
-                EfMailboxGrantStore.Read(row, database.Index),
-                cancellationToken
-            );
+            if (
+                await authority.ResolveAsync(
+                    row.ConnectionId,
+                    database.Index,
+                    capability,
+                    cancellationToken
+                )
+                is not null
+            )
+            {
+                await renewal.RenewAsync(
+                    EfMailboxGrantStore.Read(row, database.Index),
+                    cancellationToken
+                );
+                return;
+            }
         }
     }
 

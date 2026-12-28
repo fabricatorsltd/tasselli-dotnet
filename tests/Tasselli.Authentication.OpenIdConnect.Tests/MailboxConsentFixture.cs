@@ -79,6 +79,13 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
     public Action<Dictionary<string, object?>>? Tokens { get; set; }
     public Func<string>? Profile { get; set; }
 
+    /// <summary>What Graph answers about the account, in place of Profile.</summary>
+    public Func<HttpResponseMessage>? Me { get; set; }
+
+    /// <summary>What Graph answers for the inbox of a shared mailbox.</summary>
+    public Func<HttpResponseMessage> Inbox { get; set; } =
+        () => RevocationProvider.Json(HttpStatusCode.OK, "{}");
+
     /// <summary>Runs while the token endpoint answers.</summary>
     public Action? WhileRedeeming { get; set; }
     public int CodeLength { get; set; } = 32;
@@ -323,8 +330,16 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
 
     private HttpResponseMessage Answer(SeenRequest seen)
     {
+        if (seen.Uri.AbsolutePath.EndsWith("/inbox", StringComparison.Ordinal))
+        {
+            return Inbox();
+        }
         if (seen.Uri.Host == "graph.microsoft.com")
         {
+            if (Me is { } me)
+            {
+                return me();
+            }
             return RevocationProvider.Json(
                 HttpStatusCode.OK,
                 Profile?.Invoke()

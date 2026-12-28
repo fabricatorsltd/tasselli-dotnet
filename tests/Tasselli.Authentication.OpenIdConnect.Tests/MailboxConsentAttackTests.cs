@@ -896,11 +896,32 @@ public sealed class MailboxConsentAttackTests
                 },
                 request with
                 {
+                    Capabilities = MailCapability.None,
+                },
+                request with
+                {
+                    Capabilities =
+                        MailCapability.Read | MailCapability.VerifyConnection,
+                },
+                request with
+                {
+                    SharedMailbox = "../me",
+                },
+                // Google: nothing reads there, and nothing is shared.
+                request with
+                {
+                    ProviderId = Google,
                     Capabilities = MailCapability.Read,
                 },
                 request with
                 {
+                    ProviderId = Google,
                     Capabilities = MailCapability.Send | MailCapability.Read,
+                },
+                request with
+                {
+                    ProviderId = Google,
+                    SharedMailbox = "sales@example.com",
                 },
                 request with
                 {

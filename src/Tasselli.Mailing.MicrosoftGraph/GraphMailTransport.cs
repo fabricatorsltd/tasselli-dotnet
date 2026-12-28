@@ -175,6 +175,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
                         ),
                     token
                 );
+                MailMessageComposer.RequireConsent(access, MailCapability.Send);
                 obtained(access);
                 MailMessageComposer.RequireToken(
                     access,

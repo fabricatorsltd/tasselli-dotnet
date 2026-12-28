@@ -10,7 +10,7 @@ namespace Tasselli.Application.Mailing;
 /// <param name="ProviderId">The id of the provider the person agreed at.</param>
 /// <param name="SubjectKey">The account key of the person who agreed, as in MailOutboxRecord.SubjectKey; the subject erasure finds the grant by it. Null once that person was erased.</param>
 /// <param name="Capabilities">What the person agreed to.</param>
-/// <param name="LargeMessages">What the flow asked for, also once the consent has ended; a page that connects the mailbox again asks for the same.</param>
+/// <param name="LargeMessages">What the flow asked for, also once the consent has ended; a page that connects the mailbox again asks for the same. False without MailCapability.Send.</param>
 /// <param name="RenewedAt">When the refresh token was last renewed or received.</param>
 /// <param name="EndedAt">When the consent ended; null while it holds.</param>
 /// <param name="ProtectedPayload">The sealed refresh token and its account. It opens only for this connection and database. An ended grant keeps it, so that only the same account connects again; null once the person was erased.</param>
@@ -46,7 +46,7 @@ public sealed record MailboxGrant(
                 : SubjectKey.Length == 64
                     && SubjectKey.All(char.IsAsciiHexDigitLower)
         )
-        && Capabilities == MailCapability.Send
+        && MailboxCapabilities.AreSupported(Capabilities)
         && (
             ProtectedPayload is null
                 ? EndedAt is not null

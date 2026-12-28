@@ -63,6 +63,50 @@ public sealed class MailboxRenewalTests
         Assert.Equal(Client.ToUpperInvariant(), secret.ClientId);
     }
 
+    // Lost here, the next flow could connect any other mailbox.
+    [Fact]
+    public async Task ARenewalKeepsTheSharedMailboxAndSaysWhatTheConsentCovers()
+    {
+        await using var f = new Fixture();
+        f.Provider.Answer = _ => Tokens("access", "refresh-2");
+        MailboxGrant own = f.Grant(Microsoft);
+        MailboxGrantSecret secret = f.Open(own);
+        MailboxGrant grant = f.Save(
+            own with
+            {
+                Capabilities = MailCapability.Read,
+                ProtectedPayload = MailboxGrantSeal.Protect(
+                    f.Protector,
+                    MailboxGrantSeal.Grant(Id, null),
+                    new(
+                        secret.Account,
+                        secret.ClientId,
+                        ["openid", "Mail.Read.Shared"],
+                        "refresh-1",
+                        "sales@example.com"
+                    )
+                ),
+            }
+        );
+
+        MailboxRenewal renewal = await f.RenewAsync(grant);
+
+        Assert.Equal("sales@example.com", renewal.MailboxId);
+        Assert.Equal(MailCapability.Read, renewal.Capabilities);
+        MailboxGrantSecret stored = f.Open(f.Store.Get(Id)!);
+        Assert.Equal("refresh-2", stored.RevealRefreshToken());
+        Assert.Equal("sales@example.com", stored.SharedMailbox);
+        Assert.Equal(
+            "openid Mail.Read.Shared",
+            Assert.Single(f.Provider.Seen).Form["scope"]
+        );
+
+        Assert.Equal(
+            secret.Account.Subject,
+            (await f.RenewAsync(f.Grant(Microsoft))).MailboxId
+        );
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("refresh-1")]

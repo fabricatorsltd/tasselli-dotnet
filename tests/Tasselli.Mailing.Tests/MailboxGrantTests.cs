@@ -4,6 +4,7 @@ using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Mailing.MicrosoftGraph;
 using Tasselli.Security.DataProtection;
 
 namespace Tasselli.Integrations.Tests;
@@ -86,6 +87,118 @@ public sealed class MailboxGrantTests
         );
     }
 
+    [Theory]
+    [InlineData(MailCapability.Send)]
+    [InlineData(MailCapability.Read)]
+    [InlineData(MailCapability.ListFolders)]
+    [InlineData(MailCapability.Send | MailCapability.Read)]
+    [InlineData(MailCapability.Read | MailCapability.ListFolders)]
+    [InlineData(
+        MailCapability.Send | MailCapability.Read | MailCapability.ListFolders
+    )]
+    public void A_request_and_its_grant_take_the_same_capabilities(
+        MailCapability capabilities
+    )
+    {
+        Assert.True((Request with { Capabilities = capabilities }).IsValid());
+        Assert.True((Grant with { Capabilities = capabilities }).IsValid());
+    }
+
+    [Theory]
+    [InlineData("sales@example.com", true)]
+    [InlineData("Sales.Team+eu_1@mail-1.example.com", true)]
+    [InlineData("", false)]
+    [InlineData("sales", false)]
+    [InlineData("@example.com", false)]
+    [InlineData("..", false)]
+    [InlineData("Sales <sales@example.com>", false)]
+    [InlineData(" sales@example.com", false)]
+    [InlineData("sales@example.com\r\n", false)]
+    [InlineData("sales/../me@example.com", false)]
+    [InlineData("sales%2F@example.com", false)]
+    [InlineData("sales@example.com?x=1", false)]
+    [InlineData("sales'@example.com", false)]
+    [InlineData("s\u00e8@example.com", false)]
+    public void A_shared_mailbox_is_an_address_that_fits_in_a_path(
+        string address,
+        bool valid
+    )
+    {
+        Assert.Equal(
+            valid,
+            (Request with { SharedMailbox = address }).IsValid()
+        );
+        // What is accepted here has to be accepted by the sender and the
+        // reader too.
+        Assert.True(!valid || GraphSendMail.IsMailboxId(address));
+        Assert.False(
+            (
+                Request with
+                {
+                    SharedMailbox = new string('a', 309) + "@example.com",
+                }
+            ).IsValid()
+        );
+        Assert.DoesNotContain(
+            "sales",
+            (Request with { SharedMailbox = address }).ToString(),
+            StringComparison.OrdinalIgnoreCase
+        );
+    }
+
+    // The exact text of a grant stored before there were shared mailboxes.
+    [Fact]
+    public void A_grant_without_a_shared_mailbox_is_sealed_as_before()
+    {
+        const string before =
+            """{"Version":1,"ProviderId":"google-mail","Issuer":"https://accounts.google.com","Subject":"123","ClientId":"client","Scopes":["openid","email"],"RefreshToken":"refresh-token"}""";
+        SecretProtectionScope scope = MailboxGrantSeal.Grant("mailbox", null);
+        Assert.Equal(
+            before,
+            _protector.Unprotect(
+                scope,
+                MailboxGrantSeal.Protect(_protector, scope, Secret)
+            )
+        );
+        MailboxGrantSecret opened = MailboxGrantSeal.Open(
+            _protector,
+            scope,
+            _protector.Protect(scope, before)
+        )!;
+        Assert.Null(opened.SharedMailbox);
+        Assert.True(opened.IsSameMailbox(null));
+        Assert.False(opened.IsSameMailbox("sales@example.com"));
+    }
+
+    [Fact]
+    public void A_shared_mailbox_is_sealed_with_the_grant()
+    {
+        SecretProtectionScope scope = MailboxGrantSeal.Grant("mailbox", null);
+        var shared = new MailboxGrantSecret(
+            Account,
+            "client",
+            ["openid"],
+            "refresh-token",
+            "sales@example.com"
+        );
+        MailboxGrantSecret opened = MailboxGrantSeal.Open(
+            _protector,
+            scope,
+            MailboxGrantSeal.Protect(
+                _protector,
+                scope,
+                shared.WithRefreshToken("new")
+            )
+        )!;
+        Assert.Equal("new", opened.RevealRefreshToken());
+        Assert.True(opened.IsSameMailbox("Sales@Example.com"));
+        Assert.False(opened.IsSameMailbox("support@example.com"));
+        Assert.False(opened.IsSameMailbox(null));
+        Assert.Throws<ArgumentException>(() =>
+            new MailboxGrantSecret(Account, "client", ["openid"], "t", "../me")
+        );
+    }
+
     [Fact]
     public void A_request_outside_its_bounds_is_refused() =>
         Assert.All(
@@ -132,11 +245,12 @@ public sealed class MailboxGrantTests
                 },
                 Request with
                 {
-                    Capabilities = MailCapability.Read,
+                    Capabilities = MailCapability.VerifyConnection,
                 },
                 Request with
                 {
-                    Capabilities = MailCapability.Send | MailCapability.Read,
+                    Capabilities =
+                        MailCapability.Read | MailCapability.VerifyConnection,
                 },
                 Request with
                 {
@@ -234,7 +348,17 @@ public sealed class MailboxGrantTests
                 },
                 Grant with
                 {
-                    Capabilities = MailCapability.Read,
+                    Capabilities = MailCapability.None,
+                },
+                Grant with
+                {
+                    Capabilities =
+                        MailCapability.Send | MailCapability.ListFolders,
+                },
+                Grant with
+                {
+                    Capabilities =
+                        MailCapability.Read | MailCapability.VerifyConnection,
                 },
             ],
             grant => Assert.False(grant.IsValid())
@@ -562,6 +686,16 @@ public sealed class MailboxGrantTests
                 ),
                 CancellationToken.None
             )
+        );
+    }
+
+    [Fact]
+    public async Task A_source_without_the_member_does_not_know_what_is_allowed()
+    {
+        IMailAccessTokenSource source = new Source();
+
+        Assert.Null(
+            await source.AllowsAsync(null!, MailCapability.Read, default)
         );
     }
 

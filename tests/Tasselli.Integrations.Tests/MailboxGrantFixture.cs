@@ -202,14 +202,22 @@ internal sealed class MailboxGrantFixture
         short? index = null,
         string token = "refresh",
         bool large = true,
-        long version = 0
+        long version = 0,
+        MailCapability capabilities = MailCapability.Send,
+        string? sharedMailbox = null
     )
     {
         ProviderAccountKey key = Account(account, provider);
         string payload = MailboxGrantSeal.Protect(
             Protector,
             MailboxGrantSeal.Grant(id, index),
-            new MailboxGrantSecret(key, Client, ["openid", "mail"], token)
+            new MailboxGrantSecret(
+                key,
+                Client,
+                ["openid", "mail"],
+                token,
+                sharedMailbox
+            )
         );
         return new(
             id,
@@ -222,7 +230,7 @@ internal sealed class MailboxGrantFixture
                 : MailProvider.Gmail,
             "mailbox",
             "ada@example.test",
-            MailCapability.Send,
+            capabilities,
             started ?? Clock.Now,
             new(
                 id,
@@ -230,7 +238,7 @@ internal sealed class MailboxGrantFixture
                 Math.Max(version, Clock.Now.UtcTicks),
                 provider,
                 InboxRealtimeGroups.SubjectKey(person ?? Ada),
-                MailCapability.Send,
+                capabilities,
                 large,
                 Clock.Now,
                 null,
@@ -488,6 +496,9 @@ internal sealed class PlayedAuthority : IMailConnectionAuthority
 {
     public HashSet<string> Gone { get; } = [];
 
+    // What the host turned off on every mailbox.
+    public MailCapability Off { get; set; }
+
     public ConcurrentQueue<(string, short?, MailCapability)> Asked { get; } =
     [];
 
@@ -501,6 +512,7 @@ internal sealed class PlayedAuthority : IMailConnectionAuthority
         Asked.Enqueue((connectionId, databaseIndex, capability));
         return Task.FromResult(
             Gone.Contains(connectionId)
+            || Off.HasFlag(capability) && Off != MailCapability.None
                 ? null
                 : new MailConnection(
                     connectionId,

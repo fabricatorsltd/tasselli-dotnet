@@ -2,14 +2,16 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Secrets;
 
 namespace Tasselli.Application.Mailing;
 
 // What a sealed grant holds: the refresh token, the client it was issued to,
-// the scopes asked for and the account. The bounds are those of a
-// ProviderTokenRevocationRequest, so every one that was sealed can be revoked.
+// the scopes asked for, the account and a shared mailbox. The bounds are those
+// of a ProviderTokenRevocationRequest, so every one that was sealed can be
+// revoked.
 internal sealed class MailboxGrantSecret
 {
     private const int MaximumTokenLength = 16_384;
@@ -21,11 +23,16 @@ internal sealed class MailboxGrantSecret
     public string ClientId { get; }
     public ImmutableArray<string> Scopes { get; }
 
+    // The address of a shared mailbox; null for the one of the account, as in
+    // every grant stored before there were others.
+    public string? SharedMailbox { get; }
+
     public MailboxGrantSecret(
         ProviderAccountKey account,
         string clientId,
         ImmutableArray<string> scopes,
-        string refreshToken
+        string refreshToken,
+        string? sharedMailbox = null
     )
     {
         if (
@@ -35,6 +42,8 @@ internal sealed class MailboxGrantSecret
             || scopes.Length > MaximumScopes
             || scopes.Any(scope => !Text(scope, 256) || scope.Contains(' '))
             || !Text(refreshToken, MaximumTokenLength)
+            || sharedMailbox is not null
+                && !MailboxConsentRequest.IsSharedMailbox(sharedMailbox)
         )
         {
             throw new ArgumentException("Invalid mailbox grant.");
@@ -42,6 +51,7 @@ internal sealed class MailboxGrantSecret
         Account = account;
         ClientId = clientId;
         Scopes = scopes;
+        SharedMailbox = sharedMailbox;
         _refreshToken = refreshToken;
     }
 
@@ -56,8 +66,15 @@ internal sealed class MailboxGrantSecret
             StringComparison.Ordinal
         );
 
+    public bool IsSameMailbox(string? sharedMailbox) =>
+        string.Equals(
+            SharedMailbox,
+            sharedMailbox,
+            StringComparison.OrdinalIgnoreCase
+        );
+
     public MailboxGrantSecret WithRefreshToken(string refreshToken) =>
-        new(Account, ClientId, Scopes, refreshToken);
+        new(Account, ClientId, Scopes, refreshToken, SharedMailbox);
 
     public override string ToString() => "[mailbox grant secret]";
 
@@ -110,7 +127,8 @@ internal static class MailboxGrantSeal
                     secret.Account.Subject,
                     secret.ClientId,
                     secret.Scopes,
-                    secret.RevealRefreshToken()
+                    secret.RevealRefreshToken(),
+                    secret.SharedMailbox
                 )
             )
         );
@@ -147,7 +165,8 @@ internal static class MailboxGrantSeal
                     new(payload.ProviderId, payload.Issuer, payload.Subject),
                     payload.ClientId,
                     payload.Scopes,
-                    payload.RefreshToken
+                    payload.RefreshToken,
+                    payload.SharedMailbox
                 )
                 : null;
         }
@@ -195,7 +214,9 @@ internal static class MailboxGrantSeal
         string Subject,
         string ClientId,
         ImmutableArray<string> Scopes,
-        string RefreshToken
+        string RefreshToken,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            string? SharedMailbox = null
     )
     {
         public override string ToString() => "[mailbox grant payload]";
@@ -226,6 +247,13 @@ internal sealed class MailboxRenewal(
 {
     public MailTokenAudience Audience { get; } = audience;
     public DateTimeOffset ExpiresAt { get; } = expiresAt;
+
+    // Of the grant that was renewed, which can be newer than the one read.
+    public MailCapability? Capabilities { get; init; }
+
+    // The one mailbox at Microsoft the consent is for: the shared one or that
+    // of the account. Null at Google, whose tokens open no other mailbox.
+    public string? MailboxId { get; init; }
 
     public string RevealAccessToken() => accessToken;
 

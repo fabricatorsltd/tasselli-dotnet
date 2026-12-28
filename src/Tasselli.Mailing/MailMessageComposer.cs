@@ -176,6 +176,23 @@ public static partial class MailMessageComposer
         }
     }
 
+    // Before the token counts as used: it is good, only not for this.
+    public static void RequireConsent(
+        MailAccessToken? token,
+        MailCapability capability
+    )
+    {
+        if (
+            token?.Consented is { } consented
+            && !MailboxCapabilities.Cover(consented, capability)
+        )
+        {
+            throw new MailSubmissionException(
+                MailFailure.AuthenticationRequired
+            );
+        }
+    }
+
     public static void RequireToken(
         MailAccessToken? token,
         MailConnection connection,
