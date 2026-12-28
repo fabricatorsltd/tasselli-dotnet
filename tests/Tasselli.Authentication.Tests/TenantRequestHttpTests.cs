@@ -261,13 +261,14 @@ public sealed partial class SessionHttpTests
             TenantUnavailable,
             await EnvelopeAsync(response, HttpStatusCode.ServiceUnavailable)
         );
-        failing.Failure = null;
-        scope.Refusal = null;
-        await InTenantAsync(caller, TenantRoute, "team-a");
+        // Before the failure ends: on a busy machine the source starts only now.
         if (failure.EndsWith("hang", StringComparison.Ordinal))
         {
             await failing.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(30));
         }
+        failing.Failure = null;
+        scope.Refusal = null;
+        await InTenantAsync(caller, TenantRoute, "team-a");
     }
 
     // AdmissionReads.Always asks the facts source again for a StepUp rule that
@@ -2074,14 +2075,18 @@ public sealed partial class SessionHttpTests
             }
             if (Failure == source + " hang")
             {
-                cancellationToken.Register(() =>
-                    throw new InvalidOperationException("The callback failed.")
-                );
                 try
                 {
+                    // Throws here when the wait ended before the source began.
+                    cancellationToken.Register(() =>
+                        throw new InvalidOperationException(
+                            "The callback failed."
+                        )
+                    );
                     await Task.Delay(Timeout.Infinite, cancellationToken);
                 }
-                catch (OperationCanceledException)
+                catch (Exception)
+                    when (cancellationToken.IsCancellationRequested)
                 {
                     Cancelled.TrySetResult();
                     throw;
