@@ -735,6 +735,9 @@
 - An upsert writes a warning, once for each entity and key type, when the entity has
   a `TenantId`, the key does not name it and `EfUpsertMap.Owner` is not set. See the
   guide `tenant-isolation`. Upgrade notes: set `Owner` where it warns.
+- An inbox compares the keys of the reader's groups exactly, also on a database that
+  ignores case. Upgrade notes: no change to make when `IInboxAccess` answers a group
+  key as it was published.
 
 ## 0.39.2 (2026-12-24)
 

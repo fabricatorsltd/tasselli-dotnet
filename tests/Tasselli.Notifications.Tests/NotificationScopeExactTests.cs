@@ -28,6 +28,14 @@ public sealed class NotificationScopeExactTests
     public Task ServerAnInboxShowsItsScopeOnly() => InboxAsync(server: true);
 
     [Fact]
+    public Task AnInboxShowsTheGroupsOfItsReaderOnly() =>
+        GroupsAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerAnInboxShowsTheGroupsOfItsReaderOnly() =>
+        GroupsAsync(server: true);
+
+    [Fact]
     public Task SettingsBelongToOneScope() => SettingsAsync(server: false);
 
     [PostgresFact, Trait("Category", "Postgres")]
@@ -117,6 +125,59 @@ public sealed class NotificationScopeExactTests
         await RefusedAsync<InvalidOperationException>(server, () =>
             fixture.Inbox.ReadAllAsync(Ada, Other)
         );
+    }
+
+    // Ada is in "team" since ever and in "Crew" since a minute after the start.
+    private static async Task GroupsAsync(bool server)
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            server
+        );
+        DateTimeOffset start = fixture.Clock.GetUtcNow();
+        fixture.Access.Readers["ada|" + Own] = new(
+            Subject(1),
+            [
+                new("team", DateTimeOffset.UnixEpoch),
+                new("Crew", start + TimeSpan.FromMinutes(1)),
+                new("crew", DateTimeOffset.UnixEpoch),
+            ],
+            "en"
+        );
+        async Task<Guid> SendAsync(string source, string group) =>
+            (
+                await fixture.PublishAsync(
+                    Publication(Own, source, InboxAudience.ForGroup(group))
+                )
+            ).NotificationId;
+        // Before she joined this group, and after she joined the other one.
+        await SendAsync("early", "Crew");
+        Guid mine = await SendAsync("mine", "team");
+        // Newer than the own one, so they fill the first page.
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        Guid theirs = await SendAsync("one", "TEAM");
+        await SendAsync("two", "Team");
+
+        InboxPage page = await fixture.Inbox.ListAsync(Ada, Own, null, 1);
+
+        Assert.Equal(mine, Assert.Single(page.Items).Id);
+        Assert.Null(page.NextAfter);
+        Assert.Equal(1, page.Unread);
+        Assert.Equal(1, (await fixture.Inbox.UnreadAsync(Ada, Own)).Unread);
+        NotificationException missing =
+            await Assert.ThrowsAsync<NotificationException>(() =>
+                fixture.Inbox.MarkReadAsync(Ada, Own, theirs)
+            );
+        Assert.Equal(NotificationErrors.NotFound, missing.Code);
+
+        await fixture.Inbox.ReadAllAsync(Ada, Own);
+        await using DbContext context = fixture.Open(0);
+        Assert.Equal(
+            start.UtcTicks,
+            (
+                await context.Set<NotificationReadMarkRecord>().SingleAsync()
+            ).ReadBeforeUtcTicks
+        );
+        Assert.Equal(0, (await fixture.Inbox.UnreadAsync(Ada, Own)).Unread);
     }
 
     private static async Task SettingsAsync(bool server)
@@ -375,6 +436,7 @@ public sealed class NotificationScopeExactTests
             )
             {
                 entity.FindProperty("Scope")?.SetCollation("NOCASE");
+                entity.FindProperty("AudienceKey")?.SetCollation("NOCASE");
             }
         }
     }

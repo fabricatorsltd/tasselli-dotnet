@@ -434,7 +434,9 @@ venga aperto.
   gruppo più pochi parametri fissi; le esclusioni dei tipi registrati sono
   costanti SQL, quindi il numero di parametri non cresce con il registro e
   resta sotto i 2100 di SQL Server. Una riga di gruppo nello scope
-  dell'account non è mai visibile.
+  dell'account non è mai visibile. Gli scope e le chiavi dei gruppi si confrontano in
+  modo esatto, anche su un database che ignora le maiuscole, nella pagina, nel conteggio
+  dei non letti e nei segni di lettura.
 - `ListAsync`: dalla più recente per istante di creazione, con l'id che
   scioglie i pareggi sul provider, da 1 a 50 per pagina. Il cursore contiene
   una posizione per indice di database, così lo store dello scope e lo store

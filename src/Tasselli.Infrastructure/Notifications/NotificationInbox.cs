@@ -63,8 +63,14 @@ internal sealed class EfNotificationInbox(
                 rows.OrderByDescending(row => row.CreatedUtcTicks)
                     .ThenByDescending(row => row.Id)
                     .Select(HeadOf(Read(reading, store))),
-                head => head.Scope,
-                store.Scopes,
+                head =>
+                    reading.Reaches(
+                        store.Scopes,
+                        head.Scope,
+                        head.AudienceKind,
+                        head.AudienceKey,
+                        head.CreatedUtcTicks
+                    ),
                 limit + 1,
                 cancellationToken
             );
@@ -208,12 +214,21 @@ internal sealed class EfNotificationInbox(
                 .Select(row => new
                 {
                     row.Scope,
+                    row.AudienceKind,
+                    row.AudienceKey,
+                    row.CreatedUtcTicks,
                     Stored = reads.Any(read => read.NotificationId == row.Id),
                 })
                 .FirstOrDefaultAsync(cancellationToken);
             if (
                 found is null
-                || !store.Scopes.Contains(found.Scope, StringComparer.Ordinal)
+                || !reading.Reaches(
+                    store.Scopes,
+                    found.Scope,
+                    found.AudienceKind,
+                    found.AudienceKey,
+                    found.CreatedUtcTicks
+                )
             )
             {
                 continue;
@@ -271,11 +286,19 @@ internal sealed class EfNotificationInbox(
                             .Select(row => new
                             {
                                 row.Scope,
+                                row.AudienceKind,
+                                row.AudienceKey,
                                 row.CreatedUtcTicks,
                                 row.Id,
                             }),
-                        row => row.Scope,
-                        [marked],
+                        row =>
+                            reading.Reaches(
+                                [marked],
+                                row.Scope,
+                                row.AudienceKind,
+                                row.AudienceKey,
+                                row.CreatedUtcTicks
+                            ),
                         1,
                         cancellationToken
                     )
@@ -876,12 +899,11 @@ internal sealed class EfNotificationInbox(
         );
     }
 
-    // The first rows of exactly these scopes. Only when others were among the
-    // rows read does it read again, twice as many each time.
+    // The first rows that Reaches accepts. Only when others were among the rows
+    // read does it read again, twice as many each time.
     private static async Task<List<T>> OwnAsync<T>(
         IQueryable<T> rows,
-        Func<T, string> scope,
-        string[] scopes,
+        Func<T, bool> reached,
         int count,
         CancellationToken cancellationToken
     )
@@ -891,13 +913,7 @@ internal sealed class EfNotificationInbox(
             int limit = take;
             List<T> read = await rows.Take(limit)
                 .ToListAsync(cancellationToken);
-            List<T> own =
-            [
-                .. read.Where(row =>
-                        scopes.Contains(scope(row), StringComparer.Ordinal)
-                    )
-                    .Take(count),
-            ];
+            List<T> own = [.. read.Where(reached).Take(count)];
             if (own.Count == count || read.Count < take)
             {
                 return own;
@@ -913,7 +929,9 @@ internal sealed class EfNotificationInbox(
         string? Link,
         long CreatedUtcTicks,
         bool Read,
-        string Scope
+        string Scope,
+        InboxAudienceKind AudienceKind,
+        string AudienceKey
     );
 
     private static Expression<Func<NotificationRecord, Head>> HeadOf(
@@ -933,7 +951,12 @@ internal sealed class EfNotificationInbox(
                     nameof(NotificationRecord.CreatedUtcTicks)
                 ),
                 read.Body,
-                Expression.Property(row, nameof(NotificationRecord.Scope))
+                Expression.Property(row, nameof(NotificationRecord.Scope)),
+                Expression.Property(
+                    row,
+                    nameof(NotificationRecord.AudienceKind)
+                ),
+                Expression.Property(row, nameof(NotificationRecord.AudienceKey))
             ),
             row
         );
@@ -1097,16 +1120,29 @@ internal sealed class EfNotificationInbox(
         int total = 0;
         foreach (Store store in reading.Stores)
         {
-            List<string> unread = await OwnAsync(
-                Visible(reading, store)
-                    .Where(Not(Read(reading, store)))
-                    .Select(row => row.Scope),
-                scope => scope,
-                store.Scopes,
-                UnreadCap + 1,
-                cancellationToken
-            );
-            total += unread.Count;
+            total += (
+                await OwnAsync(
+                    Visible(reading, store)
+                        .Where(Not(Read(reading, store)))
+                        .Select(row => new
+                        {
+                            row.Scope,
+                            row.AudienceKind,
+                            row.AudienceKey,
+                            row.CreatedUtcTicks,
+                        }),
+                    row =>
+                        reading.Reaches(
+                            store.Scopes,
+                            row.Scope,
+                            row.AudienceKind,
+                            row.AudienceKey,
+                            row.CreatedUtcTicks
+                        ),
+                    UnreadCap + 1,
+                    cancellationToken
+                )
+            ).Count;
         }
         return new(Math.Min(total, UnreadCap), total > UnreadCap);
     }
@@ -1250,12 +1286,38 @@ internal sealed class EfNotificationInbox(
         (string[] Hidden, string[] OptIn) types
     ) : IAsyncDisposable
     {
+        // When the reader joined each group, by its exact key.
+        private readonly Dictionary<string, long> _joined = reader
+            .Groups.GroupBy(group => group.Key, StringComparer.Ordinal)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Min(item => item.JoinedAt.UtcTicks),
+                StringComparer.Ordinal
+            );
+
         public InboxReader Reader { get; } = reader;
         public string Key { get; } = key;
         public string Scope { get; } = scope;
         public long Now { get; } = now;
         public (string[] Hidden, string[] OptIn) Types { get; } = types;
         public List<Store> Stores { get; } = [];
+
+        // The audience of a row again, exactly: a database can compare two
+        // scopes, or two groups of one scope, as equal that differ only in case
+        // or in spaces at the end.
+        public bool Reaches(
+            string[] scopes,
+            string scope,
+            InboxAudienceKind kind,
+            string audience,
+            long createdUtcTicks
+        ) =>
+            scopes.Contains(scope, StringComparer.Ordinal)
+            && (
+                kind != InboxAudienceKind.Group
+                || _joined.TryGetValue(audience, out long joined)
+                    && createdUtcTicks >= joined
+            );
 
         public async ValueTask DisposeAsync()
         {

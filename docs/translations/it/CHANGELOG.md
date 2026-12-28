@@ -814,6 +814,9 @@
   l'entità ha un `TenantId`, la chiave non lo nomina e `EfUpsertMap.Owner` non è
   impostato. Vedi la guida `tenant-isolation`. Note di aggiornamento: imposta `Owner`
   dove compare l'avviso.
+- Un inbox confronta in modo esatto le chiavi dei gruppi del lettore, anche su un
+  database che ignora le maiuscole. Note di aggiornamento: nessuna modifica da fare se
+  `IInboxAccess` restituisce la chiave di un gruppo come è stata pubblicata.
 
 ## 0.39.2 (2026-12-24)
 

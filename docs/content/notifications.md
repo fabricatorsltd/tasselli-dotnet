@@ -409,7 +409,8 @@ Every call resolves the reader through `IInboxAccess` first; a malformed or
   predicate of at most 512 group parameters plus a few fixed ones; registered
   type exclusions are SQL constants, so the parameter count does not grow
   with the registry and stays below SQL Server's 2100. A group row in the
-  account scope is never visible.
+  account scope is never visible. Scopes and group keys are compared exactly, also
+  on a database that ignores case, in the page, the unread count and the marks.
 - `ListAsync`: newest first by creation instant, the id breaking ties on the
   provider, 1 to 50 per page. The cursor holds one position per database
   index, so the scope's store and the account store page independently.
