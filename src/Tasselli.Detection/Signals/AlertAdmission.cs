@@ -85,10 +85,6 @@ internal static class AlertKeys
     {
         ArgumentNullException.ThrowIfNull(crypto);
         ArgumentNullException.ThrowIfNull(signal);
-        bool subjectOnly =
-            signal.PlacementKey is null
-            && signal.SourcePartition is null
-            && signal.DecoyEntryId is null;
         return crypto.MarkerKey(
             "dedup",
             [
@@ -98,11 +94,17 @@ internal static class AlertKeys
                 signal.DrillRunId?.ToString("N")!,
                 signal.DecoyEntryId?.ToString("N")!,
                 signal.Severity.ToString(),
-                subjectOnly ? signal.SubjectKey! : null!,
+                NamesSubjectOnly(signal) ? signal.SubjectKey! : null!,
             ],
             HourStart(signal.OccurredAt.UtcTicks)
         );
     }
+
+    public static bool NamesSubjectOnly(SecuritySignal signal) =>
+        signal.PlacementKey is null
+        && signal.SourcePartition is null
+        && signal.DecoyEntryId is null
+        && signal.SubjectKey is not null;
 
     // The key without the severity, for the eraser only: a marker that has it
     // leads to its deliveries too.
@@ -150,6 +152,7 @@ internal sealed class AlertAdmission(
     private const string SourceClass = "source";
     private const string PlacementClass = "placement";
     private const string DecoyClass = "decoy";
+    private const string SubjectClass = "subject";
     private const string SeverityClass = "severity";
     private const string DrillClass = "drill";
 
@@ -229,8 +232,8 @@ internal sealed class AlertAdmission(
     }
 
     // Decides an update alert at window close. It is exempt from the source
-    // and decoy caps (it adds no source) and counts against the severity and
-    // placement caps; a drill update counts against its run's cap.
+    // and decoy caps (it adds no source) and counts against the severity,
+    // placement and subject caps; a drill update counts against its run's cap.
     public async Task<Admission> AdmitUpdateAsync(
         SecurityAlert update,
         IMarkerLedger ledger,
@@ -287,6 +290,12 @@ internal sealed class AlertAdmission(
             SecuritySeverity.Medium => 120,
             _ => 200,
         };
+
+    // The alerts of one rule for signals that name only a subject. Each account
+    // raises its own, and no other cap holds them: with a tenth of the severity
+    // a few rules never fill it.
+    internal static int SubjectCap(SecuritySeverity severity) =>
+        SeverityCap(severity) / 10;
 
     private static bool Exempt(string rule) =>
         rule is SecurityRules.AlertsSuppressed or SecurityRules.DrillCap;
@@ -352,6 +361,10 @@ internal sealed class AlertAdmission(
                 )
             );
         }
+        if (AlertKeys.NamesSubjectOnly(signal))
+        {
+            caps.Add(SubjectCapOf(signal.Rule, signal.Severity));
+        }
         caps.Add(new Cap(SeverityClass, null, SeverityCap(signal.Severity)));
         return caps;
     }
@@ -369,8 +382,16 @@ internal sealed class AlertAdmission(
                 settings.MaxAlertsPerPlacementPerHour
             );
         }
+        // An alert does not say that its signal named only a subject.
+        if (update.PlacementKey is null && update.SourceAddress is null)
+        {
+            yield return SubjectCapOf(update.Rule, update.Severity);
+        }
         yield return new Cap(SeverityClass, null, SeverityCap(update.Severity));
     }
+
+    private static Cap SubjectCapOf(string rule, SecuritySeverity severity) =>
+        new(SubjectClass, rule, SubjectCap(severity));
 
     private static IEnumerable<Cap> DrillCaps(
         Guid? run,
@@ -400,7 +421,7 @@ internal sealed class AlertAdmission(
         for (int i = 0; i < list.Length; i++)
         {
             Cap cap = list[i];
-            // Source, placement and decoy counters are per severity, so a
+            // Source, placement, decoy and subject counters are per severity, so a
             // flood of one severity never spends another's quota.
             // A drill run's counter has no hour: the cap is per run.
             string key =

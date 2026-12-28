@@ -807,6 +807,9 @@
   `TenantUnavailableException`, l'health check è Degraded, e una cancellazione riporta
   il suo database come `Failed`. Note di aggiornamento: nessuna modifica da fare;
   metti un vincolo di unicità sull'indice e uno sull'id in minuscolo.
+- I segnali di sicurezza che nominano solo un account generano, per regola e per ora,
+  al massimo un decimo degli avvisi della loro gravità, poi un riepilogo. Note di
+  aggiornamento: nessuna modifica da fare; ogni segnale viene comunque salvato.
 
 ## 0.39.2 (2026-12-24)
 

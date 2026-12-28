@@ -273,6 +273,66 @@ public sealed class SignalAdmissionTests
     }
 
     [Fact]
+    public async Task ReportsOfManyAccountsLeaveTheAlertsOfASeverityToOthers()
+    {
+        await using var fixture = new SignalFixture();
+        SecuritySignal[] Reports(string rule) =>
+            [
+                .. Enumerable
+                    .Range(1, 210)
+                    .Select(i => fixture.Signal(rule: rule, subject: "a" + i)),
+            ];
+
+        await fixture.WriteAsync([.. Reports("test.a"), .. Reports("test.b")]);
+        await fixture.WriteAsync(
+            fixture.Signal(
+                rule: "decoy.login.attempt",
+                source: "ip:198.51.100.7",
+                placement: "t1",
+                decoy: Guid.NewGuid()
+            )
+        );
+
+        List<SecurityAlert> alerts = await fixture.AlertsAsync();
+        // Each rule has its own share, and one summary stands for the rest.
+        Assert.Equal(20, alerts.Count(a => a.Rule == "test.a"));
+        Assert.Equal(20, alerts.Count(a => a.Rule == "test.b"));
+        Assert.Single(alerts, a => a.Rule == "decoy.login.attempt");
+        Assert.Equal(
+            "cap:subject",
+            Assert
+                .Single(alerts, a => a.Rule == SecurityRules.AlertsSuppressed)
+                .Detail
+        );
+        Assert.Equal(41, await fixture.CapCountAsync("severity", "High", null));
+        Assert.Equal(421, (await fixture.SignalRowsAsync()).Count);
+    }
+
+    [Fact]
+    public async Task UpdatesOfManyAccountsCountInTheShareOfTheirRule()
+    {
+        await using var fixture = new SignalFixture();
+        await fixture.WriteAsync([
+            .. Enumerable
+                .Range(1, 40)
+                .Select(i => fixture.Signal(subject: "a" + i % 20)),
+        ]);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(61));
+        await fixture.WriteAsync([
+            .. Enumerable
+                .Range(1, 5)
+                .Select(i => fixture.Signal(subject: "b" + i)),
+        ]);
+
+        while (await fixture.Store.CloseWindowsAsync(default) > 0) { }
+
+        List<SecurityAlert> alerts = await fixture.AlertsAsync();
+        Assert.Equal(25, alerts.Count(a => a.Rule == "test.rule" && !a.Update));
+        Assert.Equal(15, alerts.Count(a => a.Rule == "test.rule" && a.Update));
+        Assert.Single(alerts, a => a.Rule == SecurityRules.AlertsSuppressed);
+    }
+
+    [Fact]
     public async Task DedupSeparatesDrillRunsAndAbsentRunIdsFromEmptyOnes()
     {
         await using var fixture = new SignalFixture();

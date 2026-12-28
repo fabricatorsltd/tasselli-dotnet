@@ -729,6 +729,9 @@
   others keep working (RFC 0017). Its tenant gets `TenantUnavailableException`, the
   health check is Degraded, and an erasure reports its database as `Failed`. Upgrade
   notes: no change to make; put unique constraints on the index and the lower-case id.
+- Security signals that name only an account raise at most a tenth of the alerts of
+  their severity for each rule and hour, then one summary. Upgrade notes: no change to
+  make; every signal is still stored.
 
 ## 0.39.2 (2026-12-24)
 
