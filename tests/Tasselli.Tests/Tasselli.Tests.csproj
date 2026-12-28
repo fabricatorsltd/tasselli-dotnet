@@ -28,6 +28,7 @@
   <ItemGroup>
     <Compile Include="../Tasselli.Testing/FakeRecoveryContext.cs" Link="Shared/FakeRecoveryContext.cs" />
     <Compile Include="../Tasselli.Testing/FakeTenantRouter.cs" Link="Shared/FakeTenantRouter.cs" />
+    <Compile Include="../Tasselli.Testing/OptionCopies.cs" Link="Shared/OptionCopies.cs" />
     <Compile Include="../Tasselli.Testing/StepClock.cs" Link="Shared/StepClock.cs" />
   </ItemGroup>
 

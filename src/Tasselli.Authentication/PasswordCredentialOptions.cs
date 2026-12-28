@@ -190,6 +190,7 @@ public sealed class PasswordCredentialOptions
             _maximumConcurrentVerifications;
         target.DummyHash = DummyHash;
         target.ResetEnabled = ResetEnabled;
+        target.ResetRequiresPassword = ResetRequiresPassword;
         target.ResetLifetime = ResetLifetime;
         target.ResetPairLimit = ResetPairLimit;
         target.ResetLoginLimits = ResetLoginLimits;
