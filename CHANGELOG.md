@@ -724,6 +724,10 @@
   a sign-in link does. Upgrade notes: no change to make.
 - In a typed confirmation phrase every run of white space, a no-break space included,
   counts as one plain space on both sides. Upgrade notes: no change to make.
+- `Email.Create` also refuses `():"\` and a second `@`, and more invisible characters.
+  A quoted local part, such as `"anna"@example.com`, is therefore refused. Tasselli
+  does not use `Email` for the addresses it reads or sends. Upgrade note: look for
+  stored addresses with them if you read them with it.
 
 ## 0.39.2 (2026-12-24)
 

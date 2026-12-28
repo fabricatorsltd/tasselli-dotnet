@@ -800,6 +800,11 @@
 - In una frase di conferma digitata ogni sequenza di spazi, compreso lo spazio non
   separabile, conta come un solo spazio normale da entrambi i lati. Note di
   aggiornamento: nessuna modifica da fare.
+- `Email.Create` rifiuta anche `():"\` e una seconda `@`, e altri caratteri
+  invisibili. Una parte locale tra virgolette, come `"anna"@example.com`, è quindi
+  rifiutata. Tasselli non usa `Email` per gli indirizzi che legge o a cui invia. Nota
+  di aggiornamento: cerca gli indirizzi salvati che li contengono, se li leggi con
+  esso.
 
 ## 0.39.2 (2026-12-24)
 

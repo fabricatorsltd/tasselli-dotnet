@@ -48,9 +48,10 @@ public sealed partial class Email : IEquatable<Email>
     // The non-backtracking engine matches in linear time.
     // \z, not $: "$" also matches before a final newline. \s misses the control characters
     // (Cc), and InvisibleText.IsIn refuses the invisible ones, which take two units at times; the
-    // rest would let a mail program read another or a second address.
+    // rest, comments, quotes and a second @ included, would let a mail program read another or a
+    // second address.
     [GeneratedRegex(
-        @"\A[^\s\p{Cc}<>,;]+@[^\s\p{Cc}<>,;]+\.[^\s\p{Cc}<>,;]{2,}\z",
+        @"\A[^\s\p{Cc}<>,;():""\\@]+@[^\s\p{Cc}<>,;():""\\@]+\.[^\s\p{Cc}<>,;():""\\@]{2,}\z",
         RegexOptions.NonBacktracking
     )]
     private static partial Regex EmailPattern();

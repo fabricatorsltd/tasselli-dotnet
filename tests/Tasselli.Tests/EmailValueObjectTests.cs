@@ -12,6 +12,7 @@ public sealed class EmailValueObjectTests
     [InlineData("anna@example.com")]
     [InlineData("a.b+c@sub.example.co")]
     [InlineData("o'neil@example.com")]
+    [InlineData("a!#$%&*+-/=?^_`{|}~b@example.com")]
     [InlineData("用户@例子.公司")]
     [InlineData("𠮷@example.com")]
     public void Valid_addresses_are_accepted(string value)
@@ -36,6 +37,19 @@ public sealed class EmailValueObjectTests
     [InlineData("anna@example.com<bob@example.org>")]
     [InlineData("anna@example.com,bob@example.org")]
     [InlineData("anna@example.com;bob@example.org")]
+    [InlineData("anna@example.com(bob@example.org)")]
+    [InlineData("anna(note)@example.com")]
+    [InlineData("anna@example.com)")]
+    [InlineData("team:anna@example.com")]
+    [InlineData("anna@example.com:25")]
+    [InlineData("\"anna\"@example.com")]
+    [InlineData("anna\\@example.com")]
+    [InlineData("anna@example.org@example.com")]
+    [InlineData("anna@example.com@")]
+    [InlineData("an\u17B4na@example.com")]
+    [InlineData("an\u2065na@example.com")]
+    [InlineData("anna@example\uFFF0.com")]
+    [InlineData("anna@example.com\uDB40\uDDF0")]
     public void Malformed_addresses_are_rejected(string value)
     {
         Assert.Equal("email.invalid_format", Email.Create(value).Error.Code);

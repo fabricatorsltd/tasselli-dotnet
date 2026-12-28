@@ -526,12 +526,14 @@ public sealed class ActionPayloadTests
         );
     }
 
-    // Soft hyphen, grapheme joiner, Hangul filler, zero-width space, joiners
+    // Soft hyphen, grapheme joiner, Khmer vowel, reserved and Hangul fillers, zero-width space, joiners
     // and marks, word joiner, byte order mark, variation selectors and a tag.
     [Theory]
     [InlineData("\u00AD")]
     [InlineData("\u034F")]
     [InlineData("\u061C")]
+    [InlineData("\u17B5")]
+    [InlineData("\u2065")]
     [InlineData("\u3164")]
     [InlineData("\u200B")]
     [InlineData("\u200D")]
