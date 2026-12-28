@@ -18,8 +18,7 @@ public static class TenantDatabaseSourceRegistration
     /// suspended tenant. Index 0 is the account database, opened with the
     /// IDbContextFactory of TAccount. Call it before the features that use the
     /// router. TSource is a singleton; one that you registered earlier is
-    /// used. The host does not start while the list cannot be read or breaks a
-    /// rule. A host without a list of its own calls AddTasselliTenantDatabases,
+    /// used. The host does not start while the list cannot be read. A host without a list of its own calls AddTasselliTenantDatabases,
     /// which also checks the identity of each database.
     /// </summary>
     /// <typeparam name="TAccount">The context of the account database.</typeparam>

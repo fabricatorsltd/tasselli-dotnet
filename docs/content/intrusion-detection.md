@@ -973,8 +973,8 @@ hourly counter, so one class never consumes another's quota:
   global cap across tenants;
 - per decoy, `MaxSourcesPerDecoyPerHour` individual alerts, then one summary;
 - per rule, for signals that name only an account: a tenth of the cap of the severity,
-  so 20 alerts of a High rule, then one summary. Reports from many accounts cannot use
-  up the alerts of a severity;
+  so 20 alerts of a High rule, then one summary. One such rule alone cannot use up the
+  alerts of its severity;
 - per severity: Info and Low 60 each, Medium 120, High 200 and Critical 200;
 - per drill run, `MaxDrillAlertsPerRun`, which never touches production counters.
 

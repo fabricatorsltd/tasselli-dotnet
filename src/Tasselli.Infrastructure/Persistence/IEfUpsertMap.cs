@@ -29,7 +29,8 @@ public interface IEfUpsertMap<TDbContext, TEntity, TKey>
 
     /// <summary>
     /// Whose row it is, such as row =&gt; row.TenantId; null, the default, asks
-    /// nothing. With it, a batch whose key also matches a row of another owner is
+    /// nothing, and logs a warning once when the entity has a TenantId that the
+    /// key does not name. With it, a batch whose key also matches a row of another owner is
     /// refused with InvalidOperationException, and nothing is written.
     /// </summary>
     Func<TEntity, object?>? Owner => null;

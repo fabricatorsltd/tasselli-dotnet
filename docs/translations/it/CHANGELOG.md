@@ -817,6 +817,10 @@
 - Un inbox confronta in modo esatto le chiavi dei gruppi del lettore, anche su un
   database che ignora le maiuscole. Note di aggiornamento: nessuna modifica da fare se
   `IInboxAccess` restituisce la chiave di un gruppo come è stata pubblicata.
+- Dopo un salvataggio che non ha accettato le sue modifiche, ogni altro salvataggio di
+  un contesto con audit in quella transazione è rifiutato quando un record ha una
+  chiave generata dal database. Note di aggiornamento: annulla quella transazione
+  invece di salvare di nuovo.
 
 ## 0.39.2 (2026-12-24)
 

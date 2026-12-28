@@ -738,6 +738,9 @@
 - An inbox compares the keys of the reader's groups exactly, also on a database that
   ignores case. Upgrade notes: no change to make when `IInboxAccess` answers a group
   key as it was published.
+- After a save that did not accept its changes, every other save of an audited context
+  in that transaction is refused when a record has a database-generated key. Upgrade
+  notes: roll back that transaction instead of saving again.
 
 ## 0.39.2 (2026-12-24)
 

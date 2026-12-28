@@ -1030,8 +1030,8 @@ consuma mai la quota di un'altra:
   esaurire un limite globale tra i tenant;
 - per decoy, `MaxSourcesPerDecoyPerHour` avvisi individuali, poi un riepilogo;
 - per regola, per i segnali che nominano solo un account: un decimo del limite della
-  gravità, quindi 20 avvisi di una regola High, poi un riepilogo. Le segnalazioni di
-  molti account non possono consumare gli avvisi di una gravità;
+  gravità, quindi 20 avvisi di una regola High, poi un riepilogo. Una sola di
+  queste regole non può consumare gli avvisi della sua gravità;
 - per gravità: Info e Low 60 ciascuno, Medium 120, High 200 e Critical 200;
 - per esecuzione dell'esercitazione, `MaxDrillAlertsPerRun`, che non tocca mai i
   contatori di produzione.

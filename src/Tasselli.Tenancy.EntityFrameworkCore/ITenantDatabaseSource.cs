@@ -30,9 +30,10 @@ public interface ITenantDatabaseSource
     /// tenant whose database does not exist yet or anymore. Read the list anew
     /// at each call and throw when it cannot be read; never answer with a part
     /// of it. A read that takes more than 10 seconds counts as failed. No
-    /// tenant is in scope. A list that breaks a rule of TenantDatabaseEntry,
-    /// or that holds two ids that differ only in case or in trailing spaces,
-    /// is refused as a whole.
+    /// tenant is in scope. An entry that breaks a rule of
+    /// TenantDatabaseEntry, or whose id differs from another one only in case
+    /// or in trailing spaces, is left out and the others stay: its tenant is
+    /// unavailable, and work over every database is not complete.
     /// </summary>
     ValueTask<IReadOnlyList<TenantDatabaseEntry>> ListAsync(
         CancellationToken cancellationToken
