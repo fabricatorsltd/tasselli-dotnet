@@ -56,10 +56,14 @@ public sealed class MailOutboxRenderLimitTests
                 .DispatchOnceAsync()
         );
         await renderer.Started.Task.WaitAsync(Guard);
+        // Its own timer, taken while it runs: when the machine stalls, the slow
+        // template can end by the limit of one expression, and the next timer
+        // is the one of the other mail.
+        Action fire = await clock.TakeAsync(Limit);
         await Task.Delay(200);
-        Assert.False(pass.IsCompleted);
-        await clock.FireAsync(Limit);
+        fire();
         await pass.WaitAsync(Guard);
+        Assert.True(renderer.Slow.IsCancellationRequested);
 
         Assert.Equal(
             "bob@example.test",
@@ -360,6 +364,8 @@ public sealed class MailOutboxRenderLimitTests
         public TaskCompletionSource Started { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        public CancellationToken Slow { get; private set; }
+
         public Task<string> RenderAsync(
             string source,
             JsonElement data,
@@ -369,6 +375,7 @@ public sealed class MailOutboxRenderLimitTests
         {
             if (source == SlowTemplate.Source)
             {
+                Slow = cancellationToken;
                 Started.TrySetResult();
             }
             return inner.RenderAsync(source, data, kind, cancellationToken);

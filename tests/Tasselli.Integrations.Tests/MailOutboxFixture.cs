@@ -316,7 +316,10 @@ internal sealed class HeldTimers(TimeProvider time) : TimeProvider
         return timer;
     }
 
-    public async Task FireAsync(TimeSpan due)
+    public async Task FireAsync(TimeSpan due) => (await TakeAsync(due))();
+
+    // What fires the first timer of this length that still runs.
+    public async Task<Action> TakeAsync(TimeSpan due)
     {
         for (int index = 0; index < 500; index++)
         {
@@ -327,12 +330,13 @@ internal sealed class HeldTimers(TimeProvider time) : TimeProvider
                 { } held
             )
             {
-                held.Fire();
-                return;
+                return held.Fire;
             }
             await Task.Delay(10);
         }
-        Assert.Fail("No timer of " + due + " was created.");
+        throw new InvalidOperationException(
+            "No timer of " + due + " was created."
+        );
     }
 
     private sealed class HeldTimer(TimeSpan due, Action fire) : ITimer
