@@ -42,14 +42,8 @@ internal sealed class WorkflowReferences(
         CheckStart(definition);
         foreach (WorkflowTransition transition in definition.Transitions)
         {
-            CheckWho(transition);
-            foreach (WorkflowWho who in transition.Who)
-            {
-                if (who.Kind == WorkflowWhoKind.Role && !HasRole(who.Key))
-                {
-                    AddRole(who.Key, who.Path);
-                }
-            }
+            CheckWho(transition.Who);
+            CheckRoles(transition.Who);
             if (
                 transition.Trigger is { } trigger
                 && !catalog.HasTrigger(trigger)
@@ -62,6 +56,17 @@ internal sealed class WorkflowReferences(
                 );
             }
             CheckRest(transition);
+            CheckWho(transition.Override);
+            CheckRoles(transition.Override);
+            // Not at a move: without the audit trail nobody passes, and whoever meets the conditions still moves.
+            if (transition.Override.Count > 0 && !catalog.Overrides)
+            {
+                problems.Add(
+                    WorkflowProblems.AuditRequired,
+                    transition.Path + ".override",
+                    "The host has no audit trail that can keep the reason."
+                );
+            }
         }
     }
 
@@ -78,10 +83,10 @@ internal sealed class WorkflowReferences(
         CheckEffects(definition.StartEffects);
     }
 
-    // What the start of a move needs. A role is not looked up: one that was deleted is held by nobody.
-    public void CheckWho(WorkflowTransition transition)
+    // What the start of a move needs, or an override. A role is not looked up: one that was deleted is held by nobody.
+    public void CheckWho(IReadOnlyList<WorkflowWho> entries)
     {
-        foreach (WorkflowWho who in transition.Who)
+        foreach (WorkflowWho who in entries)
         {
             if (
                 who.Kind == WorkflowWhoKind.Permission
@@ -109,6 +114,17 @@ internal sealed class WorkflowReferences(
             CheckRule(rule);
         }
         CheckEffects(transition.Effects);
+    }
+
+    private void CheckRoles(IReadOnlyList<WorkflowWho> entries)
+    {
+        foreach (WorkflowWho who in entries)
+        {
+            if (who.Kind == WorkflowWhoKind.Role && !HasRole(who.Key))
+            {
+                AddRole(who.Key, who.Path);
+            }
+        }
     }
 
     private void CheckRule(WorkflowRule rule)

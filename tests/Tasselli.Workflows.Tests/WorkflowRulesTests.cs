@@ -626,6 +626,287 @@ public sealed class WorkflowRulesTests
         await Assert.ThrowsAsync<TimeoutException>(() => host.OffersAsync("a"));
     }
 
+    [Fact]
+    public async Task WhoIsInBothListsPassesTheConditionsWithAReason()
+    {
+        var host = new Host(Pass());
+        host.Roles.Held.UnionWith(["support", "boss"]);
+
+        WorkflowDecision decision = await host.MoveAsync(
+            "a",
+            "go",
+            reason: " \n The customer waits.\t"
+        );
+
+        Assert.Equal("b", decision.To.Key);
+        Assert.Equal("role:support", decision.Authority);
+        Assert.Equal("The customer waits.", decision.Override!.Reason);
+        Assert.Equal("role:boss", decision.Override.Authority);
+        Assert.Equal(
+            [new("$.transitions[0].when.all[0]", "subject", "empty")],
+            decision.Override.Unmet
+        );
+        Assert.True(Assert.Single(await host.OffersAsync("a")).CanOverride);
+    }
+
+    // The reason, its length included, changes nothing for somebody who may not pass.
+    [Theory]
+    [InlineData("support", WorkflowErrors.ConditionNotMet)]
+    [InlineData("boss", WorkflowErrors.NotAllowed)]
+    [InlineData("nobody", WorkflowErrors.NotAllowed)]
+    public async Task WhoIsInOneListOnlyIsRefusedAsBefore(
+        string role,
+        string code
+    )
+    {
+        var host = new Host(Pass());
+        host.Roles.Held.Add(role);
+
+        foreach (string? reason in new[] { null, "Urgent", new('x', 5000) })
+        {
+            if (code == WorkflowErrors.ConditionNotMet)
+            {
+                await RefusedAsBeforeAsync(host, reason);
+            }
+            Assert.Equal(
+                code,
+                (await host.RefusedAsync("a", "go", reason: reason)).Code
+            );
+        }
+        Assert.DoesNotContain(await host.OffersAsync("a"), offer =>
+            offer.CanOverride
+        );
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" \t\r\n\u00a0")]
+    public async Task WithoutAReasonNobodyPassesAndNobodyIsAsked(string? reason)
+    {
+        var host = new Host(Pass());
+        host.Roles.Held.UnionWith(["support", "boss"]);
+
+        await RefusedAsBeforeAsync(host, reason);
+
+        Assert.Equal(["support"], host.Roles.Asked);
+    }
+
+    [Fact]
+    public async Task AReasonHasAThousandCharactersWithoutTheSpacesAround()
+    {
+        var host = new Host(Pass());
+        host.Roles.Held.UnionWith(["support", "boss"]);
+        string longest = new('x', 1000);
+
+        Assert.Equal(
+            longest,
+            (await host.MoveAsync("a", "go", reason: "  " + longest + "\n"))
+                .Override!
+                .Reason
+        );
+        WorkflowException refused = await host.RefusedAsync(
+            "a",
+            "go",
+            reason: longest + "x"
+        );
+        Assert.Equal(WorkflowErrors.ReasonTooLong, refused.Code);
+        Assert.Contains(
+            "1000",
+            refused.ClientError!.Description,
+            StringComparison.Ordinal
+        );
+    }
+
+    // Nor does an override that is broken, or that the host cannot keep, stop it.
+    [Theory]
+    [InlineData("""{ "role": "boss" }""", true)]
+    [InlineData("""{ "role": "boss" }""", false)]
+    [InlineData("""{ "role": "boss" }, { "person": "gone" }""", true)]
+    public async Task AReasonIsIgnoredWhenTheConditionsAreMet(
+        string who,
+        bool overrides
+    )
+    {
+        var host = new Host(Pass(who)) { Overrides = overrides };
+        host.Roles.Held.UnionWith(["support", "boss"]);
+        host.Values["subject"] = WorkflowValue.Empty;
+
+        WorkflowDecision decision = await host.MoveAsync(
+            "a",
+            "go",
+            reason: new('x', 5000)
+        );
+
+        Assert.Null(decision.Override);
+        WorkflowOffer offer = Assert.Single(await host.OffersAsync("a"));
+        Assert.True(offer.Allowed);
+        Assert.False(offer.CanOverride);
+        Assert.DoesNotContain("boss", host.Roles.Asked);
+    }
+
+    // A version that a host with the audit trail published, in one without.
+    [Fact]
+    public async Task WithoutTheAuditTrailNobodyPasses()
+    {
+        var host = new Host(Pass()) { Overrides = false };
+        host.Roles.Held.UnionWith(["support", "boss"]);
+
+        await RefusedAsBeforeAsync(host, "Urgent");
+
+        WorkflowOffer offer = Assert.Single(await host.OffersAsync("a", "it"));
+        Assert.Equal(
+            (false, "Aspetta", false),
+            (offer.Allowed, offer.Message, offer.CanOverride)
+        );
+    }
+
+    [Fact]
+    public async Task AReasonPassesOnlyTheConditions()
+    {
+        const string Reason = "Urgent";
+        Host Boss(string json)
+        {
+            var host = new Host(json);
+            host.Roles.Held.UnionWith(["support", "boss"]);
+            return host;
+        }
+        async Task<string> CodeAsync(Host host, string state = "a") =>
+            (await host.RefusedAsync(state, "go", reason: Reason)).Code;
+
+        Assert.Equal(
+            WorkflowErrors.OtherState,
+            await CodeAsync(Boss(Pass()), "b")
+        );
+        // The permission of an action.
+        Host refund = Boss(
+            Pass(more: """, "then": [{ "action": "refund" }]""")
+        );
+        Assert.Equal(WorkflowErrors.NotAllowed, await CodeAsync(refund));
+        refund.Granted.Add("orders.refund");
+        Assert.NotNull(
+            (await refund.MoveAsync("a", "go", reason: Reason)).Override
+        );
+        // A condition that names nothing, one that cannot be read, and an effect that is gone.
+        Assert.Equal(
+            WorkflowErrors.Broken,
+            await CodeAsync(
+                Boss(Pass(when: """{ "field": "gone", "is": "empty" }"""))
+            )
+        );
+        Host unreadable = Boss(
+            Pass(when: """{ "field": "priority", "is": "empty" }""")
+        );
+        unreadable.Values["priority"] = WorkflowValue.Unreadable;
+        Assert.Equal(WorkflowErrors.Broken, await CodeAsync(unreadable));
+        Assert.False(
+            Assert.Single(await unreadable.OffersAsync("a")).CanOverride
+        );
+        Assert.Equal(
+            WorkflowErrors.Broken,
+            await CodeAsync(
+                Boss(Pass(more: """, "then": [{ "action": "gone" }]"""))
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ATriggerNeverPasses()
+    {
+        var host = new Host(
+            Pass(
+                """{ "everyone": true }""",
+                """, "trigger": "customer-answered" """
+            )
+        );
+        host.Roles.Held.Add("support");
+
+        Assert.Null(await host.TriggerAsync("a"));
+        Assert.NotNull(
+            (await host.MoveAsync("a", "go", reason: "Urgent")).Override
+        );
+    }
+
+    // As in who: only somebody whom another entry admits learns what is missing.
+    [Theory]
+    [InlineData("""{ "permission": "gone.now" }""")]
+    [InlineData("""{ "person": "gone" }""")]
+    [InlineData("""{ "person": "subject" }""")]
+    public async Task ABrokenOverrideAdmitsNobody(string who)
+    {
+        var host = new Host(Pass(who));
+        host.Roles.Held.UnionWith(["support", "boss"]);
+        host.Granted.Add("gone.now");
+        await RefusedAsBeforeAsync(host, "Urgent");
+
+        var admitted = new Host(Pass(who + """, { "role": "boss" }"""));
+        admitted.Roles.Held.UnionWith(["support", "boss"]);
+        Assert.Equal(
+            WorkflowErrors.Broken,
+            (await admitted.RefusedAsync("a", "go", reason: "Urgent")).Code
+        );
+        // The button keeps its message, and does not offer what would fail.
+        WorkflowOffer offer = Assert.Single(
+            await admitted.OffersAsync("a", "it")
+        );
+        Assert.Equal(("Aspetta", false), (offer.Message, offer.CanOverride));
+        await RefusedAsBeforeAsync(admitted, null);
+    }
+
+    // The field is read for the override alone, before the decision, and as it was loaded.
+    [Fact]
+    public async Task APersonPassesAsLoaded()
+    {
+        const string Assignee = """{ "person": "assignee" }""";
+        var host = new Host(Pass(Assignee));
+        host.Roles.Held.Add("support");
+        host.Values["assignee"] = WorkflowValue.Empty;
+
+        Assert.Equal(
+            "person:assignee",
+            (await host.MoveAsync("a", "go", reason: "Urgent"))
+                .Override!
+                .Authority
+        );
+        Assert.Equal(["subject", "assignee"], host.Read);
+        Assert.True(Assert.Single(await host.OffersAsync("a")).CanOverride);
+
+        // A request cannot first make its sender the assignee.
+        host.Values["assignee"] = host.Loaded;
+        host.Loaded = WorkflowValue.People([Person(Bruno)]);
+        await RefusedAsBeforeAsync(host, "Urgent");
+        Assert.False(Assert.Single(await host.OffersAsync("a")).CanOverride);
+    }
+
+    // The first button asks for a subject that is empty, and a boss may pass that.
+    private static string Pass(
+        string who = """{ "role": "boss" }""",
+        string more = "",
+        string when = """{ "field": "subject", "is": "empty" }"""
+    ) =>
+        Go(
+            $$"""
+            "who": [{ "role": "support" }], "when": { "all": [{{when}}] }, "message": { "en": "Wait", "it": "Aspetta" },
+              "override": { "who": [{{who}}] }{{more}}
+            """
+        );
+
+    private static async Task RefusedAsBeforeAsync(Host host, string? reason)
+    {
+        WorkflowException refused = await host.RefusedAsync(
+            "a",
+            "go",
+            "it",
+            reason
+        );
+        Assert.Equal(WorkflowErrors.ConditionNotMet, refused.Code);
+        Assert.Equal("Aspetta", refused.ClientError!.Description);
+        Assert.Equal(
+            new("$.transitions[0].when.all[0]", "subject", "empty"),
+            Assert.Single(refused.UnmetConditions)
+        );
+    }
+
     private sealed class Host(string json) : IPermissionAuthorizer
     {
         public static readonly PermissionResource Entity = new(
@@ -642,6 +923,9 @@ public sealed class WorkflowRulesTests
         public FakeRoles Roles { get; } = new();
 
         public bool UsesRoles { get; init; } = true;
+
+        // Whether the host has the audit trail.
+        public bool Overrides { get; init; } = true;
 
         public PermissionActor Actor { get; init; } = Human(Anna);
 
@@ -679,7 +963,7 @@ public sealed class WorkflowRulesTests
         public WorkflowRules Rules() =>
             new(
                 _definition,
-                Catalog,
+                new WorkflowCatalog(Kind with { Overrides = Overrides }),
                 new WorkflowValues(ReadAsync),
                 new WorkflowAdmission(
                     new WorkflowActor(Actor),
@@ -705,16 +989,18 @@ public sealed class WorkflowRulesTests
         public Task<WorkflowDecision> MoveAsync(
             string state,
             string key,
-            string? language = null
-        ) => Rules().MoveAsync(state, key, language, default).AsTask();
+            string? language = null,
+            string? reason = null
+        ) => Rules().MoveAsync(state, key, language, reason, default).AsTask();
 
         public Task<WorkflowException> RefusedAsync(
             string state,
             string key,
-            string? language = null
+            string? language = null,
+            string? reason = null
         ) =>
             Assert.ThrowsAsync<WorkflowException>(() =>
-                MoveAsync(state, key, language)
+                MoveAsync(state, key, language, reason)
             );
 
         public Task<WorkflowDecision?> TriggerAsync(

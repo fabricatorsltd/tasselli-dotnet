@@ -40,6 +40,9 @@ public sealed record WorkflowKindInfo(string Key)
     /// <summary>Whether something can happen at the start; not when the database generates the key of the entity.</summary>
     public bool StartEffects { get; init; }
 
+    /// <summary>Whether conditions can be passed with a reason: the host has the audit trail, and it can keep the reason.</summary>
+    public bool Overrides { get; init; }
+
     /// <summary>The most workflows of the kind in the scope.</summary>
     public int MaximumWorkflows { get; init; } =
         WorkflowLimits.DefaultWorkflows;

@@ -47,6 +47,26 @@ public interface IWorkflows
     )
         where TEntity : class;
 
+    /// <summary>
+    /// Makes a transition, also when its conditions are not met, if the actor
+    /// is one of those who may pass them and gives a reason: 1 to
+    /// WorkflowLimits.MaximumReasonLength characters, without the white space
+    /// around it. A longer one gets Workflows.ReasonTooLong. From anybody else,
+    /// and without a reason, the answer is Workflows.ConditionNotMet. The
+    /// reason goes in the audit entry of the move, and is ignored when the
+    /// conditions are met.
+    /// </summary>
+    Task<WorkflowMove> MoveAsync<TEntity>(
+        DbContext db,
+        TEntity entity,
+        string transition,
+        PermissionActor actor,
+        string? locale,
+        string? reason,
+        CancellationToken cancellationToken
+    )
+        where TEntity : class;
+
     /// <summary>Makes the first transition that answers to the trigger. Null when none from this state does with its conditions met.</summary>
     Task<WorkflowMove?> TriggerAsync<TEntity>(
         DbContext db,
@@ -184,7 +204,18 @@ public sealed record WorkflowMove(
     PermissionActor Actor,
     DateTimeOffset At,
     string Authority
-);
+)
+{
+    /// <summary>What the person wrote to pass the conditions; null when they were met. It is free text: do not log it, and send it only on purpose.</summary>
+    public string? OverrideReason { get; init; }
+
+    /// <summary>The conditions that the person passed; empty when they were met.</summary>
+    public IReadOnlyList<WorkflowUnmetCondition> Unmet { get; init; } = [];
+
+    /// <summary>The move without the reason, which a log must not get by accident.</summary>
+    public override string ToString() =>
+        $"WorkflowMove {{ Id = {Id}, Kind = {Kind}, EntityKey = {EntityKey}, Scope = {Scope}, Version = {Version}, Transition = {Transition}, From = {From}, To = {To}, Authority = {Authority} }}";
+}
 
 /// <summary>What the page of an entity shows.</summary>
 /// <param name="State">The state. One that the workflow lacks has its key as name.</param>
@@ -206,7 +237,11 @@ public sealed record WorkflowTransitionView(
     WorkflowState To,
     bool Allowed,
     string? Message
-);
+)
+{
+    /// <summary>Whether this actor may make the transition all the same, with a reason: the conditions are not met, and Allowed is false.</summary>
+    public bool CanOverride { get; init; }
+}
 
 /// <summary>Code of the host that a transition runs. AddTasselliWorkflows registers it as scoped, unless the host did before.</summary>
 /// <typeparam name="TEntity">The entity of the kind.</typeparam>

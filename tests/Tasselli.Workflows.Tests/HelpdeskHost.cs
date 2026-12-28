@@ -540,6 +540,7 @@ internal sealed class TestEffects : IWorkflowEffects
         {
             Notifications = true,
             Mail = true,
+            Overrides = true,
         };
 
     public Task WriteAsync(

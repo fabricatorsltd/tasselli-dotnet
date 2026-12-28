@@ -26,7 +26,7 @@ public static class WorkflowLimits
     /// <summary>The most transitions of a workflow.</summary>
     public const int MaximumTransitions = 256;
 
-    /// <summary>The most entries that say who may make a transition.</summary>
+    /// <summary>The most entries that say who may make a transition, and the most that say who may pass its conditions.</summary>
     public const int MaximumWho = 20;
 
     /// <summary>The most conditions of a transition.</summary>
@@ -49,6 +49,9 @@ public static class WorkflowLimits
 
     /// <summary>The longest text and the longest message.</summary>
     public const int MaximumTextLength = NotificationKeys.MaximumTextLength;
+
+    /// <summary>The longest reason of a person who passes conditions, without the white space around it.</summary>
+    public const int MaximumReasonLength = 1000;
 }
 
 internal static class WorkflowKeys

@@ -59,6 +59,8 @@ internal sealed class WorkflowCatalog
 
     public bool StartEffects => _kind.StartEffects;
 
+    public bool Overrides => _kind.Overrides;
+
     // What the code declares, the same for every scope: kept for the life of the process.
     public WorkflowCatalog(WorkflowKindInfo kind)
     {

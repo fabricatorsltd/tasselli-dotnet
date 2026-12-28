@@ -122,6 +122,7 @@ internal static class WorkflowFixture
             Notifications = true,
             Mail = true,
             StartEffects = true,
+            Overrides = true,
         };
 
     public static WorkflowCatalog Catalog { get; } = new(Kind);

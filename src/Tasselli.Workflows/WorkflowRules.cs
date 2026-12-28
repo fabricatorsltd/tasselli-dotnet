@@ -23,7 +23,7 @@ internal sealed class WorkflowAdmission(
     // The first entry that admits the actor, or null. The persons were read before. An entry that names something the
     // kind no longer has admits nobody.
     public async ValueTask<WorkflowWho?> AdmitAsync(
-        WorkflowTransition transition,
+        IReadOnlyList<WorkflowWho> entries,
         WorkflowValues values,
         WorkflowCatalog catalog,
         CancellationToken cancellationToken
@@ -33,7 +33,7 @@ internal sealed class WorkflowAdmission(
         {
             return null;
         }
-        foreach (WorkflowWho who in transition.Who)
+        foreach (WorkflowWho who in entries)
         {
             bool admitted = who.Kind switch
             {
@@ -131,14 +131,27 @@ internal sealed record WorkflowDecision(
     WorkflowStateNode To,
     IReadOnlyList<WorkflowEffect> Effects,
     string Authority
+)
+{
+    // Null when the conditions were met.
+    public WorkflowOverride? Override { get; init; }
+}
+
+// The conditions that a person passed with a reason, and what admitted that.
+internal sealed record WorkflowOverride(
+    string Reason,
+    IReadOnlyList<WorkflowUnmetCondition> Unmet,
+    string Authority
 );
 
-// A button. The message is the one of the administrator, when a condition is not met.
+// A button. The message is the one of the administrator, when a condition is not met, which this actor may be able to
+// pass with a reason.
 internal sealed record WorkflowOffer(
     WorkflowTransition Transition,
     WorkflowStateNode To,
     bool Allowed,
-    string? Message
+    string? Message,
+    bool CanOverride
 );
 
 // Decides the moves of one entity, in one call, without changing it. The state is the one that was loaded.
@@ -185,6 +198,7 @@ internal sealed class WorkflowRules(
         string state,
         string key,
         string? language,
+        string? reason,
         CancellationToken cancellationToken
     )
     {
@@ -199,28 +213,19 @@ internal sealed class WorkflowRules(
         {
             throw new WorkflowException(WorkflowErrors.OtherState);
         }
-        if (
-            !await IsMetAsync(transition, cancellationToken)
-                .ConfigureAwait(false)
-        )
-        {
-            throw new WorkflowException(
-                transition.Message?.In(language),
-                WorkflowConditions.Unmet(
-                    transition.When,
-                    values,
-                    admission.Actor,
-                    moment
-                )
-            );
-        }
-        return await DecideAsync(
+        WorkflowOverride? pass = await IsMetAsync(transition, cancellationToken)
+            .ConfigureAwait(false)
+            ? null
+            : await PassAsync(transition, language, reason, cancellationToken)
+                .ConfigureAwait(false);
+        WorkflowDecision decision = await DecideAsync(
                 transition,
                 state,
                 who.Authority,
                 cancellationToken
             )
             .ConfigureAwait(false);
+        return decision with { Override = pass };
     }
 
     // The first transition, in the order of the administrator, that answers with its conditions met. One that cannot be
@@ -291,6 +296,7 @@ internal sealed class WorkflowRules(
             }
             bool allowed = false;
             string? message = null;
+            bool pass = false;
             try
             {
                 if (
@@ -304,6 +310,11 @@ internal sealed class WorkflowRules(
                 allowed = await IsMetAsync(transition, cancellationToken)
                     .ConfigureAwait(false);
                 message = allowed ? null : transition.Message?.In(language);
+                pass =
+                    !allowed
+                    && await AdmitOverrideAsync(transition, cancellationToken)
+                        .ConfigureAwait(false)
+                        is not null;
             }
             catch (WorkflowException exception)
                 when (exception.Code == WorkflowErrors.Broken)
@@ -315,39 +326,100 @@ internal sealed class WorkflowRules(
                     transition,
                     definition.State(transition.To)!,
                     allowed,
-                    message
+                    message,
+                    pass
                 )
             );
         }
         return offers;
     }
 
-    // The entries that can be checked decide first. Only someone they admit learns that another one is broken: for the
-    // rest the answer is the one of a transition that does not exist.
-    private async ValueTask<WorkflowWho?> AdmitAsync(
+    private ValueTask<WorkflowWho?> AdmitAsync(
         WorkflowTransition transition,
+        CancellationToken cancellationToken
+    ) =>
+        AdmitAsync(
+            transition.Who,
+            transition.WhoFields,
+            transition.Effects,
+            cancellationToken
+        );
+
+    // Asked only while the conditions are not met. The permissions of the actions were asked before.
+    private async ValueTask<WorkflowWho?> AdmitOverrideAsync(
+        WorkflowTransition transition,
+        CancellationToken cancellationToken
+    ) =>
+        transition.Override.Count > 0 && catalog.Overrides
+            ? await AdmitAsync(
+                    transition.Override,
+                    transition.OverrideFields,
+                    [],
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+            : null;
+
+    // Someone who may not pass gets the same answer with a reason and without one, however long it is.
+    private async ValueTask<WorkflowOverride> PassAsync(
+        WorkflowTransition transition,
+        string? language,
+        string? reason,
+        CancellationToken cancellationToken
+    )
+    {
+        IReadOnlyList<WorkflowUnmetCondition> unmet = WorkflowConditions.Unmet(
+            transition.When,
+            values,
+            admission.Actor,
+            moment
+        );
+        if (
+            string.IsNullOrWhiteSpace(reason)
+            || await AdmitOverrideAsync(transition, cancellationToken)
+                .ConfigureAwait(false)
+                is not { } who
+        )
+        {
+            throw new WorkflowException(
+                transition.Message?.In(language),
+                unmet
+            );
+        }
+        reason = reason.Trim();
+        return reason.Length > WorkflowLimits.MaximumReasonLength
+            ? throw new WorkflowException(WorkflowErrors.ReasonTooLong)
+            : new WorkflowOverride(reason, unmet, who.Authority);
+    }
+
+    // The entries that can be checked decide first. Only someone they admit learns that another one is broken: for the
+    // rest the answer is the one of a transition that does not exist, or of conditions that nobody may pass.
+    private async ValueTask<WorkflowWho?> AdmitAsync(
+        IReadOnlyList<WorkflowWho> entries,
+        IReadOnlyList<string> fields,
+        IReadOnlyList<WorkflowEffect> effects,
         CancellationToken cancellationToken
     )
     {
         var problems = new WorkflowProblemList();
-        new WorkflowReferences(catalog, problems).CheckWho(transition);
+        new WorkflowReferences(catalog, problems).CheckWho(entries);
         IReadOnlyList<string> people =
             problems.Count == 0
-                ? transition.WhoFields
+                ? fields
                 :
                 [
-                    .. transition.WhoFields.Where(field =>
+                    .. fields.Where(field =>
                         catalog.Field(field)?.Type == WorkflowFieldType.Person
                     ),
                 ];
         await values.LoadAsync(people, cancellationToken).ConfigureAwait(false);
         WorkflowWho? who = await admission
-            .AdmitAsync(transition, values, catalog, cancellationToken)
+            .AdmitAsync(entries, values, catalog, cancellationToken)
             .ConfigureAwait(false);
         if (
             who is null
             || !await admission
-                .MayRunAsync(transition.Effects, catalog, cancellationToken)
+                .MayRunAsync(effects, catalog, cancellationToken)
                 .ConfigureAwait(false)
         )
         {

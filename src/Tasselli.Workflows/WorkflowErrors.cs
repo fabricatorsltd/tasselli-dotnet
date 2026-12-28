@@ -14,6 +14,9 @@ public static class WorkflowErrors
     /// <summary>A condition is not met; the description is the message of the administrator. 409.</summary>
     public const string ConditionNotMet = "Workflows.ConditionNotMet";
 
+    /// <summary>The reason to pass the conditions is longer than WorkflowLimits.MaximumReasonLength. Only someone who may pass them gets it. 422.</summary>
+    public const string ReasonTooLong = "Workflows.ReasonTooLong";
+
     /// <summary>Another request changed the entity first, or the workflow that IWorkflowWriter seeds. 409.</summary>
     public const string Changed = "Workflows.Changed";
 
@@ -76,6 +79,10 @@ public sealed class WorkflowException : Exception, IClientErrorException
             WorkflowErrors.ConditionNotMet => Error.Conflict(
                 Code,
                 _description ?? "A condition of the transition is not met."
+            ),
+            WorkflowErrors.ReasonTooLong => Error.Validation(
+                Code,
+                $"The reason has more than {WorkflowLimits.MaximumReasonLength} characters."
             ),
             WorkflowErrors.Changed => Error.Conflict(
                 Code,

@@ -37,6 +37,14 @@ internal sealed class Parcel
     public string State { get; set; } = "";
 }
 
+// The audit encrypts the state, and the key can be empty.
+[AuditedRecord]
+internal sealed class Crate
+{
+    public string Code { get; set; } = "";
+    public string State { get; set; } = "";
+}
+
 // The tables of everything that a move can add.
 internal sealed class SendDb(DbContextOptions<SendDb> options)
     : HelpdeskDb(options, new HelpdeskShape())
@@ -66,6 +74,12 @@ internal sealed class SendDb(DbContextOptions<SendDb> options)
                 options.Exclude(row => row.State)
             );
         });
+        modelBuilder.Entity<Crate>(crate =>
+        {
+            crate.HasKey(row => row.Code);
+            crate.HasWorkflowState(row => row.State);
+            crate.IsAuditedRecord(options => options.Protect(row => row.State));
+        });
     }
 }
 
@@ -75,7 +89,8 @@ internal sealed class SendParts
         ITranslationCatalogSource,
         IBinarySecretProtector,
         ISecretProtector,
-        IInboxAccess
+        IInboxAccess,
+        IAuditCapturePolicy
 {
     public const string App = "helpdesk";
     public const string Type = "helpdesk.workflow";
@@ -88,6 +103,11 @@ internal sealed class SendParts
     public bool Webhooks { get; init; } = true;
 
     public bool Audit { get; init; } = true;
+
+    public bool Protector { get; init; } = true;
+
+    // Whether the audit trail records anything.
+    public bool Captures { get; set; } = true;
 
     // The first is the default one.
     public string[] Locales { get; init; } = ["en", "it"];
@@ -110,6 +130,9 @@ internal sealed class SendParts
     // What the action does.
     public Action<Ticket>? Change { get; set; }
 
+    // The move that the action was given.
+    public WorkflowMove? Seen { get; private set; }
+
     public AuditActor? Actor { get; set; } =
         new("the-host", AuditActorKind.Service);
 
@@ -131,7 +154,10 @@ internal sealed class SendParts
     {
         services.RemoveAll<IWorkflowEffects>();
         services.AddSingleton<IBinarySecretProtector>(this);
-        services.AddSingleton<ISecretProtector>(this);
+        if (Protector)
+        {
+            services.AddSingleton<ISecretProtector>(this);
+        }
         services.AddSingleton(new ScriptBody(Run));
         if (Notifications)
         {
@@ -166,6 +192,7 @@ internal sealed class SendParts
         if (Audit)
         {
             services.AddSingleton<IAuditActorSource>(this);
+            services.AddSingleton<IAuditCapturePolicy>(this);
             services.AddTasselliAuditTrail<TContext>();
         }
         // Nothing takes the rows away while a test reads them.
@@ -209,6 +236,12 @@ internal sealed class SendParts
     public ValueTask<AuditActor?> GetCurrentAsync(
         CancellationToken cancellationToken
     ) => ValueTask.FromResult(Actor);
+
+    public ValueTask<bool> IsEnabledAsync(
+        string partition,
+        string entityType,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult(Captures);
 
     public Task<TranslationCatalogSnapshot?> ReadAsync(
         TranslationCatalogScope scope,
@@ -297,11 +330,19 @@ internal sealed class SendParts
                     .Scope(row => "company:" + row.CompanyId)
             )
             .Kind<Parcel>("parcel", kind =>
-                kind.State(row => row.State).Scope(_ => Helpdesk.Scope)
+                kind.State(row => row.State)
+                    .Scope(_ => Helpdesk.Scope)
+                    .Field("number", row => row.Id)
+            )
+            .Kind<Crate>("crate", kind =>
+                kind.State(row => row.State)
+                    .Scope(_ => Helpdesk.Scope)
+                    .Field("code", row => row.Code)
             );
 
     private Task Run(WorkflowActionContext<Ticket> context)
     {
+        Seen = context.Move;
         Change?.Invoke(context.Entity);
         return ActionFailure is null ? Task.CompletedTask : throw ActionFailure;
     }

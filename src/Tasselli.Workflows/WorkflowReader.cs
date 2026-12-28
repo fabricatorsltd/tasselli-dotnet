@@ -332,6 +332,7 @@ internal sealed class WorkflowReader
             AddMissing(path + ".when");
         }
         List<WorkflowWho> who = ReadWho(part.Who, path + ".who");
+        List<WorkflowWho> pass = ReadOverride(part, path);
         WorkflowRule? when = ReadWhen(part.When, path + ".when");
         List<WorkflowEffect> effects = ReadEffects(part.Then, path + ".then");
         var conditionFields = new List<string>();
@@ -346,6 +347,7 @@ internal sealed class WorkflowReader
             Who = who,
             Trigger = string.IsNullOrEmpty(part.Trigger) ? null : part.Trigger,
             When = when,
+            Override = pass,
             Message = part.Message is null
                 ? null
                 : ReadText(
@@ -355,12 +357,8 @@ internal sealed class WorkflowReader
                     lines: true
                 ),
             Effects = effects,
-            WhoFields =
-            [
-                .. who.Where(item => item.Kind == WorkflowWhoKind.Person)
-                    .Select(item => item.Key)
-                    .Distinct(StringComparer.Ordinal),
-            ],
+            WhoFields = PersonFields(who),
+            OverrideFields = PersonFields(pass),
             ConditionFields = conditionFields,
             EffectFields = WorkflowEffect.ReadFields(effects),
         };
@@ -404,6 +402,30 @@ internal sealed class WorkflowReader
         }
         return read;
     }
+
+    // Without conditions there is nothing to pass, and without who nobody could.
+    private List<WorkflowWho> ReadOverride(TransitionPart part, string path)
+    {
+        if (part.Override is not { } given)
+        {
+            return [];
+        }
+        // A null has its problem already.
+        if (part.When is null && !part.WhenIsNull)
+        {
+            AddMissing(path + ".when");
+        }
+        NotEmpty(part.Who, path + ".who");
+        string whoPath = path + ".override.who";
+        return NotEmpty(given.Who, whoPath) ? ReadWho(given.Who, whoPath) : [];
+    }
+
+    private static List<string> PersonFields(List<WorkflowWho> who) =>
+        [
+            .. who.Where(item => item.Kind == WorkflowWhoKind.Person)
+                .Select(item => item.Key)
+                .Distinct(StringComparer.Ordinal),
+        ];
 
     private List<WorkflowWho> ReadWho(List<WhoPart?>? entries, string path)
     {

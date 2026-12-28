@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
+using Tasselli.Application.Security.Secrets;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Infrastructure.Mailing;
@@ -66,7 +67,8 @@ internal sealed class EfWorkflowEffects(
             );
             RequireTypes(kind);
         }
-        if (registered.IsService(typeof(IAuditTrail)))
+        bool audit = registered.IsService(typeof(IAuditTrail));
+        if (audit)
         {
             RequireTable(
                 kind,
@@ -82,6 +84,17 @@ internal sealed class EfWorkflowEffects(
             Webhooks = webhooks
                 ? [.. kind.Webhooks.Keys.Order(StringComparer.Ordinal)]
                 : [],
+            // The audit entry is the only place of a reason.
+            Overrides =
+                audit
+                && WorkflowAudit.KeepsReasons(
+                    kind,
+                    model,
+                    root.GetRequiredService<
+                        IOptions<AuditTrailOptions>
+                    >().Value,
+                    registered.IsService(typeof(ISecretProtector))
+                ),
         };
     }
 

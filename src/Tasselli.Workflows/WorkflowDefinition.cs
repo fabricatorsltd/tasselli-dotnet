@@ -109,12 +109,18 @@ internal sealed class WorkflowTransition
 
     public required WorkflowRule? When { get; init; }
 
+    // Who may pass the conditions with a reason; empty when nobody may.
+    public required IReadOnlyList<WorkflowWho> Override { get; init; }
+
     public required WorkflowText? Message { get; init; }
 
     public required IReadOnlyList<WorkflowEffect> Effects { get; init; }
 
-    // What has to be read for who, for when, and for the recipients and texts of the effects, each field once.
+    // What has to be read for who, for the override, for when, and for the recipients and texts of the effects, each
+    // field once.
     public required IReadOnlyList<string> WhoFields { get; init; }
+
+    public required IReadOnlyList<string> OverrideFields { get; init; }
 
     public required IReadOnlyList<string> ConditionFields { get; init; }
 

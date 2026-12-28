@@ -655,6 +655,7 @@ public static class WorkflowEndpoints
             notifications = kind.Notifications,
             mail = kind.Mail,
             startEffects = kind.StartEffects,
+            overrides = kind.Overrides,
             maximumWorkflows = kind.MaximumWorkflows,
         };
 

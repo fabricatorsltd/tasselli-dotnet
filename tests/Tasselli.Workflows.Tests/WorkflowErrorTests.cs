@@ -10,6 +10,7 @@ public sealed class WorkflowErrorTests
     [InlineData(WorkflowErrors.NotAllowed, ErrorType.Forbidden)]
     [InlineData(WorkflowErrors.OtherState, ErrorType.Conflict)]
     [InlineData(WorkflowErrors.ConditionNotMet, ErrorType.Conflict)]
+    [InlineData(WorkflowErrors.ReasonTooLong, ErrorType.Validation)]
     [InlineData(WorkflowErrors.Changed, ErrorType.Conflict)]
     [InlineData(WorkflowErrors.Broken, ErrorType.Conflict)]
     [InlineData(WorkflowErrors.NotConfigured, ErrorType.Conflict)]

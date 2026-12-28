@@ -75,6 +75,9 @@ public static class WorkflowProblems
     /// <summary>A transition has neither who nor trigger, so nothing can make it.</summary>
     public const string NobodyCan = "Workflows.Problem.NobodyCan";
 
+    /// <summary>Conditions can be passed with a reason, and the host has no audit trail to keep it: AddTasselliAuditTrail is missing, or the audit protects or excludes the state and there is no ISecretProtector.</summary>
+    public const string AuditRequired = "Workflows.Problem.AuditRequired";
+
     /// <summary>The kind does not declare the permission.</summary>
     public const string UnknownPermission =
         "Workflows.Problem.UnknownPermission";

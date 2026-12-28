@@ -55,7 +55,10 @@ internal sealed class EfWorkflows(
                     offer.To.ToState(locale),
                     offer.Allowed,
                     offer.Message
-                )),
+                )
+                {
+                    CanOverride = offer.CanOverride,
+                }),
             ]
         );
     }
@@ -90,12 +93,32 @@ internal sealed class EfWorkflows(
             .ConfigureAwait(false);
     }
 
+    public Task<WorkflowMove> MoveAsync<TEntity>(
+        DbContext db,
+        TEntity entity,
+        string transition,
+        PermissionActor actor,
+        string? locale,
+        CancellationToken cancellationToken
+    )
+        where TEntity : class =>
+        MoveAsync(
+            db,
+            entity,
+            transition,
+            actor,
+            locale,
+            reason: null,
+            cancellationToken
+        );
+
     public async Task<WorkflowMove> MoveAsync<TEntity>(
         DbContext db,
         TEntity entity,
         string transition,
         PermissionActor actor,
         string? locale,
+        string? reason,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -120,6 +143,7 @@ internal sealed class EfWorkflows(
                         state,
                         transition,
                         locale,
+                        reason,
                         cancellationToken
                     )
                     .ConfigureAwait(false),
@@ -471,7 +495,11 @@ internal sealed class EfWorkflows(
             opened.Actor,
             moment.Now,
             decision.Authority
-        );
+        )
+        {
+            OverrideReason = decision.Override?.Reason,
+            Unmet = decision.Override?.Unmet ?? [],
+        };
         var pending = new WorkflowPending(kind.State, from, move.To);
         var run = new WorkflowRun(
             services,

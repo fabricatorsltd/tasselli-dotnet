@@ -51,6 +51,99 @@ public sealed class WorkflowValidatorTests
         );
 
     [Fact]
+    public void AnOverrideIsChecked()
+    {
+        const string When = """
+            "when": { "all": [{ "field": "subject", "is": "empty" }] }
+            """;
+        const string Boss =
+            """ "override": { "who": [{ "everyone": true }] } """;
+
+        Assert.Empty(Problems(Go($"{Everyone}, {When}, {Boss}")));
+        // There is nothing to pass.
+        Assert.Equal(
+            [Problem("Missing", "$.transitions[0].when")],
+            Problems(Go($"{Everyone}, {Boss}"))
+        );
+        Assert.Equal(
+            [Problem("Missing", "$.transitions[0].when")],
+            Problems(Go($"""{Everyone}, "when": null, {Boss}"""))
+        );
+        // Only the trigger makes it.
+        Assert.Equal(
+            [Problem("Missing", "$.transitions[0].who")],
+            Problems(
+                Go(
+                    $"""
+                    "trigger": "customer-answered", {When}, {Boss}
+                    """
+                )
+            )
+        );
+        foreach (string empty in new[] { "{}", """{ "who": [] }""" })
+        {
+            Assert.Equal(
+                [Problem("Missing", "$.transitions[0].override.who")],
+                Problems(Go($"""{Everyone}, {When}, "override": {empty}"""))
+            );
+        }
+        Assert.Equal(
+            [Problem("Malformed", "$.transitions[0].override.reason")],
+            Problems(
+                Go(
+                    $$"""{{Everyone}}, {{When}}, "override": { "who": [{ "everyone": true }], "reason": true }"""
+                )
+            )
+        );
+        Assert.Equal(
+            [Problem("TooMany", "$.transitions[0].override.who")],
+            Problems(
+                Go(
+                    $$"""{{Everyone}}, {{When}}, "override": { "who": [{{string.Join(
+                        ',',
+                        Enumerable.Repeat("""{ "everyone": true }""", 21)
+                    )}}] }"""
+                )
+            )
+        );
+        Assert.Equal(
+            [
+                Problem("InvalidEntry", "$.transitions[0].override.who[1]"),
+                Problem(
+                    "UnknownPermission",
+                    "$.transitions[0].override.who[0].permission"
+                ),
+                Problem(
+                    "WrongField",
+                    "$.transitions[0].override.who[2].person"
+                ),
+                Problem("UnknownRole", "$.transitions[0].override.who[3].role"),
+            ],
+            Problems(
+                Go(
+                    $$"""
+                    {{Everyone}}, {{When}}, "override": { "who": [{ "permission": "gone" }, {}, { "person": "subject" }, { "role": "gone" }] }
+                    """
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public void AnOverrideNeedsTheAuditTrail() =>
+        Assert.Equal(
+            [Problem("AuditRequired", "$.transitions[0].override")],
+            Problems(
+                Go(
+                    $$"""
+                    {{Everyone}}, "when": { "all": [{ "field": "subject", "is": "empty" }] }, "override": { "who": [{ "everyone": true }] }
+                    """
+                ),
+                new WorkflowCatalog(Kind with { Overrides = false })
+            )
+        );
+
+    [Fact]
     public void TransitionsAreChecked() =>
         Assert.Equal(
             [

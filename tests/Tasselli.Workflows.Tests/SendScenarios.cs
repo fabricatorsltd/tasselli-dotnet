@@ -1084,6 +1084,31 @@ internal static class SendScenarios
         );
     }
 
+    public static async Task<Sent> SentAsync(HelpdeskHost<SendDb> host)
+    {
+        await using SendDb db = host.Context();
+        return await Sent.ReadAsync(db);
+    }
+
+    public static string Entry(Guid id, string authority, string payload) =>
+        "Modified ticket [\""
+        + id
+        + "\"] by the-host through "
+        + authority
+        + ": "
+        + payload;
+
+    public static async Task AssertBlockedAsync(IWorkflows workflows, SendDb db)
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            workflows.SaveAsync(db, default)
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            db.SaveChangesAsync()
+        );
+        Assert.Throws<InvalidOperationException>(() => db.SaveChanges());
+    }
+
     private static string Starting(string effects) =>
         Definition()
             .Replace(
@@ -1173,20 +1198,6 @@ internal static class SendScenarios
             await workflows.SaveAsync(db, default);
         });
 
-    private static async Task<Sent> SentAsync(HelpdeskHost<SendDb> host)
-    {
-        await using SendDb db = host.Context();
-        return await Sent.ReadAsync(db);
-    }
-
-    private static string Entry(Guid id, string authority, string payload) =>
-        "Modified ticket [\""
-        + id
-        + "\"] by the-host through "
-        + authority
-        + ": "
-        + payload;
-
     private static async Task AssertOnceAsync(HelpdeskHost<SendDb> host)
     {
         Sent sent = await SentAsync(host);
@@ -1199,20 +1210,6 @@ internal static class SendScenarios
                 sent.Entries.Length
             )
         );
-    }
-
-    private static async Task AssertBlockedAsync(
-        IWorkflows workflows,
-        SendDb db
-    )
-    {
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            workflows.SaveAsync(db, default)
-        );
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            db.SaveChangesAsync()
-        );
-        Assert.Throws<InvalidOperationException>(() => db.SaveChanges());
     }
 
     private static async Task<int> UnreadAsync(

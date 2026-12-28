@@ -61,6 +61,8 @@ internal sealed class TransitionPart
         }
     }
 
+    public OverridePart? Override { get; set; }
+
     public Dictionary<string, string?>? Message { get; set; }
 
     public List<EffectPart?>? Then { get; set; }
@@ -81,6 +83,11 @@ internal sealed class WhoPart
     public string? Person { get; set; }
 
     public bool? Everyone { get; set; }
+}
+
+internal sealed class OverridePart
+{
+    public List<WhoPart?>? Who { get; set; }
 }
 
 internal sealed class RulePart

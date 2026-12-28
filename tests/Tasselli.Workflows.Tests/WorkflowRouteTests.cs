@@ -258,6 +258,7 @@ public sealed class WorkflowRouteTests
             """{"key":"refund","description":"Refund the order","permission":"orders.refund","parameters":[]}""",
             ticket.GetProperty("actions")[1].GetRawText()
         );
+        Assert.True(ticket.GetProperty("overrides").GetBoolean());
         Assert.Equal(
             262144,
             kinds.GetProperty("limits").GetProperty("bytes").GetInt32()
