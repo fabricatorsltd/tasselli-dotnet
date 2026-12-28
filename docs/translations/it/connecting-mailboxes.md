@@ -2,7 +2,10 @@
 
 Una persona che ha fatto l'accesso collega la propria casella Microsoft 365 o
 Gmail: sceglie l'account presso il provider, accetta e la tua applicazione invia
-da lì. Tasselli esegue il flusso, sigilla il refresh token, lo rinnova,
+da lì. Con Microsoft può anche
+[leggere la casella](doc:connecting-mailboxes#read-the-mailbox), e la persona può
+collegare una [casella condivisa](doc:connecting-mailboxes#connect-a-shared-mailbox)
+su cui ha diritti. Tasselli esegue il flusso, sigilla il refresh token, lo rinnova,
 trattiene la posta in coda quando il consenso termina e lo rimuove quando la
 casella viene scollegata.
 
@@ -24,7 +27,7 @@ prima di prometterlo a qualcuno.
 | --- | --- |
 | `Tasselli.Authentication.OpenIdConnect` | Provider, flusso e rinnovo |
 | `Tasselli.Mailing` | Access token delle caselle collegate |
-| `Tasselli.Mailing.MicrosoftGraph`, `Tasselli.Mailing.Google` | Invio |
+| `Tasselli.Mailing.MicrosoftGraph`, `Tasselli.Mailing.Google` | Invio, e lettura con Microsoft |
 | `Tasselli.Infrastructure` | Salvataggio dei consensi e outbox, con EF Core |
 | `Tasselli.Authentication.EntityFrameworkCore` | Store degli intent monouso |
 
@@ -66,13 +69,15 @@ non può confrontarli: controllali tu.
    `Mail.ReadWrite` anche se quasi tutti possono farne a meno, così un
    amministratore può
    [approvarlo per tutti](https://learn.microsoft.com/entra/identity-platform/application-consent-experience).
+   Per leggere aggiungi `Mail.Read`, e per le caselle condivise quelli della
+   [loro tabella](doc:connecting-mailboxes#connect-a-shared-mailbox).
 
 Cosa devono fare gli altri:
 
 - **La persona** sceglie il suo account di lavoro o di scuola e accetta.
 - **Il suo amministratore** spesso deve approvare. Il
   [default consigliato da Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/manage-app-consent-policies#microsoft-recommended-current-settings)
-  lascia che una persona approvi `Mail.Send` ma non `Mail.ReadWrite`, e
+  lascia che una persona approvi `Mail.Send` ma non `Mail.Read` o `Mail.ReadWrite`, e
   l'applicazione di un publisher non verificato può
   [richiedere un amministratore](https://learn.microsoft.com/entra/identity/enterprise-apps/configure-risk-based-step-up-consent).
 
@@ -257,8 +262,13 @@ sessione rubata non può collegare la casella di qualcun altro. Con
 l'[identità di Tasselli](doc:strong-authentication), metti
 `RequireTasselliAssurance` sulla route perché conti una prova di step-up inviata
 con la richiesta; `AcceptTasselliStepUp` da solo non basta. Una sessione di
-impersonificazione viene rifiutata. `MailCapability.Send` è oggi l'unica
-capability.
+impersonificazione viene rifiutata.
+
+`Capabilities` è `MailCapability.Send`, `Read` o entrambe. `ListFolders` va con
+`Read`, o da sola per una schermata che mostra soltanto le cartelle. Google accetta
+solo `Send`: per il resto `BeginAsync` lancia `ArgumentException`. Ogni flusso chiede
+l'insieme completo e sostituisce ciò che la casella aveva, quindi passa tutto ciò che
+le serve.
 
 La route di conclusione indica lo schema della sessione perché `FinishAsync` legge
 l'utente della richiesta. In un host senza schema predefinito, senza di esso una
@@ -298,8 +308,8 @@ passaggio in background, gli serve una seconda connessione, che aspetta la tua
 transazione di scrittura e poi fallisce.
 
 `SaveAsync` lancia `InvalidOperationException` quando la casella ha un consenso di
-un altro account che non è stato scollegato, per esempio quando due persone
-concludono nello stesso momento. **Rifiuta qui una persona in corso di
+un altro account, o uno per un'altra casella, che non è stato scollegato, per esempio
+quando due persone concludono nello stesso momento. **Rifiuta qui una persona in corso di
 cancellazione:** un consenso salvato dopo l'ultimo passaggio della cancellazione
 resta finché la cancellazione non viene ripetuta.
 
@@ -353,7 +363,9 @@ La conclusione risponde `{ "mailbox": "..." }`:
 | `connected` | Salvata | Mostra la casella |
 | `missing-permission` | La persona ha escluso un permesso | Lo spiega e propone di ricollegare |
 | `other-account` | La casella ha il consenso di un altro account | Chiede di usare lo stesso account, o di scollegare prima |
-| `try-again` | Solo Google: l'accesso a questo account sta per essere chiuso | Aspetta fino a due minuti e propone di ricollegare |
+| `other-mailbox` | La tua richiesta indica una casella diversa da quella del consenso che ha: un'altra condivisa, o una condivisa al posto della propria | Chiede di scollegare prima |
+| `no-access` | Microsoft non lascia aprire la casella condivisa alla persona, o non la conosce | Dice di chiedere i diritti all'amministratore, e mostra l'indirizzo |
+| `try-again` | Google: l'accesso a questo account sta per essere chiuso. Microsoft: non ha risposto sull'account o sulla casella condivisa | Aspetta fino a due minuti e propone di ricollegare |
 | `repeated` | Già concluso, o niente da concludere, come dopo un reload | Rilegge la casella per qualche secondo |
 | `failed` | Tutto il resto | Propone di ricominciare. Il log del server ha un warning con il passo e il motivo |
 
@@ -441,6 +453,110 @@ ciò che aveva.
   Microsoft e la persona ricollega la casella.
 
 Presso Google la scelta viene registrata e non cambia nulla.
+
+## Leggere la casella
+
+Solo Microsoft 365. Registra il reader accanto al resto, e leggi con `IMailboxReader`
+come in [leggere una casella collegata](doc:reading-mailboxes):
+
+```csharp
+builder.Services.AddTasselliGraphMailboxReader();
+```
+
+1. Passa `MailCapability.Send | MailCapability.Read` nella richiesta, o solo `Read`.
+   Microsoft chiede allora `Mail.Read`, per cui spesso serve un amministratore.
+   `LargeMessages` conta solo insieme a `Send`: una casella che legge soltanto non
+   chiede mai `Mail.ReadWrite`.
+2. Nel completamento, salva `consent.Capabilities` nella tua riga.
+3. Nella tua authority, costruisci la connessione con quelle capability e con
+   `ReadableFolders`: **presso Microsoft un consenso apre l'intera casella, e solo
+   `ReadableFolders` limita le cartelle**.
+
+**Caselle collegate prima.** Un consenso per inviare non copre la lettura. Quando la tua
+connessione dice `Read` e il consenso no, il reader fallisce con
+`AuthenticationRequired` prima di chiedere un token o chiamare Graph. Il consenso non
+termina e l'invio continua. Per distinguere i due casi guarda il `MailboxGrant`:
+`EndedAt` è null e `Capabilities` non ha `Read`. Chiedi alla persona di ricollegare la
+casella con entrambe le capability.
+
+Al contrario, un consenso che legge soltanto non invia nulla: la mail fallisce con
+`AuthenticationRequired`, o con `MessageTooLarge` se è grande, prima di qualsiasi
+richiesta a Graph e non viene trattenuta.
+
+Quando una pagina ricollega una casella, prendi `Capabilities` dal consenso salvato, come
+fai per `LargeMessages`. In un consenso senza `Send`, `LargeMessages` è sempre false:
+non prenderlo da lì quando aggiungi l'invio.
+
+**Togliere la lettura** è un nuovo flusso senza `Read`. Tasselli smette di leggere, ma il
+permesso resta presso Microsoft, come per i messaggi grandi.
+
+## Collegare una casella condivisa
+
+Solo Microsoft 365. La persona accede con il proprio account, e la tua applicazione usa
+la casella condivisa con i diritti di quella persona:
+
+```csharp
+await flow.BeginAsync(http, new MailboxConsentRequest(
+    mailbox.ProviderId, mailbox.Id, DatabaseIndex: null, mailbox.Revision,
+    MailCapability.Send | MailCapability.Read, "/settings/mailboxes")
+{
+    SharedMailbox = mailbox.SharedAddress, // from your own data, such as sales@example.com
+    LargeMessages = false,
+});
+```
+
+Passa lo stesso `SharedMailbox` quando la pagina ricollega la casella: il `MailboxGrant`
+non lo mostra. L'indirizzo viaggia nello state cifrato, mai nella callback. Usa l'indirizzo
+principale: Graph cerca uno user principal name, quindi un alias può non essere trovato.
+Può avere lettere, cifre e `. - _ +`. `consent.MailboxId` e `consent.Address` sono
+entrambi questo indirizzo in minuscolo, e la tua authority li usa come per ogni altra
+casella.
+
+Microsoft chiede permessi diversi da quelli per la casella della persona. Aggiungili
+all'applicazione:
+
+| Cosa chiedi | Permesso |
+| --- | --- |
+| `Send` | `Mail.Send.Shared` |
+| `Send` con `LargeMessages` | `Mail.Send.Shared`, `Mail.ReadWrite.Shared` |
+| `Read` | `Mail.Read.Shared` |
+
+- **L'amministratore** dà alla persona i diritti sulla casella in Exchange: **Full
+  access** per leggere o per inviare messaggi grandi, e **Send as** per inviare. Spesso
+  deve anche approvare i permessi. Una modifica in Exchange può richiedere un po' di
+  tempo.
+- **La persona** collega la casella come al solito e sceglie il proprio account, non
+  quello condiviso.
+
+**Questi permessi aprono ogni casella condivisa su cui la persona ha diritti**, non solo
+questa. Tasselli usa il token solo per la casella del consenso, anche quando una persona
+ha collegato la propria: con un altro `MailboxId` nella tua connessione la chiamata
+fallisce con `InvalidConfiguration`. Salva `consent.MailboxId` così com'è, non
+l'indirizzo al suo posto.
+
+### Cosa controlla la conclusione
+
+| Hai chiesto | Cosa viene controllato |
+| --- | --- |
+| `Read`, `ListFolders` o messaggi grandi | La persona può aprire la posta in arrivo. Senza accesso la risposta è `no-access` e non viene salvato nulla |
+| Solo messaggi piccoli | Nulla: nessuna richiesta può provarlo senza un permesso di lettura |
+
+**Il diritto di inviare come la casella non viene mai controllato**, perché solo un invio
+lo prova. Senza, la casella risulta collegata e ogni mail fallisce. Invia un messaggio di
+prova subito dopo il collegamento.
+
+### A chi appartiene
+
+Il consenso resta della persona che lo ha dato. Quando lascia l'azienda, perde i diritti
+o viene cancellata, la casella condivisa smette di funzionare finché non viene
+ricollegata. Un collega riceve `other-account`: scollega prima, tranne dopo una
+cancellazione. Decidi nella tua route chi può collegare una casella condivisa, e
+ricontrollalo nel completamento.
+
+Anche una connessione tiene la sua casella: per passare da una condivisa a un'altra, o
+tra quella della persona e una condivisa, scollega prima. Altrimenti la conclusione
+risponde `other-mailbox`. Cursori, id delle cartelle e posta in coda appartengono a
+quella vecchia.
 
 ## Inviare dalla casella
 
@@ -534,8 +650,8 @@ tuo context, prima che tu salvi. Se lì l'observer lancia un'eccezione, il conse
 resta.
 
 **Può ricollegarsi solo lo stesso account.** Finché una casella ha un consenso,
-terminato o no, un altro account riceve `other-account`. Per cambiare account,
-scollega prima.
+terminato o no, un altro account riceve `other-account`, e lo stesso account per
+un'altra casella riceve `other-mailbox`. Per cambiare l'uno o l'altra, scollega prima.
 
 ## Scollegare
 
@@ -602,8 +718,8 @@ Un backup ripristinato può far tornare una casella scollegata dopo il backup. S
 usi il [recupero](doc:recovery-after-restore), preparati adesso.
 
 **Con una history fuori dal database**, scrivi
-`MailboxDisconnected(mailboxId)` a ogni scollegamento e a ogni passaggio da
-messaggi grandi a piccoli, e restituiscilo dal tuo `IRecoveryHistory`. Il
+`MailboxDisconnected(mailboxId)` a ogni scollegamento e a ogni modifica che toglie un
+permesso (da messaggi grandi a piccoli, o niente più lettura), e restituiscilo dal tuo `IRecoveryHistory`. Il
 recupero chiude allora i consensi indicati, e il passaggio in background li revoca
 dopo l'avvio degli host. Tutti gli altri restano. Uno scollegamento che manca nella
 history torna collegato, e niente può accorgersene.
@@ -626,8 +742,8 @@ successivo. Quando l'esecuzione è riuscita, e prima di avviare gli host:
 1. confronta il tuo elenco delle caselle con quello che sai, da ticket, posta
    alle persone o log tuoi;
 2. disabilita e scollega quelle che non dovrebbero esserci;
-3. cerca le caselle passate ai messaggi piccoli, che hanno di nuovo il permesso
-   più ampio.
+3. cerca le caselle passate ai messaggi piccoli o al solo invio, che hanno di nuovo il
+   permesso più ampio.
 
 Aspettati anche questo:
 
@@ -713,6 +829,9 @@ tornato:
 
 - Microsoft ha accettato un messaggio piccolo, uno con un file di 5 MiB e uno con un
   file di 3.050.000 byte, tutti dalla casella della persona stessa.
+- Con il consenso sono state lette la casella della persona e una condivisa, e
+  Microsoft ha accettato dalla condivisa un messaggio piccolo e uno con un file di 5 MiB.
+- Una casella condivisa che non esiste dà `no-access`.
 - Quando deve approvare un amministratore, Microsoft mostra una sua pagina. Chi lì
   annulla torna con `denied`.
 - Google non manda `iss` quando una persona rifiuta. La pagina legge `denied`.
@@ -723,8 +842,8 @@ tornato:
 Prova questi punti nel tuo tenant e nel tuo progetto prima di farci affidamento:
 
 - l'invio da una casella Gmail;
-- una casella condivisa di Microsoft 365: il consenso chiede solo la casella della
-  persona stessa;
+- cosa risponde Microsoft per una casella condivisa che esiste, a una persona senza
+  diritti o con il solo diritto di lettura;
 - la conclusione entro il suo minuto su una pagina lenta;
 - la revoca presso Google: quanto impiega e cosa chiude negli altri client del
   progetto;

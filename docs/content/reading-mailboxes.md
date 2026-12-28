@@ -69,10 +69,11 @@ The connection has `MailProvider.MicrosoftGraph`, and `mailboxId` is the address
 object id of the mailbox. The token comes from your `IMailAccessTokenSource`, with the
 audience `MailTokenAudience.MicrosoftGraph`:
 [`AddTasselliGraphConnectionTokens`](doc:connected-mail#app-only-graph-tokens-for-each-connection)
-supplies it for `MailAuthentication.ApplicationOAuth`. A [mailbox connected by
-consent](doc:connecting-mailboxes) can only send for now.
+supplies it for `MailAuthentication.ApplicationOAuth`. For a mailbox that a person
+[connected by consent](doc:connecting-mailboxes#read-the-mailbox), their own or a shared
+one, the token comes from the consent, which must cover `MailCapability.Read`.
 
-**Permission.** Give the application the Exchange role `Application Mail.Read` over
+**Permission.** A consent brings its own. Without a person, give the application the Exchange role `Application Mail.Read` over
 the mailboxes it may read, with the steps of
 [Mode A](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications).
 Do not grant `Mail.Read` in Microsoft Entra ID as well: the two add up, and that
@@ -331,6 +332,7 @@ it. If you subscribe it, or every source, those names reach your tracing backend
 | `Rejected`, code `ErrorInvalidUser` | Microsoft does not know the mailbox | Check `MailboxId` |
 | `InvalidConfiguration`, no cause | The saved cursor or key belongs to another connection, database, mailbox, folder or account, or your authority answered from another database | Check what changed; clear the cursor to read again |
 | `AuthenticationRequired` | The server refused the sign-in, for a limit on sign-ins too, or there is no valid OAuth token | Look for a sign-in limit, then ask for the password or consent again |
+| `AuthenticationRequired` for a mailbox connected by consent | The consent ended, or it covers only sending | Look at `EndedAt` and `Capabilities` of the grant, then ask the person to [connect it again](doc:connecting-mailboxes#read-the-mailbox) |
 | `Unavailable`, cause `Tls` | The certificate is not valid for the name, or the chain is incomplete | Fix the certificate on the server |
 | `Unavailable`, cause `Timeout` | A slow server, or another download still open | Retry; dispose your downloads |
 | `Unavailable`, cause `Socket` or `Io` | Network failure | Retry |

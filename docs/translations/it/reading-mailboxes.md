@@ -72,10 +72,11 @@ La connessione ha `MailProvider.MicrosoftGraph`, e `mailboxId` è l'indirizzo o 
 id della casella. Il token viene dal tuo `IMailAccessTokenSource`, con l'audience
 `MailTokenAudience.MicrosoftGraph`:
 [`AddTasselliGraphConnectionTokens`](doc:connected-mail#app-only-graph-tokens-for-each-connection)
-lo fornisce per `MailAuthentication.ApplicationOAuth`. Una [casella collegata con il
-consenso](doc:connecting-mailboxes) per ora può solo inviare.
+lo fornisce per `MailAuthentication.ApplicationOAuth`. Per una casella che una persona
+ha [collegato con il consenso](doc:connecting-mailboxes#read-the-mailbox), la propria o
+una condivisa, il token viene dal consenso, che deve coprire `MailCapability.Read`.
 
-**Permesso.** Assegna all'applicazione il ruolo Exchange `Application Mail.Read` sulle
+**Permesso.** Un consenso porta il suo. Senza una persona, assegna all'applicazione il ruolo Exchange `Application Mail.Read` sulle
 caselle che può leggere, con i passaggi della
 [modalità A](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications).
 Non concedere anche `Mail.Read` in Microsoft Entra ID: i due si sommano, e quella
@@ -749,6 +750,7 @@ backend di tracing.
 | `Rejected`, codice `ErrorInvalidUser` | Microsoft non conosce la casella | Controlla `MailboxId` |
 | `InvalidConfiguration`, senza causa | Il cursore o la chiave salvati appartengono a un'altra connessione, database, casella, cartella o account, o la tua autorità ha risposto da un altro database | Controlla che cosa è cambiato; azzera il cursore per rileggere |
 | `AuthenticationRequired` | Il server ha rifiutato l'accesso, anche per un limite sugli accessi, o non c'è un token OAuth valido | Cerca un limite sugli accessi, poi chiedi di nuovo la password o il consenso |
+| `AuthenticationRequired` per una casella collegata con il consenso | Il consenso è terminato, o copre solo l'invio | Guarda `EndedAt` e `Capabilities` del consenso salvato, poi chiedi alla persona di [ricollegarla](doc:connecting-mailboxes#read-the-mailbox) |
 | `Unavailable`, causa `Tls` | Il certificato non è valido per il nome, o la catena è incompleta | Correggi il certificato sul server |
 | `Unavailable`, causa `Timeout` | Server lento, o un altro download ancora aperto | Riprova; esegui il dispose dei download |
 | `Unavailable`, causa `Socket` o `Io` | Problema di rete | Riprova |

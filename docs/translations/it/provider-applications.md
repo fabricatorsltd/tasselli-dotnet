@@ -159,6 +159,8 @@ permissions**:
 | --- | --- |
 | Accesso | `openid`, `email`, `profile` |
 | Caselle | `openid`, `profile`, `offline_access`, `User.Read`, `Mail.Send`, `Mail.ReadWrite` |
+| Caselle, anche per leggerle | Anche `Mail.Read` |
+| [Caselle condivise](doc:connecting-mailboxes#connect-a-shared-mailbox) | Anche `Mail.Send.Shared`, e se servono `Mail.ReadWrite.Shared` e `Mail.Read.Shared` |
 
 Scegli **Delegated**, non **Application**: `Mail.Send` come permesso dell'applicazione può
 inviare da ogni casella della directory. Per una casella condivisa senza una persona,

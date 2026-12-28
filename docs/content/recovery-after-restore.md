@@ -118,7 +118,7 @@ The restored database cannot: the rows that said it are gone. So the log lives
 | `SubjectToSecure` | A password is changed, reset or removed; a factor or the recovery codes are replaced, removed or reset | Sets a random password when `Password` is true, resets every factor of the kinds you name |
 | `ApiKeyRevoked` | An API key is revoked | Revokes it again |
 | `WebhookWithdrawn` | A subscription is deleted, disabled or moved to another URL | Disables it |
-| `MailboxDisconnected` | A [connected mailbox](doc:connecting-mailboxes#after-a-restore) is disconnected, or changed from large to small messages | Ends that consent |
+| `MailboxDisconnected` | A [connected mailbox](doc:connecting-mailboxes#after-a-restore) is disconnected, or loses a permission, from large to small messages or no more reading | Ends that consent |
 
 **A removed factor counts as much as a replaced one.** A stolen passkey that its
 owner removed is back after the restore, and works again unless the log names the
@@ -272,8 +272,8 @@ The price:
 - passwords and factors replaced, removed or reset after it, and API keys revoked
   after it, work again;
 - [mailboxes](doc:connecting-mailboxes#after-a-restore) disconnected after it are
-  connected again, and those changed to small messages have the larger
-  permission again. The report says what to check before you start the processes.
+  connected again, and those changed to small messages or to sending only have the
+  larger permission again. The report says what to check before you start the processes.
 
 When erased people may be back, the report says so before the steps, their
 mailboxes included. It lists what you then have to check by hand, also when a later

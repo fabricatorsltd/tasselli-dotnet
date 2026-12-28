@@ -158,6 +158,8 @@ permissions**:
 | --- | --- |
 | Sign-in | `openid`, `email`, `profile` |
 | Mailboxes | `openid`, `profile`, `offline_access`, `User.Read`, `Mail.Send`, `Mail.ReadWrite` |
+| Mailboxes, to read them too | Also `Mail.Read` |
+| [Shared mailboxes](doc:connecting-mailboxes#connect-a-shared-mailbox) | Also `Mail.Send.Shared`, and as needed `Mail.ReadWrite.Shared` and `Mail.Read.Shared` |
 
 Choose **Delegated**, not **Application**: `Mail.Send` as an application permission can
 send from every mailbox of the directory. For a shared mailbox without a person, limit

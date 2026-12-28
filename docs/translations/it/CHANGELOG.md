@@ -387,8 +387,14 @@
   la salva nel suo `IMailboxConsentCompletion`. La persona ha bisogno di un accesso
   recente, possono concludere solo il browser, la persona e la sessione che hanno
   iniziato, e una casella collegata accetta di nuovo solo lo stesso account. Gli
-  account Microsoft personali sono rifiutati. Un host che non lo chiama non vede
-  cambiamenti. Vedi la guida `connecting-mailboxes`.
+  account Microsoft personali sono rifiutati. Con Microsoft il consenso può coprire
+  anche la lettura (`MailCapability.Read`), per `AddTasselliGraphMailboxReader`, e una
+  casella condivisa su cui la persona ha diritti
+  (`MailboxConsentRequest.SharedMailbox`), che la conclusione apre una volta prima di
+  salvare. Il reader chiede al nuovo `IMailAccessTokenSource.AllowsAsync` se il consenso
+  copre la lettura; una fonte dell'host non deve cambiare, e una che passa le richieste a
+  un'altra passa anche questa. Un host che non lo chiama non vede cambiamenti. Vedi la
+  guida `connecting-mailboxes`.
 - `GET /auth/identity/state` dice quando la sessione finisce davvero: `session.endsAt`
   è il primo istante in cui l'host la rifiuta qualunque cosa faccia il client (la
   scadenza assoluta, la scadenza di una restrizione o l'età massima dell'accesso), e
@@ -399,7 +405,8 @@
 - Il recupero dopo un ripristino comprende le caselle collegate con il consenso (RFC
   0022): `AddTasselliMailboxGrants` aggiunge i passi `tasselli.mailbox-grants.keys` e
   `tasselli.mailbox-grants`. Un host con una history restituisce `MailboxDisconnected`
-  per ogni casella scollegata, o passata da messaggi grandi a piccoli, dopo il punto
+  per ogni casella scollegata, o a cui è stato tolto un permesso (messaggi grandi o
+  lettura), dopo il punto
   di ripristino; il suo consenso viene chiuso di nuovo e revocato dopo l'avvio. Senza
   history tutti i consensi restano, e il report li conta e dice cosa controllare prima
   dell'avvio. Una copia elimina entrambe le tabelle senza chiavi e senza chiamare un

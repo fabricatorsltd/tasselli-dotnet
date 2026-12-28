@@ -1,8 +1,11 @@
 # Connect a person's mailbox by consent
 
 A signed-in person connects their own Microsoft 365 or Gmail mailbox: they pick
-the account at the provider and agree, and your application sends from it.
-Tasselli runs the flow, seals the refresh token, renews it, holds queued mail
+the account at the provider and agree, and your application sends from it. At
+Microsoft it can also [read the mailbox](doc:connecting-mailboxes#read-the-mailbox),
+and the person can connect a
+[shared mailbox](doc:connecting-mailboxes#connect-a-shared-mailbox) they have rights
+on. Tasselli runs the flow, seals the refresh token, renews it, holds queued mail
 when the consent ends and removes it on disconnect.
 
 You keep the list of mailboxes, the screens, the routes and the decision of who
@@ -23,7 +26,7 @@ before you promise this to anyone.
 | --- | --- |
 | `Tasselli.Authentication.OpenIdConnect` | The providers, the flow and the renewal |
 | `Tasselli.Mailing` | The access tokens of connected mailboxes |
-| `Tasselli.Mailing.MicrosoftGraph`, `Tasselli.Mailing.Google` | Sending |
+| `Tasselli.Mailing.MicrosoftGraph`, `Tasselli.Mailing.Google` | Sending, and reading at Microsoft |
 | `Tasselli.Infrastructure` | Storing consents and the outbox, with EF Core |
 | `Tasselli.Authentication.EntityFrameworkCore` | The one-time intent store |
 
@@ -64,13 +67,15 @@ are in your store, so the start cannot compare them: check those yourself.
    `Mail.ReadWrite` even if most people can do without it, so that an
    administrator can
    [approve it for everyone](https://learn.microsoft.com/entra/identity-platform/application-consent-experience).
+   To read add `Mail.Read`, and for shared mailboxes the ones of
+   [their table](doc:connecting-mailboxes#connect-a-shared-mailbox).
 
 What the others have to do:
 
 - **The person** picks their work or school account and agrees.
 - **Their administrator** often has to approve. The
   [recommended default of Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/manage-app-consent-policies#microsoft-recommended-current-settings)
-  lets a person approve `Mail.Send` but not `Mail.ReadWrite`, and an
+  lets a person approve `Mail.Send` but not `Mail.Read` or `Mail.ReadWrite`, and an
   application of an unverified publisher can
   [need an administrator](https://learn.microsoft.com/entra/identity/enterprise-apps/configure-risk-based-step-up-consent).
 
@@ -252,7 +257,11 @@ session cannot connect someone else's mailbox. With
 [Tasselli identity](doc:strong-authentication), put `RequireTasselliAssurance` on
 the route so that a step-up proof sent with the request counts;
 `AcceptTasselliStepUp` alone is not enough. An impersonation session is refused.
-`MailCapability.Send` is the only capability today.
+
+`Capabilities` is `MailCapability.Send`, `Read` or both. `ListFolders` goes with
+`Read`, or alone for a screen that only shows the folders. Google supports `Send`
+only: `BeginAsync` throws `ArgumentException` for the rest. Each flow asks for the
+whole set and replaces what the mailbox had, so pass everything it needs.
 
 The finish route names the session scheme because `FinishAsync` reads the user of
 the request. In a host without a default scheme, a signed-in person gets 401
@@ -291,8 +300,8 @@ transaction: until the first background pass has run, it needs a second
 connection, which waits for your write transaction and then fails.
 
 `SaveAsync` throws `InvalidOperationException` when the mailbox has a consent of
-another account that was not disconnected, for example when two people finish at
-the same time. **Refuse here a person who is being erased:** a consent saved after
+another account, or one for another mailbox, that was not disconnected, for example
+when two people finish at the same time. **Refuse here a person who is being erased:** a consent saved after
 the last pass of the erasure stays until the erasure runs again.
 
 `consent.Address` is a label, not proof of who the person is. The administrator of
@@ -345,7 +354,9 @@ The finish answers `{ "mailbox": "..." }`:
 | `connected` | Saved | Shows the mailbox |
 | `missing-permission` | The person left out a permission | Explains it and offers to connect again |
 | `other-account` | The mailbox has a consent of another account | Says to use the same account, or to disconnect first |
-| `try-again` | Google only: access to this account is being ended | Waits up to two minutes and offers to connect again |
+| `other-mailbox` | Your request names another mailbox than the consent it has: another shared one, or shared in place of their own | Says to disconnect first |
+| `no-access` | Microsoft does not let the person open the shared mailbox, or does not know it | Says to ask the administrator for the rights, and shows the address |
+| `try-again` | Google: access to this account is being ended. Microsoft: it did not answer about the account or the shared mailbox | Waits up to two minutes and offers to connect again |
 | `repeated` | Already finished, or nothing to finish, as after a reload | Reads the mailbox again for a few seconds |
 | `failed` | Anything else | Offers to start again. The server log has a warning with the step and the reason |
 
@@ -427,6 +438,104 @@ what it had.
   Microsoft and the person connects again.
 
 At Google the choice is recorded and changes nothing.
+
+## Read the mailbox
+
+Microsoft 365 only. Register the reader next to the rest, and read with
+`IMailboxReader` as in [read a connected mailbox](doc:reading-mailboxes):
+
+```csharp
+builder.Services.AddTasselliGraphMailboxReader();
+```
+
+1. Pass `MailCapability.Send | MailCapability.Read` in the request, or `Read` alone.
+   Microsoft then asks for `Mail.Read`, which often needs an administrator.
+   `LargeMessages` counts only together with `Send`: a mailbox that only reads never
+   asks for `Mail.ReadWrite`.
+2. In your completion, save `consent.Capabilities` in your row.
+3. In your authority, build the connection with those capabilities and with
+   `ReadableFolders`: **a consent opens the whole mailbox at Microsoft, and only
+   `ReadableFolders` limits the folders**.
+
+**Mailboxes connected before.** A consent for sending does not cover reading. When your
+connection says `Read` and the consent does not, the reader fails with
+`AuthenticationRequired` before it asks for a token or calls Graph. The consent does not
+end and sending goes on. To tell the two cases apart, look at the `MailboxGrant`:
+`EndedAt` is null and `Capabilities` has no `Read`. Ask the person to connect again with
+both capabilities.
+
+The other way round, a consent that only reads sends nothing: the mail fails with
+`AuthenticationRequired`, or `MessageTooLarge` when it is large, before any request to
+Graph and is not held.
+
+When a page connects a mailbox again, take `Capabilities` from the grant as you do for
+`LargeMessages`. `LargeMessages` is always false in a grant without `Send`, so do not
+take it from there when you add sending.
+
+**Taking reading away** is a new flow without `Read`. Tasselli stops reading, but the
+permission stays at Microsoft, as with large messages.
+
+## Connect a shared mailbox
+
+Microsoft 365 only. The person signs in with their own account, and your application
+uses the shared mailbox with their rights:
+
+```csharp
+await flow.BeginAsync(http, new MailboxConsentRequest(
+    mailbox.ProviderId, mailbox.Id, DatabaseIndex: null, mailbox.Revision,
+    MailCapability.Send | MailCapability.Read, "/settings/mailboxes")
+{
+    SharedMailbox = mailbox.SharedAddress, // from your own data, such as sales@example.com
+    LargeMessages = false,
+});
+```
+
+Pass the same `SharedMailbox` when the page connects the mailbox again: the
+`MailboxGrant` does not show it. The address travels in the encrypted state, never in the callback. Use the primary
+address: Graph looks for a user principal name, so an alias may not be found. It can
+have letters, digits and `. - _ +`. `consent.MailboxId` and `consent.Address` are both
+this address in lower case, and your authority uses them as for any other mailbox.
+
+Microsoft asks for other permissions than for the person's own mailbox. Add them to the
+application:
+
+| What you ask for | Permission |
+| --- | --- |
+| `Send` | `Mail.Send.Shared` |
+| `Send` with `LargeMessages` | `Mail.Send.Shared`, `Mail.ReadWrite.Shared` |
+| `Read` | `Mail.Read.Shared` |
+
+- **The administrator** gives the person rights on the mailbox in Exchange: **Full
+  access** to read or to send large messages, and **Send as** to send. Often they also
+  have to approve the permissions. A change in Exchange can take a while to work.
+- **The person** connects as usual and picks their own account, not the shared one.
+
+**These permissions open every shared mailbox the person has rights on**, not only this
+one. Tasselli uses the token for the mailbox of the consent alone, also when a person
+connected their own: with another `MailboxId` in your connection the call fails with
+`InvalidConfiguration`. Store `consent.MailboxId` as it is, not the address in its place.
+
+### What the finish checks
+
+| You asked for | What is checked |
+| --- | --- |
+| `Read`, `ListFolders` or large messages | The person can open the inbox. Without access the answer is `no-access` and nothing is saved |
+| Small messages only | Nothing: no request can prove it without a permission to read |
+
+**The right to send as the mailbox is never checked**, because only sending proves it.
+Without it the mailbox shows as connected and every mail fails. Send a test message
+right after connecting.
+
+### Who it belongs to
+
+The consent stays that of the person who gave it. When they leave, lose their rights or
+are erased, the shared mailbox stops working until it is connected again. A colleague
+gets `other-account`: disconnect first, except after an erasure. Decide in your route who
+may connect a shared mailbox, and check it again in the completion.
+
+A connection also keeps its mailbox: to move it from one shared mailbox to another, or
+between the person's own and a shared one, disconnect first. Otherwise the finish
+answers `other-mailbox`. Cursors, folder ids and queued mail belong to the old one.
 
 ## Send from the mailbox
 
@@ -515,7 +624,8 @@ cannot be read it arrives during `DisconnectAsync`, with your own context, befor
 you save. If the observer throws there, the consent stays.
 
 **Only the same account can reconnect.** While a mailbox has a consent, ended or
-not, another account gets `other-account`. To change account, disconnect first.
+not, another account gets `other-account`, and the same account for another mailbox gets
+`other-mailbox`. To change either, disconnect first.
 
 ## Disconnect
 
@@ -581,8 +691,8 @@ A restored backup can bring back a mailbox that was disconnected after it. If yo
 run the [recovery](doc:recovery-after-restore), prepare for this now.
 
 **With a history outside the database**, write `MailboxDisconnected(mailboxId)`
-for every disconnect, and for every change from large to small messages, and
-return it from your `IRecoveryHistory`. The recovery then ends the named
+for every disconnect, and for every change that takes a permission away (from large to
+small messages, or no more reading), and return it from your `IRecoveryHistory`. The recovery then ends the named
 consents, and the background pass revokes them after the hosts start. All the
 others are kept. A disconnect that is missing from the history comes back connected, and
 nothing can notice.
@@ -605,8 +715,8 @@ run has succeeded and before you start the hosts:
 1. compare your list of mailboxes with what you know, from tickets, mail to
    people or your own logs;
 2. disable and disconnect those that should not be there;
-3. look for mailboxes changed to small messages, which have the larger permission
-   again.
+3. look for mailboxes changed to small messages or to sending only, which have the
+   larger permission again.
 
 Also expect this:
 
@@ -683,6 +793,9 @@ organization. What came back:
 
 - Microsoft accepted a small message, one with a 5 MiB file and one with a file of
   3,050,000 bytes, all from the person's own mailbox.
+- By consent, the person's own mailbox and a shared one were read, and Microsoft
+  accepted a small message and one with a 5 MiB file from the shared one.
+- A shared mailbox that does not exist gives `no-access`.
 - When an administrator must approve, Microsoft shows its own page. A person who
   cancels there comes back with `denied`.
 - Google leaves `iss` out when a person declines. The page reads `denied`.
@@ -693,8 +806,8 @@ organization. What came back:
 Try these in your own tenant and project before you rely on them:
 
 - sending from a Gmail mailbox;
-- a shared mailbox of Microsoft 365: the consent asks for the person's own mailbox
-  only;
+- what Microsoft answers for a shared mailbox that exists, to a person without rights
+  on it or with the right to read only;
 - a finish within its one minute on a slow page;
 - revoking at Google: how long it takes, and what it ends in other clients of the
   project;

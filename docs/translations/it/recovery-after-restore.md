@@ -121,7 +121,7 @@ riporta indietro.
 | `SubjectToSecure` | Una password viene cambiata, reimpostata o rimossa; un fattore o i codici di recupero vengono sostituiti, rimossi o azzerati | Imposta una password casuale quando `Password` è true, azzera ogni fattore dei tipi che indichi |
 | `ApiKeyRevoked` | Una API key viene revocata | La revoca di nuovo |
 | `WebhookWithdrawn` | Una sottoscrizione viene eliminata, disabilitata o spostata a un altro URL | La disabilita |
-| `MailboxDisconnected` | Una [casella collegata](doc:connecting-mailboxes#after-a-restore) viene scollegata, o passa da messaggi grandi a piccoli | Chiude quel consenso |
+| `MailboxDisconnected` | Una [casella collegata](doc:connecting-mailboxes#after-a-restore) viene scollegata, o perde un permesso, da messaggi grandi a piccoli o niente più lettura | Chiude quel consenso |
 
 **Un fattore rimosso conta quanto uno sostituito.** Una passkey rubata che la persona
 ha rimosso torna con il ripristino, e funziona di nuovo se il log non indica la
@@ -278,7 +278,7 @@ perso. Il prezzo:
 - password e fattori sostituiti, rimossi o azzerati dopo, e API key revocate dopo,
   tornano a funzionare;
 - le [caselle](doc:connecting-mailboxes#after-a-restore) scollegate dopo sono di
-  nuovo collegate, e quelle passate ai messaggi piccoli hanno di nuovo il
+  nuovo collegate, e quelle passate ai messaggi piccoli o al solo invio hanno di nuovo il
   permesso più ampio. Il report dice cosa controllare prima di avviare i processi.
 
 Quando possono essere tornate persone cancellate, il report lo dice prima dei

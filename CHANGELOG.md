@@ -356,8 +356,14 @@
   that call `BeginAsync` and `FinishAsync`, decides who may connect which mailbox, and
   saves it in its `IMailboxConsentCompletion`. The person needs a recent sign-in, only
   the browser, person and session that began can finish, and a connected mailbox
-  accepts only the same account again. Personal Microsoft accounts are refused. A host
-  that does not call it sees no change. See the guide `connecting-mailboxes`.
+  accepts only the same account again. Personal Microsoft accounts are refused. At
+  Microsoft the consent can also cover reading (`MailCapability.Read`), for
+  `AddTasselliGraphMailboxReader`, and a shared mailbox the person has rights on
+  (`MailboxConsentRequest.SharedMailbox`), which the finish opens once before it saves.
+  The reader asks the new `IMailAccessTokenSource.AllowsAsync` whether the consent
+  covers reading; a source of the host needs no change, and one that passes requests on
+  to another passes this one on too. A host that does not call it sees no change. See
+  the guide `connecting-mailboxes`.
 - `GET /auth/identity/state` says when the session really ends: `session.endsAt` is
   the first instant at which the host refuses it whatever the client does (the
   absolute expiry, the expiry of a restriction or the maximum age of the sign-in), and
@@ -368,8 +374,8 @@
 - The recovery after a restore covers mailboxes connected by consent (RFC 0022):
   `AddTasselliMailboxGrants` adds the steps `tasselli.mailbox-grants.keys` and
   `tasselli.mailbox-grants`. A host with a history returns `MailboxDisconnected` for
-  each mailbox disconnected, or changed from large to small messages, since the
-  restore point; its consent ends again and is revoked after the start. Without a
+  each mailbox disconnected, or that lost a permission (large messages or reading),
+  since the restore point; its consent ends again and is revoked after the start. Without a
   history every consent stays, and the report counts them and says what to check
   before the start. A copy deletes both tables without a key and without a call to a
   provider. `AcceptIncompleteErasures` also accepts revocations of mailboxes that wait

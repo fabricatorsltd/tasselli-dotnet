@@ -51,6 +51,6 @@ public sealed record ApiKeyRevoked(string KeyId) : RecoveryEvent;
 /// <param name="SubscriptionId">The id of the subscription.</param>
 public sealed record WebhookWithdrawn(Guid SubscriptionId) : RecoveryEvent;
 
-/// <summary>A connected mailbox was disconnected, or its permission was changed from large to small messages. Only a host that connects mailboxes by consent returns it.</summary>
+/// <summary>A connected mailbox was disconnected, or a permission was taken from it: from large to small messages, or no more reading. Only a host that connects mailboxes by consent returns it.</summary>
 /// <param name="ConnectionId">The id of the mailbox, the one of MailConnection.Id.</param>
 public sealed record MailboxDisconnected(string ConnectionId) : RecoveryEvent;

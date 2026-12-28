@@ -270,7 +270,7 @@ minute](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-auth-code-
 The callback returns to the local path with `?mailbox=` and `finish`, `denied` or
 `failed`. A callback that is not tied to this browser gets the answer of a rejected
 sign-in. The finish answers `connected`, `missing-permission`, `other-account`,
-`try-again`, `repeated` or `failed`, and deletes its cookie. `repeated` means that the
+`other-mailbox`, `no-access` (both in the implementation notes), `try-again`, `repeated` or `failed`, and deletes its cookie. `repeated` means that the
 row was already consumed (`ConsumedAt` is set), or that there is no cookie, as after a
 reload; an expired or revoked row is `failed`. On `repeated` the page shows the mailbox
 as the server has it, and reads it again for some seconds, because the first post may
@@ -301,14 +301,17 @@ still run. A flow that fails after step 6 drops the token and does not revoke it
 | Always | `openid profile offline_access User.Read` | `openid email` | The person |
 | `Send`, the default | `Mail.Send Mail.ReadWrite` | `gmail.send` | Microsoft: often an administrator. Google: the person, unless the organization restricts it |
 | `Send` with `LargeMessages = false` | `Mail.Send` | `gmail.send` | The person, unless the organization restricts it |
-| `Read` | `Mail.Read` | `gmail.readonly` | Microsoft: often an administrator. Google: the person, after the assessment described below (question 7) |
+| `Read` | `Mail.Read` | Refused for now; it would be `gmail.readonly` | Microsoft: often an administrator. Google: the person, after the assessment described below (question 7) |
+| A shared mailbox | `Mail.Send.Shared`, `Mail.ReadWrite.Shared`, `Mail.Read.Shared` in place of the above | Refused | Often an administrator |
 
 - **`Mail.ReadWrite` often needs an administrator.** The [default policy of a new
   Microsoft
   tenant](https://learn.microsoft.com/entra/identity/enterprise-apps/manage-app-consent-policies#microsoft-recommended-current-settings)
   lets a person approve `Mail.Send` but not `Mail.Read` or `Mail.ReadWrite`.
-- **Reading is not in the first version** (question 7). Until then `BeginAsync` refuses
-  every capability other than `Send`. `ListFolders` will need the scopes of `Read`.
+- **Reading** is for Microsoft only (question 7): `BeginAsync` refuses it for Google,
+  which has no reader. `ListFolders` needs the scope of `Read` and goes with it, or alone.
+  `LargeMessages` counts only with `Send`, so a consent that only reads never asks for
+  `Mail.ReadWrite`.
 - **Ask for the whole set each time.** A later flow asks for everything the mailbox
   needs and replaces the grant. Google's `include_granted_scopes` stays off,
   because it adds every scope the person ever gave to the project.
@@ -645,9 +648,8 @@ tables, up to 100, as the other key steps do. `tasselli.mailbox-grants`, in the 
 system sender. It asks the authority before the token and again before it sends. A
 host with its own token source can use it without the rest of this RFC.
 
-Reading comes later (question 7). RFC 0020 is accepted, and its contracts and the IMAP
-reader exist. The Graph reader is still to be written and will use these tokens, for the
-folders in `MailConnection.ReadableFolders`. Gmail needs a reader over the Gmail API with
+Reading (question 7) uses the contracts of RFC 0020. The Graph reader uses these tokens,
+for the folders in `MailConnection.ReadableFolders`. Gmail needs a reader over the Gmail API with
 the same contracts.
 
 **Delegation for a whole Workspace** is a separate case: an administrator allows a
@@ -865,13 +867,30 @@ checks by hand in the test plan are done during the implementation and before th
 
 ## Future possibilities
 
-- Shared mailboxes of Microsoft 365 through `Mail.Send.Shared`.
+- Reading Gmail, with a reader over its API and the assessment by Google.
 - A certificate in place of the client secret for Microsoft.
 
 ## Implementation notes
 
 Where the code goes beyond the text above, or differs from it:
 
+- **A consent for less than the connection says.** The reader asks
+  `IMailAccessTokenSource.AllowsAsync` before the token, and on false fails with
+  `AuthenticationRequired` without ending the consent. For sending, the access token
+  remembers what its consent covers, so a send reads the store no more often than before.
+- **Shared mailboxes.** `MailboxConsentRequest.SharedMailbox` travels in the state. The
+  account stays the person who agrees. With `Read` or `LargeMessages` the finish opens the
+  inbox once: 403 and 404 answer `no-access`, no answer, 408, 429 and 5xx `try-again`, as for
+  the address of the account. The right
+  to send cannot be checked. The token source refuses a connection that names another
+  mailbox, because the token opens every shared mailbox of the person.
+- **Taking reading away** is for the history of a recovery the same as a change from large to
+  small: the host writes `MailboxDisconnected`.
+- **The mailbox of a consent does not change.** The shared address is in the sealed payload,
+  left out for the person's own mailbox, so grants stored before still open and there is no
+  new column. A flow for another mailbox answers `other-mailbox` until the disconnect.
+- **The renewal of unused consents** asks the authority with a capability the consent has:
+  `Send`, else `Read`, else `ListFolders`.
 - **The key of the account hashes** is a row of `mailbox_grants`, sealed like a consent. It
   is made on a connection of its own and never replaced, and without it nobody can connect.
   On SQLite the first `SaveAsync` therefore comes before the first write of the host.
