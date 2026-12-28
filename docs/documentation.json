@@ -61,6 +61,20 @@
       ]
     },
     {
+      "id": "package-map",
+      "title": "Package map",
+      "summary": "See what each package does, what protects it and which others it uses.",
+      "group": "Start here",
+      "kind": "reference",
+      "status": "released",
+      "source": "docs/content/package-map.md",
+      "keywords": [
+        "dependencies",
+        "architecture",
+        "map"
+      ]
+    },
+    {
       "id": "authentication-paths",
       "title": "Choose an authentication path",
       "summary": "Choose browser, native, provider, passkey and machine flows with explicit product ownership.",

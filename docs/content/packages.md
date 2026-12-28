@@ -17,6 +17,7 @@ digest of an attestation made before the upload would not match the file you dow
 | HTTP host | `Tasselli.Kernel.AspNetCore` | Explicit HTTP/session-adjacent security bindings, endpoints, module composition and presentation |
 | Relational integration | `Tasselli.Infrastructure` | EF repositories/model contributions/factories and existing compatibility adapters |
 
+The [package map](doc:package-map) shows every package and what it uses.
 For a first host, use the [API tutorial](doc:first-api). A console/cache integration
 can start with [the independent consumer](doc:getting-started). Add an EF provider
 only in the integration layer that actually needs it.

@@ -19,6 +19,7 @@ corrisponderebbe al file che scarichi.
 | Host HTTP | `Tasselli.Kernel.AspNetCore` | Integrazioni esplicite per la sicurezza HTTP e delle sessioni, endpoint, composizione dei moduli e presentazione |
 | Integrazione relazionale | `Tasselli.Infrastructure` | Repository, contributi al modello e factory EF, oltre agli adattatori di compatibilità esistenti |
 
+La [mappa dei pacchetti](doc:package-map) mostra ogni pacchetto e quali altri usa.
 Per il primo host, segui [il tutorial dell'API](doc:first-api). Per
 integrare la cache in un'app console, parti [dall'applicazione indipendente](doc:getting-started).
 Aggiungi il provider EF solo al livello di integrazione che lo usa.

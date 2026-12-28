@@ -69,6 +69,10 @@ Plain Markdown is the initial portable format. Rich tabs, callouts and interacti
 API explorers require a later versioned renderer contract, not arbitrary components
 embedded by third-party authors.
 
+One block is in use: `:::map`, closed by `:::`. The portal draws the tables inside it as an
+interactive map and keeps them on the page. A renderer that does not know the block shows
+the tables. Columns: name, layer, details, names of the rows it uses or `-`.
+
 ## Extension boundaries
 
 OpenAPI already comes from the host's Swashbuckle integration. Importing OpenAPI,
