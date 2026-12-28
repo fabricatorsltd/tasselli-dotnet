@@ -128,6 +128,9 @@ public sealed class NotificationScopeExactTests
     }
 
     // Ada is in "team" since ever and in "Crew" since a minute after the start.
+    // SQL Server ignores the case, so there the rows are told apart in memory.
+    // PostgreSQL already does it in the query: there the test proves only that
+    // the check in memory takes away no row of the reader.
     private static async Task GroupsAsync(bool server)
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
