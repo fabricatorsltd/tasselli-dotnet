@@ -1244,7 +1244,7 @@
   "Product roles from IAuthenticationFactsSource.GetPrincipalAsync; empty without a facts source or a subject.",
   "Product-owned current user/role/policy lookup. Null denies admission.",
   "Product-owned durable transactions. Creation rechecks actor authority, owner version, scope grants and credential limit atomically with insertion and audit. Access insertion rechecks the parent's current enabled/version/expiry state. Revocation checks actor authority and commits the revocation and audit together. Store methods must not return success until their transaction commits.",
-  "Product-owned durable, bounded store. Consumption checks the provider, binding, creation/expiry and unused state atomically across all runtime instances. Rejecting a mismatch must not consume an unrelated intent. Expired intents require pruning; no process-local production fallback is supplied.",
+  "Product-owned durable, bounded store. Consumption checks the provider, binding, creation/expiry and unused state atomically across all runtime instances. Rejecting a mismatch must not consume an unrelated intent. TryConsumeAsync is called again with now 30 seconds later when it finds no intent, for a node whose clock is ahead: do not count attempts or record now in it. Expired intents require pruning; no process-local production fallback is supplied.",
   "Product-owned facts behind the Tasselli identity policy. Tasselli evaluates the MFA rules; roles, tenants and permissions stay product data. Null from any method denies.",
   "Projects the success value before wrapping, useful when the domain result type (e.g. AuthResult) must not be sent to the client directly.",
   "Proof minted at consumption; the store protects it at rest.",

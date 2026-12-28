@@ -130,7 +130,9 @@ public sealed record ValidatedOidcLogin(
 /// <summary>
 /// Product-owned durable, bounded store. Consumption checks the provider, binding,
 /// creation/expiry and unused state atomically across all runtime instances.
-/// Rejecting a mismatch must not consume an unrelated intent. Expired intents
+/// Rejecting a mismatch must not consume an unrelated intent. TryConsumeAsync is
+/// called again with now 30 seconds later when it finds no intent, for a node whose
+/// clock is ahead: do not count attempts or record now in it. Expired intents
 /// require pruning; no process-local production fallback is supplied.
 /// </summary>
 public interface IOidcLoginIntentStore

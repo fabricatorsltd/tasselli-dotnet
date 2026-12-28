@@ -707,8 +707,10 @@
 - Un login, un cambio o una riautenticazione con password rifiutati perché ogni
   verifica è occupata restituiscono i tentativi, tranne quello della rete.
 - Un accesso con un provider fisso prosegue quando il nodo che lo ha iniziato ha
-  l'orologio avanti fino a 30 secondi. Note di aggiornamento: nessuna modifica da
-  fare.
+  l'orologio avanti fino a 30 secondi. Note di aggiornamento: un tuo
+  `IOidcLoginIntentStore` riceve una seconda `TryConsumeAsync` per lo stesso intento,
+  con `now` avanti di 30 secondi, ogni volta che la prima non ne trova: non contare lì i
+  tentativi e non registrare `now`.
 - Aggiunta `PasswordCredentialOptions.ResetRequiresPassword`, da attivare: un account
   senza password, come uno che accede solo con una passkey, non riceve link di reset.
 - `Email.Create` rifiuta i caratteri di controllo e invisibili, un a capo finale e

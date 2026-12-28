@@ -403,7 +403,8 @@ internal sealed partial class OidcFixture : IAsyncDisposable
 
     public Task<HttpResponseMessage> CallbackAsync(
         OidcBrowserStart start,
-        OidcCallback callback
+        OidcCallback callback,
+        string? error = null
     )
     {
         var values = new Dictionary<string, string?>
@@ -411,6 +412,10 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             ["code"] = callback.Code,
             ["state"] = callback.State,
         };
+        if (error is not null)
+        {
+            values["error"] = error;
+        }
         var request = new HttpRequestMessage(
             Provider.Profile == OidcProviderProfile.Apple
                 ? HttpMethod.Post

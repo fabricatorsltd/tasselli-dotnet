@@ -645,7 +645,9 @@
 - A password login, change or reauthentication refused because every verification is
   busy gives back its attempts, except the one of the network.
 - A sign-in through a fixed provider goes on when the node that began it has a clock
-  up to 30 seconds ahead. Upgrade notes: no change to make.
+  up to 30 seconds ahead. Upgrade notes: an `IOidcLoginIntentStore` of your own gets a
+  second `TryConsumeAsync` for the same intent, with `now` 30 seconds later, each time
+  the first one finds none: do not count attempts or record `now` there.
 - Add `PasswordCredentialOptions.ResetRequiresPassword`, opt-in: an account without a
   password, such as one that signs in only with a passkey, gets no reset link.
 - `Email.Create` refuses control and invisible characters, a final line break and

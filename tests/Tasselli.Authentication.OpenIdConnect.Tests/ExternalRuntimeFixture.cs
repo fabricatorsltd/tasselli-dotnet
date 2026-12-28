@@ -1019,17 +1019,23 @@ internal sealed class RuntimeCompletion : IExternalLoginCompletion
 
 internal sealed class RuntimeLogProvider : ILoggerProvider
 {
-    private readonly ConcurrentQueue<string> _messages = new();
+    private readonly ConcurrentQueue<(string, string)> _lines = new();
 
-    public IReadOnlyCollection<string> Messages => [.. _messages];
+    public IReadOnlyCollection<string> Messages =>
+        [.. _lines.Select(line => line.Item2)];
+
+    public IReadOnlyCollection<(string Category, string Text)> Lines =>
+        [.. _lines];
 
     public ILogger CreateLogger(string categoryName) =>
-        new RuntimeLogger(_messages);
+        new RuntimeLogger(categoryName, _lines);
 
     public void Dispose() { }
 
-    private sealed class RuntimeLogger(ConcurrentQueue<string> messages)
-        : ILogger
+    private sealed class RuntimeLogger(
+        string category,
+        ConcurrentQueue<(string, string)> lines
+    ) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
@@ -1042,6 +1048,6 @@ internal sealed class RuntimeLogProvider : ILoggerProvider
             TState state,
             Exception? exception,
             Func<TState, Exception?, string> formatter
-        ) => messages.Enqueue(formatter(state, exception));
+        ) => lines.Enqueue((category, formatter(state, exception)));
     }
 }

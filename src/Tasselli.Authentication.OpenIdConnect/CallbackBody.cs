@@ -41,7 +41,15 @@ internal sealed class OidcCallbackHandler(
     ILoggerFactory logger,
     HtmlEncoder htmlEncoder,
     UrlEncoder encoder
-) : OpenIdConnectHandler(options, logger, htmlEncoder, encoder)
+)
+    : OpenIdConnectHandler(
+        options,
+#pragma warning disable CA2000 // It owns nothing to dispose.
+        new HandlerLoggers(logger),
+#pragma warning restore CA2000
+        htmlEncoder,
+        encoder
+    )
 {
     protected override Task<HandleRequestResult> HandleRemoteAuthenticateAsync()
     {
@@ -64,5 +72,19 @@ internal sealed class OidcCallbackHandler(
             CallbackBody.Limit(Context, CallbackBody.Maximum);
         }
         return base.HandleRemoteAuthenticateAsync();
+    }
+
+    // A handler logs under the name of its own type. The base one writes texts
+    // of the caller and of the provider, and hosts silence it by its name.
+    private sealed class HandlerLoggers(ILoggerFactory inner) : ILoggerFactory
+    {
+        public ILogger CreateLogger(string categoryName) =>
+            inner.CreateLogger(typeof(OpenIdConnectHandler).FullName!);
+
+        public void AddProvider(ILoggerProvider provider) =>
+            inner.AddProvider(provider);
+
+        // The factory of the host is not this handler's to dispose.
+        public void Dispose() { }
     }
 }

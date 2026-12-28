@@ -218,6 +218,40 @@ public sealed class OidcTests
         Assert.Equal(1, fixture.Store.Consumed);
     }
 
+    [Fact]
+    public async Task TheTextsOfTheCallerStayUnderTheLogNameHostsSilence()
+    {
+        const string Canary = "caller-text-canary";
+        await using OidcFixture fixture = await OidcFixture.StartAsync();
+        OidcBrowserStart start = await fixture.BeginAsync();
+        OidcCallback callback = await fixture.AuthorizeAsync(start);
+
+        using HttpResponseMessage response = await fixture.CallbackAsync(
+            start,
+            callback,
+            error: Canary
+        );
+
+        await AssertRejectedAsync(response);
+        string[] names =
+        [
+            .. fixture
+                .Logs.Lines.Where(line =>
+                    // The host logs the address of each request by itself.
+                    line.Text.Contains(Canary)
+                    && !line.Category.Contains(".Hosting.")
+                )
+                .Select(line => line.Category)
+                .Distinct(),
+        ];
+        Assert.Equal(
+            [
+                "Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectHandler",
+            ],
+            names
+        );
+    }
+
     [Theory]
     [InlineData("//untrusted.example.test")]
     [InlineData("/\\untrusted.example.test")]
