@@ -1,4 +1,3 @@
-using System.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Security;
 using Tasselli.Infrastructure.Security;
@@ -18,11 +17,19 @@ public sealed class ApiKeyStoreIsolationTests
         AddAsync(true);
 
     // The count and the insert are still one serializable transaction.
+    // The ones that lose count again and find the limit reached.
     [PostgresFact, Trait("Category", "Postgres")]
-    public async Task ServerConcurrentKeysNeverPassTheLimit()
+    public Task ServerConcurrentKeysNeverPassTheLimit() => RaceAsync(true);
+
+    // SQL Server names a deadlock only to the strategy of the host.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ServerConcurrentKeysNeedNoRetryingStrategyOnPostgreSql() =>
+        TestServer.UsesSqlServer ? Task.CompletedTask : RaceAsync(false);
+
+    private static async Task RaceAsync(bool retry)
     {
         var builder = new DbContextOptionsBuilder<KeyContext>();
-        TestServer.Use(builder, "keys", retry: true);
+        TestServer.Use(builder, "keys", retry: retry);
         var factory = new Factory(builder.Options);
         await using KeyContext database = factory.CreateDbContext();
         await database.Database.EnsureCreatedAsync();
@@ -41,9 +48,9 @@ public sealed class ApiKeyStoreIsolationTests
                         .Range(0, 6)
                         .Select(index =>
                             Task.Run(() =>
-                                TryAddAsync(
-                                    store,
+                                store.TryAddKeyAsync(
                                     Key($"key-{round}-{index}", now, consumer),
+                                    1,
                                     now
                                 )
                             )
@@ -56,24 +63,6 @@ public sealed class ApiKeyStoreIsolationTests
         finally
         {
             await database.Database.EnsureDeletedAsync();
-        }
-    }
-
-    // PostgreSQL finds some conflicts only at the commit, and the store then
-    // throws: that key is not added either.
-    private static async Task<bool> TryAddAsync(
-        EfApiConsumerStore<KeyContext> store,
-        ApiKeyRecord key,
-        DateTimeOffset now
-    )
-    {
-        try
-        {
-            return await store.TryAddKeyAsync(key, 1, now);
-        }
-        catch (TransactionAbortedException)
-        {
-            return false;
         }
     }
 

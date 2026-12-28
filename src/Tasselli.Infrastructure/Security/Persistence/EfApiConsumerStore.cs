@@ -12,6 +12,9 @@ public sealed class EfApiConsumerStore<TContext>(
     Func<TContext, DbSet<ApiKeyRecord>> keySetSelector) : IApiConsumerStore, IUsableApiKeySnapshotSource
     where TContext : DbContext
 {
+    // For keys of one consumer added at once: all but one of them lose and count again.
+    private const int AddKeyAttempts = 5;
+
     public async Task<ApiConsumer?> GetConsumerAsync(
         string consumerId,
         CancellationToken cancellationToken = default)
@@ -62,27 +65,19 @@ public sealed class EfApiConsumerStore<TContext>(
         ArgumentNullException.ThrowIfNull(key);
         ArgumentOutOfRangeException.ThrowIfLessThan(maximumActiveKeys, 1);
 
-        await using TContext strategyContext = await factory.CreateDbContextAsync(cancellationToken);
-        IExecutionStrategy strategy = strategyContext.Database.CreateExecutionStrategy();
-        return await strategy.ExecuteAsync(async () =>
+        for (int attempt = 1; ; attempt++)
         {
-            await using TContext context = await factory.CreateDbContextAsync(cancellationToken);
-            // Kept open: a connection reopened here can be another one, and SQL Server then
-            // asks for a distributed transaction, which only Windows has.
-            if (context.Database.IsRelational())
-            {
-                await context.Database.OpenConnectionAsync(cancellationToken);
-            }
-
             try
             {
-                return await TryAddKeyAsync(context, key, maximumActiveKeys, nowUtc, cancellationToken);
+                return await AddKeyOnceAsync(key, maximumActiveKeys, nowUtc, cancellationToken);
             }
-            finally
+            catch (Exception error) when (attempt < AddKeyAttempts
+                && Transaction.Current is null
+                && LostToAnother(error))
             {
-                await RestoreIsolationAsync(context);
+                // Rolled back: the next attempt sees the key that won.
             }
-        });
+        }
     }
 
     public async Task<bool> RevokeKeyAsync(
@@ -130,6 +125,35 @@ public sealed class EfApiConsumerStore<TContext>(
         await context.SaveChangesAsync(cancellationToken);
     }
 
+    private async Task<bool> AddKeyOnceAsync(
+        ApiKeyRecord key,
+        int maximumActiveKeys,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using TContext strategyContext = await factory.CreateDbContextAsync(cancellationToken);
+        IExecutionStrategy strategy = strategyContext.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using TContext context = await factory.CreateDbContextAsync(cancellationToken);
+            // Kept open: a connection reopened here can be another one, and SQL Server then
+            // asks for a distributed transaction, which only Windows has.
+            if (context.Database.IsRelational())
+            {
+                await context.Database.OpenConnectionAsync(cancellationToken);
+            }
+
+            try
+            {
+                return await TryAddKeyAsync(context, key, maximumActiveKeys, nowUtc, cancellationToken);
+            }
+            finally
+            {
+                await RestoreIsolationAsync(context);
+            }
+        });
+    }
+
     private async Task<bool> TryAddKeyAsync(
         TContext context,
         ApiKeyRecord key,
@@ -168,6 +192,21 @@ public sealed class EfApiConsumerStore<TContext>(
         await context.SaveChangesAsync(cancellationToken);
         transaction.Complete();
         return true;
+    }
+
+    // PostgreSQL reports a serialization failure or a deadlock, often only at the commit. The
+    // transaction scope then wraps it, and an execution strategy does not look inside.
+    private static bool LostToAnother(Exception? error)
+    {
+        for (; error is not null; error = error.InnerException)
+        {
+            if (error is DbException { SqlState: "40001" or "40P01" })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // SQL Server keeps the level of a transaction on the pooled connection, and the next

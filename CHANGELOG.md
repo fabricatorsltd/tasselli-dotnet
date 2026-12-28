@@ -770,6 +770,9 @@
 - On SQL Server, creating a webhook subscription or adding an API key no longer leaves the
   pooled connection at `SERIALIZABLE`, where later reads of the host could hold more locks
   than they need.
+- On PostgreSQL, API keys created at the same moment for one consumer no longer fail with a
+  database error: the ones that lose are tried again, and get
+  `ApiKeys.ActiveKeyLimitReached` when no room is left.
 
 ## 0.39.2 (2026-12-24)
 

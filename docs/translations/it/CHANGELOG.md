@@ -856,6 +856,9 @@
 - Su SQL Server la creazione di un'iscrizione webhook e l'aggiunta di una chiave API non
   lasciano più la connessione del pool a `SERIALIZABLE`, dove le letture successive
   dell'host potevano tenere più lock del necessario.
+- Su PostgreSQL le chiavi API create nello stesso momento per un consumatore non falliscono
+  più con un errore del database: quelle che perdono vengono ritentate e ricevono
+  `ApiKeys.ActiveKeyLimitReached` quando non c'è più posto.
 
 ## 0.39.2 (2026-12-24)
 
