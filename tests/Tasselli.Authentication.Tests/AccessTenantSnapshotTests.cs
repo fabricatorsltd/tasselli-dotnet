@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Authentication.Access;
@@ -168,6 +170,134 @@ public sealed class AccessTenantSnapshotTests
         f.Failure = null;
         clock.Advance(TimeSpan.FromTicks(1));
         Assert.NotNull(await snapshots.GetAsync(Tenant, default));
+    }
+
+    // The caller leaves while its read runs, and the read fails with an error
+    // that is no cancellation. Who waited for it reads for itself, and so does
+    // a caller that comes right after.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailureOfACallerThatLeftIsNotRemembered(bool sourced)
+    {
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        using var caller = new CancellationTokenSource();
+        Task<AccessTenantSnapshot?>? waiting = null;
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots = null!;
+        Exception? Leave()
+        {
+            if (waiting is not null)
+            {
+                return null;
+            }
+            waiting = snapshots.GetAsync(Tenant, default).AsTask();
+            caller.Cancel();
+            return new InvalidOperationException("cancelled by the user");
+        }
+        snapshots = Snapshots(
+            f,
+            sourced
+                ? new FakeSource(
+                    (_, _) =>
+                        Leave() is { } failure
+                            ? throw failure
+                            : Result([TenantZone("remote", "203.0.114.0/24")])
+                )
+                : null
+        );
+        f.Failure = sourced ? null : Leave;
+
+        Assert.Null(await snapshots.GetAsync(Tenant, caller.Token));
+
+        Assert.NotNull(await waiting!);
+        Assert.NotNull(await snapshots.GetAsync(Tenant, default));
+    }
+
+    // The last good snapshot answers the caller that left, and the next one
+    // still asks the source.
+    [Fact]
+    public async Task AFailureOfACallerThatLeftDoesNotKeepTheOldSnapshot()
+    {
+        await using var f = new AccessStoreFixture(false);
+        await f.InitializeAsync();
+        using var caller = new CancellationTokenSource();
+        bool leaves = false;
+        InvalidOperationException Leave()
+        {
+            caller.Cancel();
+            return new("cancelled by the user");
+        }
+        var source = new FakeSource(
+            (_, _) =>
+                leaves
+                    ? throw Leave()
+                    : Result([TenantZone("remote", "203.0.114.0/24")])
+        );
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots = Snapshots(
+            f,
+            source
+        );
+        AccessTenantSnapshot? good = await snapshots.GetAsync(Tenant, default);
+        f.Clock.Now = Start.AddSeconds(31);
+
+        leaves = true;
+        Assert.Same(good, await snapshots.GetAsync(Tenant, caller.Token));
+        leaves = false;
+
+        AccessTenantSnapshot? next = await snapshots.GetAsync(Tenant, default);
+        Assert.NotNull(next);
+        Assert.NotSame(good, next);
+        Assert.Equal(3, source.Calls);
+    }
+
+    // The read waits for a lock on the server when its caller leaves. What the
+    // driver throws for the cancelled command is its own choice.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresACancelledReadIsNotRemembered()
+    {
+        await using var f = new AccessStoreFixture(true);
+        await f.InitializeAsync();
+        EfAccessTenantSnapshots<AccessStoreContext> snapshots = Snapshots(f);
+        using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        using var caller = new CancellationTokenSource();
+        await using AccessStoreContext holder = f.CreateDbContext();
+        await using IDbContextTransaction held =
+            await holder.Database.BeginTransactionAsync(guard.Token);
+        // Also stops the readers of row versions.
+        await holder.Database.ExecuteSqlRawAsync(
+            TestServer.UsesSqlServer
+                ? "ALTER TABLE authentication_network_zones ADD probe int NULL"
+                : "LOCK TABLE authentication_network_zones IN ACCESS EXCLUSIVE MODE",
+            guard.Token
+        );
+        Task<AccessTenantSnapshot?> read = snapshots
+            .GetAsync(Tenant, caller.Token)
+            .AsTask();
+        await using AccessStoreContext monitor = f.CreateDbContext();
+        while (
+            await monitor
+                .Database.SqlQueryRaw<int>(
+                    TestServer.UsesSqlServer
+                        ? "SELECT COUNT(*) AS [Value] FROM sys.dm_exec_requests WHERE database_id = DB_ID() AND blocking_session_id <> 0"
+                        : "SELECT COUNT(*)::int AS \"Value\" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+                .SingleAsync(guard.Token) == 0
+        )
+        {
+            await Task.Delay(20, guard.Token);
+        }
+
+        await caller.CancelAsync();
+        try
+        {
+            Assert.Null(await read.WaitAsync(guard.Token));
+        }
+        catch (OperationCanceledException) when (!guard.IsCancellationRequested)
+        { }
+        await held.RollbackAsync(guard.Token);
+
+        Assert.NotNull(await snapshots.GetAsync(Tenant, guard.Token));
     }
 
     // The load reads the stored policy, then waits for the source; a write

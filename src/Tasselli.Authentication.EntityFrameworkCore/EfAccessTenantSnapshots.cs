@@ -16,7 +16,8 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 // that began before then is not kept. Other nodes wait for the 30 seconds.
 // A failed read of the Tasselli store fails the tenant closed at once (null)
 // and is remembered for two seconds, so the callers of a database that is down
-// do not wait one after another. A stored policy that does not validate, such
+// do not wait one after another, unless the caller that read had left: a
+// cancelled command can fail as any other. A stored policy that does not validate, such
 // as a rule that names a zone that no longer resolves, fails it closed too. With an IAccessZoneSource the zones come
 // from the source, one second per call, and a failed refresh (an exception,
 // a timeout, a null or default answer, an invalid snapshot) keeps the last
@@ -112,7 +113,16 @@ internal sealed class EfAccessTenantSnapshots<TContext> : IAccessTenantSnapshots
             {
                 Generation = generation,
             };
-            entry.Last = result;
+            // Only a failure has a retry instant. When this caller left, its
+            // own cancellation can be the failure, whatever the driver throws
+            // for it, so the next caller reads for itself.
+            if (
+                result.RetryAt is null
+                || !cancellationToken.IsCancellationRequested
+            )
+            {
+                entry.Last = result;
+            }
             entry.Touched = now;
             return result.Snapshot;
         }
