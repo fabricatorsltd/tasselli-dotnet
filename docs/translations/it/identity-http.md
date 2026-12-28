@@ -1189,14 +1189,20 @@ Un indirizzo nuovo confermato con
 [`EmailConfirmationReason.NewAddress`](doc:one-time-intents#confirm-a-new-address)
 revoca i link di accesso e di reset inviati prima. Un link di accesso, o un link di
 reset richiesto dalla persona, smette di funzionare anche quando il login digitato per
-richiederlo non risolve più all'account: un link richiesto con il vecchio indirizzo è
-rifiutato appena il tuo resolver non conosce più quell'indirizzo, anche se la richiesta
-era ancora in corso durante il cambio. Questo non copre un link richiesto con un altro
-login dell'account, come un nome utente, un link di reset emesso dallo staff né i tuoi
-scopi. Quindi, quando il tuo codice toglie o sostituisce un indirizzo in qualsiasi altro
-modo, chiama ancora `OneTimeIntentService.RevokeForSubjectAsync(subject)` dopo aver
-salvato il cambio, senza scopo. Altrimenti un link del genere nella vecchia casella
-funziona ancora, e un accesso con esso segnerebbe come verificato l'indirizzo nuovo.
+richiederlo non risolve più all'account, quindi un link richiesto con il vecchio
+indirizzo è rifiutato appena il tuo resolver non conosce più quell'indirizzo. Nemmeno un
+link che la persona sta richiedendo durante il cambio arriva al vecchio indirizzo, una
+volta che hai revocato: Tasselli risolve di nuovo il login dopo aver salvato il link, e
+non invia nulla se l'account o il suo `Address` è cambiato.
+
+Restano un link già inviato al vecchio indirizzo per un altro login dell'account, come un
+nome utente, un link di reset emesso dallo staff e i tuoi scopi. Quindi, quando il tuo
+codice toglie o sostituisce un indirizzo in qualsiasi altro modo, chiama ancora
+`OneTimeIntentService.RevokeForSubjectAsync(subject)` dopo aver salvato il cambio, senza
+scopo. Altrimenti un link del genere nella vecchia casella funziona ancora, e un accesso
+con esso segnerebbe come verificato l'indirizzo nuovo. Il resolver e i mailer devono
+leggere ogni volta l'indirizzo salvato, per esempio con `AsNoTracking`: una copia che la
+richiesta ha letto prima del cambio è il vecchio indirizzo.
 
 ## Conferma un indirizzo email
 

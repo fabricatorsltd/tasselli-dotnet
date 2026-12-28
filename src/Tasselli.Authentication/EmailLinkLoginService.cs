@@ -133,7 +133,9 @@ public sealed class EmailLinkLoginService
 
     /// <summary>
     /// Sends a login link when the login resolves to a subject, active or
-    /// blocked, through IEmailLinkLoginMailer. Unknown and throttled logins
+    /// blocked, through IEmailLinkLoginMailer. The login is resolved again
+    /// once the link is stored: another subject or address revokes the link
+    /// and sends nothing. Unknown and throttled logins
     /// and delivery failures end silently and take as long. A full network
     /// limit throws Authentication.AttemptsExceeded with RetryAfterSeconds.
     /// </summary>
@@ -464,6 +466,24 @@ public sealed class EmailLinkLoginService
                 login,
                 ct
             );
+            // A change of address saved and revoked since the first look did
+            // not see this link. From here on a revocation finds it stored.
+            AccountResolution? current = await _resolver.ResolveLoginAsync(
+                login,
+                ct
+            );
+            if (
+                current?.Subject != subject
+                || !string.Equals(
+                    current.Address,
+                    account.Address,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                await _intents.RevokeAsync(issued.Id, ct);
+                return;
+            }
             await _mailer.SendAsync(
                 new(subject, login, issued.Token, issued.ExpiresAt)
                 {

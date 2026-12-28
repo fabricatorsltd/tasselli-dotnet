@@ -822,6 +822,8 @@ public sealed class PasswordResetService
                 login,
                 cancellationToken
             );
+            // No address was read so far: the mailer reads it now, with the
+            // link stored, so a revocation after a change of address finds it.
             await _mailer.SendAsync(
                 new(subject, issued.Token, issued.ExpiresAt)
                 {

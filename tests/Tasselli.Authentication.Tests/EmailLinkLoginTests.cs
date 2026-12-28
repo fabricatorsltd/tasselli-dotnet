@@ -736,6 +736,71 @@ public sealed partial class EmailLinkLoginTests
         );
     }
 
+    // The account changes between the first look and the storing of the link,
+    // so what the host revokes then does not include it.
+    [Theory]
+    [InlineData("address")]
+    [InlineData("subject")]
+    [InlineData("login")]
+    public async Task AChangeWhileALinkIsRequestedSendsNothing(string change)
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(SessionProfile.Browser);
+        host.Resolver.Add("alice", host.F.Subject, address: "old@example.com");
+        host.Resolver.Resolved = () =>
+        {
+            if (change == "login")
+            {
+                host.Resolver.Remove("alice");
+                return;
+            }
+            host.Resolver.Add(
+                "alice",
+                change == "subject"
+                    ? new AuthenticationSubject(
+                        "cloud",
+                        TestUserIds.Of("user-5")
+                    )
+                    : host.F.Subject,
+                address: change == "address"
+                    ? "new@example.com"
+                    : "old@example.com"
+            );
+        };
+
+        using HttpResponseMessage changed = await client.PostAsync(
+            client.Path("/email-link"),
+            new { login = "alice" }
+        );
+        using HttpResponseMessage unknown = await client.PostAsync(
+            client.Path("/email-link"),
+            new { login = "nobody@example.com" }
+        );
+
+        Assert.Null(host.Resolver.Resolved);
+        Assert.Equal(HttpStatusCode.Accepted, changed.StatusCode);
+        Assert.Equal(
+            await unknown.Content.ReadAsStringAsync(),
+            await changed.Content.ReadAsStringAsync()
+        );
+        Assert.Empty(mailer.Links);
+        await using (
+            PrimitivesContext context = host.R.Intents.CreateDbContext()
+        )
+        {
+            Assert.False(await context.Set<OneTimeIntentRecord>().AnyAsync());
+        }
+
+        // The next request goes to the address of now.
+        if (change == "address")
+        {
+            await RequestAsync(client, mailer, "alice");
+            Assert.Equal("new@example.com", mailer.Links.Single().Address);
+        }
+    }
+
     // The address changed after the link was requested, or while it was.
     [Theory]
     [MemberData(nameof(Profiles))]

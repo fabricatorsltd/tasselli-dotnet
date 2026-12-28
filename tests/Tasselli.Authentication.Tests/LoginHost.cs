@@ -345,6 +345,9 @@ internal sealed class LoginResolver : IAuthenticationAccountResolver
         (AuthenticationSubject Subject, string? Blocked, string? Address)
     > _logins = new(StringComparer.OrdinalIgnoreCase);
 
+    // Runs once, after the next ResolveLoginAsync took its answer.
+    public Action? Resolved { get; set; }
+
     public void Add(
         string login,
         AuthenticationSubject subject,
@@ -374,28 +377,32 @@ internal sealed class LoginResolver : IAuthenticationAccountResolver
     public Task<AccountResolution?> ResolveLoginAsync(
         string login,
         CancellationToken cancellationToken
-    ) =>
-        Task.FromResult(
-            _logins.TryGetValue(
-                login,
-                out (
-                    AuthenticationSubject Subject,
-                    string? Blocked,
-                    string? Address
-                ) entry
+    )
+    {
+        AccountResolution? answer = _logins.TryGetValue(
+            login,
+            out (
+                AuthenticationSubject Subject,
+                string? Blocked,
+                string? Address
+            ) entry
+        )
+            ? new AccountResolution(
+                entry.Subject,
+                entry.Blocked is null
+                    ? AccountResolutionStatus.Active
+                    : AccountResolutionStatus.Blocked
             )
-                ? new AccountResolution(
-                    entry.Subject,
-                    entry.Blocked is null
-                        ? AccountResolutionStatus.Active
-                        : AccountResolutionStatus.Blocked
-                )
-                {
-                    Reason = entry.Blocked,
-                    Address = entry.Address,
-                }
-                : null
-        );
+            {
+                Reason = entry.Blocked,
+                Address = entry.Address,
+            }
+            : null;
+        Action? resolved = Resolved;
+        Resolved = null;
+        resolved?.Invoke();
+        return Task.FromResult(answer);
+    }
 
     public Task<AccountResolution?> ResolveSubjectAsync(
         AuthenticationSubject subject,

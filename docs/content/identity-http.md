@@ -1115,14 +1115,20 @@ A new address confirmed with
 [`EmailConfirmationReason.NewAddress`](doc:one-time-intents#confirm-a-new-address)
 revokes the login and reset links mailed before it. A login link, or a reset link
 that the person requested, also stops working when the login typed for it no longer
-resolves to the account: a link requested with the old address is refused once your
-resolver no longer knows that address, also when the request was still running during
-the change. That does not cover a link requested with another login of the account,
-such as a username, a reset link that staff issued or your own purposes. So when your
+resolves to the account, so a link requested with the old address is refused once your
+resolver no longer knows that address. A link that the person is requesting during the
+change does not reach the old address either, once you revoked: Tasselli resolves the
+login again after it stored the link, and sends nothing when the account or its
+`Address` changed.
+
+What stays is a link already mailed to the old address for another login of the account,
+such as a username, a reset link that staff issued, and your own purposes. So when your
 code removes or replaces an address in any other way, still call
 `OneTimeIntentService.RevokeForSubjectAsync(subject)` after the change is saved,
 without a purpose. Otherwise such a link in the old mailbox still works, and a login
-with it would mark the new address as verified.
+with it would mark the new address as verified. The resolver and the mailers must read
+the stored address each time, for example with `AsNoTracking`: a copy that the request
+read before the change is the old address.
 
 ## Confirm an email address
 

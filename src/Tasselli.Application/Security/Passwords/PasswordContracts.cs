@@ -271,7 +271,9 @@ public interface IAuthenticationAccountResolver
     /// request keeps using FindByLoginAsync, so return null there for
     /// blocked accounts; its completion asks ResolveSubjectAsync, then
     /// FindByLoginAsync again for the login requested. A link whose login
-    /// resolves to no account or to another one is refused. Override ResolveSubjectAsync with it: a resolver that
+    /// resolves to no account or to another one is refused. An email link
+    /// request asks twice, so read the stored values each time, never a
+    /// tracked copy. Override ResolveSubjectAsync with it: a resolver that
     /// overrides only one of the two fails when Tasselli first resolves it.
     /// </summary>
     async Task<AccountResolution?> ResolveLoginAsync(
@@ -474,7 +476,7 @@ public sealed record PasswordResetLink(
 /// Product delivery of reset links. It runs inside the padded request window,
 /// so it must only enqueue, for example with IMailOutbox.EnqueueAndSaveAsync,
 /// and never send inline. The product looks up the address it stores for
-/// Subject, sends there and builds the link URL; an exception is swallowed so
+/// Subject, never a copy read earlier in the request, sends there and builds the link URL; an exception is swallowed so
 /// the caller sees the unknown-login result.
 /// A staff-issued link (PasswordResetService.IssueForSubjectAsync) comes
 /// through the same method; there the exception reaches the staff caller.
