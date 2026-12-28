@@ -238,6 +238,9 @@ public sealed class WorkflowGuideHostTests
             "/api/workflow-editor/kinds?scope=company:acme"
         );
         Assert.Equal(HttpStatusCode.OK, kinds.StatusCode);
+        // Disposal does not wait for the workers of the host, and one that still
+        // runs makes the files again while the folder is deleted.
+        await app.StopAsync();
     }
 
     private static async Task OnboardAsync(
