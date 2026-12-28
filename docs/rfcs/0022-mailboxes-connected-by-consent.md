@@ -238,8 +238,9 @@ public interface IMailboxConsentCompletion
    Google and proves nothing. Microsoft does not accept it beside `select_account`, so it
    is left out there.
 4. **Callback.** Checks the state, its cookie and `iss`. Google announces `iss`, so
-   an answer of Google without it is [refused
-   too](https://www.rfc-editor.org/rfc/rfc9207#section-2.4). The code is not used yet.
+   an answer of Google with a code and without it is [refused
+   too](https://www.rfc-editor.org/rfc/rfc9207#section-2.4). A refusal without it reads
+   `denied`: Google leaves it out there. The code is not used yet.
    It is sealed with the PKCE verifier and the state in a cookie like the
    continuation cookie of sign-in, in parts if it is too large for one.
 5. **Finish.** The page renews its session if needed and posts. The rules of begin
@@ -729,7 +730,8 @@ in the directories of customers.
   looks for in the table of RFC 0021.
 - Nothing registered: no service, route or model change.
 
-By hand, and **not yet verified**:
+By hand. The answers found so far are in
+[the guide](../content/connecting-mailboxes.md#what-has-not-been-tried):
 
 | Question | Why it matters |
 | --- | --- |

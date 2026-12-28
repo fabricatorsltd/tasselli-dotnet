@@ -45,7 +45,8 @@ Your application also needs:
 
 Register an application in Microsoft Entra ID for mailboxes only. Start fails
 when it has the client id of a provider that people sign in with, those of its
-native apps included.
+native apps included. The client ids of [runtime providers](doc:runtime-external-login)
+are in your store, so the start cannot compare them: check those yourself.
 
 1. Choose who may use it. For any organization, choose accounts in any
    organizational directory and pass `organizations` to the provider. For your
@@ -237,7 +238,10 @@ app.MapPost("/mailboxes/{id}/connect", async (string id, bool? small, HttpContex
 }).RequireTasselliAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(10));
 
 app.MapPost("/mailboxes/finish", (HttpContext http, MailboxConsentFlow flow, CancellationToken ct) =>
-    flow.FinishAsync(http, ct));
+    flow.FinishAsync(http, ct))
+    .RequireAuthorization(policy => policy
+        .AddAuthenticationSchemes(InteractiveSessionDefaults.Scheme)
+        .RequireAuthenticatedUser());
 ```
 
 `BeginAsync` wants a recent sign-in by your step-up policy, so that a stolen
@@ -246,6 +250,10 @@ session cannot connect someone else's mailbox. With
 the route so that a step-up proof sent with the request counts;
 `AcceptTasselliStepUp` alone is not enough. An impersonation session is refused.
 `MailCapability.Send` is the only capability today.
+
+The finish route names the session scheme because `FinishAsync` reads the user of
+the request. In a host without a default scheme, a signed-in person gets 401
+without it.
 
 The return path is a local path without a query. `LoginHint` on the request fills
 in an address at Google and proves nothing. Microsoft gets no hint: it accepts none
@@ -666,23 +674,27 @@ where only the person or an administrator can remove them.
 
 ## What has not been tried
 
-Tasselli tests this flow against a fake provider on your machine. **Nobody has
-tried it with a real Microsoft or Google account.** Try these in your own tenant
-and project before you rely on them:
+Tasselli tests this flow against a fake provider. It was also tried by hand on
+2026-12-28, with one Microsoft 365 organization and one Google Workspace
+organization. What came back:
 
-- sending with a delegated token through `/users/{id}/sendMail`, and a large
-  message the same way;
-- what comes back when an administrator must approve, which may be common at
-  Microsoft;
-- that Google returns `iss` when a person declines; without it the page reads
-  `failed`, not `denied`;
-- that Google accepts `scope` when a token is renewed;
-- the size of the finish cookie with a real Microsoft code, and a finish within
-  its one minute on a slow page;
+- Microsoft accepted a small message, one with a 5 MiB file and one with a file of
+  3,050,000 bytes, all from the person's own mailbox.
+- When an administrator must approve, Microsoft shows its own page. A person who
+  cancels there comes back with `denied`.
+- Google leaves `iss` out when a person declines. The page reads `denied`.
+- Google accepts `scope` when a token is renewed.
+- With a Google account that has no Gmail, the consent succeeds and each send fails
+  with HTTP 400.
+
+Try these in your own tenant and project before you rely on them:
+
+- sending from a Gmail mailbox;
+- a shared mailbox of Microsoft 365: the consent asks for the person's own mailbox
+  only;
+- a finish within its one minute on a slow page;
 - revoking at Google: how long it takes, and what it ends in other clients of the
   project;
-- a Google account without Gmail, where only the first send may fail;
 - a renamed Google address;
 - whether a token asked for `Mail.Send` alone still carries a `Mail.ReadWrite`
-  approved before;
-- a file between 2,999,000 bytes and 3 MiB.
+  approved before.

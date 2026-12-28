@@ -251,7 +251,7 @@ var mail = new OutgoingMail(messageId, from, [to], subject, text, html)
 await transport.SubmitAsync(mail, ct);
 ```
 
-`FromContent` carries the bytes and wraps your array without a copy. Use it for
+`FromContent` takes an `ImmutableArray<byte>` and wraps it without a copy. Use it for
 small files that exist only for this mail. `FromReference` carries no bytes: it
 names a record revision your product stores, and Tasselli asks your
 `IMailAttachmentSource` for the bytes when the mail is sent.
@@ -590,7 +590,9 @@ through your consent flow or the
 [one of Tasselli](doc:connecting-mailboxes); keep the connection limited to the mailbox it
 selects. Microsoft lists a known issue for large attachments in shared and
 delegated mailboxes, so test those connections before you enable the flow for
-them.
+them. One shared mailbox was tried by hand on 2026-12-28 with an application
+permission limited to it: files of 3,050,000 bytes and 5 MiB went out, and the same
+application got `AccessDenied` for a mailbox outside the scope.
 
 The draft is visible in the mailbox's Drafts folder for the seconds the upload
 takes, and mailbox retention and journaling can see it. Enable the flow only
@@ -1304,11 +1306,12 @@ XOAUTH2, rejection and response loss. Graph tests use actual HTTP requests and M
 parsing for delegated/application modes, authority/token isolation, revocation before
 I/O, redirects, status classification, throttling and ambiguous cancellation/disconnect.
 Connected Gmail has the same tests over a loopback upload endpoint and one run through
-the outbox; nobody has tried it with a real account yet. The same holds for the
+the outbox; nobody has sent from a real Gmail mailbox yet. What was tried by hand with
+real accounts, and what was not, is in the guide of the
 [consent flow](doc:connecting-mailboxes#what-has-not-been-tried).
 Independent packed consumers compile/run the new provider and provider-free reader
 contracts. Existing session/MFA/PostgreSQL suites remain required regression gates.
-No live mailbox/provider registration or delivery-to-recipient claim is made.
+The automated tests use no live mailbox or provider registration.
 
 Protocol references: [Graph sendMail](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0)
 and [Graph throttling](https://learn.microsoft.com/en-us/graph/throttling).

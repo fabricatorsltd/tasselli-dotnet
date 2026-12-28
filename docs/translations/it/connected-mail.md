@@ -288,7 +288,7 @@ var mail = new OutgoingMail(messageId, from, [to], subject, text, html)
 await transport.SubmitAsync(mail, ct);
 ```
 
-`FromContent` porta i byte e incapsula il tuo array senza copiarlo. Usalo per
+`FromContent` prende un `ImmutableArray<byte>` e lo incapsula senza copia. Usalo per
 file piccoli che esistono solo per questa mail. `FromReference` non porta byte:
 indica una revisione di un record che il tuo prodotto conserva, e Tasselli chiede
 i byte al tuo `IMailAttachmentSource` quando la mail viene inviata.
@@ -644,7 +644,9 @@ tramite il tuo flusso di consenso o
 [quello di Tasselli](doc:connecting-mailboxes); mantieni la connessione limitata alla casella
 che seleziona. Microsoft elenca un problema noto per gli allegati grandi nelle
 caselle condivise e delegate, quindi prova quelle connessioni prima di abilitare il
-flusso.
+flusso. Il 28/12/2026 è stata provata a mano una casella condivisa, con un permesso
+dell'applicazione limitato a quella: file da 3.050.000 byte e da 5 MiB sono partiti, e
+la stessa applicazione ha ricevuto `AccessDenied` per una casella fuori dall'ambito.
 
 La bozza è visibile nella cartella Bozze della casella per i secondi che dura il
 caricamento, e la conservazione e il journaling della casella possono vederla.
@@ -1415,13 +1417,14 @@ le modalità delegata e applicativa, l'isolamento di autorità e token,
 la revoca prima dell'I/O, i redirect, la classificazione degli stati,
 la limitazione di frequenza e gli esiti ambigui di annullamento e
 disconnessione. Gmail connesso ha gli stessi test su un endpoint di
-caricamento in loopback e un passaggio attraverso l'outbox; nessuno lo ha
-ancora provato con un account reale. Lo stesso vale per il
+caricamento in loopback e un passaggio attraverso l'outbox; nessuno ha
+ancora inviato da una casella Gmail reale. Cosa è stato provato a mano con
+account reali, e cosa no, è nella guida del
 [flusso di consenso](doc:connecting-mailboxes#what-has-not-been-tried). Progetti indipendenti compilano ed eseguono il nuovo
 provider e i contratti di lettura indipendenti dal provider a partire
 dai pacchetti. Le suite esistenti per sessioni, MFA e PostgreSQL restano
-necessarie per individuare regressioni. Le verifiche non includono
-registrazioni reali di caselle o provider né dimostrano il recapito.
+necessarie per individuare regressioni. I test automatici non usano
+caselle o registrazioni reali presso i provider.
 
 Consulta la documentazione di protocollo su [Graph sendMail](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0)
 e [limiti di frequenza Graph](https://learn.microsoft.com/en-us/graph/throttling).

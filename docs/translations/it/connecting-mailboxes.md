@@ -46,7 +46,9 @@ Alla tua applicazione servono anche:
 
 In Microsoft Entra ID registra un'applicazione solo per le caselle. L'avvio
 fallisce se ha il client id di un provider con cui le persone fanno l'accesso,
-compresi quelli delle sue app native.
+compresi quelli delle sue app native. I client id dei
+[provider a runtime](doc:runtime-external-login) sono nel tuo store, quindi l'avvio
+non può confrontarli: controllali tu.
 
 1. Scegli chi può usarla. Per qualsiasi organizzazione, scegli gli account in
    qualsiasi directory organizzativa e passa `organizations` al provider. Solo
@@ -241,7 +243,10 @@ app.MapPost("/mailboxes/{id}/connect", async (string id, bool? small, HttpContex
 }).RequireTasselliAssurance(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(10));
 
 app.MapPost("/mailboxes/finish", (HttpContext http, MailboxConsentFlow flow, CancellationToken ct) =>
-    flow.FinishAsync(http, ct));
+    flow.FinishAsync(http, ct))
+    .RequireAuthorization(policy => policy
+        .AddAuthenticationSchemes(InteractiveSessionDefaults.Scheme)
+        .RequireAuthenticatedUser());
 ```
 
 `BeginAsync` vuole un accesso recente secondo la tua policy di step-up, così una
@@ -251,6 +256,10 @@ l'[identità di Tasselli](doc:strong-authentication), metti
 con la richiesta; `AcceptTasselliStepUp` da solo non basta. Una sessione di
 impersonificazione viene rifiutata. `MailCapability.Send` è oggi l'unica
 capability.
+
+La route di conclusione indica lo schema della sessione perché `FinishAsync` legge
+l'utente della richiesta. In un host senza schema predefinito, senza di esso una
+persona che ha fatto l'accesso riceve 401.
 
 Il percorso di ritorno è un percorso locale senza query. `LoginHint` nella
 richiesta precompila un indirizzo presso Google e non prova nulla. Microsoft non lo
@@ -695,23 +704,27 @@ toglierli.
 
 ## Cosa non è stato provato
 
-Tasselli prova questo flusso con un provider finto in locale. **Nessuno lo ha
-provato con un account Microsoft o Google reale.** Prova questi punti nel tuo
-tenant e nel tuo progetto prima di farci affidamento:
+Tasselli prova questo flusso con un provider finto. È stato provato anche a mano il
+28/12/2026, con un'organizzazione Microsoft 365 e una Google Workspace. Ecco cosa è
+tornato:
 
-- l'invio con un token delegato tramite `/users/{id}/sendMail`, e nello stesso
-  modo un messaggio grande;
-- cosa torna indietro quando deve approvare un amministratore, caso che presso
-  Microsoft può essere frequente;
-- che Google restituisca `iss` quando una persona rifiuta; senza, la pagina legge
-  `failed` e non `denied`;
-- che Google accetti `scope` nel rinnovo di un token;
-- la dimensione del cookie di conclusione con un codice Microsoft reale, e la
-  conclusione entro il suo minuto su una pagina lenta;
+- Microsoft ha accettato un messaggio piccolo, uno con un file di 5 MiB e uno con un
+  file di 3.050.000 byte, tutti dalla casella della persona stessa.
+- Quando deve approvare un amministratore, Microsoft mostra una sua pagina. Chi lì
+  annulla torna con `denied`.
+- Google non manda `iss` quando una persona rifiuta. La pagina legge `denied`.
+- Google accetta `scope` nel rinnovo di un token.
+- Con un account Google senza Gmail il consenso riesce e ogni invio fallisce con
+  HTTP 400.
+
+Prova questi punti nel tuo tenant e nel tuo progetto prima di farci affidamento:
+
+- l'invio da una casella Gmail;
+- una casella condivisa di Microsoft 365: il consenso chiede solo la casella della
+  persona stessa;
+- la conclusione entro il suo minuto su una pagina lenta;
 - la revoca presso Google: quanto impiega e cosa chiude negli altri client del
   progetto;
-- un account Google senza Gmail, dove può fallire solo il primo invio;
 - un indirizzo Google rinominato;
 - se un token chiesto solo per `Mail.Send` porta ancora un `Mail.ReadWrite`
-  approvato in precedenza;
-- un file tra 2.999.000 byte e 3 MiB.
+  approvato in precedenza.
