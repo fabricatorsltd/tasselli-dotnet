@@ -200,6 +200,11 @@ internal sealed class AuditModelStartCheck<TContext>(IServiceProvider services)
             TenantDatabase listed in router.AllAsync(cancellationToken)
         )
         {
+            // One left out of the host's list never opens.
+            if (listed.LeftOut)
+            {
+                continue;
+            }
             database = listed;
             if (listed.Index != router.AccountDatabase.Index)
             {

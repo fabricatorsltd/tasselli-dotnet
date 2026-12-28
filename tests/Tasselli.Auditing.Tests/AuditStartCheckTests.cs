@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Scoping;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Tenancy;
@@ -72,6 +73,39 @@ public sealed class AuditStartCheckTests
             StringComparison.Ordinal
         );
         Assert.Contains(path, error.Message, StringComparison.Ordinal);
+    }
+
+    // The account database is the only one of the list that opens.
+    [Fact]
+    public async Task ARowLeftOutOfTheTenantsDoesNotHideARefusedRule()
+    {
+        using var listed = new ListedTenants(
+            TimeProvider.System,
+            index =>
+                index == 0
+                    ? new RuleContext(null, options =>
+                        options.Protect(row => row.Friend)
+                    )
+                    : throw new TenantUnavailableException(),
+            new("a", 0),
+            new("b", 2),
+            new("B", 3)
+        );
+        using IHost host = Build(services =>
+        {
+            services.AddSingleton<ITenantDatabaseRouter>(listed.Router);
+            services.AddTasselliAuditTrail<RuleContext>();
+        });
+
+        Assert.StartsWith(
+            "RuleParty: Protect or Exclude of Friend",
+            (
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    host.StartAsync()
+                )
+            ).Message,
+            StringComparison.Ordinal
+        );
     }
 
     // A host that only seals or exports never encrypts, so it still starts.
