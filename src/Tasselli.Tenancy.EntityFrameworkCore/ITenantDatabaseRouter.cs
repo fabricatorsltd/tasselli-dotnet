@@ -17,6 +17,9 @@ public interface ITenantDatabaseRouter
     // Whether the list of SnapshotAsync can still be read, without reading it.
     internal TenantListState ListState { get; }
 
+    // What the last list left out, as AllAsync answers it. Reads nothing.
+    internal IReadOnlyList<TenantDatabase> LeftOut => [];
+
     /// <summary>The database that owns a product scope; null when unknown.</summary>
     ValueTask<TenantDatabase?> ForScopeAsync(
         string scope,
@@ -84,9 +87,6 @@ public interface ITenantDatabaseRouter
 
     // Whether the access role has a principal of its own.
     internal bool HasPrincipal(TenantDatabaseAccess access);
-
-    // What the last list left out, as AllAsync answers it. Reads nothing.
-    internal IReadOnlyList<TenantDatabase> LeftOut => [];
 
     // What AllAsync answered last, without asking again and without LeftOut.
     internal ValueTask<TenantDatabaseSnapshot> SnapshotAsync(

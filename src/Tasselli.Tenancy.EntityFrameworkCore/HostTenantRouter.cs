@@ -35,6 +35,8 @@ internal sealed class HostTenantRouter<TAccount> : ITenantDatabaseRouter
 
     public TenantDatabase AccountDatabase => Account;
 
+    public IReadOnlyList<TenantDatabase> LeftOut => _list.Last?.LeftOut ?? [];
+
     public TenantListState ListState =>
         _list.Usable() is null ? TenantListState.TooOld
         : _list.LastReadFailed ? TenantListState.Unread
@@ -94,8 +96,6 @@ internal sealed class HostTenantRouter<TAccount> : ITenantDatabaseRouter
                 ? new(entry.Index)
                 : null,
         };
-
-    public IReadOnlyList<TenantDatabase> LeftOut => _list.Last?.LeftOut ?? [];
 
     // Always from a new read: an erasure must not miss a database that was
     // added on another node. The rows left out come last, and fail when they
