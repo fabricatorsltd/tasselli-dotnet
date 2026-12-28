@@ -5,6 +5,8 @@ adapter does not configure middleware, credentials, data, jobs or access policy.
 
 Stable releases are available from nuget.org. Use the fabricators GitHub
 Packages feed for prereleases. See [package sources](doc:getting-started#configure-package-sources).
+The packages carry no provenance attestation: nuget.org signs each package again, so the
+digest of an attestation made before the upload would not match the file you download.
 
 ## Start with the code's role
 

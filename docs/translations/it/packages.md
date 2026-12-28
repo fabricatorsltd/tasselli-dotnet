@@ -6,6 +6,9 @@ policy di accesso dopo l'installazione di ogni adattatore.
 
 Le release stabili sono disponibili su nuget.org. Per le prerelease usa il
 feed GitHub Packages di fabricators. Vedi [le origini dei pacchetti](doc:getting-started#configure-package-sources).
+I pacchetti non hanno un'attestazione di provenienza: nuget.org firma di nuovo ogni
+pacchetto, quindi il digest di un'attestazione fatta prima del caricamento non
+corrisponderebbe al file che scarichi.
 
 ## Parti dal ruolo del codice
 
