@@ -898,8 +898,12 @@ predefiniti e gli intervalli del catalogo.
 L'elenco si legge prima dell'avvio dell'host, quindi in quel momento il database degli
 account deve rispondere, anche in un processo a cui prima non serviva. Un tenant che
 manca dall'elenco provoca una nuova lettura, al massimo una al secondo in un processo.
-Finché quel secondo non è passato un altro tenant mancante, anche uno appena aggiunto,
-può ricevere `TenantUnavailableException`: riprova.
+Un altro tenant mancante, anche uno appena aggiunto, aspetta la lettura successiva,
+quindi la sua prima chiamata può durare un secondo in più. Dopo una lettura fallita
+riceve subito `TenantUnavailableException`: riprova.
+
+`AllAsync` restituisce anche i tenant sospesi, e `TenantDatabase` non dice quali lo
+sono. Un tuo ciclo che deve escluderli lo chiede alla tua tabella.
 
 Un contesto restituito da `OpenAsync` è rifiutato quando è null, ha il tipo del
 contesto degli account, era già stato dato, o secondo `TenantOf` è di un altro tenant.

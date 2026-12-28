@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Scoping;
 using Tasselli.Tenancy;
 using Tasselli.Tenancy.Catalog;
-using Tasselli.Testing;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -13,7 +12,7 @@ public sealed class TenantCatalogReadTests : IDisposable
 {
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);
 
-    private readonly ManualClock _clock = new();
+    private readonly WaitClock _clock = new();
     private readonly Source _source = new();
     private TenantCatalog? _catalog;
 
@@ -46,18 +45,18 @@ public sealed class TenantCatalogReadTests : IDisposable
         Assert.Null(await FindAsync("b"));
         Assert.Equal(2, _source.Reads);
 
-        // The limit does not turn into "unknown".
-        await Assert.ThrowsAsync<TenantUnavailableException>(() =>
-            FindAsync("b")
-        );
-        await Assert.ThrowsAsync<TenantUnavailableException>(() =>
-            FindAsync("c")
-        );
-        Assert.Equal(2, _source.Reads);
-
+        // The limit turns into no answer: both wait for the next read.
         _source.List("a", "b");
-        _clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal((short)2, (await FindAsync("b"))!.Database.Index);
+        Task<TenantCatalogEntry?> added = FindAsync("b");
+        Task<TenantCatalogEntry?> unknown = FindAsync("c");
+        await _clock.WaitedAsync(Guard);
+        _clock.Advance(TimeSpan.FromSeconds(1) - TimeSpan.FromTicks(1));
+        Assert.Equal(2, _source.Reads);
+        Assert.False(added.IsCompleted);
+
+        _clock.Advance(TimeSpan.FromTicks(1));
+        Assert.Equal((short)2, (await added.WaitAsync(Guard))!.Database.Index);
+        Assert.Null(await unknown.WaitAsync(Guard));
         Assert.Equal(3, _source.Reads);
     }
 
@@ -94,11 +93,9 @@ public sealed class TenantCatalogReadTests : IDisposable
         hold.SetResult();
 
         Assert.Null(await first.WaitAsync(Guard));
-        await Assert.ThrowsAsync<TenantUnavailableException>(() =>
-            second.WaitAsync(Guard)
-        );
+        await _clock.WaitedAsync(Guard);
         _clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.NotNull(await FindAsync("a"));
+        Assert.NotNull(await second.WaitAsync(Guard));
     }
 
     [Fact]
@@ -264,6 +261,22 @@ public sealed class TenantCatalogReadTests : IDisposable
     }
 
     [Fact]
+    public async Task Disposal_ends_the_wait_for_the_next_read()
+    {
+        TenantCatalog catalog = Catalog();
+        Assert.Null(await FindAsync("a"));
+        Task<TenantCatalogEntry?> waiting = FindAsync("a");
+        await _clock.WaitedAsync(Guard);
+
+        catalog.Dispose();
+
+        await Assert.ThrowsAsync<TenantUnavailableException>(() =>
+            waiting.WaitAsync(Guard)
+        );
+        Assert.Equal(1, _source.Reads);
+    }
+
+    [Fact]
     public async Task What_was_checked_of_a_database_outlives_a_read()
     {
         TenantCatalog catalog = Catalog();
@@ -283,6 +296,7 @@ public sealed class TenantCatalogReadTests : IDisposable
     {
         _catalog?.Dispose();
         _source.Dispose();
+        _clock.Dispose();
     }
 
     private TenantCatalog Catalog() =>

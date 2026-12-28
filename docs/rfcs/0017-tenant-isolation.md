@@ -736,8 +736,10 @@ missing from the snapshot, and a failed connection to a tenant database (seen
 by a connection interceptor of the router), trigger one extra read, at most one
 per second for the whole process. `AllAsync` does not use the snapshot: a
 database activated on another node must not be missed by an erasure. It also
-renews the snapshot. When the limit of one read per second stops the extra
-read, the answer is `TenantUnavailableException` and not "unknown". A
+renews the snapshot. A question that comes less than a second after the last
+extra read waits for the next one, which all waiting questions share. When that
+last read failed, the answer is `TenantUnavailableException` at once, and not
+"unknown". A
 suspension or a new credential reaches every node within `RefreshInterval`.
 
 ### Database identity

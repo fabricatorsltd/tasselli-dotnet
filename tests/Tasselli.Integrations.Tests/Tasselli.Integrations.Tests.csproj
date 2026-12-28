@@ -50,6 +50,7 @@
     <Compile Include="../Tasselli.Testing/StepClock.cs" Link="Shared/StepClock.cs" />
     <Compile Include="../Tasselli.Testing/TestServer.cs" Link="Shared/TestServer.cs" />
     <Compile Include="../Tasselli.Testing/TestUserIds.cs" Link="Shared/TestUserIds.cs" />
+    <Compile Include="../Tasselli.Testing/WaitClock.cs" Link="Shared/WaitClock.cs" />
   </ItemGroup>
   <!-- Fixtures of other areas, from files that hold no tests. -->
   <ItemGroup>

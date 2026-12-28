@@ -28,6 +28,7 @@ internal sealed partial class TenantCatalog : IDisposable
     private volatile TenantCatalogSnapshot? _current;
     private Task<bool>? _extra;
     private DateTimeOffset? _extraAt;
+    private bool _extraFailed;
     private long _started;
     private long _failed;
     private int _behind;
@@ -277,8 +278,10 @@ internal sealed partial class TenantCatalog : IDisposable
         }
     }
 
-    // The extra read that runs, or a new one; null when the last one started
-    // less than a second ago. Its task never fails and says whether it read.
+    // The extra read that runs or waits, or a new one, which starts a second
+    // after the last one: a tenant that was just added is found and not
+    // refused. Null when the last one failed less than a second ago. Its task
+    // never fails and says whether it read.
     private Task<bool>? Extra()
     {
         lock (_gate)
@@ -287,19 +290,45 @@ internal sealed partial class TenantCatalog : IDisposable
             {
                 return _extra;
             }
-            if (
-                Stopping.IsCancellationRequested
-                || _extraAt is { } last
-                    && _time.GetUtcNow() - last is var gap
-                    && gap >= TimeSpan.Zero
-                    && gap < ExtraGap
-            )
+            if (Stopping.IsCancellationRequested)
             {
                 return null;
             }
-            _extraAt = _time.GetUtcNow();
-            return _extra = SharedWork.Run(TryReadAsync);
+            TimeSpan wait = TimeSpan.Zero;
+            if (
+                _extraAt is { } last
+                && _time.GetUtcNow() - last is var gap
+                && gap >= TimeSpan.Zero
+                && gap < ExtraGap
+            )
+            {
+                if (_extraFailed)
+                {
+                    return null;
+                }
+                wait = ExtraGap - gap;
+            }
+            return _extra = SharedWork.Run(() => ReadAfterAsync(wait));
         }
+    }
+
+    private async Task<bool> ReadAfterAsync(TimeSpan wait)
+    {
+        if (wait > TimeSpan.Zero)
+        {
+            await Task.Delay(wait, _time, Stopping)
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        lock (_gate)
+        {
+            _extraAt = _time.GetUtcNow();
+        }
+        bool read = !Stopping.IsCancellationRequested && await TryReadAsync();
+        lock (_gate)
+        {
+            _extraFailed = !read;
+        }
+        return read;
     }
 
     // A read that ends after a newer one changes nothing.

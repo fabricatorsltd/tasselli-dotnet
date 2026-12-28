@@ -864,8 +864,12 @@ The log names the rule and the index, never the tenant. `RefreshInterval` and
 
 The list is read before the host starts, so the account database must answer then, also
 in a process that did not need it before. A tenant that is missing from the list causes
-one new read, at most one each second in a process. Until that second is over another
-missing tenant, also one you just added, can get `TenantUnavailableException`: try again.
+one new read, at most one each second in a process. Another missing tenant, also one
+you just added, waits for the next read, so its first call can take a second longer.
+After a read that failed it gets `TenantUnavailableException` at once: try again.
+
+`AllAsync` also answers suspended tenants, and `TenantDatabase` does not say which ones
+are. Your own loop over it asks your table when it must leave them out.
 
 A context that `OpenAsync` answers is refused when it is null, has the type of the
 account context, was given before, or belongs to another tenant according to

@@ -111,6 +111,44 @@ public sealed class TenantDatabaseSourceTests
     }
 
     [Fact]
+    public async Task A_tenant_added_right_after_a_read_waits_for_the_next()
+    {
+        using var clock = new WaitClock();
+        var source = new CountingList("a");
+        using var list = new HostTenantList(
+            new(() => source),
+            TimeSpan.FromSeconds(30),
+            TimeSpan.FromMinutes(5),
+            clock,
+            NullLogger<HostTenantList>.Instance
+        );
+        Assert.Null(await list.FindAsync("b", None));
+        Assert.Equal(1, source.Reads);
+
+        source.Tenants = ["a", "b"];
+        Task<TenantDatabaseEntry?> added = list.FindAsync("b", None).AsTask();
+        Task<TenantDatabaseEntry?> unknown = list.FindAsync("c", None).AsTask();
+        await clock.WaitedAsync(Wait);
+        Assert.False(added.IsCompleted);
+        clock.Advance(HostTenantList.ExtraGap);
+
+        Assert.Equal((short)2, (await added.WaitAsync(Wait))?.Index);
+        Assert.Null(await unknown.WaitAsync(Wait));
+        Assert.Equal(2, source.Reads);
+
+        // After a failure nobody waits, or an outage would hold every request.
+        source.Tenants = null;
+        clock.Advance(HostTenantList.ExtraGap);
+        await ThrowsUnavailableAsync(() =>
+            list.FindAsync("d", None).AsTask().WaitAsync(Wait)
+        );
+        await ThrowsUnavailableAsync(() =>
+            list.FindAsync("d", None).AsTask().WaitAsync(Wait)
+        );
+        Assert.Equal(3, source.Reads);
+    }
+
+    [Fact]
     public async Task An_unreadable_list_throws_and_known_tenants_go_on()
     {
         await using HostTenants host = await HostTenants.CreateAsync(
@@ -1305,5 +1343,37 @@ public sealed class TenantDatabaseSourceTests
                     .UseSqlite("Data Source=:memory:")
                     .Options
             );
+    }
+
+    // Fails while it has no tenants.
+    private sealed class CountingList(params string[] tenants)
+        : ITenantDatabaseSource
+    {
+        private int _reads;
+
+        public string[]? Tenants { get; set; } = tenants;
+
+        public int Reads => Volatile.Read(ref _reads);
+
+        public ValueTask<IReadOnlyList<TenantDatabaseEntry>> ListAsync(
+            CancellationToken cancellationToken
+        )
+        {
+            Interlocked.Increment(ref _reads);
+            return Tenants is { } listed
+                ? ValueTask.FromResult<IReadOnlyList<TenantDatabaseEntry>>([
+                    .. listed.Select(
+                        (tenant, at) =>
+                            new TenantDatabaseEntry(tenant, (short)(at + 1))
+                    ),
+                ])
+                : throw new IOException("down");
+        }
+
+        public ValueTask<DbContext> OpenAsync(
+            TenantDatabaseEntry tenant,
+            TenantDatabaseAccess access,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
     }
 }
