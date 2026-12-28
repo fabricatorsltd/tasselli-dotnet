@@ -128,10 +128,13 @@ internal static class MailboxConsentScheme
             OnAccessDenied = context =>
             {
                 context.HandleResponse();
+                // Google leaves the issuer out when the person declines. The
+                // state already names the flow, and a refusal grants nothing.
+                string? issuer = context.HttpContext.Request.Query["iss"];
                 return ReturnAsync(
                     context.HttpContext,
                     provider,
-                    IsIssuer(provider, context.HttpContext.Request.Query["iss"])
+                    issuer is null || IsIssuer(provider, issuer)
                         ? MailboxConsentOutcomes.Denied
                         : MailboxConsentOutcomes.Failed
                 );
@@ -276,7 +279,7 @@ internal static class MailboxConsentScheme
         return Task.CompletedTask;
     }
 
-    // RFC 9207. Google announces that every answer names the issuer; Microsoft
+    // RFC 9207. Google names the issuer in every answer with a code; Microsoft
     // does not, and one it sends has to be right all the same.
     private static bool IsIssuer(OidcProvider provider, string? issuer) =>
         provider.Profile == OidcProviderProfile.Google

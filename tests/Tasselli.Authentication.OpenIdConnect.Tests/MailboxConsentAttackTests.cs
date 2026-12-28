@@ -285,7 +285,11 @@ public sealed class MailboxConsentAttackTests
                 answer.Remove("code");
                 answer["error"] = "access_denied";
             }
-            Assert.Equal("failed", await browser.ReturnAsync(answer));
+            // Only a refusal may leave the issuer out, as Google does.
+            Assert.Equal(
+                declined && issuer is null ? "denied" : "failed",
+                await browser.ReturnAsync(answer)
+            );
             Assert.Empty(browser.FinishCookies);
         }
         f.AssertCodeUnused();
