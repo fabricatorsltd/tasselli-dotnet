@@ -730,8 +730,8 @@
   health check is Degraded, and an erasure reports its database as `Failed`. Upgrade
   notes: no change to make; put unique constraints on the index and the lower-case id.
 - Security signals that name only an account raise at most a tenth of the alerts of
-  their severity for each rule and hour, then one summary. Upgrade notes: no change to
-  make; every signal is still stored.
+  their severity for each rule and hour, and as many update alerts, then one summary.
+  Upgrade notes: no change to make; every signal is still stored.
 - An upsert writes a warning, once for each entity and key type, when the entity has
   a `TenantId`, the key does not name it and `EfUpsertMap.Owner` is not set. See the
   guide `tenant-isolation`. Upgrade notes: set `Owner` where it warns.

@@ -973,7 +973,8 @@ hourly counter, so one class never consumes another's quota:
   global cap across tenants;
 - per decoy, `MaxSourcesPerDecoyPerHour` individual alerts, then one summary;
 - per rule, for signals that name only an account: a tenth of the cap of the severity,
-  so 20 alerts of a High rule, then one summary. One such rule alone cannot use up the
+  so 20 alerts of a High rule, then one summary. Update alerts without a placement and
+  a source have a counter of their own with the same limit. One such rule alone cannot use up the
   alerts of its severity;
 - per severity: Info and Low 60 each, Medium 120, High 200 and Critical 200;
 - per drill run, `MaxDrillAlertsPerRun`, which never touches production counters.
@@ -1256,7 +1257,7 @@ this guide notes where they appear.
 | T-5 | Internet scanning | Honeypot aggregates (Low) and the network limits | Not an alert |
 | T-6 | Compromise of the application host: memory, environment, secret store | Not by deception. Alerts already delivered survive | Stated residual risk |
 | T-7 | Dump correlation of detection rows with `authentication_audit`, and live read access watching for writes | Exact times only sealed, hour buckets in clear, per-bucket tags, random ids, a separate database | A dump shows the signal count of a bucket and the other counts listed under the residual weaknesses; on a shared database a row appearing is visible live |
-| T-8 | Alert flooding | Per-severity queues, caps per source, placement, decoy, severity and, for signals that name only an account, rule; exempt summaries, the mail digest with a count of its own for Critical alerts | Enough different sources, placements or decoys can fill the cap of one severity; what is over it is stored and reaches you as one summary |
+| T-8 | Alert flooding | Per-severity queues, caps per source, placement, decoy, severity and, for signals that name only an account, rule, with a second counter for the update alerts; exempt summaries, the mail digest with a count of its own for Critical alerts | Enough different sources, placements or decoys can fill the cap of one severity; what is over it is stored and reaches you as one summary |
 | T-9 | Suppression by deleting pending rows or altering the counters of the caps | Delivery within seconds; the sweep re-creates password-path signals; the summary is exempt from the caps | The window before delivery. Whoever writes to the detection database is trusted: with an altered counter a new alert, a Critical one too, is only part of the summary |
 | T-10 | A forged webhook | Signatures, a timestamp window, id memory | Theft of the secret (T-6) |
 | T-11 | Fingerprinting decoys | Same answers, timing and limits as real accounts; your id format; policy-compliant passwords; `PasswordSet` rows under your system actor key; spread creation | The residual tells below |

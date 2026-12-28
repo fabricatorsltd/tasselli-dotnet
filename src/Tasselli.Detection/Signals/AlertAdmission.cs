@@ -153,6 +153,7 @@ internal sealed class AlertAdmission(
     private const string PlacementClass = "placement";
     private const string DecoyClass = "decoy";
     private const string SubjectClass = "subject";
+    private const string SubjectUpdateClass = "subject-update";
     private const string SeverityClass = "severity";
     private const string DrillClass = "drill";
 
@@ -233,7 +234,7 @@ internal sealed class AlertAdmission(
 
     // Decides an update alert at window close. It is exempt from the source
     // and decoy caps (it adds no source) and counts against the severity,
-    // placement and subject caps; a drill update counts against its run's cap.
+    // placement and subject update caps; a drill update counts against its run's cap.
     public async Task<Admission> AdmitUpdateAsync(
         SecurityAlert update,
         IMarkerLedger ledger,
@@ -363,7 +364,9 @@ internal sealed class AlertAdmission(
         }
         if (AlertKeys.NamesSubjectOnly(signal))
         {
-            caps.Add(SubjectCapOf(signal.Rule, signal.Severity));
+            caps.Add(
+                new Cap(SubjectClass, signal.Rule, SubjectCap(signal.Severity))
+            );
         }
         caps.Add(new Cap(SeverityClass, null, SeverityCap(signal.Severity)));
         return caps;
@@ -382,16 +385,19 @@ internal sealed class AlertAdmission(
                 settings.MaxAlertsPerPlacementPerHour
             );
         }
-        // An alert does not say that its signal named only a subject.
+        // An alert does not say that its signal named only a subject. The
+        // updates have a counter of their own: they close in the next hour, and
+        // would take the share of its new alerts.
         if (update.PlacementKey is null && update.SourceAddress is null)
         {
-            yield return SubjectCapOf(update.Rule, update.Severity);
+            yield return new Cap(
+                SubjectUpdateClass,
+                update.Rule,
+                SubjectCap(update.Severity)
+            );
         }
         yield return new Cap(SeverityClass, null, SeverityCap(update.Severity));
     }
-
-    private static Cap SubjectCapOf(string rule, SecuritySeverity severity) =>
-        new(SubjectClass, rule, SubjectCap(severity));
 
     private static IEnumerable<Cap> DrillCaps(
         Guid? run,

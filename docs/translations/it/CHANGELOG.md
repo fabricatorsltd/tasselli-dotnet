@@ -808,8 +808,9 @@
   il suo database come `Failed`. Note di aggiornamento: nessuna modifica da fare;
   metti un vincolo di unicità sull'indice e uno sull'id in minuscolo.
 - I segnali di sicurezza che nominano solo un account generano, per regola e per ora,
-  al massimo un decimo degli avvisi della loro gravità, poi un riepilogo. Note di
-  aggiornamento: nessuna modifica da fare; ogni segnale viene comunque salvato.
+  al massimo un decimo degli avvisi della loro gravità, e altrettanti avvisi di
+  aggiornamento, poi un riepilogo. Note di aggiornamento: nessuna modifica da fare; ogni
+  segnale viene comunque salvato.
 - Un upsert scrive un avviso, una volta per tipo di entità e di chiave, quando
   l'entità ha un `TenantId`, la chiave non lo nomina e `EfUpsertMap.Owner` non è
   impostato. Vedi la guida `tenant-isolation`. Note di aggiornamento: imposta `Owner`

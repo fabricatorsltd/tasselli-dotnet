@@ -309,27 +309,45 @@ public sealed class SignalAdmissionTests
     }
 
     [Fact]
-    public async Task UpdatesOfManyAccountsCountInTheShareOfTheirRule()
+    public async Task UpdatesOfManyAccountsHaveAShareOfTheirOwn()
     {
         await using var fixture = new SignalFixture();
-        await fixture.WriteAsync([
-            .. Enumerable
-                .Range(1, 40)
-                .Select(i => fixture.Signal(subject: "a" + i % 20)),
-        ]);
+        // Each account twice, so its alert has an update when the hour ends.
+        Task TwentyAsync(string name) =>
+            fixture.WriteAsync([
+                .. Enumerable
+                    .Range(1, 40)
+                    .Select(i => fixture.Signal(subject: name + i % 20)),
+            ]);
+        async Task CloseAsync()
+        {
+            while (await fixture.Store.CloseWindowsAsync(default) > 0) { }
+        }
+        async Task CountAsync(int alerts, int updates, int summaries)
+        {
+            List<SecurityAlert> all = await fixture.AlertsAsync();
+            Assert.Equal(
+                (alerts, updates, summaries),
+                (
+                    all.Count(a => a.Rule == "test.rule" && !a.Update),
+                    all.Count(a => a.Rule == "test.rule" && a.Update),
+                    all.Count(a => a.Rule == SecurityRules.AlertsSuppressed)
+                )
+            );
+        }
+
+        await TwentyAsync("a");
         fixture.Clock.Advance(TimeSpan.FromMinutes(61));
-        await fixture.WriteAsync([
-            .. Enumerable
-                .Range(1, 5)
-                .Select(i => fixture.Signal(subject: "b" + i)),
-        ]);
+        await CloseAsync();
+        await TwentyAsync("b");
+        await CountAsync(40, 20, 0);
 
-        while (await fixture.Store.CloseWindowsAsync(default) > 0) { }
-
-        List<SecurityAlert> alerts = await fixture.AlertsAsync();
-        Assert.Equal(25, alerts.Count(a => a.Rule == "test.rule" && !a.Update));
-        Assert.Equal(15, alerts.Count(a => a.Rule == "test.rule" && a.Update));
-        Assert.Single(alerts, a => a.Rule == SecurityRules.AlertsSuppressed);
+        // The updates of two hours that close together are over their share.
+        fixture.Clock.Advance(TimeSpan.FromMinutes(61));
+        await TwentyAsync("c");
+        fixture.Clock.Advance(TimeSpan.FromMinutes(61));
+        await CloseAsync();
+        await CountAsync(60, 40, 1);
     }
 
     [Fact]

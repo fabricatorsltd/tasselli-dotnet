@@ -1030,7 +1030,9 @@ consuma mai la quota di un'altra:
   esaurire un limite globale tra i tenant;
 - per decoy, `MaxSourcesPerDecoyPerHour` avvisi individuali, poi un riepilogo;
 - per regola, per i segnali che nominano solo un account: un decimo del limite della
-  gravità, quindi 20 avvisi di una regola High, poi un riepilogo. Una sola di
+  gravità, quindi 20 avvisi di una regola High, poi un riepilogo. Gli avvisi di
+  aggiornamento senza placement e senza origine hanno un contatore proprio con lo stesso
+  limite. Una sola di
   queste regole non può consumare gli avvisi della sua gravità;
 - per gravità: Info e Low 60 ciascuno, Medium 120, High 200 e Critical 200;
 - per esecuzione dell'esercitazione, `MaxDrillAlertsPerRun`, che non tocca mai i
@@ -1339,7 +1341,7 @@ questa guida segnala dove compaiono.
 | T-5 | Scansione di Internet | Aggregati honeypot (Low) e i limiti di rete | Non è un avviso |
 | T-6 | Compromissione dell'host dell'applicazione: memoria, ambiente, secret store | Non tramite inganno. Gli avvisi già consegnati sopravvivono | Rischio residuo dichiarato |
 | T-7 | Correlazione tramite dump delle righe del rilevamento con `authentication_audit`, e accesso in lettura attivo che osserva le scritture | Orari esatti solo sigillati, bucket orari in chiaro, tag per bucket, id casuali, un database separato | Un dump mostra il numero di segnali di un bucket e gli altri conteggi elencati tra le debolezze residue; su un database condiviso una riga che compare è visibile in diretta |
-| T-8 | Inondazione di avvisi | Code per gravità, limiti per origine, placement, decoy, gravità e, per i segnali che nominano solo un account, regola; riepiloghi esenti, il digest delle email con un conteggio proprio per gli avvisi Critical | Abbastanza origini, placement o decoy diversi possono riempire il limite di una gravità; ciò che lo supera viene salvato e ti arriva come un solo riepilogo |
+| T-8 | Inondazione di avvisi | Code per gravità, limiti per origine, placement, decoy, gravità e, per i segnali che nominano solo un account, regola, con un secondo contatore per gli avvisi di aggiornamento; riepiloghi esenti, il digest delle email con un conteggio proprio per gli avvisi Critical | Abbastanza origini, placement o decoy diversi possono riempire il limite di una gravità; ciò che lo supera viene salvato e ti arriva come un solo riepilogo |
 | T-9 | Soppressione cancellando le righe in sospeso o alterando i contatori dei limiti | Consegna entro pochi secondi; lo sweep ricrea i segnali del percorso della password; il riepilogo è esente dai limiti | La finestra prima della consegna. Chi scrive nel database del rilevamento è considerato fidato: con un contatore alterato un avviso nuovo, anche Critical, è solo parte del riepilogo |
 | T-10 | Un webhook contraffatto | Firme, una finestra di timestamp, memoria degli id | Furto del segreto (T-6) |
 | T-11 | Fingerprinting dei decoy | Stesse risposte, tempi e limiti degli account reali; il tuo formato di id; password conformi alla policy; righe `PasswordSet` sotto la chiave del tuo attore di sistema; creazione distribuita nel tempo | Gli indizi residui qui sotto |
