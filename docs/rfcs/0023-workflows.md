@@ -464,6 +464,9 @@ A transition may name who can make it although its conditions are not met, by wr
 - It covers the whole of `when`. It never passes the permission of an action, the state the
   transition starts from, a definition that is broken, a value that cannot be read, or an entity
   that changed. A trigger never uses it.
+- When a rule on a person in `when` cannot compare the actor, because the subject of a human is
+  no user id, nobody passes, whatever the other conditions say: the answer is
+  `Workflows.ConditionNotMet`, and `CanOverride` is false.
 - When the conditions are met, the reason is ignored and stored nowhere. Otherwise it has 1 to
   1,000 characters without the white space around it. A longer one gets
   `Workflows.ReasonTooLong`, and only someone who may pass learns that. Anybody else, and anybody
@@ -474,14 +477,15 @@ A transition may name who can make it although its conditions are not met, by wr
 - **The reason goes in the audit entry of the move, or the move is refused.** There is no column
   for it. So a definition with `override` is refused with `Workflows.Problem.AuditRequired` where
   the host has no audit trail. A version published before the audit trail was removed lets nobody
-  pass, and otherwise works. Where the capture is switched off, or the entity has no key, a move
-  with a reason gets `Workflows.Broken`.
+  pass, and otherwise works. Nobody passes for an entity without a key either. Where the capture
+  is switched off, a move with a reason gets `Workflows.Broken`. That is known only when the entry
+  is written, after the state was set, so the context is blocked as after an effect that fails.
 - The entry has `workflow.override` (the paths of the unmet conditions),
   `workflow.override-authority` and `workflow.reason`. The paths follow the capture rule of the
   state, as the transition does. The reason is plain only when the state is: a protected or
   excluded state makes it protected, because excluded would lose it.
-- `Authority` stays what `who` admitted. The view says `CanOverride`, and the answer for the
-  editor says `overrides` for each kind.
+- `Authority` stays the entry of `who` that admitted the person. The view says `CanOverride`, and
+  the answer for the editor says `overrides` for each kind.
 - The reason is free text about people. It is in no log, metric, exception, notification or mail,
   and in a webhook only when the host puts it there.
 
@@ -683,7 +687,7 @@ on the `Publish` route, which the call returns in `WorkflowRoutes`, as webhooks 
 | `Workflows.ConditionNotMet` | 409 | With the message of the administrator, never a value. `WorkflowException.UnmetConditions` has the path, field and operator of each condition that is not met, and the path alone of an `any` group; the answer leaves them out, because a field name can tell a person something they may not see |
 | `Workflows.ReasonTooLong` | 422 | The reason of someone who may pass the conditions has more than 1,000 characters |
 | `Workflows.Changed` | 409 | Another request changed the entity first, or the workflow that `IWorkflowWriter` seeds |
-| `Workflows.Broken` | 409 | The definition names something the application no longer has |
+| `Workflows.Broken` | 409 | The definition names something the application no longer has, or the audit trail does not keep the reason of a move |
 | `Workflows.NotConfigured` | 409 | No workflow is published for the kind in this scope |
 | `Workflows.DraftChanged` | 409 | The draft has another revision |
 | `Workflows.Invalid` | 422 | The definition has problems, listed |

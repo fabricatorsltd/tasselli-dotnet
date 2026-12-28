@@ -379,7 +379,11 @@ internal static class Caller
 
 internal sealed record NewTicket(string Subject, Guid? AssigneeId);
 
-internal sealed record MoveTicket(string Transition, string? Resolution);
+internal sealed record MoveTicket(
+    string Transition,
+    string? Resolution,
+    string? Reason
+);
 
 internal sealed record RenameTicket(string Subject);
 ```
@@ -760,6 +764,7 @@ internal static class HelpdeskApp
                     body.Transition,
                     user.Actor(),
                     lang,
+                    body.Reason,
                     cancellationToken
                 );
                 await workflows.SaveAsync(db, cancellationToken);
@@ -1039,11 +1044,19 @@ da `who` e da `override.who`. L'override vale per tutte le condizioni della
 transizione, anche per una come "il richiedente non è l'attore", quindi scegli
 quelle persone con cura.
 
-Passa a `MoveAsync` ciò che la persona ha scritto:
+Passa a `MoveAsync` ciò che la persona ha scritto, come fa la route `/moves`
+dell'esempio:
 
 ```csharp
-WorkflowMove move = await workflows.MoveAsync(
-    db, ticket, "close", actor, locale, body.Reason, cancellationToken);
+await workflows.MoveAsync(
+    db,
+    ticket,
+    body.Transition,
+    user.Actor(),
+    lang,
+    body.Reason,
+    cancellationToken
+);
 await workflows.SaveAsync(db, cancellationToken);
 ```
 
@@ -1057,14 +1070,16 @@ await workflows.SaveAsync(db, cancellationToken);
 
 Un motivo supera le condizioni e nient'altro: non il permesso di un'azione, lo
 stato da cui parte la transizione, una definizione che nomina qualcosa che
-l'applicazione non ha più, o un valore che non si può leggere. Un trigger non lo
-usa mai. Quando una voce di `override.who` è rotta, chi è ammesso da un'altra voce
+l'applicazione non ha più, o un valore che non si può leggere. Nessuno le supera
+quando una condizione confronta una persona con un attore il cui subject non è un
+`Guid`: la risposta resta `Workflows.ConditionNotMet`. Un trigger non usa mai un
+motivo. Quando una voce di `override.who` è rotta, chi è ammesso da un'altra voce
 riceve `Workflows.Broken`.
 
 Per una pagina, `CanOverride` di una transizione (`canOverride` nel JSON) dice che
 questo attore può superarle: chiedi lì il motivo e invialo alla route che muove.
 Le tue azioni trovano `OverrideReason` e `Unmet` nel `WorkflowMove`. `Authority`
-resta ciò che `who` ha ammesso.
+resta la voce di `who` che ha ammesso la persona.
 
 **Il motivo è conservato nella [voce di audit](doc:workflows#audit) della mossa,
 oppure la mossa è rifiutata.** Per questo l'override richiede l'audit trail:
@@ -1074,10 +1089,11 @@ oppure la mossa è rifiutata.** Per questo l'override richiede l'audit trail:
   risponde `overrides` false per il tipo, e una bozza si può comunque salvare.
 - Se togli l'audit trail in seguito, nessuno supera più le condizioni. La
   transizione funziona ancora per chi le soddisfa.
-- Quando una `IAuditCapturePolicy` spegne la cattura per queste entità, o l'entità
-  ha una chiave vuota, una mossa con un motivo riceve `Workflows.Broken`. Lo si sa
-  solo quando la voce viene scritta, quindi il pulsante c'è, e il contesto è
-  bloccato come dopo [un effetto che
+- Nessuno le supera per un'entità con una chiave vuota, o la cui chiave non è
+  ancora stata generata dal database, perché l'audit non ha una voce per essa.
+- Quando una `IAuditCapturePolicy` spegne la cattura per queste entità, una mossa
+  con un motivo riceve `Workflows.Broken`. Lo si sa solo quando la voce viene
+  scritta, quindi il pulsante c'è, e il contesto è bloccato come dopo [un effetto che
   fallisce](doc:workflows#quando-un-effetto-fallisce).
 
 Il motivo è testo libero su persone. Tasselli non lo mette in nessun log, metrica,
@@ -1400,9 +1416,9 @@ Con l'[audit trail](doc:audit-trail) registrato:
   proprietà dello stato vale anche per la transizione.
 - Una mossa che ha superato delle condizioni con un motivo ha tre campi in più:
   `workflow.override` con i percorsi JSON delle condizioni non soddisfatte,
-  `workflow.override-authority` con ciò che `override.who` ha ammesso, e
-  `workflow.reason`. Quando lo stato è protetto, lo sono anche i percorsi e il
-  motivo. Quando è escluso, i percorsi sono esclusi e il motivo è protetto, così
+  `workflow.override-authority` con la voce di `override.who` che ha ammesso la
+  persona, e `workflow.reason`. Quando lo stato è protetto, lo sono anche i
+  percorsi e il motivo. Quando è escluso, i percorsi sono esclusi e il motivo è protetto, così
   non va perso e non è leggibile senza il diritto di rivelarlo. Entrambi
   richiedono un `ISecretProtector`; senza, il tipo non offre l'override.
 - Un seed, una pubblicazione e `RemoveScopeAsync` scrivono una voce di tipo
@@ -1483,7 +1499,7 @@ sostituisce quella del gruppo per questa route.
 | `Workflows.ConditionNotMet` | 409 | Con il messaggio dell'amministratore, mai un valore; `UnmetConditions` dell'eccezione dice di più |
 | `Workflows.ReasonTooLong` | 422 | Il motivo ha più di 1.000 caratteri, solo per chi può superare le condizioni |
 | `Workflows.Changed` | 409 | Un'altra richiesta ha cambiato prima l'entità, o il workflow di cui `IWorkflowWriter` fa il seed |
-| `Workflows.Broken` | 409 | La definizione nomina qualcosa che l'applicazione non ha più |
+| `Workflows.Broken` | 409 | La definizione nomina qualcosa che l'applicazione non ha più, o l'audit trail non conserva il motivo di una mossa |
 | `Workflows.NotConfigured` | 409 | Nessun workflow è pubblicato per il tipo in questo scope |
 | `Workflows.DraftChanged` | 409 | La bozza ha un'altra revisione |
 | `Workflows.Invalid` | 422 | La definizione ha problemi, elencati |
