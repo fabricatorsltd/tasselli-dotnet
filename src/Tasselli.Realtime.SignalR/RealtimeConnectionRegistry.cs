@@ -25,7 +25,7 @@ public sealed class RealtimeConnectionRegistry
     private static readonly Counter<long> Aborted =
         Telemetry.CreateCounter<long>(
             "tasselli.realtime.connections_aborted",
-            description: "Hub connections aborted because their session ended."
+            description: "Hub connections aborted because their session or API key ended."
         );
 
     private static readonly Counter<long> TombstoneHits =
@@ -282,6 +282,12 @@ public sealed class RealtimeConnectionRegistry
     }
 
     internal static void Abort(RealtimeConnection connection)
+    {
+        connection.Abort();
+        Aborted.Add(1);
+    }
+
+    internal static void Abort(RealtimeCredentialConnection connection)
     {
         connection.Abort();
         Aborted.Add(1);

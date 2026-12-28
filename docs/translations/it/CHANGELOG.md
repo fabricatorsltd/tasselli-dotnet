@@ -829,6 +829,13 @@
 - L'avvio fallisce quando `AddTasselliIdentity` annullerebbe un'impostazione delle password
   fatta prima. Note di aggiornamento: sposta le impostazioni indicate dall'errore in
   `TasselliIdentityOptions.Password`.
+- Una connessione a un hub aperta con una chiave API si chiude entro
+  `ReauthenticationInterval` dalla fine della chiave, 60 secondi per impostazione
+  predefinita, e alla sua scadenza su un hub mappato con `MapTasselliRealtime`.
+  `CredentialIdentity` e `ApiKeyIdentity` hanno `ExpiresAt`. Note di aggiornamento: un tuo
+  controllo di ammissione viene eseguito di nuovo per ogni connessione aperta.
+  Restituisci `Unavailable` quando non può rispondere: un `AdmitAsync` che genera
+  un'eccezione chiude la connessione.
 - Le route di Tasselli con una policy di rate limiting registrano un avviso, una volta per
   policy, quando vengono servite senza `UseRateLimiter`. Note di aggiornamento: chiamalo
   dopo `UseRouting`.

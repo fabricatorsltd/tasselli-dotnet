@@ -748,6 +748,11 @@
 - The start fails when `AddTasselliIdentity` would undo a password setting made before it.
   Upgrade notes: move the settings that the error names to
   `TasselliIdentityOptions.Password`.
+- A hub connection opened with an API key closes within `ReauthenticationInterval` of the
+  end of the key, 60 seconds by default, and at its expiry on a hub mapped with
+  `MapTasselliRealtime`. `CredentialIdentity` and `ApiKeyIdentity` have `ExpiresAt`.
+  Upgrade notes: an admission check of yours runs again for each open connection. Return
+  `Unavailable` when it cannot answer: an `AdmitAsync` that throws closes the connection.
 - The Tasselli routes with a rate limiting policy log a warning, once per policy, when
   they are served without `UseRateLimiter`. Upgrade notes: call it after `UseRouting`.
 

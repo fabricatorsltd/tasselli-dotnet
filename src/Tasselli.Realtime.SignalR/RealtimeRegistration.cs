@@ -113,6 +113,7 @@ internal static class RealtimeHubs
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<RealtimeConnectionRegistry>();
+        services.TryAddSingleton<RealtimeCredentialConnections>();
         services.TryAddSingleton<RealtimeSessionChecks>();
         services.TryAddSingleton<RealtimeSessionFilter>();
         services.TryAddEnumerable(

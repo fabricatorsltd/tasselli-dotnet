@@ -790,8 +790,9 @@ dell'access token.
 `AddTasselliNotificationHub` lo aggiunge all'hub delle notifiche. Il filtro
 registra ogni connessione dello schema TasselliSession con il suo id di
 sessione e la sua chiave di soggetto prima che venga eseguito OnConnectedAsync
-dell'hub. Le connessioni di altri schemi non vengono registrate e mantengono
-solo la chiusura alla scadenza, come ogni connessione di un hub senza il
+dell'hub. Una connessione aperta con una chiave API non viene chiusa subito ma
+dalla riautenticazione periodica descritta sotto. Le connessioni di altri schemi
+mantengono solo la chiusura alla scadenza, come ogni connessione di un hub senza il
 filtro: `MapTasselliRealtime<THub>` aggiunge la chiusura alla scadenza, non il
 filtro. Per avere la chiusura immediata su un hub mappato con esso, registra
 quell'hub con `AddTasselliRealtime<THub>`. Ogni scrittura dei servizi Tasselli che termina sessioni pubblica un
@@ -843,6 +844,20 @@ da questi servizi pubblica il proprio `SessionEnd`.
   `StoreOnly` legge solo la riga della sessione e il suo token, per una sorgente
   del principal costosa da chiamare. Una connessione a meno di 5 secondi dalla
   scadenza dell'accesso viene lasciata alla chiusura per scadenza.
+- Lo stesso controllo vale per le connessioni aperte con una chiave API, di
+  `AddTasselliCredentialBearer` o `AddApiKey`: una chiave revocata le chiude entro un
+  intervallo, 60 secondi per impostazione predefinita, e mai se imposti l'intervallo a
+  null. Il controllo ripresenta l'intero handshake, quindi `AdmitAsync` ed
+  `EvaluateAdmissionAsync` vedono gli stessi header, indirizzo, percorso, valori di
+  route e certificato client, ma nessuna feature impostata da un tuo middleware.
+  Un'ammissione `Unavailable` mantiene la connessione, quindi segnala così
+  un'interruzione: un `AdmitAsync` che genera un'eccezione la chiude, e così uno snapshot
+  delle chiavi più vecchio del suo `MaximumStaleAge`. Un controllo che dura più
+  dell'intervallo, o più di 10 secondi, viene abbandonato e la mantiene; i controlli
+  lenti ritardano quelli delle altre connessioni, quindi rispondi in fretta. Il controllo
+  trova la chiave dal tipo di autenticazione della sua identità, quindi conserva quel
+  tipo in una trasformazione dei claim. Una chiave che ha
+  perso uno scope resta connessa: controlla lo scope nell'hub.
 - Una sessione tiene al massimo `MaximumConnectionsPerSession` connessioni aperte,
   200 per impostazione predefinita, e una persona al massimo
   `MaximumConnectionsPerPerson` in tutte le sessioni, 1000 per impostazione

@@ -217,6 +217,7 @@ public sealed class CredentialService(
         }
         CredentialRecord record;
         ImmutableArray<string> scopes;
+        DateTimeOffset expiry;
         if (token.StartsWith("fpat_", StringComparison.Ordinal))
         {
             record = await SecretAsync(
@@ -227,6 +228,7 @@ public sealed class CredentialService(
                 cancellationToken
             );
             scopes = record.Scopes;
+            expiry = record.ExpiresAt;
         }
         else if (token.StartsWith("fmat_", StringComparison.Ordinal))
         {
@@ -249,6 +251,10 @@ public sealed class CredentialService(
             }
             ValidateRecord(record, audience, address);
             scopes = access.Scopes;
+            expiry =
+                access.ExpiresAt < record.ExpiresAt
+                    ? access.ExpiresAt
+                    : record.ExpiresAt;
         }
         else
         {
@@ -268,7 +274,10 @@ public sealed class CredentialService(
                     && admission.Scopes.Contains(scope)
                 ),
             ]
-        );
+        )
+        {
+            ExpiresAt = expiry,
+        };
     }
 
     public async Task RevokeAsync(

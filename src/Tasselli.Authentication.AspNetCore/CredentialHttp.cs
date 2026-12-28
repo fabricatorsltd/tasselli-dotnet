@@ -90,11 +90,22 @@ public sealed class CredentialBearerHandler(
                     scope
                 )),
             ];
+            ClaimsPrincipal principal = new(
+                new ClaimsIdentity(claims, Scheme.Name)
+            );
+            RevocableCredentialMark.Set(
+                Context,
+                Scheme.Name,
+                principal,
+                identity.ExpiresAt
+            );
             return AuthenticateResult.Success(
                 new AuthenticationTicket(
-                    new ClaimsPrincipal(
-                        new ClaimsIdentity(claims, Scheme.Name)
-                    ),
+                    principal,
+                    new AuthenticationProperties
+                    {
+                        ExpiresUtc = identity.ExpiresAt,
+                    },
                     Scheme.Name
                 )
             );
@@ -164,7 +175,7 @@ public static class CredentialHttpExtensions
             .MapPost(path, ExchangeAsync)
             .AllowAnonymous()
             .DisableAntiforgery()
-            .RequireRateLimiting(options.RateLimitPolicy);
+            .RequireDeclaredRateLimit(options.RateLimitPolicy);
     }
 
     internal static IPAddress? ClientAddress(

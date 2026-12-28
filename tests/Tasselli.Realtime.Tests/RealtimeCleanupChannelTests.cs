@@ -67,6 +67,7 @@ public sealed class RealtimeCleanupChannelTests
             new ServiceCollection().BuildServiceProvider();
         return new RealtimeSessionSweep(
             registry,
+            new RealtimeCredentialConnections(),
             new RealtimeSessionChecks(
                 services.GetRequiredService<IServiceScopeFactory>(),
                 options,

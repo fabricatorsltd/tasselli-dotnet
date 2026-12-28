@@ -111,7 +111,11 @@ public sealed record CredentialIdentity(
     CredentialOwner Owner,
     string Audience,
     ImmutableArray<string> Scopes
-);
+)
+{
+    /// <summary>When the presented token ends; null when it was not read from a store.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+}
 
 /// <summary>Live product admission; no snapshot or allow-all production fallback.</summary>
 public interface ICredentialAuthority

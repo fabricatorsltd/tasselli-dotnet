@@ -104,7 +104,10 @@ public sealed partial class ApiKeyAuthenticationHandler
 
         string key = presented[0]!;
 
-        ClaimsPrincipal? principal = ResolvePrincipal(key);
+        ClaimsPrincipal? principal = ResolvePrincipal(
+            key,
+            out DateTimeOffset? expiresAt
+        );
 
         ApiKeyAdmission admission = principal is null
             ? ApiKeyAdmission.Refused
@@ -122,7 +125,12 @@ public sealed partial class ApiKeyAuthenticationHandler
             return AuthenticateResult.Fail("Invalid API key.");
         }
 
-        AuthenticationTicket ticket = new(principal, Scheme.Name);
+        RevocableCredentialMark.Set(Context, Scheme.Name, principal, expiresAt);
+        AuthenticationTicket ticket = new(
+            principal,
+            new AuthenticationProperties { ExpiresUtc = expiresAt },
+            Scheme.Name
+        );
         return AuthenticateResult.Success(ticket);
     }
 
@@ -223,11 +231,16 @@ public sealed partial class ApiKeyAuthenticationHandler
         string? exceptionType
     );
 
-    private ClaimsPrincipal? ResolvePrincipal(string key)
+    private ClaimsPrincipal? ResolvePrincipal(
+        string key,
+        out DateTimeOffset? expiresAt
+    )
     {
+        expiresAt = null;
         if (_resolver is not null)
         {
             ApiKeyIdentity? identity = _resolver.Resolve(key);
+            expiresAt = identity?.ExpiresAt;
             return identity is null ? null : PrincipalFrom(identity);
         }
 

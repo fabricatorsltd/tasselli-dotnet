@@ -93,7 +93,8 @@ internal sealed class RealtimeConnection
     }
 
     // A connection of the Tasselli session scheme; any other carries neither
-    // claim and keeps the expiry bound only.
+    // claim. That of an API key is a RealtimeCredentialConnection, and every
+    // other one keeps the expiry bound only.
     internal static RealtimeConnection? From(HubCallerContext context)
     {
         ClaimsIdentity? identity = context.User?.Identities.FirstOrDefault(

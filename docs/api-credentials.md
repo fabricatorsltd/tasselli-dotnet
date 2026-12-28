@@ -66,7 +66,10 @@ client secret is rejected as an API bearer. Access tokens reference their parent
 `TryAddAccessAsync` must recheck parent/owner version and expiry atomically.
 Each authentication reads current parent state and live owner admission. Revocation,
 owner disablement/epoch changes, parent expiry and current IP policies therefore
-apply to already-issued access tokens. Effective scopes intersect original token,
+apply to already-issued access tokens. An open realtime connection is checked again every
+60 seconds by default, see
+[immediate close on revocation](doc:strong-authentication#immediate-close-on-revocation).
+Effective scopes intersect original token,
 current credential and live owner grants. There is no stale admission cache.
 Operation authorization must still validate grants in the transaction that changes
 data; authentication alone does not serialize concurrent revocation with an API write.

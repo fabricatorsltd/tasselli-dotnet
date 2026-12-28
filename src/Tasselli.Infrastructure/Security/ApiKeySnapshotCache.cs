@@ -76,7 +76,10 @@ public sealed class ApiKeySnapshotCache : IApiKeyResolver, IApiKeyCacheInvalidat
                     row.Consumer.Id,
                     row.Consumer.Name,
                     row.Key.Id,
-                    row.Consumer.Scopes);
+                    row.Consumer.Scopes)
+                {
+                    ExpiresAt = row.Key.ExpiresUtc,
+                };
                 if (!entries.TryAdd(
                         row.Key.KeyHash,
                         new SnapshotEntry(row.Key.KeyHash, row.Key.ExpiresUtc, identity)))

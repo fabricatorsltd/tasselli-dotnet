@@ -716,8 +716,9 @@ when the access token expires.
 `AddTasselliRealtime<THub>` adds a hub filter to THub, and
 `AddTasselliNotificationHub` adds it to the notification hub. The filter
 registers every connection of the TasselliSession scheme under its session id
-and subject key before the hub's OnConnectedAsync runs. Connections of other
-schemes are not registered and keep the expiry close only, and so does every
+and subject key before the hub's OnConnectedAsync runs. A connection opened with
+an API key is not closed at once but by the periodic re-authentication below.
+Connections of other schemes keep the expiry close only, and so does every
 connection of a hub without the filter: `MapTasselliRealtime<THub>` adds the
 expiry close, not the filter. To get the immediate close on a hub mapped with
 it, register that hub with `AddTasselliRealtime<THub>`. Every Tasselli service write that ends sessions
@@ -765,6 +766,19 @@ services publishes its own `SessionEnd`.
   source too; `StoreOnly` reads only the session row and its token, for a
   principal source that is expensive to call. A connection within 5 seconds of
   its access expiry is left to the expiry close.
+- The same check covers the connections opened with an API key, of
+  `AddTasselliCredentialBearer` or `AddApiKey`: a revoked key closes them within one
+  interval, 60 seconds by default, and never if you set the interval to null. The
+  check presents the whole handshake again, so `AdmitAsync` and
+  `EvaluateAdmissionAsync` see the same headers, address, path, route values and client
+  certificate, but no feature that your own middleware sets. Admission `Unavailable`
+  keeps the connection, so report an outage that way: an `AdmitAsync` that throws
+  closes it, and so does a key snapshot older than its `MaximumStaleAge`. A check that
+  takes longer than the interval, or than 10 seconds, is given up and keeps it; slow
+  checks delay those of the other connections, so answer fast. The
+  check finds the key by the authentication type of its identity, so keep that type in
+  a claims transformation. A key that lost a scope stays connected: check
+  the scope in the hub.
 - One session holds at most `MaximumConnectionsPerSession` open connections, default
   200, and one person at most `MaximumConnectionsPerPerson` in all sessions, default
   1000, in each hub process; an impersonation counts for the staff member. One more
