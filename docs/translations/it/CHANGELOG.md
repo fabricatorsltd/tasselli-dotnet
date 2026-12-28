@@ -826,6 +826,9 @@
   invece di salvare di nuovo.
 - Una frase di conferma con un noncarattere Unicode non genera più un errore: il carattere
   viene tralasciato da entrambi i lati. Note di aggiornamento: nessuna modifica da fare.
+- L'avvio fallisce quando `AddTasselliIdentity` annullerebbe un'impostazione delle password
+  fatta prima. Note di aggiornamento: sposta le impostazioni indicate dall'errore in
+  `TasselliIdentityOptions.Password`.
 
 ## 0.39.2 (2026-12-24)
 

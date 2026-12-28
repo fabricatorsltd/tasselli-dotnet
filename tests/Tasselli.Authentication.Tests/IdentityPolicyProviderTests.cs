@@ -486,6 +486,65 @@ public sealed class IdentityPolicyProviderTests
         Assert.Equal(14, policy.MinimumLength);
     }
 
+    [Fact]
+    public async Task APasswordSettingMadeBeforeTheIdentityIsNeverLostInSilence()
+    {
+        static ServiceProvider Host(
+            Action<PasswordCredentialOptions> earlier,
+            Action<PasswordCredentialOptions>? identity = null
+        )
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<IPasswordHasher>(
+                new Argon2idPasswordHasher()
+            );
+            services.AddTasselliPasswords(earlier);
+            services.AddTasselliIdentity(options =>
+                identity?.Invoke(options.Password)
+            );
+            return services.BuildServiceProvider();
+        }
+        static PasswordCredentialOptions Read(ServiceProvider provider) =>
+            provider
+                .GetRequiredService<
+                    IOptionsMonitor<PasswordCredentialOptions>
+                >()
+                .Get("probe");
+        static void Earlier(PasswordCredentialOptions options)
+        {
+            options.ResetRequiresPassword = true;
+            options.MaximumConcurrentVerifications = 3;
+            options.LoginNameLimits = [new(TimeSpan.FromHours(1), 7)];
+        }
+
+        await using ServiceProvider lost = Host(Earlier);
+        InvalidOperationException error =
+            Assert.Throws<InvalidOperationException>(() =>
+                lost.GetRequiredService<
+                    IOptions<PasswordCredentialOptions>
+                >().Value
+            );
+        Assert.Contains("ResetRequiresPassword", error.Message);
+        Assert.Contains("MaximumConcurrentVerifications", error.Message);
+        Assert.Contains("LoginNameLimits", error.Message);
+        Assert.DoesNotContain("MinimumLength", error.Message);
+        // Named options are not those of the identity.
+        Assert.False(Read(lost).ResetRequiresPassword);
+
+        await using ServiceProvider same = Host(
+            options => options.ResetRequiresPassword = true,
+            options => options.ResetRequiresPassword = true
+        );
+        OptionsValidationException other =
+            Assert.Throws<OptionsValidationException>(() =>
+                same.GetRequiredService<
+                    IOptions<PasswordCredentialOptions>
+                >().Value
+            );
+        // Only the stores this host does not register are missing.
+        Assert.Contains("IPasswordCredentialStore", other.Message);
+    }
+
     private static async Task EnrollTotpAsync(PasswordFixture f)
     {
         await f.SessionActorAsync();

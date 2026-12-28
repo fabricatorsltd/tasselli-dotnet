@@ -174,6 +174,174 @@ public sealed class PasswordCredentialOptions
         && Enum.IsDefined(ResetSessionEffect)
         && ResetSessionEffect != FactorChangeSessionEffect.RevokeOthers;
 
+    // The settings made here that the replacement would undo: set to something
+    // other than the default, and different there.
+    internal IReadOnlyList<string> LostTo(PasswordCredentialOptions replacement)
+    {
+        var unset = new PasswordCredentialOptions();
+        List<string> lost = [];
+        Check(
+            nameof(MinimumLength),
+            MinimumLength,
+            unset.MinimumLength,
+            replacement.MinimumLength
+        );
+        Check(
+            nameof(MaximumLength),
+            MaximumLength,
+            unset.MaximumLength,
+            replacement.MaximumLength
+        );
+        Check(
+            nameof(MinimumLengthWithSecondFactor),
+            MinimumLengthWithSecondFactor,
+            unset.MinimumLengthWithSecondFactor,
+            replacement.MinimumLengthWithSecondFactor
+        );
+        Check(
+            nameof(MinimumCharacterClasses),
+            MinimumCharacterClasses,
+            unset.MinimumCharacterClasses,
+            replacement.MinimumCharacterClasses
+        );
+        Check(
+            nameof(Enforcement),
+            Enforcement,
+            unset.Enforcement,
+            replacement.Enforcement
+        );
+        Check(
+            nameof(ChangeSessionLifetime),
+            ChangeSessionLifetime,
+            unset.ChangeSessionLifetime,
+            replacement.ChangeSessionLifetime
+        );
+        Check(
+            nameof(LoginPairLimit),
+            LoginPairLimit,
+            unset.LoginPairLimit,
+            replacement.LoginPairLimit
+        );
+        Check(
+            nameof(NetworkLimit),
+            NetworkLimit,
+            unset.NetworkLimit,
+            replacement.NetworkLimit
+        );
+        Check(
+            nameof(DummyHash),
+            DummyHash,
+            unset.DummyHash,
+            replacement.DummyHash
+        );
+        Check(
+            nameof(ResetEnabled),
+            ResetEnabled,
+            unset.ResetEnabled,
+            replacement.ResetEnabled
+        );
+        Check(
+            nameof(ResetRequiresPassword),
+            ResetRequiresPassword,
+            unset.ResetRequiresPassword,
+            replacement.ResetRequiresPassword
+        );
+        Check(
+            nameof(ResetLifetime),
+            ResetLifetime,
+            unset.ResetLifetime,
+            replacement.ResetLifetime
+        );
+        Check(
+            nameof(ResetPairLimit),
+            ResetPairLimit,
+            unset.ResetPairLimit,
+            replacement.ResetPairLimit
+        );
+        Check(
+            nameof(ResetNetworkLimit),
+            ResetNetworkLimit,
+            unset.ResetNetworkLimit,
+            replacement.ResetNetworkLimit
+        );
+        Check(
+            nameof(ResetMinimumDuration),
+            ResetMinimumDuration,
+            unset.ResetMinimumDuration,
+            replacement.ResetMinimumDuration
+        );
+        Check(
+            nameof(ResetSessionEffect),
+            ResetSessionEffect,
+            unset.ResetSessionEffect,
+            replacement.ResetSessionEffect
+        );
+        CheckLimits(
+            nameof(ReauthSubjectLimits),
+            ReauthSubjectLimits,
+            unset.ReauthSubjectLimits,
+            replacement.ReauthSubjectLimits
+        );
+        CheckLimits(
+            nameof(LoginNameLimits),
+            LoginNameLimits,
+            unset.LoginNameLimits,
+            replacement.LoginNameLimits
+        );
+        CheckLimits(
+            nameof(ResetLoginLimits),
+            ResetLoginLimits,
+            unset.ResetLoginLimits,
+            replacement.ResetLoginLimits
+        );
+        CheckLimits(
+            nameof(ResetAccountLimits),
+            ResetAccountLimits,
+            unset.ResetAccountLimits,
+            replacement.ResetAccountLimits
+        );
+        if (
+            _maximumConcurrentVerifications is { } maximum
+            && maximum != replacement._maximumConcurrentVerifications
+        )
+        {
+            lost.Add(nameof(MaximumConcurrentVerifications));
+        }
+        return lost;
+
+        void Check<T>(string name, T own, T initial, T other)
+        {
+            if (
+                !EqualityComparer<T>.Default.Equals(own, initial)
+                && !EqualityComparer<T>.Default.Equals(own, other)
+            )
+            {
+                lost.Add(name);
+            }
+        }
+
+        void CheckLimits(
+            string name,
+            ImmutableArray<AttemptLimit> own,
+            ImmutableArray<AttemptLimit> initial,
+            ImmutableArray<AttemptLimit> other
+        )
+        {
+            if (!Same(own, initial) && !Same(own, other))
+            {
+                lost.Add(name);
+            }
+        }
+
+        static bool Same(
+            ImmutableArray<AttemptLimit> left,
+            ImmutableArray<AttemptLimit> right
+        ) =>
+            left.IsDefault || right.IsDefault
+                ? left.IsDefault == right.IsDefault
+                : left.AsSpan().SequenceEqual(right.AsSpan());
+    }
+
     internal void CopyTo(PasswordCredentialOptions target)
     {
         target.MinimumLength = MinimumLength;
@@ -234,7 +402,8 @@ public static class PasswordCredentialRegistration
     /// the resolver, AddTasselliOneTimeIntents with an IOneTimeIntentStore,
     /// an IPasswordResetMailer and AddInteractiveSessions with its
     /// ISessionPrincipalSource, checked at start. With AddTasselliIdentity,
-    /// TasselliIdentityOptions.Password replaces these settings and the
+    /// TasselliIdentityOptions.Password replaces the settings made before it,
+    /// and the start fails when that would undo one, and the
     /// identity login and reauthentication methods apply.
     /// </summary>
     public static IServiceCollection AddTasselliPasswords(

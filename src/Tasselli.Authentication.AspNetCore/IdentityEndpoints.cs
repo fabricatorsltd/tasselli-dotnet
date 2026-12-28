@@ -110,7 +110,22 @@ public static partial class IdentityEndpoints
             services
                 .AddOptions<PasswordCredentialOptions>()
                 .Configure<IOptions<TasselliIdentityOptions>>(
-                    (target, identity) => identity.Value.Password.CopyTo(target)
+                    (target, identity) =>
+                    {
+                        PasswordCredentialOptions password = identity
+                            .Value
+                            .Password;
+                        IReadOnlyList<string> lost = target.LostTo(password);
+                        if (lost.Count > 0)
+                        {
+                            throw new InvalidOperationException(
+                                "TasselliIdentityOptions.Password replaces the PasswordCredentialOptions configured before AddTasselliIdentity, which would undo "
+                                    + string.Join(", ", lost)
+                                    + ". Set them in TasselliIdentityOptions.Password."
+                            );
+                        }
+                        password.CopyTo(target);
+                    }
                 )
                 .Validate<IServiceProviderIsService>(
                     (_, registered) =>

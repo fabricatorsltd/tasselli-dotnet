@@ -745,6 +745,9 @@
   notes: roll back that transaction instead of saving again.
 - A confirmation phrase with a Unicode noncharacter no longer fails: the character is left
   out on both sides. Upgrade notes: no change to make.
+- The start fails when `AddTasselliIdentity` would undo a password setting made before it.
+  Upgrade notes: move the settings that the error names to
+  `TasselliIdentityOptions.Password`.
 
 ## 0.39.2 (2026-12-24)
 

@@ -58,7 +58,9 @@ services.AddTasselliPasswords();
 
 `AddTasselliIdentity` chiama `AddTasselliPasswords` al posto tuo e copia
 `TasselliIdentityOptions.Password` in `PasswordCredentialOptions`; passa
-`passwords: false` per escludere le password. Con le password, l'avvio
+`passwords: false` per escludere le password. Un'impostazione fatta in
+`PasswordCredentialOptions` prima di quella chiamata andrebbe persa, quindi l'avvio
+fallisce e la nomina: impostala in `TasselliIdentityOptions.Password`. Con le password, l'avvio
 fallisce quando non è registrato un `IPasswordCredentialStore` o un
 `IAuthenticationAttemptLimiter`. Chiamato da solo,
 `AddTasselliPasswords` accetta un `Action<PasswordCredentialOptions>`
@@ -803,7 +805,8 @@ silenzio per entrambi.
 
 Per impostazione predefinita un reset dà una password anche a un account che non
 ne ha, per esempio uno che accede solo tramite il provider di un'azienda. Imposta
-`PasswordCredentialOptions.ResetRequiresPassword` per non inviare alcun link a
+`PasswordCredentialOptions.ResetRequiresPassword` (o
+`TasselliIdentityOptions.Password.ResetRequiresPassword`) per non inviare alcun link a
 questi account: la richiesta termina in silenzio, e i link emessi dallo staff
 funzionano ancora. Lasciala spenta se i nuovi utenti impostano la prima password
 con un reset. Consulta

@@ -56,7 +56,9 @@ services.AddTasselliPasswords();
 
 `AddTasselliIdentity` calls `AddTasselliPasswords` for you and copies
 `TasselliIdentityOptions.Password` into `PasswordCredentialOptions`; pass
-`passwords: false` to leave passwords out. With passwords, start fails when no
+`passwords: false` to leave passwords out. A setting made in `PasswordCredentialOptions`
+before that call would be lost, so the start fails and names it: set it in
+`TasselliIdentityOptions.Password`. With passwords, start fails when no
 `IPasswordCredentialStore` or `IAuthenticationAttemptLimiter` is registered.
 Called alone, `AddTasselliPasswords`
 takes an optional `Action<PasswordCredentialOptions>`. `AddTasselliPasswordStore`
@@ -747,7 +749,8 @@ for up to a day, silently for both of them.
 
 By default a reset also gives a password to an account that has none, for example
 one that signs in only through a company's provider. Set
-`PasswordCredentialOptions.ResetRequiresPassword` to send such an account no link:
+`PasswordCredentialOptions.ResetRequiresPassword` (or
+`TasselliIdentityOptions.Password.ResetRequiresPassword`) to send such an account no link:
 the request ends silently, and links issued by staff still work. Leave it off when
 new users set their first password through a reset. See
 [password reset links](doc:one-time-intents#password-reset-links).

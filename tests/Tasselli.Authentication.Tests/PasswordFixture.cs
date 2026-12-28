@@ -154,12 +154,23 @@ internal sealed class PasswordFixture : IAsyncDisposable
             ]
         );
         services.AddTasselliPasswordStore<PasswordContext>();
-        services.AddTasselliPasswords(value =>
-        {
-            value.DummyHash = DummyHash;
-            configure?.Invoke(value);
-        });
+        services.AddTasselliPasswords(
+            configure is null
+                ? null
+                : value =>
+                {
+                    value.DummyHash = DummyHash;
+                    configure(value);
+                }
+        );
         more?.Invoke(services);
+        if (configure is null)
+        {
+            // After the identity options, which refuse to undo a setting.
+            services.PostConfigure<PasswordCredentialOptions>(value =>
+                value.DummyHash ??= DummyHash
+            );
+        }
         _provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true }
         );
