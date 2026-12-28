@@ -349,7 +349,9 @@ attivo. Una risposta null lascia comunque l'accesso alla sorgente del principal
 di sessione. Un link via email il cui login ora non risolve ad alcun account, o
 risolve a un account diverso, risponde `Authentication.InvalidProof`: il link è
 consumato e nessuna sessione parte. Un link di reset segue la stessa regola con
-`FindByLoginAsync`, dopo il controllo del blocco.
+`FindByLoginAsync`, dopo il controllo del blocco. Quindi il resolver deve trovare il
+login anche nella richiesta che usa il link: se cerca solo nel tenant della richiesta,
+per esempio, quella richiesta deve indicare lo stesso tenant.
 
 `Reason` è un codice del prodotto di 1-64 caratteri tra `A-Z a-z 0-9 . _ -`. Un
 soggetto bloccato esegue le stesse letture e la stessa singola verifica
@@ -932,6 +934,7 @@ punto il link è già consumato, quindi anche qui il client chiede un nuovo link
 non un nuovo tentativo con lo stesso.
 
 Un'eccezione dopo che il link è stato consumato, da `ResolveSubjectAsync`,
+`FindByLoginAsync`,
 `ISessionPrincipalSource`, dall'hasher o dallo store delle password, arriva al
 chiamante e lascia il link consumato e la password invariata; l'utente richiede
 un nuovo link. Tasselli non restituisce il link, quindi un link non viene mai

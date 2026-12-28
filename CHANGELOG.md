@@ -719,15 +719,12 @@
   the audit trail: without it such a definition is not published. See the guide
   `workflows`. Upgrade notes: no change to make; a class of yours that implements
   `IWorkflows` adds the overload.
-- A sign-in or reset link that a person requested works only while the login typed for
-  it still resolves to the account. A reset link keeps that login until it is used, as
-  a sign-in link does. Upgrade notes: no change to make.
+- A requested sign-in or reset link works only while its login resolves to the account.
+  Upgrade note: your resolver must find that login also when the link is used.
 - In a typed confirmation phrase every run of white space, a no-break space included,
   counts as one plain space on both sides. Upgrade notes: no change to make.
-- `Email.Create` also refuses `():"\` and a second `@`, and more invisible characters.
-  A quoted local part, such as `"anna"@example.com`, is therefore refused. Tasselli
-  does not use `Email` for the addresses it reads or sends. Upgrade note: look for
-  stored addresses with them if you read them with it.
+- `Email.Create` also refuses `():"\`, a second `@` and more invisible characters.
+  Upgrade note: look for stored addresses with them if you read them with it.
 
 ## 0.39.2 (2026-12-24)
 

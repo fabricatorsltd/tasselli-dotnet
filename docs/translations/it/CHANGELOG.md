@@ -793,18 +793,15 @@
   senza, una definizione del genere non viene pubblicata. Vedi la guida `workflows`.
   Note di aggiornamento: nessuna modifica da fare; una tua classe che implementa
   `IWorkflows` aggiunge l'overload.
-- Un link di accesso o di reset richiesto da una persona funziona solo finché il login
-  digitato per richiederlo risolve ancora all'account. Un link di reset conserva quel
-  login fino all'uso, come fa un link di accesso. Note di aggiornamento: nessuna
-  modifica da fare.
+- Un link di accesso o di reset richiesto funziona solo finché il suo login risolve
+  all'account. Nota di aggiornamento: il tuo resolver deve trovarlo anche quando il
+  link viene usato.
 - In una frase di conferma digitata ogni sequenza di spazi, compreso lo spazio non
   separabile, conta come un solo spazio normale da entrambi i lati. Note di
   aggiornamento: nessuna modifica da fare.
-- `Email.Create` rifiuta anche `():"\` e una seconda `@`, e altri caratteri
-  invisibili. Una parte locale tra virgolette, come `"anna"@example.com`, è quindi
-  rifiutata. Tasselli non usa `Email` per gli indirizzi che legge o a cui invia. Nota
-  di aggiornamento: cerca gli indirizzi salvati che li contengono, se li leggi con
-  esso.
+- `Email.Create` rifiuta anche `():"\`, una seconda `@` e altri caratteri invisibili.
+  Nota di aggiornamento: cerca gli indirizzi salvati che li contengono, se li leggi
+  con esso.
 
 ## 0.39.2 (2026-12-24)
 

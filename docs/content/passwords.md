@@ -331,7 +331,9 @@ answer that names another subject is a host fault: Tasselli throws
 null answer still leaves the sign-in to the session principal source. An email
 link whose login now resolves to no account or to a different one answers
 `Authentication.InvalidProof`: the link is spent and no session starts. A reset link
-follows the same rule with `FindByLoginAsync`, after the blocked check.
+follows the same rule with `FindByLoginAsync`, after the blocked check. So the resolver
+must find the login also in the request that uses the link: if it looks only in the
+tenant of the request, for example, that request must name the same tenant.
 
 `Reason` is a product code of 1 to 64 characters from `A-Z a-z 0-9 . _ -`. A
 blocked subject takes the same reads and the same single hash verification as
@@ -862,7 +864,7 @@ that refuses the write gives 409 `Authentication.PasswordWriteRefused`. The
 link is already spent then, so the client asks for a new link here too, not a
 retry with the same one.
 
-An exception after the link is spent, from `ResolveSubjectAsync`,
+An exception after the link is spent, from `ResolveSubjectAsync`, `FindByLoginAsync`,
 `ISessionPrincipalSource`, the hasher or the password store, propagates to the
 caller and leaves the link spent and the password unchanged; the user requests
 a new link. Tasselli does not give the link back, so a link is never redeemed
