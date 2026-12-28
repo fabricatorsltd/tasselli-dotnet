@@ -152,203 +152,223 @@ internal sealed partial class EfWebhookSubscriptions(
             bool unproven = urlChanged && runtime.Options.VerifyEndpoints;
             long now = Now();
             string? actor = await ActorAsync(cancellationToken);
-            await WebhookStrategy.RunAsync(context, async () =>
-            {
-                context.ChangeTracker.Clear();
-                await using IDbContextTransaction transaction =
-                    await context.Database.BeginTransactionAsync(
-                        cancellationToken
-                    );
-                StoredState? before = unproven
-                    ? await LockStateAsync(
-                        context,
-                        scope,
-                        id,
-                        cancellationToken
-                    )
-                    : null;
-                long urlChangedAt = urlChanged
-                    ? now
-                    : current.UrlChangedUtcTicks;
-                int changed = await context
-                    .Set<WebhookSubscriptionRecord>()
-                    .Where(row =>
-                        row.Id == id
-                        && row.Scope == scope
-                        && row.Version == version
-                    )
-                    .ExecuteUpdateAsync(
-                        update =>
-                            update
-                                .SetProperty(row => row.Url, checkedRequest.Url)
-                                .SetProperty(
-                                    row => row.Types,
-                                    checkedRequest.TypesText
-                                )
-                                .SetProperty(
-                                    row => row.AllTypes,
-                                    request.AllTypes
-                                )
-                                .SetProperty(
-                                    row => row.Description,
-                                    request.Description
-                                )
-                                .SetProperty(
-                                    row => row.UrlChangedUtcTicks,
-                                    urlChangedAt
-                                )
-                                // The proof was of the old URL. The state is
-                                // the one stored now: a confirmation or an
-                                // automatic disable raises no version.
-                                .SetProperty(
-                                    row => row.VerifiedUtcTicks,
-                                    row =>
-                                        urlChanged ? null : row.VerifiedUtcTicks
-                                )
-                                .SetProperty(
-                                    row => row.State,
-                                    row =>
-                                        unproven
-                                        && row.State
-                                            == WebhookSubscriptionState.Enabled
-                                            ? WebhookSubscriptionState.Unverified
-                                            : row.State
-                                )
-                                // A new URL gets a fresh chance: the pause and the
-                                // failure state were earned by the old endpoint.
-                                // A types-only change keeps them as stored now.
-                                .SetProperty(
-                                    row => row.PausedUntilUtcTicks,
-                                    row =>
-                                        urlChanged
-                                            ? null
-                                            : row.PausedUntilUtcTicks
-                                )
-                                .SetProperty(
-                                    row => row.FailingSinceUtcTicks,
-                                    row =>
-                                        urlChanged
-                                            ? null
-                                            : row.FailingSinceUtcTicks
-                                )
-                                .SetProperty(
-                                    row => row.FailureCount,
-                                    row => urlChanged ? 0 : row.FailureCount
-                                )
-                                .SetProperty(
-                                    row => row.GoneStreak,
-                                    row => urlChanged ? 0 : row.GoneStreak
-                                )
-                                .SetProperty(
-                                    row => row.GoneSinceUtcTicks,
-                                    row =>
-                                        urlChanged
-                                            ? null
-                                            : row.GoneSinceUtcTicks
-                                )
-                                .SetProperty(
-                                    row => row.GoneLastUtcTicks,
-                                    row =>
-                                        urlChanged ? null : row.GoneLastUtcTicks
-                                )
-                                .SetProperty(
-                                    row => row.Warned,
-                                    row => !urlChanged && row.Warned
-                                )
-                                .SetProperty(row => row.UpdatedBy, actor)
-                                .SetProperty(row => row.Version, version + 1),
-                        cancellationToken
-                    );
-                if (changed != 1)
+            WebhookSubscription stored = await WebhookStrategy.RunAsync(
+                context,
+                async () =>
                 {
-                    throw new WebhookException(WebhookErrors.Conflict);
-                }
-                if (urlChanged)
-                {
-                    // What was addressed to the old URL ends here.
-                    await context
-                        .Set<WebhookDeliveryRecord>()
+                    context.ChangeTracker.Clear();
+                    await using IDbContextTransaction transaction =
+                        await context.Database.BeginTransactionAsync(
+                            cancellationToken
+                        );
+                    StoredState? before = unproven
+                        ? await LockStateAsync(
+                            context,
+                            scope,
+                            id,
+                            cancellationToken
+                        )
+                        : null;
+                    long urlChangedAt = urlChanged
+                        ? now
+                        : current.UrlChangedUtcTicks;
+                    int changed = await context
+                        .Set<WebhookSubscriptionRecord>()
                         .Where(row =>
-                            row.SubscriptionId == id
+                            row.Id == id
                             && row.Scope == scope
-                            && (
-                                row.State == WebhookDeliveryState.Pending
-                                || row.State == WebhookDeliveryState.Leased
-                            )
+                            && row.Version == version
                         )
                         .ExecuteUpdateAsync(
                             update =>
                                 update
                                     .SetProperty(
+                                        row => row.Url,
+                                        checkedRequest.Url
+                                    )
+                                    .SetProperty(
+                                        row => row.Types,
+                                        checkedRequest.TypesText
+                                    )
+                                    .SetProperty(
+                                        row => row.AllTypes,
+                                        request.AllTypes
+                                    )
+                                    .SetProperty(
+                                        row => row.Description,
+                                        request.Description
+                                    )
+                                    .SetProperty(
+                                        row => row.UrlChangedUtcTicks,
+                                        urlChangedAt
+                                    )
+                                    // The proof was of the old URL. The state is
+                                    // the one stored now: a confirmation or an
+                                    // automatic disable raises no version.
+                                    .SetProperty(
+                                        row => row.VerifiedUtcTicks,
+                                        row =>
+                                            urlChanged
+                                                ? null
+                                                : row.VerifiedUtcTicks
+                                    )
+                                    .SetProperty(
                                         row => row.State,
-                                        WebhookDeliveryState.Failed
+                                        row =>
+                                            unproven
+                                            && row.State
+                                                == WebhookSubscriptionState.Enabled
+                                                ? WebhookSubscriptionState.Unverified
+                                                : row.State
+                                    )
+                                    // A new URL gets a fresh chance: the pause and the
+                                    // failure state were earned by the old endpoint.
+                                    // A types-only change keeps them as stored now.
+                                    .SetProperty(
+                                        row => row.PausedUntilUtcTicks,
+                                        row =>
+                                            urlChanged
+                                                ? null
+                                                : row.PausedUntilUtcTicks
                                     )
                                     .SetProperty(
-                                        row => row.EndReason,
-                                        (WebhookDeliveryEndReason?)
-                                            WebhookDeliveryEndReason.UrlChanged
+                                        row => row.FailingSinceUtcTicks,
+                                        row =>
+                                            urlChanged
+                                                ? null
+                                                : row.FailingSinceUtcTicks
                                     )
                                     .SetProperty(
-                                        row => row.CompletedUtcTicks,
-                                        (long?)now
+                                        row => row.FailureCount,
+                                        row => urlChanged ? 0 : row.FailureCount
                                     )
                                     .SetProperty(
-                                        row => row.LeaseToken,
-                                        (Guid?)null
+                                        row => row.GoneStreak,
+                                        row => urlChanged ? 0 : row.GoneStreak
                                     )
                                     .SetProperty(
-                                        row => row.LeaseExpiresUtcTicks,
-                                        (long?)null
+                                        row => row.GoneSinceUtcTicks,
+                                        row =>
+                                            urlChanged
+                                                ? null
+                                                : row.GoneSinceUtcTicks
+                                    )
+                                    .SetProperty(
+                                        row => row.GoneLastUtcTicks,
+                                        row =>
+                                            urlChanged
+                                                ? null
+                                                : row.GoneLastUtcTicks
+                                    )
+                                    .SetProperty(
+                                        row => row.Warned,
+                                        row => !urlChanged && row.Warned
+                                    )
+                                    .SetProperty(row => row.UpdatedBy, actor)
+                                    .SetProperty(
+                                        row => row.Version,
+                                        version + 1
                                     ),
                             cancellationToken
                         );
-                }
-                ImmutableArray<AuditFieldChange> changes =
-                [
-                    WebhookAudit.Change(
-                        "url",
-                        WebhookAudit.Origin(current.Url),
-                        WebhookAudit.Origin(checkedRequest.Url)
-                    ),
-                    WebhookAudit.Change(
-                        "types",
-                        TypesOf(current),
-                        checkedRequest.Types
-                    ),
-                    WebhookAudit.Change(
-                        "allTypes",
-                        current.AllTypes,
-                        request.AllTypes
-                    ),
-                ];
-                if (before is { } was)
-                {
-                    changes = changes.Add(
-                        StateChange(
-                            was.State,
-                            was.State == WebhookSubscriptionState.Enabled
-                                ? WebhookSubscriptionState.Unverified
-                                : was.State
-                        )
+                    if (changed != 1)
+                    {
+                        throw new WebhookException(WebhookErrors.Conflict);
+                    }
+                    if (urlChanged)
+                    {
+                        // What was addressed to the old URL ends here.
+                        await context
+                            .Set<WebhookDeliveryRecord>()
+                            .Where(row =>
+                                row.SubscriptionId == id
+                                && row.Scope == scope
+                                && (
+                                    row.State == WebhookDeliveryState.Pending
+                                    || row.State == WebhookDeliveryState.Leased
+                                )
+                            )
+                            .ExecuteUpdateAsync(
+                                update =>
+                                    update
+                                        .SetProperty(
+                                            row => row.State,
+                                            WebhookDeliveryState.Failed
+                                        )
+                                        .SetProperty(
+                                            row => row.EndReason,
+                                            (WebhookDeliveryEndReason?)
+                                                WebhookDeliveryEndReason.UrlChanged
+                                        )
+                                        .SetProperty(
+                                            row => row.CompletedUtcTicks,
+                                            (long?)now
+                                        )
+                                        .SetProperty(
+                                            row => row.LeaseToken,
+                                            (Guid?)null
+                                        )
+                                        .SetProperty(
+                                            row => row.LeaseExpiresUtcTicks,
+                                            (long?)null
+                                        ),
+                                cancellationToken
+                            );
+                    }
+                    ImmutableArray<AuditFieldChange> changes =
+                    [
+                        WebhookAudit.Change(
+                            "url",
+                            WebhookAudit.Origin(current.Url),
+                            WebhookAudit.Origin(checkedRequest.Url)
+                        ),
+                        WebhookAudit.Change(
+                            "types",
+                            TypesOf(current),
+                            checkedRequest.Types
+                        ),
+                        WebhookAudit.Change(
+                            "allTypes",
+                            current.AllTypes,
+                            request.AllTypes
+                        ),
+                    ];
+                    if (before is { } was)
+                    {
+                        changes = changes.Add(
+                            StateChange(
+                                was.State,
+                                was.State == WebhookSubscriptionState.Enabled
+                                    ? WebhookSubscriptionState.Unverified
+                                    : was.State
+                            )
+                        );
+                    }
+                    await WebhookAudit.AppendAsync(
+                        runtime.Ports,
+                        context,
+                        urlChanged
+                            ? "webhooks.url-changed"
+                            : "webhooks.subscription-updated",
+                        id.ToString("D"),
+                        AuditAction.Modified,
+                        changes,
+                        system: false,
+                        cancellationToken
                     );
+                    await context.SaveChangesAsync(cancellationToken);
+                    // Before the commit, so that a failed read changes nothing.
+                    WebhookSubscription read = await ReadAsync(
+                        context,
+                        scope,
+                        id,
+                        cancellationToken
+                    ) ?? throw new WebhookException(WebhookErrors.NotFound);
+                    await transaction.CommitAsync(cancellationToken);
+                    return read;
                 }
-                await WebhookAudit.AppendAsync(
-                    runtime.Ports,
-                    context,
-                    urlChanged
-                        ? "webhooks.url-changed"
-                        : "webhooks.subscription-updated",
-                    id.ToString("D"),
-                    AuditAction.Modified,
-                    changes,
-                    system: false,
-                    cancellationToken
-                );
-                await context.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-            });
-            return await ReadAsync(context, scope, id, cancellationToken)
-                ?? throw new WebhookException(WebhookErrors.NotFound);
+            );
+            return stored;
         }
     }
 
@@ -375,119 +395,139 @@ internal sealed partial class EfWebhookSubscriptions(
             }
             string? actor = await ActorAsync(cancellationToken);
             bool verify = runtime.Options.VerifyEndpoints;
-            await WebhookStrategy.RunAsync(context, async () =>
-            {
-                context.ChangeTracker.Clear();
-                await using IDbContextTransaction transaction =
-                    await context.Database.BeginTransactionAsync(
+            WebhookSubscription stored = await WebhookStrategy.RunAsync(
+                context,
+                async () =>
+                {
+                    context.ChangeTracker.Clear();
+                    await using IDbContextTransaction transaction =
+                        await context.Database.BeginTransactionAsync(
+                            cancellationToken
+                        );
+                    StoredState before = verify
+                        ? await LockStateAsync(
+                            context,
+                            scope,
+                            id,
+                            cancellationToken
+                        )
+                        : new(
+                            current.State,
+                            current.VerifiedUtcTicks is not null
+                        );
+                    IQueryable<WebhookSubscriptionRecord> target = context
+                        .Set<WebhookSubscriptionRecord>()
+                        .Where(row =>
+                            row.Id == id
+                            && row.Scope == scope
+                            && row.Version == version
+                        );
+                    int changed = enabled
+                        ? await target.ExecuteUpdateAsync(
+                            update =>
+                                update
+                                    // An enabled subscription keeps its state
+                                    // without a proof: it was enabled before the
+                                    // option was on.
+                                    .SetProperty(
+                                        row => row.State,
+                                        row =>
+                                            verify
+                                            && row.State
+                                                != WebhookSubscriptionState.Enabled
+                                            && row.VerifiedUtcTicks == null
+                                                ? WebhookSubscriptionState.Unverified
+                                                : WebhookSubscriptionState.Enabled
+                                    )
+                                    .SetProperty(
+                                        row => row.DisabledReason,
+                                        (WebhookDisableReason?)null
+                                    )
+                                    .SetProperty(
+                                        row => row.FailingSinceUtcTicks,
+                                        (long?)null
+                                    )
+                                    .SetProperty(row => row.FailureCount, 0)
+                                    .SetProperty(row => row.GoneStreak, 0)
+                                    .SetProperty(
+                                        row => row.GoneSinceUtcTicks,
+                                        (long?)null
+                                    )
+                                    .SetProperty(
+                                        row => row.GoneLastUtcTicks,
+                                        (long?)null
+                                    )
+                                    .SetProperty(
+                                        row => row.PausedUntilUtcTicks,
+                                        (long?)null
+                                    )
+                                    .SetProperty(row => row.Warned, false)
+                                    .SetProperty(row => row.NoticeSent, false)
+                                    .SetProperty(row => row.UpdatedBy, actor)
+                                    .SetProperty(
+                                        row => row.Version,
+                                        version + 1
+                                    ),
+                            cancellationToken
+                        )
+                        : await target.ExecuteUpdateAsync(
+                            update =>
+                                update
+                                    .SetProperty(
+                                        row => row.State,
+                                        WebhookSubscriptionState.Disabled
+                                    )
+                                    .SetProperty(
+                                        row => row.DisabledReason,
+                                        (WebhookDisableReason?)
+                                            WebhookDisableReason.Person
+                                    )
+                                    .SetProperty(row => row.UpdatedBy, actor)
+                                    .SetProperty(
+                                        row => row.Version,
+                                        version + 1
+                                    ),
+                            cancellationToken
+                        );
+                    if (changed != 1)
+                    {
+                        throw new WebhookException(WebhookErrors.Conflict);
+                    }
+                    await WebhookAudit.AppendAsync(
+                        runtime.Ports,
+                        context,
+                        enabled
+                            ? "webhooks.subscription-enabled"
+                            : "webhooks.subscription-disabled",
+                        id.ToString("D"),
+                        AuditAction.Modified,
+                        [
+                            StateChange(
+                                before.State,
+                                !enabled ? WebhookSubscriptionState.Disabled
+                                    : verify
+                                    && before.State
+                                        != WebhookSubscriptionState.Enabled
+                                    && !before.Verified
+                                        ? WebhookSubscriptionState.Unverified
+                                    : WebhookSubscriptionState.Enabled
+                            ),
+                        ],
+                        system: false,
                         cancellationToken
                     );
-                StoredState before = verify
-                    ? await LockStateAsync(
+                    await context.SaveChangesAsync(cancellationToken);
+                    // Before the commit, so that a failed read changes nothing.
+                    WebhookSubscription read = await ReadAsync(
                         context,
                         scope,
                         id,
                         cancellationToken
-                    )
-                    : new(current.State, current.VerifiedUtcTicks is not null);
-                IQueryable<WebhookSubscriptionRecord> target = context
-                    .Set<WebhookSubscriptionRecord>()
-                    .Where(row =>
-                        row.Id == id
-                        && row.Scope == scope
-                        && row.Version == version
-                    );
-                int changed = enabled
-                    ? await target.ExecuteUpdateAsync(
-                        update =>
-                            update
-                                // An enabled subscription keeps its state
-                                // without a proof: it was enabled before the
-                                // option was on.
-                                .SetProperty(
-                                    row => row.State,
-                                    row =>
-                                        verify
-                                        && row.State
-                                            != WebhookSubscriptionState.Enabled
-                                        && row.VerifiedUtcTicks == null
-                                            ? WebhookSubscriptionState.Unverified
-                                            : WebhookSubscriptionState.Enabled
-                                )
-                                .SetProperty(
-                                    row => row.DisabledReason,
-                                    (WebhookDisableReason?)null
-                                )
-                                .SetProperty(
-                                    row => row.FailingSinceUtcTicks,
-                                    (long?)null
-                                )
-                                .SetProperty(row => row.FailureCount, 0)
-                                .SetProperty(row => row.GoneStreak, 0)
-                                .SetProperty(
-                                    row => row.GoneSinceUtcTicks,
-                                    (long?)null
-                                )
-                                .SetProperty(
-                                    row => row.GoneLastUtcTicks,
-                                    (long?)null
-                                )
-                                .SetProperty(
-                                    row => row.PausedUntilUtcTicks,
-                                    (long?)null
-                                )
-                                .SetProperty(row => row.Warned, false)
-                                .SetProperty(row => row.NoticeSent, false)
-                                .SetProperty(row => row.UpdatedBy, actor)
-                                .SetProperty(row => row.Version, version + 1),
-                        cancellationToken
-                    )
-                    : await target.ExecuteUpdateAsync(
-                        update =>
-                            update
-                                .SetProperty(
-                                    row => row.State,
-                                    WebhookSubscriptionState.Disabled
-                                )
-                                .SetProperty(
-                                    row => row.DisabledReason,
-                                    (WebhookDisableReason?)
-                                        WebhookDisableReason.Person
-                                )
-                                .SetProperty(row => row.UpdatedBy, actor)
-                                .SetProperty(row => row.Version, version + 1),
-                        cancellationToken
-                    );
-                if (changed != 1)
-                {
-                    throw new WebhookException(WebhookErrors.Conflict);
+                    ) ?? throw new WebhookException(WebhookErrors.NotFound);
+                    await transaction.CommitAsync(cancellationToken);
+                    return read;
                 }
-                await WebhookAudit.AppendAsync(
-                    runtime.Ports,
-                    context,
-                    enabled
-                        ? "webhooks.subscription-enabled"
-                        : "webhooks.subscription-disabled",
-                    id.ToString("D"),
-                    AuditAction.Modified,
-                    [
-                        StateChange(
-                            before.State,
-                            !enabled ? WebhookSubscriptionState.Disabled
-                                : verify
-                                && before.State
-                                    != WebhookSubscriptionState.Enabled
-                                && !before.Verified
-                                    ? WebhookSubscriptionState.Unverified
-                                : WebhookSubscriptionState.Enabled
-                        ),
-                    ],
-                    system: false,
-                    cancellationToken
-                );
-                await context.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-            });
+            );
             if (!enabled)
             {
                 WebhookTelemetry.Count(
@@ -496,8 +536,7 @@ internal sealed partial class EfWebhookSubscriptions(
                     "person"
                 );
             }
-            return await ReadAsync(context, scope, id, cancellationToken)
-                ?? throw new WebhookException(WebhookErrors.NotFound);
+            return stored;
         }
     }
 

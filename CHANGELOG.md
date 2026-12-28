@@ -759,6 +759,8 @@
 - Create a webhook subscription on SQL Server without an error when several creates
   run at once: the read of the new subscription is now part of the attempt that
   Tasselli repeats after a deadlock.
+- Updating, enabling or disabling a webhook subscription reads the result before the
+  commit: when that read fails, nothing is changed and the call can be repeated.
 
 ## 0.39.2 (2026-12-24)
 

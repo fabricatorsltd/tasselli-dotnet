@@ -843,6 +843,9 @@
 - Crea una sottoscrizione webhook su SQL Server senza errori quando più creazioni
   avvengono insieme: la lettura della nuova sottoscrizione ora fa parte del tentativo
   che Tasselli ripete dopo un deadlock.
+- La modifica, l'attivazione e la disattivazione di un'iscrizione webhook leggono il
+  risultato prima del commit: se quella lettura fallisce non cambia nulla e la chiamata si
+  può ripetere.
 
 ## 0.39.2 (2026-12-24)
 

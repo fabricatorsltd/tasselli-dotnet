@@ -220,6 +220,65 @@ public sealed class WebhookManagementTests
         );
     }
 
+    // Whoever gets an error can repeat the call with the version it holds.
+    [Fact]
+    public async Task AFailedReadOfTheResultChangesNothing()
+    {
+        var read = new FailingSecretRead();
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(interceptors: [read]);
+        IWebhookSubscriptions service = Service(fixture);
+        (WebhookSubscription subscription, _) = await service.CreateAsync(
+            "tenant",
+            Request(),
+            default
+        );
+        WebhookSubscriptionRequest request = Request() with
+        {
+            Description = "changed",
+        };
+
+        read.Armed = true;
+        await Assert.ThrowsAsync<FailingSecretRead.Error>(() =>
+            service.UpdateAsync(
+                "tenant",
+                subscription.Id,
+                request,
+                subscription.Version,
+                default
+            )
+        );
+        Assert.False(read.Armed);
+        WebhookSubscription updated = await service.UpdateAsync(
+            "tenant",
+            subscription.Id,
+            request,
+            subscription.Version,
+            default
+        );
+        Assert.Equal("changed", updated.Description);
+
+        read.Armed = true;
+        await Assert.ThrowsAsync<FailingSecretRead.Error>(() =>
+            service.SetEnabledAsync(
+                "tenant",
+                subscription.Id,
+                false,
+                updated.Version,
+                default
+            )
+        );
+        Assert.False(read.Armed);
+        WebhookSubscription disabled = await service.SetEnabledAsync(
+            "tenant",
+            subscription.Id,
+            false,
+            updated.Version,
+            default
+        );
+        Assert.Equal(WebhookSubscriptionState.Disabled, disabled.State);
+    }
+
     // The first commit landed: the second run of the same call finds its own
     // row and still gives the secret.
     [Fact]
@@ -3167,6 +3226,37 @@ public sealed class WebhookManagementTests
         }
 
         internal sealed class Deadlock() : DbException("deadlock victim");
+    }
+
+    // Once armed, fails the next read of the secrets: the last of a change.
+    private sealed class FailingSecretRead : DbCommandInterceptor
+    {
+        public bool Armed { get; set; }
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                Armed
+                && command.CommandText.Contains(
+                    "webhook_secret",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                Armed = false;
+                throw new Error();
+            }
+            return ValueTask.FromResult(result);
+        }
+
+        public sealed class Error() : DbException("lost read");
     }
 
     // Every type is visible; During runs inside the change, between its
