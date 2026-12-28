@@ -776,6 +776,9 @@
   `IApiKeyManager.IssueAsync` creates nothing and answers the new conflict
   `ApiKeys.IssuedConcurrently`; try again. Inside a `TransactionScope` of the host the
   error still reaches the host, which repeats its own transaction.
+- Webhook subscriptions created at the same moment in one scope wait a moment before they
+  are tried again, so `Webhooks.Conflict` is rarer, also for calls that repeat one request
+  key.
 
 ## 0.39.2 (2026-12-24)
 

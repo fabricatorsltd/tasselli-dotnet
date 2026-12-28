@@ -2969,31 +2969,38 @@ public sealed class WebhookManagementTests
         await using WebhookStoreFixture fixture =
             await WebhookStoreFixture.CreateAsync(server);
         IWebhookSubscriptions service = Service(fixture);
-        using var start = new ManualResetEventSlim();
-        Task<WebhookSubscriptionCreated>[] creates =
-        [
-            .. Enumerable
-                .Range(0, 3)
-                .Select(_ =>
-                    Task.Run(() =>
-                    {
-                        start.Wait();
-                        return service.CreateAsync(
-                            "tenant",
-                            Request(),
-                            "request-1",
-                            default
-                        );
-                    })
-                ),
-        ];
-        start.Set();
+        for (int round = 1; round <= 5; round++)
+        {
+            string key = "request-" + round;
+            using var start = new ManualResetEventSlim();
+            Task<WebhookSubscriptionCreated>[] creates =
+            [
+                .. Enumerable
+                    .Range(0, 12)
+                    .Select(_ =>
+                        Task.Run(() =>
+                        {
+                            start.Wait();
+                            return service.CreateAsync(
+                                "tenant",
+                                Request(),
+                                key,
+                                default
+                            );
+                        })
+                    ),
+            ];
+            start.Set();
 
-        WebhookSubscriptionCreated[] created = await Task.WhenAll(creates);
+            WebhookSubscriptionCreated[] created = await Task.WhenAll(creates);
 
-        Assert.Single(created.DistinctBy(item => item.Subscription.Id));
-        Assert.Single(created, item => item.Secret is not null);
-        Assert.Single(await service.ListAsync("tenant", default));
+            Assert.Single(created.DistinctBy(item => item.Subscription.Id));
+            Assert.Single(created, item => item.Secret is not null);
+            Assert.Equal(
+                round,
+                (await service.ListAsync("tenant", default)).Count
+            );
+        }
     }
 
     private static async Task CreateRaceAsync(bool server)

@@ -862,6 +862,9 @@
   tentativi, `IApiKeyManager.IssueAsync` non crea nulla e risponde con il nuovo conflitto
   `ApiKeys.IssuedConcurrently`: basta riprovare. Dentro un `TransactionScope` dell'host
   l'errore arriva ancora all'host, che ripete la propria transazione.
+- Le iscrizioni webhook create nello stesso momento in uno scope aspettano un momento prima
+  di essere ritentate: `Webhooks.Conflict` è più raro, anche per le chiamate che ripetono la
+  stessa chiave di richiesta.
 
 ## 0.39.2 (2026-12-24)
 

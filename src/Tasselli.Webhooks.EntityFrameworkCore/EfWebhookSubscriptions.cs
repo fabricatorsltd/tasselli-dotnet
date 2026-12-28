@@ -21,7 +21,7 @@ internal sealed partial class EfWebhookSubscriptions(
 ) : IWebhookSubscriptions, IWebhookVerification
 {
     private const int MaximumOverlapDays = 7;
-    private const int CreateAttempts = 3;
+    private const int CreateAttempts = 6;
 
     public Task<IReadOnlyList<WebhookTypeInfo>> TypesAsync(
         string scope,
@@ -1089,6 +1089,11 @@ internal sealed partial class EfWebhookSubscriptions(
                 {
                     break;
                 }
+                // Random, or the ones that lost together would meet again.
+                await Task.Delay(
+                    RandomNumberGenerator.GetInt32(1, 20 << attempt),
+                    cancellationToken
+                );
             }
             return created!;
         }
