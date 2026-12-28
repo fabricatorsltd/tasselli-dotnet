@@ -437,8 +437,9 @@ The route runs these steps in order:
 3. Compare the phrase. Both sides lose the characters that nobody sees: the
    Unicode format characters, such as the bidirectional controls, the zero-width
    ones and the soft hyphen, the variation selectors and the invisible fillers. A
-   phrase made only of them is compared as it is. Both are then normalized to
-   NFC, are trimmed, and are upper-cased with the invariant culture unless
+   phrase made only of them keeps them. Every run of white space, no-break and
+   other Unicode spaces and line breaks included, then counts as one plain space,
+   as a page shows it. Both are then normalized to NFC, are trimmed, and are upper-cased with the invariant culture unless
    `PhraseCaseSensitive`. A
    mismatch spends an attempt and answers 400 `Authentication.ActionPhraseMismatch`
    with `attemptsLeft`; the last one locks the challenge and starts the

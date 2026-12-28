@@ -722,6 +722,8 @@
 - A sign-in or reset link that a person requested works only while the login typed for
   it still resolves to the account. A reset link keeps that login until it is used, as
   a sign-in link does. Upgrade notes: no change to make.
+- In a typed confirmation phrase every run of white space, a no-break space included,
+  counts as one plain space on both sides. Upgrade notes: no change to make.
 
 ## 0.39.2 (2026-12-24)
 

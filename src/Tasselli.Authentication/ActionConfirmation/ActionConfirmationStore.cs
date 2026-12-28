@@ -281,8 +281,9 @@ public sealed record ActionChallenge
 
     /// <summary>
     /// Compares a typed phrase with the stored digest in constant time,
-    /// after removing the bidirectional embeddings, overrides and isolates,
-    /// NFC, trimming and, unless case sensitive, invariant case folding.
+    /// after removing the invisible characters, one space for every run of
+    /// white space, NFC, trimming and, unless case sensitive, invariant case
+    /// folding.
     /// Without a required phrase only a null or empty one matches.
     /// </summary>
     public bool PhraseMatches(string? phrase)

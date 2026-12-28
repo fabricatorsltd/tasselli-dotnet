@@ -561,6 +561,60 @@ public sealed class ActionPayloadTests
     }
 
     [Fact]
+    public void PhrasesCompareWithEveryRunOfWhiteSpaceAsOneSpace()
+    {
+        // The white space of the Kit: \p{Z}, U+0009 to U+000D and U+0085.
+        int[] spaces =
+        [
+            .. Enumerable.Range(0x2000, 11),
+            .. Enumerable.Range(0x09, 5),
+            0x20,
+            0x85,
+            0xA0,
+            0x1680,
+            0x2028,
+            0x2029,
+            0x202F,
+            0x205F,
+            0x3000,
+        ];
+        Assert.Equal(
+            spaces.Order(),
+            Enumerable.Range(0, 0x10000).Where(c => char.IsWhiteSpace((char)c))
+        );
+        foreach (int code in spaces)
+        {
+            string space = char.ToString((char)code);
+            foreach (
+                string phrase in (string[])
+                    [
+                        "Billing" + space + "API",
+                        "Billing" + space + " " + space + "API" + space,
+                        "Billing" + space + "\u200B" + space + "API",
+                    ]
+            )
+            {
+                Assert.Equal(
+                    "Billing API",
+                    ActionDigests.NormalizePhrase(phrase, true)
+                );
+            }
+        }
+        Assert.NotEqual(
+            ActionDigests.PhraseDigest("c1", "BillingAPI", true),
+            ActionDigests.PhraseDigest("c1", "Billing\u00A0API", true)
+        );
+        // Invisible characters only: they stay, and the rule applies.
+        Assert.Equal(
+            "\u200B \u200B",
+            ActionDigests.NormalizePhrase(
+                "\u00A0\u200B\u00A0\u2003\u200B",
+                true
+            )
+        );
+    }
+
+    [Fact]
     public void PhrasesCompareWithoutTheirBidiEmbeddingsOverridesAndIsolates()
     {
         // As the Kit shows it: the override and the isolate are gone.

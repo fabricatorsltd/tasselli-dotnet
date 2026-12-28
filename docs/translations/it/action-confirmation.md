@@ -444,8 +444,9 @@ La route esegue questi passi, in ordine:
 3. Confronta la frase. Entrambi i lati vengono privati dei caratteri che nessuno
    vede: i caratteri di formato Unicode, come i controlli bidirezionali, quelli a
    larghezza zero e il trattino morbido, i selettori di variante e i riempitivi
-   invisibili. Una frase fatta solo di questi si confronta così com'è. Entrambi
-   vengono poi normalizzati in NFC, privati degli spazi ai bordi e, salvo
+   invisibili. Una frase fatta solo di questi li conserva. Ogni sequenza di spazi,
+   compresi quelli non separabili, gli altri spazi Unicode e gli a capo, conta poi come
+   un solo spazio normale, come la mostra una pagina. Entrambi vengono poi normalizzati in NFC, privati degli spazi ai bordi e, salvo
    `PhraseCaseSensitive`, portati in maiuscolo con la cultura invariante. Una frase
    errata consuma un
    tentativo e risponde 400 `Authentication.ActionPhraseMismatch` con

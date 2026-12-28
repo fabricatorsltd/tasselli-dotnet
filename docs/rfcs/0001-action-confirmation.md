@@ -578,7 +578,8 @@ code or credential of its own. Steps, in order:
    `Authentication.ActionChallengeExpired`.
 2. Cooldown for subject and action: 429
    `Authentication.ActionConfirmationLimit` with `Retry-After`.
-3. Compare the phrase with the stored digest. Both sides are NFC, trimmed
+3. Compare the phrase with the stored digest. Both sides lose the invisible
+   characters, have one space for every run of white space, are NFC, trimmed
    and, unless `PhraseCaseSensitive`, case-folded with the invariant
    culture before hashing. A mismatch spends an attempt: 400
    `Authentication.ActionPhraseMismatch` with `attemptsLeft`; the last one

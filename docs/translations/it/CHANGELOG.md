@@ -797,6 +797,9 @@
   digitato per richiederlo risolve ancora all'account. Un link di reset conserva quel
   login fino all'uso, come fa un link di accesso. Note di aggiornamento: nessuna
   modifica da fare.
+- In una frase di conferma digitata ogni sequenza di spazi, compreso lo spazio non
+  separabile, conta come un solo spazio normale da entrambi i lati. Note di
+  aggiornamento: nessuna modifica da fare.
 
 ## 0.39.2 (2026-12-24)
 

@@ -116,16 +116,19 @@ internal static class ActionDigests
                 + NormalizePhrase(phrase, caseSensitive)
         );
 
-    // Without the characters nobody sees, then NFC, trimmed and, unless case
-    // sensitive, folded with the invariant culture, on both sides of a
-    // comparison: the person types what the phrase shows. A phrase of such
-    // characters only is kept as it is.
+    // Without the characters nobody sees, every run of white space as one
+    // space, then NFC, trimmed and, unless case sensitive, folded with the
+    // invariant culture, on both sides of a comparison: the person types what
+    // the phrase shows, and a page shows a run as one space. A phrase of
+    // invisible characters only keeps them. The Kit has the same rule.
     internal static string NormalizePhrase(string phrase, bool caseSensitive)
     {
         // Removed before NFC, so a control between a letter and its
         // combining mark does not keep them apart.
         string visible = WithoutInvisible(phrase);
-        string text = (string.IsNullOrWhiteSpace(visible) ? phrase : visible)
+        string text = WithSingleSpaces(
+                string.IsNullOrWhiteSpace(visible) ? phrase : visible
+            )
             .Normalize(NormalizationForm.FormC)
             .Trim();
         return caseSensitive ? text : text.ToUpperInvariant();
@@ -139,6 +142,27 @@ internal static class ActionDigests
                 .OrderBy(t => t.Kind, StringComparer.Ordinal)
                 .ThenBy(t => t.Id, StringComparer.Ordinal),
         ];
+
+    // White space is the categories Zs, Zl and Zp, U+0009 to U+000D and U+0085.
+    private static string WithSingleSpaces(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        bool space = false;
+        foreach (char unit in text)
+        {
+            if (!char.IsWhiteSpace(unit))
+            {
+                builder.Append(unit);
+                space = false;
+            }
+            else if (!space)
+            {
+                builder.Append(' ');
+                space = true;
+            }
+        }
+        return builder.ToString();
+    }
 
     private static string WithoutInvisible(string text)
     {
