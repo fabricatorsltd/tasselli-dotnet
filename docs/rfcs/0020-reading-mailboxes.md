@@ -254,8 +254,7 @@ database that ignores case would otherwise take two messages for one.
 - The reader uses the delta query of one folder with `changeType=created`, and
   only the fields of the list. Entries that report a removal are skipped. An
   entry without the selected fields is a change of state and is skipped as well.
-  Whether a message moved into the folder counts as created is an open question
-  below.
+  A message moved into the folder counts as created, also when it left and came back.
 - **Address.** Graph returns full URLs for the next page. The reader keeps only
   the token in them and builds the address again under the configured root, so a
   cursor can never send a bearer token to another host.
@@ -265,15 +264,22 @@ database that ignores case would otherwise take two messages for one.
   it.
 - **Lost position.** `410 Gone` and `syncStateNotFound` give `Restart =
   CursorExpired`. Microsoft names that code only as an example, so any other
-  client error on a saved token, except one about sign-in, rights or waiting,
-  does the same. The time a position stays valid is not fixed.
+  client error on a saved token, except one about sign-in, rights, waiting or the
+  mailbox itself, does the same. The time a position stays valid is not fixed.
 - **`ReceivedSince`** is applied by the reader and not sent as a filter, because
   Graph returns at most 5,000 messages of a filtered delta query. The first
   round therefore walks the whole folder, and pages can be empty while `HasMore`
   is true.
-- **Bodies.** Graph gives one format for each request. The reader asks for HTML,
-  which Graph cleans by default, and derives no text from it: `Text` is set only
-  for a message that has no HTML.
+- **Bodies.** Graph gives one format for each request. The reader asks for none, so the
+  body comes in its own: asked for HTML, Graph would convert a text. It cleans HTML by
+  default, and the reader derives no text from it: `Text` is set only for a message that
+  has no HTML.
+- **A folder in the address protects nothing.** Graph opens a message through any folder,
+  so only `parentFolderId` of the answer counts. A well-known name such as `inbox` is
+  refused on the first page, since no message has it as `parentFolderId`.
+- **A message Graph cannot give.** After a second failure the reader asks without body
+  and headers, and then for the folder. When the folder answers, the message comes back
+  as `Incomplete`. A page of the list that fails is asked for again with one entry.
 - **Memory.** A JSON answer is read up to 8 MB. When a message is larger, the
   reader asks again without the body and sets `Incomplete`. The list of
   attachments is asked for without their content.
@@ -575,7 +581,8 @@ If nothing changes, a host with replies to handle writes all this itself.
 ## Unresolved questions
 
 Accepted on 2026-12-26 with the recommendation of each question below. The IMAP
-reader comes first. Only the Graph reader waits for the test of question 3.
+reader came first. Question 3 was tested on 2026-12-28 on a Microsoft 365 mailbox:
+`changeType=created` reports moved messages, and the Graph reader uses it.
 
 1. **Which reader first.** Recommended: IMAP, if certified mail is needed soon;
    Graph otherwise.

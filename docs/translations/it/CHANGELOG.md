@@ -312,9 +312,10 @@
   `AddTasselliImapMailboxReader` aggiunge il reader per i server IMAP: con TLS o con
   STARTTLS obbligatorio, solo verso indirizzi pubblici se l'host non dice altro, senza
   alcuna modifica alla casella e con limiti su tutto ciò che il server invia. La guida
-  "Leggere una casella collegata" mostra un job di importazione. Non c'è ancora un
-  reader per Graph. Note di aggiornamento: riguarda solo un host che ha scritto un
-  proprio reader. `IncomingMail` non c'è più, `MailboxReadRequest`,
+  "Leggere una casella collegata" mostra un job di importazione.
+  `AddTasselliGraphMailboxReader` aggiunge il reader per Microsoft 365, per una
+  connessione con il permesso dell'applicazione. Note di aggiornamento: riguarda solo un
+  host che ha scritto un proprio reader. `IncomingMail` non c'è più, `MailboxReadRequest`,
   `MailboxReadCursor`, `MailboxReadPage`, `MailboxItemKey` e `IMailboxReader` hanno
   una nuova forma, e un cursore salvato non è più valido. Un host che invia soltanto
   non vede cambiamenti.

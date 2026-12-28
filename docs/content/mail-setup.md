@@ -163,9 +163,9 @@ uncertainty instead of blindly resending. Follow Retry-After and your own
 reconciliation/idempotency policy. A stable MessageId supports correlation but is
 not a provider-guaranteed deduplication key.
 
-Reading a mailbox is separate from sending. Tasselli has a reader for IMAP, with
-attachments; the import job and the message store belong to your application, and
-there is no reader for Microsoft Graph yet. See
+Reading a mailbox is separate from sending. Tasselli has readers
+for Microsoft 365 and for IMAP, with attachments; the import job and the message store
+belong to your application. See
 [read a connected mailbox](doc:reading-mailboxes). A successful send does not show
 that a mailbox can be read.
 

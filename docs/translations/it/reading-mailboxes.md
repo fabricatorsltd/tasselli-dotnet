@@ -11,16 +11,20 @@ li conserva la tua applicazione: Tasselli non porta tabelle, job o schermate.
 - Non segna mai un messaggio come letto, non lo sposta e non lo cancella. La
   cartella è aperta in sola lettura, e un server che non lo conferma viene
   rifiutato. Le cancellazioni e gli spostamenti nella casella non sono segnalati.
-- C'è un reader per IMAP, in `Tasselli.Mailing.MailKit`. Non c'è ancora un reader
-  per Microsoft Graph.
+- C'è un reader per Microsoft 365, in `Tasselli.Mailing.MicrosoftGraph`, e uno per i
+  server IMAP, in `Tasselli.Mailing.MailKit`. Gmail non ha ancora un reader proprio.
 
 ## Configurazione
 
 ### Registra il reader
 
 ```csharp
+services.AddTasselliGraphMailboxReader();
 services.AddTasselliImapMailboxReader<ImportImapSettings>();
 ```
+
+Registra quelli che ti servono. Per Microsoft 365 continua con
+[la sua sezione](doc:reading-mailboxes#read-microsoft-365).
 
 `ImportImapSettings` è la tua `IImapConnectionSettingsSource`;
 l'[esempio più sotto](doc:reading-mailboxes#import-messages) ne contiene una.
@@ -28,7 +32,8 @@ Registri anche il tuo `IMailConnectionAuthority`, la stessa
 [autorità](doc:connected-mail#product-authority-and-credentials) usata per
 l'invio. Un host che non registra alcun reader non vede cambiamenti.
 
-Una connessione ha un solo provider. Una casella che invia via SMTP ha bisogno di
+Una connessione ha un solo provider. Una sola connessione di Microsoft 365 può sia
+inviare sia leggere. Una casella che invia via SMTP ha bisogno di
 una seconda connessione `MailProvider.Imap` per essere letta, e il collegamento
 tra le due lo tiene la tua applicazione.
 
@@ -60,6 +65,43 @@ cursore e di ogni identità, quindi non cambiare mai il modo in cui lo scrivi.
   `ReadableFolders`.
 - Su un host con database per tenant, ogni chiamata indica
   l'[indice del database](doc:connected-mail#database-index) della connessione.
+
+### Leggere Microsoft 365
+
+La connessione ha `MailProvider.MicrosoftGraph`, e `mailboxId` è l'indirizzo o l'object
+id della casella. Il token viene dal tuo `IMailAccessTokenSource`, con l'audience
+`MailTokenAudience.MicrosoftGraph`:
+[`AddTasselliGraphConnectionTokens`](doc:connected-mail#app-only-graph-tokens-for-each-connection)
+lo fornisce per `MailAuthentication.ApplicationOAuth`. Una [casella collegata con il
+consenso](doc:connecting-mailboxes) per ora può solo inviare.
+
+**Permesso.** Assegna all'applicazione il ruolo Exchange `Application Mail.Read` sulle
+caselle che può leggere, con i passaggi della
+[modalità A](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications).
+Non concedere anche `Mail.Read` in Microsoft Entra ID: i due si sommano, e quella
+concessione apre ogni casella della directory. `Mail.ReadBasic` non basta, perché esclude
+corpi e file.
+
+**Id delle cartelle.** Salva gli id restituiti da `ListFoldersAsync`. Un nome come `inbox`
+fallisce con `InvalidConfiguration`, perché i messaggi indicano la loro cartella con l'id.
+
+Che cosa cambia rispetto a IMAP:
+
+- Un messaggio conserva la sua identità quando passa a un'altra cartella. Uno che qualcuno
+  sposta nella cartella è elencato come uno nuovo, e di nuovo se è uscito e rientrato.
+- Il primo giro percorre tutta la cartella, anche con `ReceivedSince`: Tasselli esclude i
+  messaggi più vecchi, e le pagine possono essere vuote.
+- Un messaggio ha un corpo HTML o uno di testo, mai tutti e due. Graph toglie gli script
+  dall'HTML, ma questo non lo rende sicuro.
+- `OpenOriginalAsync` dà una forma generata da Graph, quindi una firma al suo interno può
+  non risultare valida.
+- Un allegato di tipo `Item` si scarica come iCalendar o vCard. Uno di tipo `Link` non si
+  scarica.
+- `Headers.IsAutomatic` è null per un messaggio senza header, come una bozza.
+- Non c'è un limite di connessioni per casella. Microsoft risponde `Throttled`, con
+  un'attesa, quando le richieste sono troppe.
+
+Le prossime due sezioni riguardano solo IMAP.
 
 ### Cifratura, porta e accesso
 
@@ -552,7 +594,7 @@ Una pagina con `Restart` non ha letto nulla e non ha `Next`.
 | --- | --- | --- |
 | `FolderReplaced` | Il server ha rinumerato la cartella; ogni identità è nuova | Legge da un giorno prima dell'inizio dell'ultimo giro completato, o dal primo limite |
 | `AccountChanged` | Sono cambiati host, porta o nome utente | Si ferma finché una persona non sceglie di nuovo `ReceivedSince` e azzera `Stopped` |
-| `CursorExpired` | Il server ha dimenticato la posizione; le identità restano | Rilegge tutto. Il reader IMAP non lo restituisce mai |
+| `CursorExpired` | Il server ha dimenticato la posizione; le identità restano | Rilegge tutto. Lo restituisce solo Microsoft 365 |
 
 Dopo `FolderReplaced`, i messaggi che hai già tornano con nuove identità. Un
 messaggio con una data vecchia spostato nella cartella dopo l'inizio di quel giro
@@ -582,13 +624,12 @@ una cartella che la connessione non può leggere. Il job lo salta.
 
 ### Errori
 
-Una `MailboxReadException` lascia valido il cursore salvato. Il job attende e
-riprova dopo `Unavailable` e `Throttled`, per `RetryAfter` quando c'è. Il server
-IMAP non indica un'attesa, quindi il job sceglie cinque minuti. Ogni altro errore
-richiede una persona: il job lo salva in `Failure` e non fa nulla finché non lo
-azzeri. Ripetere una password rifiutata può bloccare l'account. Azzera `Failure`
-anche quando qualcuno salva la connessione, perché una modifica durante
-un'esecuzione può finire in un errore.
+Una `MailboxReadException` lascia valido il cursore salvato. Il job attende e riprova
+dopo `Unavailable` e `Throttled`, per `RetryAfter` quando c'è. Un server IMAP non indica
+un'attesa, quindi il job sceglie cinque minuti. Ogni altro errore richiede una persona:
+il job lo salva in `Failure` e non fa nulla finché non lo azzeri. Ripetere una password
+rifiutata può bloccare l'account. Azzera `Failure` anche quando qualcuno salva la
+connessione, perché una modifica durante un'esecuzione può finire in un errore.
 
 ## Leggere contenuto e allegati
 
@@ -618,10 +659,10 @@ if (file is not null)
 ```
 
 `key` e `attachment` vengono da `Key` e `Content` salvati di un messaggio.
-`OpenOriginalAsync` restituisce i byte che il server conserva, necessari per la
+Con IMAP, `OpenOriginalAsync` restituisce i byte che il server conserva, necessari per la
 posta firmata. Tasselli non verifica alcuna firma.
 
-**Esegui sempre il dispose di un download.** Un nodo apre due connessioni per una
+**Esegui sempre il dispose di un download.** Con IMAP un nodo apre due connessioni per una
 connessione di casella, e solo una per un download, così intanto elenco e lettura
 vanno avanti. Apri un download alla volta: se uno resta aperto, il successivo aspetta
 e fallisce come `Unavailable`, anche quando lo apre la tua importazione. Un download
@@ -646,12 +687,13 @@ persona con una linea lenta terrebbe fermi gli altri download di quella casella.
 | Intestazioni di un messaggio | 256 KB, poi `Incomplete` |
 | Parti annidate di un messaggio | 30 livelli e 1.000 parti, poi `Incomplete` |
 | `maximumBytes` di un download | Da 1 a 150.000.000 |
-| Una chiamata | 30 secondi; il reader IMAP si ferma a 27, e dopo 22 inizia nuovo lavoro solo se non ha ancora nulla da restituire |
-| Risoluzione del nome e connessione | 10 secondi |
+| Una chiamata | 30 secondi; il reader IMAP si ferma a 27, e dopo 22 inizia nuovo lavoro solo se non ha ancora nulla da restituire; Microsoft 365 rinuncia al corpo dopo 15 e ai file dopo 25 |
+| Messaggio di Microsoft 365, senza i file | 8 MB, poi senza corpo e intestazioni, come `Incomplete` |
+| Risoluzione del nome e connessione, IMAP | 10 secondi |
 | Download | 30 secondi senza un byte, 10 minuti in tutto; poi la sua connessione viene chiusa |
-| Connessioni per un id di connessione e un database | 2 su ogni nodo, di cui 1 per i download |
+| Connessioni per un id di connessione e un database, IMAP | 2 su ogni nodo, di cui 1 per i download |
 
-## Che cosa può farti il server
+## Che cosa può farti un server IMAP
 
 Un server, o chi lo controlla, può:
 
@@ -702,6 +744,9 @@ backend di tracing.
 | --- | --- | --- |
 | `AccessDenied` | La cartella non è in `ReadableFolders`, manca la capability, o la tua autorità ha rifiutato | Controlla la connessione e l'autorità |
 | `InvalidConfiguration`, causa `Configuration` | Impostazioni incomplete, porta o indirizzo non ammessi, server senza `STARTTLS`, o cartella inesistente | Controlla le impostazioni e l'id della cartella |
+| `InvalidConfiguration` alla prima pagina di Microsoft 365 | La cartella è un nome come `inbox`, o non esiste | Usa un id di `ListFoldersAsync` |
+| `AccessDenied` con stato 403 | Microsoft nega all'applicazione questa casella | Controlla il ruolo e il suo ambito in Exchange; una modifica può richiedere fino a 2 ore |
+| `Rejected`, codice `ErrorInvalidUser` | Microsoft non conosce la casella | Controlla `MailboxId` |
 | `InvalidConfiguration`, senza causa | Il cursore o la chiave salvati appartengono a un'altra connessione, database, casella, cartella o account, o la tua autorità ha risposto da un altro database | Controlla che cosa è cambiato; azzera il cursore per rileggere |
 | `AuthenticationRequired` | Il server ha rifiutato l'accesso, anche per un limite sugli accessi, o non c'è un token OAuth valido | Cerca un limite sugli accessi, poi chiedi di nuovo la password o il consenso |
 | `Unavailable`, causa `Tls` | Il certificato non è valido per il nome, o la catena è incompleta | Correggi il certificato sul server |

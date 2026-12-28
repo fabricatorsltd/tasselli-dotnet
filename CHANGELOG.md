@@ -287,9 +287,10 @@
   `MailCapability.ListFolders`. `AddTasselliImapMailboxReader` adds the reader for
   IMAP servers: over TLS or a mandatory STARTTLS, to public addresses only unless the
   host says otherwise, without any change to the mailbox and with limits on everything
-  the server sends. The guide "Read a connected mailbox" shows an import job. There is
-  no reader for Graph yet. Upgrade notes: only a host that wrote its own reader is
-  affected. `IncomingMail` is gone, `MailboxReadRequest`, `MailboxReadCursor`,
+  the server sends. `AddTasselliGraphMailboxReader` adds the reader for Microsoft 365,
+  for a connection with the permission of the application. The guide "Read a connected
+  mailbox" shows an import job. Upgrade notes: only a host that wrote its own reader
+  is affected. `IncomingMail` is gone, `MailboxReadRequest`, `MailboxReadCursor`,
   `MailboxReadPage`, `MailboxItemKey` and `IMailboxReader` have new shapes, and a
   saved cursor is not valid any more. A host that only sends sees no change.
 - Add the recovery after a restore (RFC 0021), in the new packages `Tasselli.Recovery`

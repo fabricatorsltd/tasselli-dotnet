@@ -1267,13 +1267,12 @@ performed merely by service registration.
 
 `IMailboxReader` lists the new messages of a folder from a saved position, opens one
 message and streams its attachments or its original form. It never changes the mailbox.
-`AddTasselliImapMailboxReader<TSettings>()` registers the reader for IMAP servers.
-Tasselli has no reader for Graph yet, no background job and no message store: for another
-provider a host registers its own `IMailboxProviderReader` and calls
-`AddTasselliMailboxReader`. A second reader for one provider fails at start. Defined in
-RFC 0020.
-To set up the reader and import messages, follow
-[read a connected mailbox](doc:reading-mailboxes).
+`AddTasselliGraphMailboxReader()` registers the reader for Microsoft 365 and
+`AddTasselliImapMailboxReader<TSettings>()` the one for IMAP servers. Tasselli has no
+background job and no message store. For another provider a host registers its own
+`IMailboxProviderReader` and calls `AddTasselliMailboxReader`. A second reader for one
+provider fails at start. Defined in RFC 0020. To set up the reader and import messages,
+follow [read a connected mailbox](doc:reading-mailboxes).
 
 - **What may be read.** Reading needs `MailCapability.Read` and the exact folder ids in
   `MailConnection.ReadableFolders`. Without them nothing can be read;

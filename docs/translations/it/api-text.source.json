@@ -4716,5 +4716,8 @@
   "Registers the ITenantDatabaseRouter over the list and the contexts of TSource, for a host with a database for each tenant that keeps its own list of tenants, and the ITenantScope that refuses an unknown or a suspended tenant. Index 0 is the account database, opened with the IDbContextFactory of TAccount. Call it before the features that use the router. TSource is a singleton; one that you registered earlier is used. The host does not start while the list cannot be read. A host without a list of its own calls AddTasselliTenantDatabases, which also checks the identity of each database.",
   "Whose row it is, such as row => row.TenantId; null, the default, asks nothing, and logs a warning once when the entity has a TenantId that the key does not name. With it, a batch whose key also matches a row of another owner is refused with InvalidOperationException, and nothing is written.",
   "When the presented token ends; null when it was not read from a store.",
-  "When the key ends; null when it does not, or when the resolver does not say."
+  "When the key ends; null when it does not, or when the resolver does not say.",
+  "Trusted host configuration of the Graph reader; no connection can change it.",
+  "Accepts an http ServiceRoot on a loopback address, for tests.",
+  "Registers IMailboxReader for the connections of MailProvider.MicrosoftGraph. It needs an IMailAccessTokenSource and not AddTasselliGraphMail. The mailbox is never changed."
 ]

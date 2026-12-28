@@ -11,16 +11,21 @@ the messages: Tasselli brings no table, no job and no screen.
 - It never marks a message as read, moves it or deletes it. The folder is opened
   read-only, and a server that does not confirm that is refused. Deletions and
   moves in the mailbox are not reported.
-- There is a reader for IMAP, in `Tasselli.Mailing.MailKit`. There is no reader
-  for Microsoft Graph yet.
+- There is a reader for Microsoft 365, in `Tasselli.Mailing.MicrosoftGraph`, and
+  one for IMAP servers, in `Tasselli.Mailing.MailKit`. Gmail has no reader of its
+  own yet.
 
 ## Set it up
 
 ### Register the reader
 
 ```csharp
+services.AddTasselliGraphMailboxReader();
 services.AddTasselliImapMailboxReader<ImportImapSettings>();
 ```
+
+Register the ones you need. For Microsoft 365, continue with
+[its own section](doc:reading-mailboxes#read-microsoft-365).
 
 `ImportImapSettings` is your `IImapConnectionSettingsSource`; the
 [sample below](doc:reading-mailboxes#import-messages) has one. You also register
@@ -28,7 +33,8 @@ your `IMailConnectionAuthority`, the same
 [authority](doc:connected-mail#product-authority-and-credentials) that sending
 uses. A host that registers no reader sees no change.
 
-A connection has one provider. A mailbox that sends through SMTP needs a second
+A connection has one provider. One connection of Microsoft 365 can both send and
+read. A mailbox that sends through SMTP needs a second
 connection of `MailProvider.Imap` to be read, and your application links the two.
 
 ### Choose the folders
@@ -56,6 +62,43 @@ and identity, so never change how you write it.
 - An authority that compares snapshots has to compare `ReadableFolders` too.
 - On a host with tenant databases, every call names the
   [database index](doc:connected-mail#database-index) of the connection.
+
+### Read Microsoft 365
+
+The connection has `MailProvider.MicrosoftGraph`, and `mailboxId` is the address or the
+object id of the mailbox. The token comes from your `IMailAccessTokenSource`, with the
+audience `MailTokenAudience.MicrosoftGraph`:
+[`AddTasselliGraphConnectionTokens`](doc:connected-mail#app-only-graph-tokens-for-each-connection)
+supplies it for `MailAuthentication.ApplicationOAuth`. A [mailbox connected by
+consent](doc:connecting-mailboxes) can only send for now.
+
+**Permission.** Give the application the Exchange role `Application Mail.Read` over
+the mailboxes it may read, with the steps of
+[Mode A](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications).
+Do not grant `Mail.Read` in Microsoft Entra ID as well: the two add up, and that
+grant opens every mailbox of the directory. `Mail.ReadBasic` is not enough, since it
+leaves out bodies and files.
+
+**Folder ids.** Store the ids `ListFoldersAsync` returns. A name such as `inbox` fails
+with `InvalidConfiguration`, because messages name their folder by its id.
+
+What differs from IMAP:
+
+- A message keeps its identity when it moves to another folder. A message that someone
+  moves into the folder is listed like a new one, and again if it left and came back.
+- The first round walks the whole folder, also with `ReceivedSince`: Tasselli leaves
+  out the older messages, and pages can be empty.
+- A message has an HTML body or a text one, never both. Graph removes scripts from the
+  HTML, which does not make it safe.
+- `OpenOriginalAsync` gives a form that Graph generates, so a signature in it may not
+  verify.
+- An attachment of kind `Item` downloads as iCalendar or vCard. One of kind `Link` has
+  no download.
+- `Headers.IsAutomatic` is null for a message without headers, such as a draft.
+- There is no limit on connections for each mailbox. Microsoft answers `Throttled`,
+  with a wait, when there are too many requests.
+
+The next two sections are about IMAP only.
 
 ### Encryption, port and sign-in
 
@@ -137,7 +180,7 @@ A page with `Restart` read nothing and has no `Next`.
 | --- | --- | --- |
 | `FolderReplaced` | The server numbered the folder again; every identity is new | Reads from one day before the start of the last completed round, or from the first bound |
 | `AccountChanged` | Host, port or user name changed | Stops until a person chooses `ReceivedSince` again and clears `Stopped` |
-| `CursorExpired` | The server forgot the position; identities stay | Reads everything again. The IMAP reader never returns it |
+| `CursorExpired` | The server forgot the position; identities stay | Reads everything again. Only Microsoft 365 returns it |
 
 After `FolderReplaced`, messages you already have come back with new identities.
 A message with an old date that was moved into the folder since that round
@@ -168,7 +211,7 @@ a folder the connection may not read. The job skips it.
 
 A `MailboxReadException` leaves the saved cursor valid. The job waits and tries
 again after `Unavailable` and `Throttled`, for `RetryAfter` when there is one.
-The IMAP server names no wait, so the job picks five minutes. Every other failure
+An IMAP server names no wait, so the job picks five minutes. Every other failure
 needs a person: the job stores it in `Failure` and does nothing until you clear
 it. Repeating a refused password can lock the account. Clear `Failure` also when
 someone saves the connection, since a change during a run can end as a failure.
@@ -200,15 +243,15 @@ if (file is not null)
 }
 ```
 
-`key` and `attachment` come from the stored `Key` and `Content` of a message.
-`OpenOriginalAsync` gives the bytes the server stores, which you need for signed
-mail. Tasselli verifies no signature.
+`key` and `attachment` come from the stored `Key` and `Content` of a message. With IMAP,
+`OpenOriginalAsync` gives the bytes the server stores, which you need for signed mail.
+Tasselli verifies no signature.
 
-**Always dispose a download.** A node opens two connections for a mailbox
+**Always dispose a download.** With IMAP, a node opens two connections for a mailbox
 connection, and only one of them for a download, so that listing and reading go on
-meanwhile. Open one download at a time: with one left open, the next one waits and
-fails as `Unavailable`, also when your import opens it. A forgotten download ends by
-itself only after 10 minutes.
+meanwhile. Open one download at a time: with one left open, the next one waits and fails
+as `Unavailable`, also when your import opens it. A forgotten download ends by itself
+only after 10 minutes.
 
 **Copy the file to your own storage first**, then send it to the browser from
 there. A person with a slow line would otherwise hold back the other downloads of
@@ -230,12 +273,13 @@ that mailbox.
 | Headers of a message | 256 KB, then `Incomplete` |
 | Nested parts of a message | 30 levels and 1,000 parts, then `Incomplete` |
 | `maximumBytes` of a download | 1 to 150,000,000 |
-| One call | 30 seconds; the IMAP reader stops at 27, and after 22 only starts new work when it has nothing to return yet |
-| Resolving the name and connecting | 10 seconds |
+| One call | 30 seconds; the IMAP reader stops at 27, and after 22 only starts new work when it has nothing to return yet; Microsoft 365 leaves out the body after 15 and the files after 25 |
+| Message of Microsoft 365, without its files | 8 MB, then without body and headers, as `Incomplete` |
+| Resolving the name and connecting, IMAP | 10 seconds |
 | Download | 30 seconds without a byte, 10 minutes in all; then its connection is closed |
-| Connections for one connection id and database | 2 on each node, 1 of them for downloads |
+| Connections for one connection id and database, IMAP | 2 on each node, 1 of them for downloads |
 
-## What the server can do to you
+## What an IMAP server can do to you
 
 A server, or someone who controls it, can:
 
@@ -282,6 +326,9 @@ it. If you subscribe it, or every source, those names reach your tracing backend
 | --- | --- | --- |
 | `AccessDenied` | The folder is not in `ReadableFolders`, the capability is missing, or your authority refused | Check the connection and the authority |
 | `InvalidConfiguration`, cause `Configuration` | Settings are incomplete, the port or address is not allowed, the server has no `STARTTLS`, or the folder does not exist | Check the settings and the folder id |
+| `InvalidConfiguration` on the first page of Microsoft 365 | The folder is a name such as `inbox`, or it does not exist | Use an id of `ListFoldersAsync` |
+| `AccessDenied` with status 403 | Microsoft refuses the application this mailbox | Check the role and its scope in Exchange; a change can take up to 2 hours |
+| `Rejected`, code `ErrorInvalidUser` | Microsoft does not know the mailbox | Check `MailboxId` |
 | `InvalidConfiguration`, no cause | The saved cursor or key belongs to another connection, database, mailbox, folder or account, or your authority answered from another database | Check what changed; clear the cursor to read again |
 | `AuthenticationRequired` | The server refused the sign-in, for a limit on sign-ins too, or there is no valid OAuth token | Look for a sign-in limit, then ask for the password or consent again |
 | `Unavailable`, cause `Tls` | The certificate is not valid for the name, or the chain is incomplete | Fix the certificate on the server |

@@ -1376,12 +1376,12 @@ La sola registrazione dei servizi non esegue chiamate di rete.
 
 `IMailboxReader` elenca i nuovi messaggi di una cartella a partire da una posizione
 salvata, apre un messaggio e ne trasmette gli allegati o la forma originale. Non
-modifica mai la casella. `AddTasselliImapMailboxReader<TSettings>()` registra il reader
-per i server IMAP. Tasselli non ha ancora un reader per Graph, né un job in background o
-un archivio dei messaggi: per un altro provider un host registra il proprio
-`IMailboxProviderReader` e chiama `AddTasselliMailboxReader`. Un secondo reader per lo
-stesso provider fa fallire l'avvio. Definito nella RFC 0020.
-Per configurare il reader e importare i messaggi, segui
+modifica mai la casella. `AddTasselliGraphMailboxReader()` registra il reader per
+Microsoft 365 e `AddTasselliImapMailboxReader<TSettings>()` quello per i server IMAP.
+Tasselli non ha un job in background né un archivio dei messaggi. Per un altro provider
+un host registra il proprio `IMailboxProviderReader` e chiama
+`AddTasselliMailboxReader`. Un secondo reader per lo stesso provider fa fallire l'avvio.
+Definito nella RFC 0020. Per configurare il reader e importare i messaggi, segui
 [leggere una casella collegata](doc:reading-mailboxes).
 
 - **Che cosa si può leggere.** La lettura richiede `MailCapability.Read` e gli id esatti
