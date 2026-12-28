@@ -3,7 +3,7 @@ using System.Security.Claims;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Kernel.Security;
 
-namespace Tasselli.Mcp.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The binder of the guide `mcp`, "Scopes of a tool": change both together.
 public sealed class McpGuideScopesTests
