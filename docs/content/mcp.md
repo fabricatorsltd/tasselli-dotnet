@@ -25,25 +25,44 @@ required assurance and approvals. Discovery is not an authorization grant.
 ### Scopes of a tool
 
 `RequiredScopes` is part of the contract that a client reads. Tasselli checks it only
-when your `IMcpCallerBinder` says which scopes the caller holds. With an API
-credential each scope is a claim of its own:
+when your `IMcpCallerBinder` says which scopes the caller holds. Each scope of a
+credential or of an API key is a claim of its own, and the two use different claim types:
 
 ```csharp
 public Task<McpCaller> BindAsync(ClaimsPrincipal principal, CancellationToken ct) =>
     Task.FromResult(new McpCaller(principal, ScopeKeyOf(principal))
     {
-        GrantedScopes = principal.HasClaim(claim =>
-            claim.Type == CredentialHttpDefaults.IdClaim
-        )
-            ? [.. principal.FindAll("scope").Select(claim => claim.Value)]
-            : null,
+        GrantedScopes = ScopesOf(principal),
     });
+
+private static ImmutableArray<string>? ScopesOf(ClaimsPrincipal principal)
+{
+    bool Has(string type) => principal.HasClaim(claim => claim.Type == type);
+    ImmutableArray<string> Values(string type) =>
+        [.. principal.FindAll(type).Select(claim => claim.Value)];
+
+    // AddTasselliCredentialBearer: personal and service credentials.
+    if (Has(CredentialHttpDefaults.IdClaim))
+    {
+        return Values(CredentialHttpDefaults.ScopeClaim);
+    }
+    // The API keys of consumers.
+    if (Has(TasselliClaimTypes.KeyId))
+    {
+        return Values(TasselliClaimTypes.Scope);
+    }
+    // A session has no scopes. Any other caller is granted none.
+    return Has(InteractiveSessionDefaults.SessionIdClaim) ? null : [];
+}
 ```
 
 A tool whose `RequiredScopes` are not all in `GrantedScopes` is then left out of the
 search and answers `Mcp.ToolUnavailable` to a call; `IMcpToolAuthorization` still
-decides on the others. Without `GrantedScopes` the check is yours. For a caller that
-has no scopes, such as a session, leave it null, as here: an empty list means no scope at all.
+decides on the others. Null `GrantedScopes` means that nobody checked the scopes and
+the check is yours, so return null only for a kind of caller that has no scopes, a
+session here. Give every other caller a list: an empty one means no scope at all, and
+only the tools without `RequiredScopes` are left. Add a case for each other scheme that
+your endpoint accepts.
 
 ### Cost of a search
 

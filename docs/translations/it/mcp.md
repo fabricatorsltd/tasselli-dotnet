@@ -29,26 +29,44 @@ approvazioni. La discovery non è una concessione di autorizzazione.
 ### Scope di uno strumento
 
 `RequiredScopes` fa parte del contratto che un client legge. Tasselli lo controlla
-solo quando il tuo `IMcpCallerBinder` dice quali scope ha il chiamante. Con una
-credenziale API ogni scope è un claim a sé:
+solo quando il tuo `IMcpCallerBinder` dice quali scope ha il chiamante. Ogni scope di
+una credenziale o di una chiave API è un claim a sé, e le due usano tipi di claim diversi:
 
 ```csharp
 public Task<McpCaller> BindAsync(ClaimsPrincipal principal, CancellationToken ct) =>
     Task.FromResult(new McpCaller(principal, ScopeKeyOf(principal))
     {
-        GrantedScopes = principal.HasClaim(claim =>
-            claim.Type == CredentialHttpDefaults.IdClaim
-        )
-            ? [.. principal.FindAll("scope").Select(claim => claim.Value)]
-            : null,
+        GrantedScopes = ScopesOf(principal),
     });
+
+private static ImmutableArray<string>? ScopesOf(ClaimsPrincipal principal)
+{
+    bool Has(string type) => principal.HasClaim(claim => claim.Type == type);
+    ImmutableArray<string> Values(string type) =>
+        [.. principal.FindAll(type).Select(claim => claim.Value)];
+
+    // AddTasselliCredentialBearer: personal and service credentials.
+    if (Has(CredentialHttpDefaults.IdClaim))
+    {
+        return Values(CredentialHttpDefaults.ScopeClaim);
+    }
+    // The API keys of consumers.
+    if (Has(TasselliClaimTypes.KeyId))
+    {
+        return Values(TasselliClaimTypes.Scope);
+    }
+    // A session has no scopes. Any other caller is granted none.
+    return Has(InteractiveSessionDefaults.SessionIdClaim) ? null : [];
+}
 ```
 
 Uno strumento i cui `RequiredScopes` non sono tutti in `GrantedScopes` resta allora
 fuori dalla ricerca e risponde `Mcp.ToolUnavailable` a una chiamata; sugli altri
-decide ancora `IMcpToolAuthorization`. Senza `GrantedScopes` il controllo è tuo. Per
-un chiamante che non ha scope, come una sessione, lascialo null, come qui: un elenco
-vuoto significa nessuno scope.
+decide ancora `IMcpToolAuthorization`. `GrantedScopes` null significa che nessuno ha
+controllato gli scope e che il controllo è tuo, quindi restituisci null solo per un tipo
+di chiamante che non ha scope, qui una sessione. A ogni altro chiamante dai un elenco:
+vuoto significa nessuno scope, e restano solo gli strumenti senza `RequiredScopes`.
+Aggiungi un caso per ogni altro schema che il tuo endpoint accetta.
 
 ### Costo di una ricerca
 
