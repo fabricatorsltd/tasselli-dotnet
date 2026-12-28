@@ -1,3 +1,5 @@
+using System.Data.Common;
+using System.Transactions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Security;
 using Tasselli.Infrastructure.Security;
@@ -52,6 +54,46 @@ public sealed class ApiKeyManagerTests
             "[REDACTED]",
             first.Value.ToString(),
             StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task A_key_that_keeps_losing_the_race_gets_a_named_error()
+    {
+        DateTimeOffset now = new(2026, 8, 31, 12, 0, 0, TimeSpan.Zero);
+        FakeStore store = new(new ApiConsumer("mirror", "Mirror", ["read"]))
+        {
+            AddFailure = new InvalidOperationException(
+                "commit",
+                new SerializationFailure()
+            ),
+        };
+        RecordingInvalidator invalidator = new();
+        ApiKeyManager manager = CreateManager(store, invalidator, now);
+
+        Result<IssuedApiKey> lost = await manager.IssueAsync(
+            "mirror",
+            "mirror",
+            now.AddDays(30)
+        );
+
+        Assert.Equal("ApiKeys.IssuedConcurrently", lost.Error.Code);
+        Assert.Equal(ErrorType.Conflict, lost.Error.Type);
+        Assert.Equal(0, invalidator.Count);
+
+        // Only the host can repeat its own transaction.
+        using (
+            new TransactionScope(TransactionScopeAsyncFlowOption.Enabled)
+        )
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                manager.IssueAsync("mirror", "mirror", now.AddDays(30))
+            );
+        }
+
+        store.AddFailure = new InvalidOperationException("other");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            manager.IssueAsync("mirror", "mirror", now.AddDays(30))
         );
     }
 
@@ -181,6 +223,8 @@ public sealed class ApiKeyManagerTests
     {
         public List<ApiKeyRecord> Keys { get; } = [];
 
+        public Exception? AddFailure { get; set; }
+
         public Task<ApiConsumer?> GetConsumerAsync(
             string consumerId,
             CancellationToken cancellationToken = default
@@ -217,6 +261,11 @@ public sealed class ApiKeyManagerTests
             CancellationToken cancellationToken = default
         )
         {
+            if (AddFailure is not null)
+            {
+                return Task.FromException<bool>(AddFailure);
+            }
+
             int active = Keys.Count(candidate =>
                 candidate.RevokedUtc is null && candidate.ExpiresUtc > nowUtc
             );
@@ -255,5 +304,10 @@ public sealed class ApiKeyManagerTests
             IReadOnlyDictionary<string, DateTimeOffset> observations,
             CancellationToken cancellationToken = default
         ) => Task.CompletedTask;
+    }
+
+    private sealed class SerializationFailure : DbException
+    {
+        public override string SqlState => "40001";
     }
 }

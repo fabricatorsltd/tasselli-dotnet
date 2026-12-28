@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Tasselli.Application.Security;
+using Tasselli.Infrastructure.Security.Persistence;
 using Tasselli.Kernel.Common;
 
 namespace Tasselli.Infrastructure.Security;
@@ -65,11 +66,23 @@ public sealed class ApiKeyManager(
             nowUtc,
             expiresUtc);
 
-        bool added = await store.TryAddKeyAsync(
-            record,
-            options.MaximumActiveKeysPerConsumer,
-            nowUtc,
-            cancellationToken);
+        bool added;
+        try
+        {
+            added = await store.TryAddKeyAsync(
+                record,
+                options.MaximumActiveKeysPerConsumer,
+                nowUtc,
+                cancellationToken);
+        }
+        catch (Exception error) when (ApiKeyRace.Lost(error))
+        {
+            return Result.Failure<IssuedApiKey>(
+                Error.Conflict(
+                    "ApiKeys.IssuedConcurrently",
+                    "Too many keys are being issued for this consumer at once. Nothing was created: try again."));
+        }
+
         if (!added)
         {
             return Result.Failure<IssuedApiKey>(

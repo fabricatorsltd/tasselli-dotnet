@@ -13,7 +13,7 @@ public sealed class EfApiConsumerStore<TContext>(
     where TContext : DbContext
 {
     // For keys of one consumer added at once: all but one of them lose and count again.
-    private const int AddKeyAttempts = 5;
+    private const int AddKeyAttempts = 8;
 
     public async Task<ApiConsumer?> GetConsumerAsync(
         string consumerId,
@@ -72,10 +72,11 @@ public sealed class EfApiConsumerStore<TContext>(
                 return await AddKeyOnceAsync(key, maximumActiveKeys, nowUtc, cancellationToken);
             }
             catch (Exception error) when (attempt < AddKeyAttempts
-                && Transaction.Current is null
-                && LostToAnother(error))
+                && error is not RetryLimitExceededException // The strategy of the host has already waited.
+                && ApiKeyRace.Lost(error))
             {
                 // Rolled back: the next attempt sees the key that won.
+                await ApiKeyRace.WaitAsync(attempt, cancellationToken);
             }
         }
     }
@@ -192,21 +193,6 @@ public sealed class EfApiConsumerStore<TContext>(
         await context.SaveChangesAsync(cancellationToken);
         transaction.Complete();
         return true;
-    }
-
-    // PostgreSQL reports a serialization failure or a deadlock, often only at the commit. The
-    // transaction scope then wraps it, and an execution strategy does not look inside.
-    private static bool LostToAnother(Exception? error)
-    {
-        for (; error is not null; error = error.InnerException)
-        {
-            if (error is DbException { SqlState: "40001" or "40P01" })
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     // SQL Server keeps the level of a transaction on the pooled connection, and the next

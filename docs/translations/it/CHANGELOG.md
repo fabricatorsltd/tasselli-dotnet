@@ -857,8 +857,11 @@
   lasciano più la connessione del pool a `SERIALIZABLE`, dove le letture successive
   dell'host potevano tenere più lock del necessario.
 - Su PostgreSQL le chiavi API create nello stesso momento per un consumatore non falliscono
-  più con un errore del database: quelle che perdono vengono ritentate e ricevono
-  `ApiKeys.ActiveKeyLimitReached` quando non c'è più posto.
+  più con un errore del database: quelle che perdono aspettano un momento, vengono ritentate
+  e ricevono `ApiKeys.ActiveKeyLimitReached` quando non c'è più posto. Se perdono tutti i
+  tentativi, `IApiKeyManager.IssueAsync` non crea nulla e risponde con il nuovo conflitto
+  `ApiKeys.IssuedConcurrently`: basta riprovare. Dentro un `TransactionScope` dell'host
+  l'errore arriva ancora all'host, che ripete la propria transazione.
 
 ## 0.39.2 (2026-12-24)
 

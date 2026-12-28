@@ -19,14 +19,25 @@ public sealed class ApiKeyStoreIsolationTests
     // The count and the insert are still one serializable transaction.
     // The ones that lose count again and find the limit reached.
     [PostgresFact, Trait("Category", "Postgres")]
-    public Task ServerConcurrentKeysNeverPassTheLimit() => RaceAsync(true);
+    public Task ServerConcurrentKeysNeverPassTheLimit() =>
+        RaceAsync(true, 6, 1);
 
     // SQL Server names a deadlock only to the strategy of the host.
+    // Many at once need the wait between two attempts.
     [PostgresFact, Trait("Category", "Postgres")]
-    public Task ServerConcurrentKeysNeedNoRetryingStrategyOnPostgreSql() =>
-        TestServer.UsesSqlServer ? Task.CompletedTask : RaceAsync(false);
+    public async Task ServerConcurrentKeysNeedNoRetryingStrategyOnPostgreSql()
+    {
+        if (TestServer.UsesSqlServer)
+        {
+            return;
+        }
 
-    private static async Task RaceAsync(bool retry)
+        await RaceAsync(false, 6, 1);
+        await RaceAsync(false, 12, 100);
+        await RaceAsync(false, 20, 2);
+    }
+
+    private static async Task RaceAsync(bool retry, int keys, int limit)
     {
         var builder = new DbContextOptionsBuilder<KeyContext>();
         TestServer.Use(builder, "keys", retry: retry);
@@ -45,19 +56,23 @@ public sealed class ApiKeyStoreIsolationTests
                 );
                 bool[] added = await Task.WhenAll(
                     Enumerable
-                        .Range(0, 6)
+                        .Range(0, keys)
                         .Select(index =>
                             Task.Run(() =>
                                 store.TryAddKeyAsync(
                                     Key($"key-{round}-{index}", now, consumer),
-                                    1,
+                                    limit,
                                     now
                                 )
                             )
                         )
                 );
-                Assert.Single(added, one => one);
-                Assert.Single(await store.GetKeysAsync(consumer));
+                int expected = Math.Min(keys, limit);
+                Assert.Equal(expected, added.Count(one => one));
+                Assert.Equal(
+                    expected,
+                    (await store.GetKeysAsync(consumer)).Count
+                );
             }
         }
         finally

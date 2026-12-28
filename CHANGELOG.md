@@ -771,8 +771,11 @@
   pooled connection at `SERIALIZABLE`, where later reads of the host could hold more locks
   than they need.
 - On PostgreSQL, API keys created at the same moment for one consumer no longer fail with a
-  database error: the ones that lose are tried again, and get
-  `ApiKeys.ActiveKeyLimitReached` when no room is left.
+  database error: the ones that lose wait a moment and are tried again, and get
+  `ApiKeys.ActiveKeyLimitReached` when no room is left. When every attempt loses,
+  `IApiKeyManager.IssueAsync` creates nothing and answers the new conflict
+  `ApiKeys.IssuedConcurrently`; try again. Inside a `TransactionScope` of the host the
+  error still reaches the host, which repeats its own transaction.
 
 ## 0.39.2 (2026-12-24)
 
