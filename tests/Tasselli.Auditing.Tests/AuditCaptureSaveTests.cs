@@ -56,6 +56,8 @@ public sealed class AuditCaptureSaveTests
     [InlineData("conflict", true)]
     [InlineData("entries", false)]
     [InlineData("entries", true)]
+    [InlineData("unaccepted", false)]
+    [InlineData("unaccepted", true)]
     public Task ASaveAfterAFailedOneIsRefusedInTheSameTransaction(
         string failure,
         bool savepoint
@@ -67,7 +69,16 @@ public sealed class AuditCaptureSaveTests
         await SaveAfterAFailure(true, "refusal", false);
         await SaveAfterAFailure(true, "refusal", true);
         await SaveAfterAFailure(true, "entries", false);
+        await SaveAfterAFailure(true, "unaccepted", false);
     }
+
+    [Fact]
+    public Task ARecordSavedWithoutAcceptingItIsNotInsertedTwice() =>
+        SaveUnaccepted(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresARecordSavedWithoutAcceptingItIsNotInsertedTwice() =>
+        SaveUnaccepted(server: true);
 
     // EF Core does not call the interceptors for a save that one of them
     // refuses before it begins.
@@ -214,6 +225,7 @@ public sealed class AuditCaptureSaveTests
                 true
             ),
             "conflict" => With(f, new SaveAgain(Conflict), true),
+            "unaccepted" => With(f, new Nothing(), false),
             _ => With(f, new RefuseEntries(), false),
         };
         using (f.Scope.RunAs(AuditFixture.Staff))
@@ -227,7 +239,7 @@ public sealed class AuditCaptureSaveTests
                 await transaction.CreateSavepointAsync("before");
                 db.Add(new AuditCounter { Name = "C-1" });
                 await Assert.ThrowsAnyAsync<Exception>(() =>
-                    db.SaveChangesAsync()
+                    db.SaveChangesAsync(failure != "unaccepted")
                 );
                 if (savepoint)
                 {
@@ -255,6 +267,41 @@ public sealed class AuditCaptureSaveTests
         }
         AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
         Assert.Contains("B-1", entry.Payload, StringComparison.Ordinal);
+    }
+
+    // The key comes from the database, and the tracker still calls the record
+    // new: a second save would insert it again, with one entry for two rows.
+    private static async Task SaveUnaccepted(bool server)
+    {
+        await using var f = new AuditFixture(server);
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            await using (
+                IDbContextTransaction transaction =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                db.Add(new AuditCounter { Name = "C-1" });
+                foreach (bool accept in new[] { false, true })
+                {
+                    await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        db.SaveChangesAsync(accept)
+                    );
+                }
+                await transaction.RollbackAsync();
+            }
+            Assert.Empty(await f.EntriesAsync());
+
+            // The rollback ends the refusal.
+            await using IDbContextTransaction again =
+                await db.Database.BeginTransactionAsync();
+            await db.SaveChangesAsync();
+            await again.CommitAsync();
+            Assert.Equal(1, await db.Set<AuditCounter>().CountAsync());
+        }
+        Assert.Single(await f.EntriesAsync());
     }
 
     // The interceptor goes on without its save, also after a second attempt.
@@ -449,6 +496,8 @@ public sealed class AuditCaptureSaveTests
                 ? throw new InvalidOperationException("Refused.")
                 : ValueTask.FromResult(result);
     }
+
+    private sealed class Nothing : SaveChangesInterceptor;
 
     // Fails the save of the entries, once.
     private sealed class RefuseEntries : SaveChangesInterceptor

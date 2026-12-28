@@ -348,7 +348,7 @@ work in `CreateExecutionStrategy().ExecuteAsync` when your provider retries.
 The entry of such an entity is written when its save completes. An interceptor that
 calls `SaveChanges` again in `SavedChanges` must therefore run after the audit one:
 register it later. Before that, its save throws an `InvalidOperationException`. When a
-save fails after the insert, roll back the whole transaction, not to a savepoint: until
+save fails after the insert, or does not accept its changes, roll back the whole transaction, not to a savepoint: until
 then every other save of that context in it is refused. Do not commit it.
 
 ## Give each change a reason

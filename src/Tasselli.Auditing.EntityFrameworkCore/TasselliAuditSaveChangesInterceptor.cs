@@ -452,7 +452,11 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             )
         )
         {
-            state.Deferred.Clear();
+            // The rows are in the transaction without their entries: its next
+            // save is refused, whatever the tracker says of them.
+            state.Inserted.UnionWith(
+                state.Deferred.Select(item => item.Root.Entry.Entity)
+            );
             throw new InvalidOperationException(
                 "Audited records with store-generated keys need SaveChanges with acceptAllChangesOnSuccess; the entry save would insert them again."
             );

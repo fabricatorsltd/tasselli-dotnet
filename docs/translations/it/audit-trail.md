@@ -376,7 +376,8 @@ transazione e sono la scelta consigliata. Racchiudi l'unità di lavoro in
 La voce di un'entità di questo tipo è scritta quando il suo salvataggio finisce. Un
 interceptor che chiama di nuovo `SaveChanges` in `SavedChanges` deve quindi girare dopo
 quello dell'audit: registralo più tardi. Prima di allora il suo salvataggio lancia
-`InvalidOperationException`. Quando un salvataggio fallisce dopo l'inserimento, annulla
+`InvalidOperationException`. Quando un salvataggio fallisce dopo l'inserimento, o non
+accetta le sue modifiche, annulla
 l'intera transazione, non fino a un savepoint: fino ad allora ogni altro salvataggio di
 quel contesto al suo interno è rifiutato. Non farne il commit.
 
