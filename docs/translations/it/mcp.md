@@ -103,6 +103,7 @@ app.Use((http, next) =>
     }
     return next(http);
 });
+app.UseRateLimiter(); // after UseRouting, or the policy does not apply
 app.MapTasselliMcp("/mcp", "mcp").RequireRateLimiting("mcp");
 ```
 

@@ -40,6 +40,9 @@ app.UseAntiforgeryEnforcement();
 
 Place authentication before rate limiting instead if a product uses authenticated-user
 partitions; IP resolution must still precede both. Register the rate-limit policies in DI.
+A route only declares its policy: without `UseRateLimiter`, or with it before `UseRouting`,
+there is no limit. The Tasselli routes then log a warning, once per policy, in the category
+`Tasselli.RateLimiting`; a route of your own does not.
 The examples require the usual ASP.NET Core namespaces, `System.Net` and
 `Tasselli.Kernel.AspNetCore`.
 

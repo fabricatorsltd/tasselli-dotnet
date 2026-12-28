@@ -61,7 +61,7 @@ public static partial class PresenceEndpoints
         }
         RouteGroupBuilder group = endpoints.MapGroup(prefix);
         group.RequireAuthorization(authorizationPolicy);
-        group.RequireRateLimiting(rateLimitPolicy);
+        group.RequireDeclaredRateLimit(rateLimitPolicy);
         group.MapPost(
             "/{type}/{id}/beat",
             (HttpContext http, string type, string id, IPresence presence) =>

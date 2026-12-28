@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Tasselli.Application.Notifications;
+using Tasselli.Kernel.AspNetCore;
 
 namespace Tasselli.Notifications.AspNetCore;
 
@@ -98,7 +99,7 @@ public static partial class NotificationUnsubscribeEndpoints
         );
         group.AllowAnonymous();
         group.DisableAntiforgery();
-        group.RequireRateLimiting(rateLimitPolicy);
+        group.RequireDeclaredRateLimit(rateLimitPolicy);
         group.MapPost(TokenSegment, PostAsync);
         group.MapGet(
             TokenSegment,

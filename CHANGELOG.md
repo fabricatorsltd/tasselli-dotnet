@@ -748,6 +748,8 @@
 - The start fails when `AddTasselliIdentity` would undo a password setting made before it.
   Upgrade notes: move the settings that the error names to
   `TasselliIdentityOptions.Password`.
+- The Tasselli routes with a rate limiting policy log a warning, once per policy, when
+  they are served without `UseRateLimiter`. Upgrade notes: call it after `UseRouting`.
 
 ## 0.39.2 (2026-12-24)
 

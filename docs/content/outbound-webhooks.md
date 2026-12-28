@@ -1196,6 +1196,7 @@ a scope's webhooks.
 ```csharp
 builder.Services.AddScoped<IWebhookAccess, TenantAdminWebhookAccess>();
 
+app.UseRateLimiter(); // after UseRouting, or the policy does not apply
 WebhookRoutes routes = app.MapTasselliWebhooks("/webhooks", "tenant-admin", "webhooks");
 ```
 

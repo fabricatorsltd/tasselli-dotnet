@@ -154,7 +154,7 @@ public static class AuditEntryEndpoints
         RouteGroupBuilder group = endpoints.MapGroup(options.Prefix);
         RouteGroupBuilder reads = group.MapGroup("/records/entries");
         reads.RequireTasselliPermission(options.ReadPermission);
-        reads.RequireRateLimiting(options.ReadRateLimitPolicy);
+        reads.RequireDeclaredRateLimit(options.ReadRateLimitPolicy);
         reads.MapGet("", (HttpContext http, string partition) =>
             ListAsync(http, options, partition, reveal: false)
         );
@@ -167,7 +167,7 @@ public static class AuditEntryEndpoints
         RouteGroupBuilder reveals = group.MapGroup("/records/entries");
         reveals.RequireTasselliPermission(options.ReadPermission);
         reveals.RequireTasselliPermission(options.RevealPermission);
-        reveals.RequireRateLimiting(options.RevealRateLimitPolicy);
+        reveals.RequireDeclaredRateLimit(options.RevealRateLimitPolicy);
         options.RequireStepUp(reveals);
         // Per request, on what the assurance wrapper enforced rather than on
         // what the endpoint declares: a convention added after mapping, or a

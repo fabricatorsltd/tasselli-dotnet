@@ -61,7 +61,7 @@ public static partial class UsageEndpoints
         }
         RouteGroupBuilder group = endpoints.MapGroup(prefix);
         group.RequireAuthorization(authorizationPolicy);
-        group.RequireRateLimiting(rateLimitPolicy);
+        group.RequireDeclaredRateLimit(rateLimitPolicy);
         group.MapPost(
             "/events",
             (Delegate)(

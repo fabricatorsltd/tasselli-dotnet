@@ -2,7 +2,6 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Auditing;
@@ -153,7 +152,7 @@ public static class AuditExportEndpoints
                         "The audit routes require an enforced step-up assurance requirement."
                     )
         );
-        group
+        RouteHandlerBuilder export = group
             .MapGet(
                 "/{stream}/export",
                 async (
@@ -287,19 +286,13 @@ public static class AuditExportEndpoints
                     return Results.Empty;
                 }
             )
-            .RequireTasselliPermission(options.ExportPermission)
-            .WithMetadata(
-                string.IsNullOrWhiteSpace(
-                    options.ProtectedExportRateLimitPolicy
-                )
-                    ? []
-                    :
-                    [
-                        new EnableRateLimitingAttribute(
-                            options.ProtectedExportRateLimitPolicy
-                        ),
-                    ]
+            .RequireTasselliPermission(options.ExportPermission);
+        if (!string.IsNullOrWhiteSpace(options.ProtectedExportRateLimitPolicy))
+        {
+            export.RequireDeclaredRateLimit(
+                options.ProtectedExportRateLimitPolicy
             );
+        }
         group
             .MapPost(
                 "/{stream}/verify",

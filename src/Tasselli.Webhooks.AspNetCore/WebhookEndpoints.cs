@@ -112,7 +112,7 @@ public static class WebhookEndpoints
             : Shape;
         RouteGroupBuilder group = endpoints.MapGroup(prefix);
         group.RequireAuthorization(authorizationPolicy);
-        group.RequireRateLimiting(rateLimitPolicy);
+        group.RequireDeclaredRateLimit(rateLimitPolicy);
         RouteGroupBuilder changes = group.MapGroup("");
 
         group.MapGet(

@@ -95,7 +95,7 @@ public static class WorkflowEndpoints
         }
         RouteGroupBuilder group = endpoints.MapGroup(prefix);
         group.RequireAuthorization(authorizationPolicy);
-        group.RequireRateLimiting(rateLimitPolicy);
+        group.RequireDeclaredRateLimit(rateLimitPolicy);
 
         group.MapGet(
             "/kinds",

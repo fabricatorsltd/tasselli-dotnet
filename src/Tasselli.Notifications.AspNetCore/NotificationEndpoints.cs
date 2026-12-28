@@ -68,7 +68,7 @@ public static class NotificationEndpoints
         }
         RouteGroupBuilder group = endpoints.MapGroup(prefix);
         group.RequireAuthorization(authorizationPolicy);
-        group.RequireRateLimiting(rateLimitPolicy);
+        group.RequireDeclaredRateLimit(rateLimitPolicy);
         group.MapGet("", (HttpContext http, INotificationInbox inbox) =>
             HandleAsync(http, async () =>
             {

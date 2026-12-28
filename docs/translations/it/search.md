@@ -63,6 +63,7 @@ builder.Services.AddScoped<ISearchProviderScopeInitializer, TenantScopeInitializ
 builder.Services.AddScoped<ISearchProviderAvailability, ConnectorAvailability>(); // optional
 builder.Services.AddTasselliSearchInterpreter<InvoiceNumberInterpreter>();
 
+app.UseRateLimiter(); // after UseRouting, or the policy does not apply
 app.MapTasselliSearch("/search", "app-user", "search"); // a policy partitioned per session
 ```
 

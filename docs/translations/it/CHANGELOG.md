@@ -829,6 +829,9 @@
 - L'avvio fallisce quando `AddTasselliIdentity` annullerebbe un'impostazione delle password
   fatta prima. Note di aggiornamento: sposta le impostazioni indicate dall'errore in
   `TasselliIdentityOptions.Password`.
+- Le route di Tasselli con una policy di rate limiting registrano un avviso, una volta per
+  policy, quando vengono servite senza `UseRateLimiter`. Note di aggiornamento: chiamalo
+  dopo `UseRouting`.
 
 ## 0.39.2 (2026-12-24)
 

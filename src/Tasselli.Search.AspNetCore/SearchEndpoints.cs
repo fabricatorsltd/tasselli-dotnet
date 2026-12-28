@@ -57,7 +57,7 @@ public static partial class SearchEndpoints
         }
         RouteGroupBuilder group = endpoints.MapGroup(prefix);
         group.RequireAuthorization(authorizationPolicy);
-        group.RequireRateLimiting(rateLimitPolicy);
+        group.RequireDeclaredRateLimit(rateLimitPolicy);
         group.MapPost("", (Delegate)((HttpContext http) => HandleAsync(http)));
         return group;
     }
