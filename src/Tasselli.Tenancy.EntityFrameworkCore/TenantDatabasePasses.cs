@@ -304,7 +304,8 @@ public sealed class TenantDatabasePasses
                 TenantDatabase? database in _router.AllAsync(cancellationToken)
             )
             {
-                if (database is null || database.Index < 0)
+                // One left out has its passes too, and each one fails.
+                if (database is null or { Index: < 0, LeftOut: false })
                 {
                     invalid = "a null or negative index";
                     break;

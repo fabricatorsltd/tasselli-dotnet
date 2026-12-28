@@ -95,14 +95,17 @@ internal sealed class HostTenantRouter<TAccount> : ITenantDatabaseRouter
                 : null,
         };
 
+    public IReadOnlyList<TenantDatabase> LeftOut => _list.Last?.LeftOut ?? [];
+
     // Always from a new read: an erasure must not miss a database that was
-    // added on another node.
+    // added on another node. The rows left out come last, and fail when they
+    // are opened: without them the work would look complete.
     public async IAsyncEnumerable<TenantDatabase> AllAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken
     )
     {
         HostTenantSnapshot read = await _list.ReadAsync(cancellationToken);
-        foreach (TenantDatabase database in read.Databases)
+        foreach (TenantDatabase database in read.Databases.Concat(read.LeftOut))
         {
             yield return database;
         }
@@ -232,12 +235,14 @@ internal sealed class HostTenantRouter<TAccount> : ITenantDatabaseRouter
     }
 
     // From the last list, however old: what the work needs is checked when it
-    // runs, and an outage does not look like a suspension.
+    // runs, and an outage or a row left out does not look like a suspension.
     public bool AcceptsDispatch(TenantDatabase database)
     {
         ArgumentNullException.ThrowIfNull(database);
         return database.Index == 0
-            || _list.Last?.Of(database.Index) is { Suspended: false };
+            || _list.Last?.Of(database.Index)
+                is { LeftOut: true }
+                    or { Entry.Suspended: false };
     }
 
     public bool HasPrincipal(TenantDatabaseAccess access) =>
@@ -256,8 +261,9 @@ internal sealed class HostTenantRouter<TAccount> : ITenantDatabaseRouter
     public string? FaultOf(TenantDatabase database, TenantDatabaseAccess access)
     {
         ArgumentNullException.ThrowIfNull(database);
-        return database.Index != 0 && _list.Last?.Of(database.Index) is null
-            ? ""
+        HostTenantMatch match = _list.Last?.Of(database.Index) ?? default;
+        return match.LeftOut ? "left-out"
+            : database.Index != 0 && match.Entry is null ? ""
             : _faults.GetValueOrDefault(
                 (database.Index, access),
                 "unreachable"

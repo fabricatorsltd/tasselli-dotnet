@@ -66,6 +66,11 @@ internal sealed class TenantDatabaseStartCheck(IServiceProvider services)
                     "The tenant database router listed a null database."
                 );
             }
+            // The health check and the log report it; the others can work.
+            if (database.LeftOut)
+            {
+                continue;
+            }
             if (database.Index < 0)
             {
                 throw new InvalidOperationException(

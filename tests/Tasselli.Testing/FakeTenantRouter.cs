@@ -24,6 +24,8 @@ internal sealed class FakeTenantRouter : ITenantDatabaseRouter
     public TenantListState ListState =>
         _inner?.ListState ?? TenantListState.Fixed;
 
+    public IReadOnlyList<TenantDatabase> LeftOut => _inner?.LeftOut ?? [];
+
     public int Listings => Volatile.Read(ref _listings);
 
     public int IndexQueries => Volatile.Read(ref _indexQueries);

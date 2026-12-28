@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -16,6 +17,7 @@ using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Infrastructure.Idempotency;
 using Tasselli.Infrastructure.Mailing;
+using Tasselli.Infrastructure.Notifications;
 using Tasselli.Mailing;
 using Tasselli.Security.DataProtection;
 using Tasselli.Templating.Scriban;
@@ -27,23 +29,67 @@ namespace Tasselli.Integrations.Tests;
 public sealed class TenantDatabaseSourceTests
 {
     private static readonly CancellationToken None = CancellationToken.None;
+    private static readonly string[] ErasedStores =
+    [
+        "idempotency_requests",
+        "mail",
+        "notifications",
+    ];
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
-    public static TheoryData<string, string> BrokenLists =>
+    // The row beside a good one, of index 2, the rule it breaks and the
+    // databases that work over every database finds broken.
+    public static TheoryData<string, string, short[]> BrokenRows =>
         new()
         {
-            { "null", "The list is null" },
-            { "null entry", "is null" },
-            { "zero", "index 0" },
-            { "negative", "Index -3 is negative" },
-            { "index twice", "Index 2 is listed twice" },
-            { "id twice", "of index 3 is listed twice" },
-            { "case", "of index 3 is listed twice" },
-            { "trailing space", "of index 3 is listed twice" },
-            { "blank", "of index 3 is not valid" },
-            { "control", "of index 3 is not valid" },
-            { "long", "of index 3 is not valid" },
-            { "null id", "of index 3 is not valid" },
+            { "null entry", "is null", [-1] },
+            { "zero", "index 0", [-1] },
+            { "negative", "Index -3 is negative", [-1] },
+            { "blank", "of index 3 is not valid", [3] },
+            { "control", "of index 3 is not valid", [3] },
+            { "long", "of index 3 is not valid", [3] },
+            { "null id", "of index 3 is not valid", [3] },
+        };
+
+    // Two rows that no rule can choose between while both are new.
+    public static TheoryData<string, string, string, short[], short[]> Pairs =>
+        new()
+        {
+            {
+                "index twice",
+                "Index 2 is listed twice",
+                "Index 2 belonged to another tenant",
+                [2],
+                [-1]
+            },
+            {
+                "row twice",
+                "Index 2 is listed twice",
+                "Index 2 is listed twice",
+                [2],
+                [-1]
+            },
+            {
+                "id twice",
+                "of index 3 is listed twice",
+                "of index 3 had index 2 before",
+                [2, 3],
+                [3]
+            },
+            {
+                "case",
+                "of index 3 is listed twice",
+                "of index 3 had index 2 before",
+                [2, 3],
+                [3]
+            },
+            {
+                "trailing space",
+                "of index 3 is listed twice",
+                "of index 3 had index 2 before",
+                [2, 3],
+                [3]
+            },
         };
 
     [Fact]
@@ -215,67 +261,317 @@ public sealed class TenantDatabaseSourceTests
         await ThrowsUnavailableAsync(() => host.StartAsync());
     }
 
+    [Fact]
+    public async Task A_null_list_is_a_failed_read()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(false);
+        host.Listed = () => null;
+        await Assert.ThrowsAsync<HostTenantListException>(() =>
+            host.StartAsync()
+        );
+
+        host.Listed = () => [new("a", 1)];
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+        host.Listed = () => null;
+        await Assert.ThrowsAsync<HostTenantListException>(() =>
+            IndexesAsync(router)
+        );
+        Assert.Equal(TenantListState.Unread, router.ListState);
+        Assert.Equal((short)1, (await router.ForTenantAsync("a", None))?.Index);
+    }
+
     [Theory]
-    [MemberData(nameof(BrokenLists))]
-    public async Task A_list_that_breaks_a_rule_is_refused_at_every_read(
+    [MemberData(nameof(BrokenRows))]
+    public async Task A_row_that_breaks_a_rule_is_left_out_alone(
         string kind,
-        string reason
+        string reason,
+        short[] broken
     )
     {
         await using HostTenants host = await HostTenants.CreateAsync(false);
         TenantDatabaseEntry good = new("Secret", 2);
-        TenantDatabaseEntry?[]? broken = kind switch
+        TenantDatabaseEntry? bad = kind switch
         {
-            "null" => null,
-            "null entry" => [good, null],
-            "zero" => [good, new("b", 0)],
-            "negative" => [good, new("b", -3)],
-            "index twice" => [good, new("b", 2)],
-            "id twice" => [good, new("Secret", 3)],
-            "case" => [good, new("sECRET", 3)],
-            "trailing space" => [good, new("Secret ", 3)],
-            "blank" => [good, new(" ", 3)],
-            "control" => [good, new("a\n", 3)],
-            "long" => [good, new(new string('x', 129), 3)],
-            "null id" => [good, new(null!, 3)],
+            "null entry" => null,
+            "zero" => new("bad-secret", 0),
+            "negative" => new("bad-secret", -3),
+            "blank" => new(" ", 3),
+            "control" => new("secret\n", 3),
+            "long" => new(new string('x', 129), 3),
+            "null id" => new(null!, 3),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
-        host.Listed = () => broken!;
-        AssertReason(
-            await Assert.ThrowsAsync<HostTenantListException>(() =>
-                host.StartAsync()
-            )
-        );
-
-        // The same after the start, in every way to read.
-        host.Listed = () => [good];
+        host.Listed = () => [bad!, good];
         ITenantDatabaseRouter router = Router(await host.StartAsync());
-        host.Listed = () => broken!;
-        AssertReason(
-            await Assert.ThrowsAsync<HostTenantListException>(() =>
-                IndexesAsync(router)
-            )
-        );
-        await ThrowsUnavailableAsync(() =>
-            router.ForTenantAsync("other", None).AsTask()
-        );
-        Assert.Equal(TenantListState.Unread, router.ListState);
+
+        Assert.Equal([0, 2, .. broken], await IndexesAsync(router));
         Assert.Equal(
             (short)2,
             (await router.ForTenantAsync("Secret", None))?.Index
         );
+        Assert.Null(await router.ForTenantAsync("other", None));
+        await AssertLeftOutAsync(router, broken);
+        // Once, however often the list is read.
+        AssertReported(host, reason);
 
-        // A refused list leaves no trace: its indexes are still free.
+        // It leaves no trace: its index is still free.
         host.Listed = () => [good, new("c", 3)];
         Assert.Equal([0, 2, 3], await IndexesAsync(router));
+        Assert.Empty(router.LeftOut);
+        Assert.Equal((short)3, (await router.ForIndexAsync(3, None))?.Index);
+    }
 
-        void AssertReason(HostTenantListException error)
+    [Theory]
+    [MemberData(nameof(Pairs))]
+    public async Task A_known_tenant_keeps_its_place_and_of_new_ones_none_has_it(
+        string kind,
+        string reason,
+        string known,
+        short[] both,
+        short[] second
+    )
+    {
+        TenantDatabaseEntry good = new("Secret", 2);
+        TenantDatabaseEntry other = kind switch
         {
-            Assert.Contains(reason, error.Message, StringComparison.Ordinal);
-            Assert.DoesNotContain(
-                "secret",
-                error.Message,
-                StringComparison.OrdinalIgnoreCase
+            "index twice" => new("b", 2),
+            "row twice" => new("Secret", 2),
+            "id twice" => new("Secret", 3),
+            "case" => new("sECRET", 3),
+            "trailing space" => new("Secret ", 3),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+        // Whatever the order of the rows.
+        foreach (bool first in new[] { true, false })
+        {
+            await using HostTenants host = await HostTenants.CreateAsync(false);
+            TenantDatabaseEntry a = new("a", 1);
+            TenantDatabaseEntry[] rows = first
+                ? [a, good, other]
+                : [a, other, good];
+            host.Listed = () => rows;
+            ITenantDatabaseRouter router = Router(await host.StartAsync());
+
+            Assert.Equal([0, 1, .. both], await IndexesAsync(router));
+            await AssertLeftOutAsync(router, both);
+            foreach (string id in new[] { good.TenantId, other.TenantId })
+            {
+                await ThrowsUnavailableAsync(() =>
+                    router.ForTenantAsync(id, None).AsTask()
+                );
+            }
+            AssertReported(host, reason);
+            host.Logs.Clear();
+
+            host.Listed = () => [a, good];
+            Assert.Equal([0, 1, 2], await IndexesAsync(router));
+            host.Listed = () => rows;
+            Assert.Equal([0, 1, 2, .. second], await IndexesAsync(router));
+            Assert.Equal(
+                (short)2,
+                (await router.ForTenantAsync("Secret", None))?.Index
+            );
+            await AssertLeftOutAsync(router, second);
+            AssertReported(host, known);
+        }
+    }
+
+    [Fact]
+    public async Task Two_rows_of_a_known_tenant_keep_its_suspension()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(false);
+        host.Listed = () => [new("a", 1)];
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+        Assert.True(router.AcceptsDispatch(new(1)));
+
+        host.Listed = () => [new("a", 1), new("a", 1) { Suspended = true }];
+        Assert.Equal([0, 1, -1], await IndexesAsync(router));
+
+        Assert.False(router.AcceptsDispatch(new(1)));
+    }
+
+    [Fact]
+    public async Task A_tenant_left_out_is_unavailable_and_not_unknown()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a",
+            "b"
+        );
+        IHost app = await host.StartAsync();
+        ITenantDatabaseRouter router = Router(app);
+        ITenantScope scope = app.Services.GetRequiredService<ITenantScope>();
+        host.Listed = () => [new("a", 1), new("b", 7)];
+        await IndexesAsync(router);
+        int reads = host.Reads;
+
+        await using SessionDb session = host.Session("b");
+        await ThrowsUnavailableAsync(() =>
+            router.ForTenantAsync("b", None).AsTask()
+        );
+        await ThrowsUnavailableAsync(() =>
+            router.ForScopeAsync("b", None).AsTask()
+        );
+        await ThrowsUnavailableAsync(() =>
+            router.IndexOfAsync(session, None).AsTask()
+        );
+        await ThrowsUnavailableAsync(() =>
+            scope.RunAsync("b", _ => Task.CompletedTask, None)
+        );
+        // The index that it had is still named by its tokens and partitions.
+        await AssertLeftOutAsync(router, [2, 7]);
+        Assert.Equal(reads, host.Reads);
+        Assert.Equal("left-out", router.FaultOf(new(7), default));
+
+        host.Listed = null;
+        Assert.Equal([0, 1, 2], await IndexesAsync(router));
+        Assert.Equal((short)2, await router.IndexOfAsync(session, None));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_erasure_is_not_complete_while_a_row_is_left_out(
+        bool unplaced
+    )
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a",
+            "b"
+        );
+        IHost app = await MailHostAsync(
+            host,
+            new RecordingTransport(),
+            services =>
+            {
+                services.AddTasselliTenantMailErasure();
+                services.AddTasselliNotificationErasure();
+                services.AddTasselliIdempotencyStore<ControlDb>();
+            }
+        );
+        Assert.Equal([0, 1, 2], await IndexesAsync(Router(app)));
+        // A second tenant with the index of the first has none of its own.
+        host.Listed = unplaced
+            ? () => [new("a", 1), new("b", 2), new("c", 1)]
+            : () => [new("a", 1), new("b", 9)];
+        string[] stores = unplaced ? ["-1"] : ["2", "9"];
+
+        SubjectErasureReport report = await EraseAsync();
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        Assert.Equal(
+            ErasedStores.SelectMany(store =>
+                stores.Select(index => store + ":" + index)
+            ),
+            report
+                .Stores.Where(store =>
+                    store.Outcome == SubjectErasureOutcome.Failed
+                    && store.Store.Split(':')[1] is not ("0" or "1")
+                )
+                .Select(store => store.Store)
+                .Order(StringComparer.Ordinal)
+        );
+        // The others are done all the same.
+        Assert.Equal(
+            unplaced ? ["mail:0", "mail:1", "mail:2"] : ["mail:0", "mail:1"],
+            report
+                .Stores.Where(store =>
+                    store.Participant == "tasselli.mail"
+                    && store.Outcome == SubjectErasureOutcome.Done
+                )
+                .Select(store => store.Store)
+        );
+
+        host.Listed = null;
+        report = await EraseAsync();
+        Assert.DoesNotContain(report.Stores, store =>
+            store.Participant != "tasselli.notifications"
+            && store.Outcome != SubjectErasureOutcome.Done
+        );
+
+        Task<SubjectErasureReport> EraseAsync() =>
+            new SubjectEraser(
+                new MemoryIdentity(),
+                app.Services.GetServices<ISubjectErasureStore>(),
+                [],
+                Options.Create(new SubjectErasureOptions()),
+                host.Clock
+            ).EraseAsync(
+                new(new("cloud", TestUserIds.Of("user-1")), "staff-1"),
+                None
+            );
+    }
+
+    // A dispatcher passes it too: idle would look like a suspension.
+    [Fact]
+    public async Task A_pass_over_a_database_left_out_fails_and_the_others_run()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(false);
+        host.Listed = () => [new("a", 1), new("b", 2)];
+        ITenantDatabaseRouter router = Router(await host.StartAsync());
+        host.Listed = () => [new("a", 1), new("b", 3), null!];
+        foreach (bool dispatch in new[] { false, true })
+        {
+            var passed = new ConcurrentQueue<short>();
+            int failed = 0;
+            var passes = new TenantDatabasePasses(
+                router,
+                new()
+                {
+                    Parallelism = 8,
+                    DispatchOnly = dispatch,
+                    Failed = () => Interlocked.Increment(ref failed),
+                },
+                (database, _) =>
+                {
+                    passed.Enqueue(database.Index);
+                    return ValueTask.FromResult(false);
+                },
+                NullLogger.Instance,
+                host.Clock
+            );
+
+            await RunDueAsync(passes, 5);
+
+            Assert.Equal([0, 1], passed.Order().ToArray());
+            Assert.Equal(3, failed);
+        }
+    }
+
+    [Fact]
+    public async Task The_health_check_names_the_rows_left_out()
+    {
+        await using HostTenants host = await HostTenants.CreateAsync(
+            false,
+            "a"
+        );
+        host.Listed = () => [new("a", 1), new("secret", 4), new("Secret", 5)];
+        foreach (bool accountOnly in new[] { true, false })
+        {
+            IHost app = await host.StartAsync(after: services =>
+                services
+                    .AddHealthChecks()
+                    .AddTasselliDatabases(accountOnly: accountOnly)
+            );
+            HealthReportEntry found = Assert
+                .Single(
+                    (
+                        await app
+                            .Services.GetRequiredService<HealthCheckService>()
+                            .CheckHealthAsync()
+                    ).Entries
+                )
+                .Value;
+            Assert.Equal(HealthStatus.Degraded, found.Status);
+            Assert.Equal(
+                new Dictionary<string, object>
+                {
+                    ["catalog"] = "incomplete",
+                    ["database:4"] = "left-out",
+                    ["database:5"] = "left-out",
+                },
+                found.Data
             );
         }
     }
@@ -294,18 +590,13 @@ public sealed class TenantDatabaseSourceTests
         foreach (string second in new[] { "c", "B" })
         {
             host.Listed = () => [new("a", 1), new(second, 2)];
-            HostTenantListException refused =
-                await Assert.ThrowsAsync<HostTenantListException>(() =>
-                    IndexesAsync(router)
-                );
-            Assert.Contains(
-                "Index 2 belonged to another tenant",
-                refused.Message,
-                StringComparison.Ordinal
-            );
+            Assert.Equal([0, 1, 2], await IndexesAsync(router));
+            await AssertLeftOutAsync(router, [2]);
         }
+        AssertReported(host, "Index 2 belonged to another tenant");
         host.Listed = () => [new("a", 1), new("b", 2)];
         Assert.Equal([0, 1, 2], await IndexesAsync(router));
+        Assert.Empty(router.LeftOut);
     }
 
     [Fact]
@@ -321,16 +612,10 @@ public sealed class TenantDatabaseSourceTests
         foreach (string back in new[] { "Secret", "sECRET " })
         {
             host.Listed = () => [new("a", 1), new(back, 3)];
-            HostTenantListException refused =
-                await Assert.ThrowsAsync<HostTenantListException>(() =>
-                    IndexesAsync(router)
-                );
-            Assert.StartsWith(
-                "The tenant of index 3 had index 2 before",
-                refused.Message,
-                StringComparison.Ordinal
-            );
+            Assert.Equal([0, 1, 2, 3], await IndexesAsync(router));
+            await AssertLeftOutAsync(router, [2, 3]);
         }
+        AssertReported(host, "The tenant of index 3 had index 2 before");
         host.Listed = () => [new("a", 1), new("Secret", 2), new("c", 3)];
         Assert.Equal([0, 1, 2, 3], await IndexesAsync(router));
     }
@@ -1291,6 +1576,51 @@ public sealed class TenantDatabaseSourceTests
         await Task.WhenAll(started).WaitAsync(Wait);
     }
 
+    // Every way to reach a database whose tenant is not certain.
+    private static async Task AssertLeftOutAsync(
+        ITenantDatabaseRouter router,
+        short[] indexes
+    )
+    {
+        Assert.Equal(
+            indexes.Order(),
+            router.LeftOut.Select(database => database.Index)
+        );
+        foreach (short index in indexes)
+        {
+            TenantDatabase database = new(index);
+            await ThrowsUnavailableAsync(() =>
+                router.OpenAsync(database, default, None).AsTask()
+            );
+            await ThrowsUnavailableAsync(() =>
+                router
+                    .RunAsync(database, (_, _) => ValueTask.FromResult(1), None)
+                    .AsTask()
+            );
+            if (index > 0)
+            {
+                await ThrowsUnavailableAsync(() =>
+                    router.ForIndexAsync(index, None).AsTask()
+                );
+            }
+            Assert.True(router.AcceptsDispatch(database));
+        }
+    }
+
+    // Once, however often the list is read, and without the tenant.
+    private static void AssertReported(HostTenants host, string reason)
+    {
+        string line = Assert.Single(host.Logs, line =>
+            line.Contains("left out of the list", StringComparison.Ordinal)
+            && line.Contains(reason, StringComparison.Ordinal)
+        );
+        Assert.DoesNotContain(
+            "secret",
+            line,
+            StringComparison.OrdinalIgnoreCase
+        );
+    }
+
     private static ITenantDatabaseRouter Router(IHost host) =>
         host.Services.GetRequiredService<ITenantDatabaseRouter>();
 
@@ -1375,5 +1705,36 @@ public sealed class TenantDatabaseSourceTests
             TenantDatabaseAccess access,
             CancellationToken cancellationToken
         ) => throw new NotSupportedException();
+    }
+
+    private sealed class MemoryIdentity : ISubjectErasureIdentity
+    {
+        public Task<SubjectErasurePreflight> PreflightAsync(
+            SubjectErasureScope scope,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(new SubjectErasurePreflight(false, null, 0));
+
+        public Task<SubjectErasureIdentityResult> EraseAsync(
+            SubjectErasureScope scope,
+            string actorKey,
+            SubjectErasurePreflight preflight,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(new SubjectErasureIdentityResult([], true));
+
+        public Task<bool> AccountExistsAsync(
+            string accountKey,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
+
+        public Task<LegacySubjectBinding> BindLegacyAsync(
+            string authority,
+            string legacyUserId,
+            string accountKey,
+            string? tenantPartition,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                new LegacySubjectBinding(LegacySubjectProof.NothingFound, false)
+            );
     }
 }

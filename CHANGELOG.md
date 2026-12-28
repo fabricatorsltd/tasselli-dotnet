@@ -725,6 +725,10 @@
   counts as one plain space on both sides. Upgrade notes: no change to make.
 - `Email.Create` also refuses `():"\`, a second `@` and more invisible characters.
   Upgrade note: look for stored addresses with them if you read them with it.
+- A row of the host's own list of tenants that breaks a rule is left out and the
+  others keep working (RFC 0017). Its tenant gets `TenantUnavailableException`, the
+  health check is Degraded, and an erasure reports its database as `Failed`. Upgrade
+  notes: no change to make; put unique constraints on the index and the lower-case id.
 
 ## 0.39.2 (2026-12-24)
 

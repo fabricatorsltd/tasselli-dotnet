@@ -659,9 +659,23 @@ these points:
 
 Every read checks the list: no index 0 or below, no index or id twice, no ids that
 differ only in case or trailing spaces, no index that belonged to another tenant
-earlier in the process and no tenant that had another index. One fault refuses the whole list, because using the rest
-would leave a tenant out of an erasure in silence. For the same reason a suspended
-tenant stays in the list. Tasselli does not check the identity of these databases,
+earlier in the process and no tenant that had another index. A row that breaks a rule
+is left out and the others stay, so one row does not stop every tenant:
+
+- The tenant that this process already knew keeps its place. Of rows that are all
+  new and share an index or an id none is taken, or their order would choose.
+- Its tenant and its index answer `TenantUnavailableException`, not unknown. So does
+  the index that the tenant had before.
+- `AllAsync` lists the index after the others, and opening it fails. A row that names
+  no index of its own, such as one with the index of a tenant that keeps it, is
+  listed as index -1. An erasure, the sealer, the retention pass and the dispatchers
+  see a database that failed, never one that is absent.
+- The log names the rule and the index once, never the id, and the health check is
+  Degraded.
+- The start needs a list that could be read, whatever its rows. A null list is a
+  failed read.
+
+A suspended tenant stays in the list, or an erasure would pass over it. Tasselli does not check the identity of these databases,
 does not add interceptors to these contexts and cannot see which login the host used.
 
 ### Catalog
@@ -930,6 +944,7 @@ catalog it follows these rules:
 | The catalog cannot be read, snapshot younger than `MaximumStaleness` | Degraded: known tenants still work |
 | The catalog cannot be read for longer | Unhealthy: no tenant can be entered |
 | Any number of tenant databases is unavailable | Degraded, so the instance stays in rotation |
+| The host's own list has rows that are left out | Degraded, with `accountOnly` too: the other tenants work |
 
 - The check takes the list from the snapshot, so a probe does not read the
   catalog each time. Through `AllAsync` a short outage of the catalog would take
@@ -1008,7 +1023,8 @@ With one database for all tenants the check does not change.
 - The host's own list, on SQLite and both servers: two context types on one
   database, mail in the transaction of a host context and its rollback, a refused
   opening, a suspended tenant. On SQLite: a tenant added after the read, a list that
-  cannot be read, each rule of the list, a missing role, index 0 inside a tenant.
+  cannot be read, each rule of the list, a missing role, index 0 inside a tenant, and
+  an erasure, the sealer, the retention and a dispatcher while a row is left out.
 
 ### Delivery plan
 

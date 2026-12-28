@@ -802,6 +802,11 @@
 - `Email.Create` rifiuta anche `():"\`, una seconda `@` e altri caratteri invisibili.
   Nota di aggiornamento: cerca gli indirizzi salvati che li contengono, se li leggi
   con esso.
+- Una riga dell'elenco dei tenant dell'host che viola una regola resta esclusa e le
+  altre continuano a funzionare (RFC 0017). Il suo tenant riceve
+  `TenantUnavailableException`, l'health check è Degraded, e una cancellazione riporta
+  il suo database come `Failed`. Note di aggiornamento: nessuna modifica da fare;
+  metti un vincolo di unicità sull'indice e uno sull'id in minuscolo.
 
 ## 0.39.2 (2026-12-24)
 

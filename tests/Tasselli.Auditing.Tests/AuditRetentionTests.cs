@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Scoping;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -1017,6 +1018,38 @@ public sealed class AuditRetentionTests
         await service.StopAsync(CancellationToken.None);
 
         Assert.Equal<short>(catalog ? [0, 1, 2] : [1, 2], router.Runs.Order());
+    }
+
+    [Fact]
+    public async Task ARowLeftOutOfTheListFailsTheRetentionOfItsDatabase()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        // The two ids differ only in case, and the last row has no index.
+        using var listed = new ListedTenants(
+            f.Clock,
+            _ => f.CreateDbContext(),
+            new("a", 1),
+            new("b", 2),
+            new("B", 3),
+            new("c", 0)
+        );
+        using AuditRetention retention = f.Retention(router: listed.Router);
+        var logger = new WarningLogger<AuditRetentionService>();
+
+        await retention.RetireEachAsync(logger, default);
+
+        Assert.Equal(
+            new[] { -1, 2, 3 }.Select(index =>
+                $"The audit retention pass of tenant database {index} failed with TenantUnavailableException."
+            ),
+            logger.Errors
+        );
+        Assert.Equal<short>([0, 1, -1, 2, 3], listed.Router.Runs);
+        // The run of the host's own scheduler never answers as if it were whole.
+        await Assert.ThrowsAsync<TenantUnavailableException>(() =>
+            retention.RetireAsync()
+        );
     }
 
     [Theory]

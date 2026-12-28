@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using Tasselli.Infrastructure.Idempotency;
 using Tasselli.Infrastructure.Mailing;
+using Tasselli.Infrastructure.Notifications;
 using Tasselli.Tenancy;
 
 namespace Tasselli.Integrations.Tests;
@@ -84,6 +85,7 @@ internal static class HostTenantModel
         modelBuilder.ApplyConfiguration(new MailDeliveryLogConfiguration());
         modelBuilder.ApplyConfiguration(new MailPreviewConfiguration());
         modelBuilder.ApplyTasselliIdempotency();
+        modelBuilder.ApplyTasselliNotifications();
         modelBuilder.Entity<OutboxNote>().ToTable("outbox_notes");
     }
 }

@@ -63,6 +63,35 @@ public sealed class WebhookErasureTests
         );
     }
 
+    [Fact]
+    public async Task ARowLeftOutOfTheListIsReportedAsADatabaseThatFailed()
+    {
+        await using WebhookStoreFixture fixture =
+            await WebhookStoreFixture.CreateAsync(databases: 2);
+        using var listed = new ListedTenants(
+            fixture.Clock,
+            index => fixture.Open(index),
+            new("a", 1),
+            new("b", -1)
+        );
+        var store = new EfWebhookErasure(
+            listed.Router,
+            NullLogger<EfWebhookErasure>.Instance
+        );
+
+        ImmutableArray<SubjectErasureStoreReport> reports =
+            await store.EraseAsync(Scope(fixture), default);
+
+        Assert.Equal(
+            [
+                ("webhooks:0", SubjectErasureOutcome.Done),
+                ("webhooks:1", SubjectErasureOutcome.Done),
+                ("webhooks:-1", SubjectErasureOutcome.Failed),
+            ],
+            reports.Select(report => (report.Store, report.Outcome))
+        );
+    }
+
     private static SubjectErasureScope Scope(
         WebhookStoreFixture fixture,
         bool probe = false

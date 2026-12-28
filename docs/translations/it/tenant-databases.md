@@ -877,8 +877,7 @@ builder.Services.AddTasselliTenantDatabaseSource<AccountDb, TenantSource>();
 
 ### Che cosa controlla Tasselli
 
-Ogni lettura dell'elenco è controllata, e una voce che viola una regola fa rifiutare
-l'elenco intero:
+Ogni lettura dell'elenco è controllata, e una voce che viola una regola resta esclusa:
 
 - un indice è 1 o più, perché 0 è il database degli account;
 - nessun indice e nessun id di tenant compare due volte, nemmeno id che differiscono
@@ -889,11 +888,40 @@ l'elenco intero:
   sempre, perché i token di disiscrizione e le partizioni dell'audit nominano l'indice;
 - un tenant non riceve mai un altro indice, nemmeno quando torna dopo essere sparito.
 
-Un elenco rifiutato vale come uno che non si può leggere: l'host non si avvia, e uno
-già avviato tiene l'ultimo elenco, come nelle
-[interruzioni del catalogo](doc:tenant-databases#catalog-outages). Il log dice la
-regola e l'indice, mai il tenant. `RefreshInterval` e `MaximumStaleness` hanno i valori
-predefiniti e gli intervalli del catalogo.
+Gli altri tenant continuano a funzionare, e l'host si avvia. Un tenant che questo
+processo conosceva già tiene il suo indice. Di voci nuove che hanno lo stesso indice o
+lo stesso id non ne viene presa nessuna, quindi dopo un riavvio possono restare escluse
+entrambe. Finché l'elenco non è corretto:
+
+- il tenant di una voce esclusa riceve `TenantUnavailableException`;
+- il lavoro su tutti i database non è completo. `AllAsync` elenca l'indice della voce
+  dopo gli altri, e aprirlo lancia `TenantUnavailableException`. L'indice -1 sta per le
+  voci che non nominano un database proprio, per esempio perché un altro tenant tiene
+  quell'indice. Una cancellazione riporta come `Failed` uno store come `mail:4` o
+  `mail:-1`: correggi l'elenco e ripetila. Le passate del sigillatore, della
+  conservazione e dei dispatcher falliscono solo per quell'indice;
+- il log ha un errore con la regola e l'indice, mai il tenant, e
+  [l'health check](doc:tenant-databases#health-check) è Degraded.
+
+Fai rifiutare queste voci al tuo database, con due vincoli di unicità nella tua
+tabella: uno sull'indice e uno sull'id del tenant in minuscolo. Con Entity Framework
+Core il secondo sta su una colonna calcolata e salvata:
+
+```csharp
+modelBuilder.Entity<Tenant>(tenant =>
+{
+    tenant.HasIndex(row => row.DatabaseIndex).IsUnique();
+    tenant.Property<string>("LowerId")
+        .HasMaxLength(128)
+        .HasComputedColumnSql("lower(\"Id\")", stored: true);
+    tenant.HasIndex("LowerId").IsUnique();
+});
+```
+
+Un elenco null, o un'eccezione, è un elenco che non si può leggere: l'host non si
+avvia, e uno già avviato tiene l'ultimo elenco, come nelle
+[interruzioni del catalogo](doc:tenant-databases#catalog-outages). `RefreshInterval` e
+`MaximumStaleness` hanno i valori predefiniti e gli intervalli del catalogo.
 
 L'elenco si legge prima dell'avvio dell'host, quindi in quel momento il database degli
 account deve rispondere, anche in un processo a cui prima non serviva. Un tenant che
@@ -1352,7 +1380,9 @@ quindi i job lunghi usano la chiamata asincrona.
 catalogo. Un database di tenant che non risponde rende il risultato Degraded, e i
 dati ne nominano l'indice con `unreachable`, `timeout`, `identity`, `schema` o
 `credential`. Con un tuo elenco dei tenant le parole sono `unreachable`, `timeout` e
-`refused`, per un'eccezione tua, e `catalog` sta per il tuo elenco. Vedi
+`refused`, per un'eccezione tua, e `catalog` sta per il tuo elenco. Finché una sua voce
+è esclusa, `catalog` è `incomplete`, il suo indice è `left-out` e il risultato è
+Degraded, anche con `accountOnly`. Vedi
 [gli health check](doc:production#health-checks) per le
 regole, e usa `accountOnly: true` per un controllo di readiness con molti tenant.
 
@@ -1364,8 +1394,7 @@ che usano) registrano un controllo che viene eseguito prima dell'avvio di
 qualsiasi servizio ospitato. L'host rifiuta di avviarsi quando:
 
 - non è registrato alcun router;
-- il catalogo o il tuo elenco dei tenant non si può leggere, o il tuo elenco viola una
-  regola;
+- il catalogo o il tuo elenco dei tenant non si può leggere;
 - `Retention` è richiesto e non c'è una factory di conservazione;
 - `Sealer` è richiesto con un database per tenant e non c'è
   `AccountSealerContextFactory`.
@@ -1409,7 +1438,9 @@ lavoro solo quando la passata ne ha svolto. Un database non esegue mai due
 passate contemporaneamente, nemmeno quando il router smette di elencarlo e lo
 elenca di nuovo mentre la sua passata è in corso. Una passata fallita viene
 registrata solo con il tipo di errore, perché i messaggi delle eccezioni possono
-contenere dettagli della connessione. Quando una rilettura elenca un indice null,
+contenere dettagli della connessione. Un database escluso dal
+[tuo elenco](doc:tenant-databases#what-tasselli-checks) fallisce a ogni passata, e gli
+altri vengono elaborati. Quando una rilettura elenca un indice null,
 negativo o duplicato, oppure `AllAsync` lancia un'eccezione, l'elenco precedente
 viene mantenuto e l'errore registrato. Il costo del polling cresce con il numero
 di database: con 1 000 database inattivi e un tetto di 30 secondi un nodo esegue

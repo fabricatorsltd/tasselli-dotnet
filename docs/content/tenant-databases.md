@@ -845,8 +845,7 @@ singleton; register it yourself first when it needs a factory of its own.
 
 ### What Tasselli checks
 
-Every read of the list is checked, and one entry that breaks a rule refuses the whole
-list:
+Every read of the list is checked, and an entry that breaks a rule is left out:
 
 - an index is 1 or more, because 0 is the account database;
 - no index and no tenant id is listed twice, also not ids that differ only in case or
@@ -857,9 +856,38 @@ list:
   unsubscribe tokens and audit partitions name the index;
 - a tenant never gets another index, also when it comes back after it was gone.
 
-A refused list counts as one that cannot be read: the host does not start, and a
-running one keeps the last list, as in [catalog outages](doc:tenant-databases#catalog-outages).
-The log names the rule and the index, never the tenant. `RefreshInterval` and
+The other tenants keep working, and the host starts. A tenant that this process already
+knew keeps its index. Of new entries that share an index or an id none is taken, so
+after a restart both can be left out. Until the list is right:
+
+- the tenant of an entry left out gets `TenantUnavailableException`;
+- work over every database is not complete. `AllAsync` lists the index of the entry
+  after the others, and opening it throws `TenantUnavailableException`. Index -1 stands
+  for entries that name no database of their own, for example because another tenant
+  keeps the index. An erasure reports a store such as `mail:4` or `mail:-1` as `Failed`:
+  correct the list and run it again. The passes of the sealer, the retention and the
+  dispatchers fail for that index alone;
+- the log has one error with the rule and the index, never the tenant, and
+  [the health check](doc:tenant-databases#health-check) is Degraded.
+
+Let your database refuse such entries, with two unique constraints in your own table:
+one on the index and one on the tenant id in lower case. With Entity Framework Core a
+stored computed column carries the second one:
+
+```csharp
+modelBuilder.Entity<Tenant>(tenant =>
+{
+    tenant.HasIndex(row => row.DatabaseIndex).IsUnique();
+    tenant.Property<string>("LowerId")
+        .HasMaxLength(128)
+        .HasComputedColumnSql("lower(\"Id\")", stored: true);
+    tenant.HasIndex("LowerId").IsUnique();
+});
+```
+
+A null list, or an exception, is a list that cannot be read: the host does not start,
+and a running one keeps the last list, as in
+[catalog outages](doc:tenant-databases#catalog-outages). `RefreshInterval` and
 `MaximumStaleness` have the defaults and the ranges of the catalog.
 
 The list is read before the host starts, so the account database must answer then, also
@@ -1311,7 +1339,9 @@ asynchronous call.
 catalog. A tenant database that does not answer makes the result Degraded, and the
 data names its index with `unreachable`, `timeout`, `identity`, `schema` or
 `credential`. With your own list of tenants the words are `unreachable`, `timeout` and
-`refused`, for an exception of your own, and `catalog` stands for your list. See
+`refused`, for an exception of your own, and `catalog` stands for your list. While an
+entry of it is left out, `catalog` is `incomplete`, its index is `left-out` and the
+result is Degraded, with `accountOnly` too. See
 [the health checks](doc:production#health-checks) for the
 rules, and use `accountOnly: true` for a readiness probe with many tenants.
 
@@ -1323,7 +1353,7 @@ features call for the roles they use) register a check that runs before any host
 service starts. The host refuses to start when:
 
 - no router is registered;
-- the catalog or your list of tenants cannot be read, or your list breaks a rule;
+- the catalog or your list of tenants cannot be read;
 - `Retention` is required and there is no retention factory;
 - `Sealer` is required with a database per tenant and there is no
   `AccountSealerContextFactory`.
@@ -1366,7 +1396,9 @@ pass that always reports work runs without pause, so report work only when a
 pass did some. A database never runs two passes at once, even when the router
 stops listing it and lists it again while its pass runs. A failing pass is
 logged with its error type only, since exception messages can carry
-connection details. When a refresh lists a null, negative or duplicate index,
+connection details. A database left out of
+[your own list](doc:tenant-databases#what-tasselli-checks) fails at every pass, and the
+others run. When a refresh lists a null, negative or duplicate index,
 or `AllAsync` throws, the previous list is kept and the error is logged.
 Polling cost grows with the number of databases: with 1 000 idle databases and
 a 30-second ceiling a node runs about 33 passes per second, each with the

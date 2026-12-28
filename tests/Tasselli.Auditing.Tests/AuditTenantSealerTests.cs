@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Scoping;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
@@ -649,6 +650,34 @@ public sealed class AuditTenantSealerTests
 
         Assert.Equal(0, await tenants.SealedAsync(1));
         Assert.Equal(1, await tenants.SealedAsync(2));
+    }
+
+    [Fact]
+    public async Task ARowLeftOutOfTheListFailsItsPassesAndStopsNoOther()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            2
+        );
+        // The last row names no database at all.
+        using var listed = new ListedTenants(
+            tenants.Clock,
+            tenants.Open,
+            new("a", 1),
+            new("b", 2),
+            new("c", 0)
+        );
+        tenants.Replace(listed.Router);
+        using AuditTenantSealer sealer = tenants.Sealer();
+        await tenants.WriteAsync(1, "s1.c-acme");
+
+        await Task.WhenAll(await sealer.Passes.StartDueAsync(default));
+
+        Assert.Equal(1, await tenants.SealedAsync(1));
+        Assert.Equal<short>([-1, 0, 1, 2], listed.Router.Runs.Order());
+        await Assert.ThrowsAsync<TenantUnavailableException>(() =>
+            sealer.SealDatabaseAsync(new(-1))
+        );
     }
 
     [Fact]
@@ -1762,6 +1791,8 @@ internal sealed class TenantDatabases : IAsyncDisposable
             Router.Unavailable.Add(index);
         }
     }
+
+    public void Replace(FakeTenantRouter router) => Router = router;
 
     public bool Owns(short index) => index >= 1 && _tenants.ContainsKey(index);
 

@@ -12,10 +12,16 @@ internal sealed class HostTenantSource(Func<ITenantDatabaseSource> resolve)
     public ITenantDatabaseSource Value => _source.Value;
 }
 
-// The host's list breaks a rule. Its message names the rule and the index,
-// never a tenant id.
+// The host answered no list at all.
 internal sealed class HostTenantListException(string message)
     : InvalidOperationException(message);
+
+// What a list says of a tenant or of an index. LeftOut: a row that breaks a rule
+// names it, so it is neither known nor unknown.
+internal readonly record struct HostTenantMatch(
+    TenantDatabaseEntry? Entry,
+    bool LeftOut
+);
 
 // What one read listed. Number orders the reads by their start, and ReadAt is
 // the start too: what changed later may be missing.
@@ -23,6 +29,8 @@ internal sealed class HostTenantSnapshot
 {
     private readonly Dictionary<short, TenantDatabaseEntry> _byIndex;
     private readonly Dictionary<string, TenantDatabaseEntry> _byTenant;
+    private readonly HashSet<short> _leftOutIndexes;
+    private readonly HashSet<string> _leftOutTenants;
 
     public long Number { get; }
 
@@ -31,10 +39,18 @@ internal sealed class HostTenantSnapshot
     /// <summary>The account database, then every tenant, a suspended one too.</summary>
     public IReadOnlyList<TenantDatabase> Databases { get; }
 
+    /// <summary>
+    /// What the rows left out name: each index that no tenant of the list has,
+    /// and TenantDatabase.Unplaced for the rows without one.
+    /// </summary>
+    public IReadOnlyList<TenantDatabase> LeftOut { get; }
+
     public HostTenantSnapshot(
         long number,
         DateTimeOffset at,
-        IReadOnlyList<TenantDatabaseEntry> entries
+        IReadOnlyCollection<TenantDatabaseEntry> entries,
+        HashSet<short> leftOutIndexes,
+        HashSet<string> leftOutTenants
     )
     {
         Number = number;
@@ -49,13 +65,26 @@ internal sealed class HostTenantSnapshot
             new(0),
             .. _byIndex.Keys.Order().Select(index => new TenantDatabase(index)),
         ];
+        _leftOutIndexes = leftOutIndexes;
+        _leftOutTenants = leftOutTenants;
+        LeftOut =
+        [
+            .. leftOutIndexes
+                .Order()
+                .Select(index => new TenantDatabase(index) { LeftOut = true }),
+        ];
     }
 
-    public TenantDatabaseEntry? Of(short index) =>
-        _byIndex.GetValueOrDefault(index);
+    // A tenant of the list comes first: a row left out can name it too.
+    public HostTenantMatch Of(short index) =>
+        _byIndex.TryGetValue(index, out TenantDatabaseEntry? entry)
+            ? new(entry, false)
+            : new(null, _leftOutIndexes.Contains(index));
 
-    public TenantDatabaseEntry? Of(string tenantId) =>
-        _byTenant.GetValueOrDefault(tenantId);
+    public HostTenantMatch Of(string tenantId) =>
+        _byTenant.TryGetValue(tenantId, out TenantDatabaseEntry? entry)
+            ? new(entry, false)
+            : new(null, _leftOutTenants.Contains(tenantId));
 }
 
 // The list of the host's tenants that this process works with, and its reads.
@@ -84,6 +113,9 @@ internal sealed partial class HostTenantList : IDisposable
         StringComparer.OrdinalIgnoreCase
     );
     private readonly CancellationToken _stopped;
+
+    // Why rows of the last list are left out: each reason is logged once.
+    private HashSet<string> _reasons = [];
     private volatile HostTenantSnapshot? _current;
     private Task<bool>? _extra;
     private DateTimeOffset? _extraAt;
@@ -134,7 +166,7 @@ internal sealed partial class HostTenantList : IDisposable
     public TimeSpan Age(HostTenantSnapshot snapshot) =>
         _time.GetUtcNow() - snapshot.ReadAt;
 
-    /// <summary>The tenant with this id; null when it is not in the list.</summary>
+    /// <summary>The tenant with this id; null when it is not in the list, and unavailable when its row is left out.</summary>
     public ValueTask<TenantDatabaseEntry?> FindAsync(
         string tenantId,
         CancellationToken cancellationToken
@@ -145,7 +177,7 @@ internal sealed partial class HostTenantList : IDisposable
             cancellationToken
         );
 
-    /// <summary>The tenant with this index; null when it is not in the list.</summary>
+    /// <summary>The tenant with this index; null when it is not in the list, and unavailable when its row is left out.</summary>
     public ValueTask<TenantDatabaseEntry?> FindAsync(
         short index,
         CancellationToken cancellationToken
@@ -286,19 +318,26 @@ internal sealed partial class HostTenantList : IDisposable
     // older one can miss a tenant that was added since.
     private ValueTask<TenantDatabaseEntry?> FindAsync<TKey>(
         TKey key,
-        Func<HostTenantSnapshot, TKey, TenantDatabaseEntry?> find,
+        Func<HostTenantSnapshot, TKey, HostTenantMatch> find,
         CancellationToken cancellationToken
     )
     {
         long asked = Volatile.Read(ref _started);
-        return Usable() is { } snapshot && find(snapshot, key) is { } entry
-            ? ValueTask.FromResult<TenantDatabaseEntry?>(entry)
+        HostTenantMatch match = Usable() is { } snapshot
+            ? find(snapshot, key)
+            : default;
+        return match.Entry is { } entry
+                ? ValueTask.FromResult<TenantDatabaseEntry?>(entry)
+            : match.LeftOut
+                ? ValueTask.FromException<TenantDatabaseEntry?>(
+                    new TenantUnavailableException()
+                )
             : new(SearchAsync(key, find, asked, cancellationToken));
     }
 
     private async Task<TenantDatabaseEntry?> SearchAsync<TKey>(
         TKey key,
-        Func<HostTenantSnapshot, TKey, TenantDatabaseEntry?> find,
+        Func<HostTenantSnapshot, TKey, HostTenantMatch> find,
         long asked,
         CancellationToken cancellationToken
     )
@@ -311,10 +350,14 @@ internal sealed partial class HostTenantList : IDisposable
                 read is not null && await read.WaitAsync(cancellationToken);
             if (Usable() is { } snapshot)
             {
-                TenantDatabaseEntry? entry = find(snapshot, key);
-                if (entry is not null || snapshot.Number > asked)
+                HostTenantMatch match = find(snapshot, key);
+                if (match.LeftOut)
                 {
-                    return entry;
+                    throw new TenantUnavailableException();
+                }
+                if (match.Entry is not null || snapshot.Number > asked)
+                {
+                    return match.Entry;
                 }
             }
             if (!renewed)
@@ -377,7 +420,7 @@ internal sealed partial class HostTenantList : IDisposable
         return read;
     }
 
-    // A read that ends after a newer one is checked and changes nothing.
+    // A read that ends after a newer one does not replace it.
     private HostTenantSnapshot Publish(
         long number,
         DateTimeOffset at,
@@ -388,62 +431,153 @@ internal sealed partial class HostTenantList : IDisposable
         TenantDatabaseEntry?[] entries = listed is null
             ? throw new HostTenantListException("The list is null.")
             : [.. listed];
+        HostTenantSnapshot read;
+        string[] added = [];
         lock (_gate)
         {
-            Check(entries);
-            var read = new HostTenantSnapshot(number, at, entries!);
-            // Only from a list that passed: a refused one leaves no trace.
-            foreach (TenantDatabaseEntry? entry in entries)
-            {
-                _owners[entry!.Index] = entry.TenantId;
-                _indexes[entry.TenantId.TrimEnd()] = entry.Index;
-            }
+            read = Choose(number, at, entries, out HashSet<string> reasons);
             if (_current is null || _current.Number < number)
             {
                 _current = read;
+                added = [.. reasons.Except(_reasons)];
+                _reasons = reasons;
             }
-            return read;
         }
+        foreach (string reason in added)
+        {
+            LogLeftOut(_logger, reason);
+        }
+        return read;
     }
 
-    private void Check(TenantDatabaseEntry?[] entries)
+    // A row that breaks a rule is left out and the others stay. A tenant that
+    // this process knows keeps its place; of new rows that share an index or
+    // an id none is taken, or the order of the rows would choose.
+    private HostTenantSnapshot Choose(
+        long number,
+        DateTimeOffset at,
+        TenantDatabaseEntry?[] entries,
+        out HashSet<string> reasons
+    )
     {
-        var indexes = new HashSet<short>();
+        var indexes = new Dictionary<short, int>();
         // As a database whose collation ignores case and trailing spaces
         // compares them.
-        var tenants = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var tenants = new Dictionary<string, int>(
+            StringComparer.OrdinalIgnoreCase
+        );
         foreach (TenantDatabaseEntry? entry in entries)
         {
-            string? fault =
-                entry is null ? "An entry of the list is null."
-                : entry.Index == 0
-                    ? "A tenant has index 0, which is the account database."
-                : entry.Index < 0 ? $"Index {entry.Index} is negative."
-                : !TenantIds.IsValid(entry.TenantId)
-                    ? $"The tenant id of index {entry.Index} is not valid: it has 1 to 128 characters, is not blank and has no control characters."
-                : !indexes.Add(entry.Index)
-                    ? $"Index {entry.Index} is listed twice."
-                : !tenants.Add(entry.TenantId.TrimEnd())
-                    ? $"The tenant id of index {entry.Index} is listed twice, or differs from another one only in case or trailing spaces."
-                : _owners.TryGetValue(entry.Index, out string? owner)
-                && !string.Equals(
+            if (entry is null)
+            {
+                continue;
+            }
+            Count(indexes, entry.Index);
+            if (TenantIds.IsValid(entry.TenantId))
+            {
+                Count(tenants, entry.TenantId.TrimEnd());
+            }
+        }
+        reasons = [];
+        var kept = new Dictionary<short, TenantDatabaseEntry>();
+        var leftOut = new List<TenantDatabaseEntry?>();
+        foreach (TenantDatabaseEntry? entry in entries)
+        {
+            if (Fault(entry, indexes, tenants, kept) is { } fault)
+            {
+                reasons.Add(fault);
+                leftOut.Add(entry);
+            }
+            else
+            {
+                kept.Add(entry!.Index, entry);
+            }
+        }
+        var places = new HashSet<short>();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (TenantDatabaseEntry? entry in leftOut)
+        {
+            places.Add(
+                entry is { Index: > 0 } && !kept.ContainsKey(entry.Index)
+                    ? entry.Index
+                    : TenantDatabase.Unplaced
+            );
+            if (entry?.TenantId is not { } name)
+            {
+                continue;
+            }
+            names.Add(name);
+            // Its tokens and partitions name the index that it had.
+            if (
+                _indexes.TryGetValue(name.TrimEnd(), out short before)
+                && !kept.ContainsKey(before)
+            )
+            {
+                places.Add(before);
+            }
+            // Two rows of one tenant can disagree: the suspension holds.
+            if (
+                entry.Suspended
+                && kept.TryGetValue(entry.Index, out TenantDatabaseEntry? same)
+                && string.Equals(same.TenantId, name, StringComparison.Ordinal)
+            )
+            {
+                kept[entry.Index] = same with { Suspended = true };
+            }
+        }
+        // Only what was taken: a row left out leaves no trace.
+        foreach (TenantDatabaseEntry entry in kept.Values)
+        {
+            _owners[entry.Index] = entry.TenantId;
+            _indexes[entry.TenantId.TrimEnd()] = entry.Index;
+        }
+        return new(number, at, kept.Values, places, names);
+
+        static void Count<TKey>(Dictionary<TKey, int> counts, TKey key)
+            where TKey : notnull =>
+            counts[key] = counts.GetValueOrDefault(key) + 1;
+    }
+
+    // The rule that a row breaks, with the index and never the tenant id.
+    private string? Fault(
+        TenantDatabaseEntry? entry,
+        Dictionary<short, int> indexes,
+        Dictionary<string, int> tenants,
+        Dictionary<short, TenantDatabaseEntry> kept
+    )
+    {
+        if (entry is null)
+        {
+            return "An entry of the list is null.";
+        }
+        if (entry.Index <= 0)
+        {
+            return entry.Index == 0
+                ? "A tenant has index 0, which is the account database."
+                : $"Index {entry.Index} is negative.";
+        }
+        if (!TenantIds.IsValid(entry.TenantId))
+        {
+            return $"The tenant id of index {entry.Index} is not valid: it has 1 to 128 characters, is not blank and has no control characters.";
+        }
+        if (_owners.TryGetValue(entry.Index, out string? owner))
+        {
+            return !string.Equals(
                     owner,
                     entry.TenantId,
                     StringComparison.Ordinal
                 )
                     ? $"Index {entry.Index} belonged to another tenant; an index is never given to a second one."
-                : _indexes.TryGetValue(
-                    entry.TenantId.TrimEnd(),
-                    out short before
-                )
-                && before != entry.Index
-                    ? $"The tenant of index {entry.Index} had index {before} before; the index of a tenant never changes."
+                : kept.ContainsKey(entry.Index)
+                    ? $"Index {entry.Index} is listed twice."
                 : null;
-            if (fault is not null)
-            {
-                throw new HostTenantListException(fault);
-            }
         }
+        return _indexes.TryGetValue(entry.TenantId.TrimEnd(), out short before)
+                ? $"The tenant of index {entry.Index} had index {before} before; the index of a tenant never changes."
+            : indexes[entry.Index] > 1 ? $"Index {entry.Index} is listed twice."
+            : tenants[entry.TenantId.TrimEnd()] > 1
+                ? $"The tenant id of index {entry.Index} is listed twice, or differs from another one only in case or trailing spaces."
+            : null;
     }
 
     private void Fail(long number)
@@ -479,6 +613,12 @@ internal sealed partial class HostTenantList : IDisposable
         Message = "The list of tenants could not be read ({ErrorType}). Known tenants keep working until the last list is older than MaximumStaleness."
     )]
     private static partial void LogFailed(ILogger logger, string errorType);
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "A tenant is left out of the list of tenants: {Reason} It is unavailable, and work over every database is not complete, until the list is right."
+    )]
+    private static partial void LogLeftOut(ILogger logger, string reason);
 
     [LoggerMessage(
         Level = LogLevel.Error,

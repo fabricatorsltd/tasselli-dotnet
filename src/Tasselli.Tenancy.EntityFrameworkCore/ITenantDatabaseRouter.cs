@@ -29,7 +29,13 @@ public interface ITenantDatabaseRouter
         CancellationToken cancellationToken
     );
 
-    /// <summary>Every database, the account database included.</summary>
+    /// <summary>
+    /// Every database, the account database included. With
+    /// AddTasselliTenantDatabaseSource the databases that a row left out of the
+    /// host's list names come last, and index -1 stands for rows that name
+    /// none: opening them throws TenantUnavailableException. Work that must
+    /// reach every database is not complete when one of them fails.
+    /// </summary>
     IAsyncEnumerable<TenantDatabase> AllAsync(
         CancellationToken cancellationToken
     );
@@ -79,7 +85,10 @@ public interface ITenantDatabaseRouter
     // Whether the access role has a principal of its own.
     internal bool HasPrincipal(TenantDatabaseAccess access);
 
-    // What AllAsync answered last, without asking again.
+    // What the last list left out, as AllAsync answers it. Reads nothing.
+    internal IReadOnlyList<TenantDatabase> LeftOut => [];
+
+    // What AllAsync answered last, without asking again and without LeftOut.
     internal ValueTask<TenantDatabaseSnapshot> SnapshotAsync(
         CancellationToken cancellationToken
     );

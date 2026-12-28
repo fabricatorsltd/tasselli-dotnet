@@ -26,8 +26,9 @@ public static class TenantDatabaseHealthRegistration
     /// the data then names each index with unreachable, timeout, identity,
     /// schema or credential. AddTasselliTenantDatabaseSource does the same
     /// with the list of the host, and names unreachable, timeout or refused,
-    /// for an exception of the host's own. The tag is "ready" and the timeout
-    /// 5 seconds unless you pass others.
+    /// for an exception of the host's own; a row left out of that list gives
+    /// Degraded and left-out. The tag is "ready" and the timeout 5 seconds
+    /// unless you pass others.
     /// </summary>
     public static IHealthChecksBuilder AddTasselliDatabases(
         this IHealthChecksBuilder builder,
@@ -92,6 +93,7 @@ internal sealed class TenantDatabaseHealthCheck(
         HealthStatus failure = context.Registration.FailureStatus;
         var tenants = new List<TenantDatabase>();
         TenantListState list;
+        IReadOnlyList<TenantDatabase> leftOut;
         try
         {
             TenantDatabase account = router.AccountDatabase;
@@ -120,6 +122,7 @@ internal sealed class TenantDatabaseHealthCheck(
                 }
             }
             list = router.ListState;
+            leftOut = router.LeftOut;
         }
         catch (Exception error)
         {
@@ -165,17 +168,30 @@ internal sealed class TenantDatabaseHealthCheck(
         );
         // Not added to what is there: runs at the same time began at one place.
         Volatile.Write(ref next.Value, first + tenants.Count - notChecked);
-        return Result(list, unreachable, notChecked);
+        return Result(list, leftOut, unreachable, notChecked);
     }
 
     private static HealthCheckResult Result(
         TenantListState list,
+        IReadOnlyList<TenantDatabase> leftOut,
         ConcurrentDictionary<string, object> unreachable,
         int notChecked
     )
     {
         var data = new Dictionary<string, object>(unreachable);
-        var found = new List<string>(3);
+        var found = new List<string>(4);
+        if (leftOut.Count > 0)
+        {
+            data["catalog"] = "incomplete";
+            foreach (TenantDatabase database in leftOut)
+            {
+                if (database.Index != TenantDatabase.Unplaced)
+                {
+                    data[Key(database)] = "left-out";
+                }
+            }
+            found.Add("The list of tenants has rows that break a rule.");
+        }
         if (list == TenantListState.Unread)
         {
             data["catalog"] = "unread";
@@ -192,7 +208,10 @@ internal sealed class TenantDatabaseHealthCheck(
             found.Add($"Tenant databases not checked: {notChecked}.");
         }
         string? description = found.Count > 0 ? string.Join(' ', found) : null;
-        return list == TenantListState.Unread || !unreachable.IsEmpty
+        return
+            list == TenantListState.Unread
+            || leftOut.Count > 0
+            || !unreachable.IsEmpty
             ? HealthCheckResult.Degraded(description, data: data)
             : HealthCheckResult.Healthy(description, data);
     }
