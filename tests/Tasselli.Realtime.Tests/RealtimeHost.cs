@@ -199,6 +199,9 @@ internal sealed class RealtimeHost : IAsyncDisposable
     {
         Watch watch = Open(session, transport);
         await watch.Connection.StartAsync();
+        // The client starts before the server registers the connection. A call
+        // runs only after that, so its answer says the connection is known.
+        await watch.Connection.InvokeAsync(nameof(SessionHub.Ready));
         return watch;
     }
 
@@ -307,7 +310,10 @@ internal sealed class RealtimeHost : IAsyncDisposable
         public ValueTask DisposeAsync() => Connection.DisposeAsync();
     }
 
-    public sealed class SessionHub : Hub;
+    public sealed class SessionHub : Hub
+    {
+        public Task Ready() => Task.CompletedTask;
+    }
 }
 
 // Every subject of the "cloud" authority resolves, unless disabled.
