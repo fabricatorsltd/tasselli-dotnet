@@ -507,22 +507,32 @@ internal sealed partial class HostTenantList : IDisposable
                 continue;
             }
             names.Add(name);
+            if (!_indexes.TryGetValue(name.TrimEnd(), out short before))
+            {
+                continue;
+            }
             // Its tokens and partitions name the index that it had.
-            if (
-                _indexes.TryGetValue(name.TrimEnd(), out short before)
-                && !kept.ContainsKey(before)
-            )
+            if (!kept.TryGetValue(before, out TenantDatabaseEntry? same))
             {
                 places.Add(before);
             }
-            // Two rows of one tenant can disagree: the suspension holds.
-            if (
+            // Two rows of one tenant can disagree, also on the index: the
+            // suspension holds.
+            else if (
                 entry.Suspended
-                && kept.TryGetValue(entry.Index, out TenantDatabaseEntry? same)
                 && string.Equals(same.TenantId, name, StringComparison.Ordinal)
             )
             {
-                kept[entry.Index] = same with { Suspended = true };
+                kept[before] = same with { Suspended = true };
+            }
+        }
+        // The tenant that had such an index can be in the list under another
+        // spelling, so it is not known to be gone.
+        foreach (short place in places)
+        {
+            if (_owners.TryGetValue(place, out string? owner))
+            {
+                names.Add(owner);
             }
         }
         // Only what was taken: a row left out leaves no trace.

@@ -353,13 +353,12 @@ public sealed class TenantDatabaseSourceTests
             ITenantDatabaseRouter router = Router(await host.StartAsync());
 
             Assert.Equal([0, 1, .. both], await IndexesAsync(router));
-            await AssertLeftOutAsync(router, both);
-            foreach (string id in new[] { good.TenantId, other.TenantId })
-            {
-                await ThrowsUnavailableAsync(() =>
-                    router.ForTenantAsync(id, None).AsTask()
-                );
-            }
+            await AssertLeftOutAsync(
+                router,
+                both,
+                good.TenantId,
+                other.TenantId
+            );
             AssertReported(host, reason);
             host.Logs.Clear();
 
@@ -376,17 +375,29 @@ public sealed class TenantDatabaseSourceTests
         }
     }
 
-    [Fact]
-    public async Task Two_rows_of_a_known_tenant_keep_its_suspension()
+    [Theory]
+    [InlineData((short)1)]
+    [InlineData((short)9)]
+    [InlineData((short)0)]
+    public async Task Two_rows_of_a_known_tenant_keep_its_suspension(
+        short second
+    )
     {
         await using HostTenants host = await HostTenants.CreateAsync(false);
         host.Listed = () => [new("a", 1)];
         ITenantDatabaseRouter router = Router(await host.StartAsync());
         Assert.True(router.AcceptsDispatch(new(1)));
 
-        host.Listed = () => [new("a", 1), new("a", 1) { Suspended = true }];
-        Assert.Equal([0, 1, -1], await IndexesAsync(router));
+        // The row of another tenant, whose id differs in case, says nothing.
+        host.Listed = () =>
+            [new("a", 1), new("A", second) { Suspended = true }];
+        short[] leftOut = [second == 9 ? second : (short)-1];
+        Assert.Equal([0, 1, .. leftOut], await IndexesAsync(router));
+        Assert.True(router.AcceptsDispatch(new(1)));
 
+        host.Listed = () =>
+            [new("a", 1), new("a", second) { Suspended = true }];
+        Assert.Equal([0, 1, .. leftOut], await IndexesAsync(router));
         Assert.False(router.AcceptsDispatch(new(1)));
     }
 
@@ -419,7 +430,7 @@ public sealed class TenantDatabaseSourceTests
             scope.RunAsync("b", _ => Task.CompletedTask, None)
         );
         // The index that it had is still named by its tokens and partitions.
-        await AssertLeftOutAsync(router, [2, 7]);
+        await AssertLeftOutAsync(router, [2, 7], "b");
         Assert.Equal(reads, host.Reads);
         Assert.Equal("left-out", router.FaultOf(new(7), default));
 
@@ -591,7 +602,7 @@ public sealed class TenantDatabaseSourceTests
         {
             host.Listed = () => [new("a", 1), new(second, 2)];
             Assert.Equal([0, 1, 2], await IndexesAsync(router));
-            await AssertLeftOutAsync(router, [2]);
+            await AssertLeftOutAsync(router, [2], "b", second);
         }
         AssertReported(host, "Index 2 belonged to another tenant");
         host.Listed = () => [new("a", 1), new("b", 2)];
@@ -613,7 +624,7 @@ public sealed class TenantDatabaseSourceTests
         {
             host.Listed = () => [new("a", 1), new(back, 3)];
             Assert.Equal([0, 1, 2, 3], await IndexesAsync(router));
-            await AssertLeftOutAsync(router, [2, 3]);
+            await AssertLeftOutAsync(router, [2, 3], "Secret", back);
         }
         AssertReported(host, "The tenant of index 3 had index 2 before");
         host.Listed = () => [new("a", 1), new("Secret", 2), new("c", 3)];
@@ -1579,9 +1590,16 @@ public sealed class TenantDatabaseSourceTests
     // Every way to reach a database whose tenant is not certain.
     private static async Task AssertLeftOutAsync(
         ITenantDatabaseRouter router,
-        short[] indexes
+        short[] indexes,
+        params string[] names
     )
     {
+        foreach (string name in names)
+        {
+            await ThrowsUnavailableAsync(() =>
+                router.ForTenantAsync(name, None).AsTask()
+            );
+        }
         Assert.Equal(
             indexes.Order(),
             router.LeftOut.Select(database => database.Index)
