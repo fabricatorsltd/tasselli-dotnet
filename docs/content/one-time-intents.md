@@ -27,7 +27,10 @@ The `one_time_intents` table holds the ID, purpose, authority, user ID,
 credential version, token digest and UTC tick columns for creation, expiry,
 consumption and completion. An email login link and a reset link that the person
 requested also keep the login typed, and an email confirmation its address, until the
-link is consumed. It is indexed by expiry and by subject (authority
+link is consumed, or its row is revoked, erased or cleaned up. An unused link is only
+cleaned up by [`AddTasselliIdentityCleanup`](doc:one-time-intents#clean-up), one day
+after it expired by default: without it the row and the login stay until you call
+`PurgeAsync`. The table is indexed by expiry and by subject (authority
 and user ID). On a large PostgreSQL table, build the subject index concurrently by editing the
 generated migration, so writes to the table are not blocked.
 

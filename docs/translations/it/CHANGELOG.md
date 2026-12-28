@@ -794,8 +794,8 @@
   Note di aggiornamento: nessuna modifica da fare; una tua classe che implementa
   `IWorkflows` aggiunge l'overload.
 - Un link di accesso o di reset richiesto funziona solo finché il suo login risolve
-  all'account. Nota di aggiornamento: il tuo resolver deve trovarlo anche quando il
-  link viene usato.
+  all'account; un link di reset ora conserva il login digitato. Nota di aggiornamento:
+  il resolver deve trovarlo anche all'uso.
 - In una frase di conferma digitata ogni sequenza di spazi, compreso lo spazio non
   separabile, conta come un solo spazio normale da entrambi i lati. Note di
   aggiornamento: nessuna modifica da fare.

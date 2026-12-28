@@ -124,7 +124,10 @@ static async Task<IResult> DeleteProjectAsync(
         return Results.NotFound();
     // Re-runs Resolve in the transaction and consumes the ticket there.
     await http.ConsumeTasselliActionTicketAsync(ct);
-    db.Projects.Remove(project);
+    if (purge)
+        db.Projects.Remove(project);
+    else
+        project.Archived = true;
     await db.SaveChangesAsync(ct);
     await transaction.CommitAsync(ct);
     return Results.NoContent();

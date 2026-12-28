@@ -850,19 +850,20 @@ when the resolver reports the account as blocked (see
 [report a blocked account](doc:passwords#report-a-blocked-account)), and
 `Completed`. The policy is resolved only after the token matched, for the
 subject the link belongs to, so a link that does not match answers `Invalid`
-even with a short password; this stops probing the policy with made-up tokens. A policy failure keeps the
-link usable. For a link that the person requested, `FindByLoginAsync` must still
-resolve the login typed then to the same subject, and the subject must still
-resolve through `ISessionPrincipalSource`; otherwise the result is `Invalid` and
-the link is spent. A link issued by staff has no login to check. The new password is written as a Reset bound
-to the link's credential version, with `ResetSessionEffect` (`RevokeAll` by
-default), and clears the `RequireChangeAtLogin` marker. The reset routes do not
-sign the user in and answer 400 `Authentication.InvalidProof` for every link
-failure, so the client logic is "request a new link". One more
-answer exists: a [password write participant](doc:passwords#write-product-rows-with-the-password)
-that refuses the write gives 409 `Authentication.PasswordWriteRefused`. The
-link is already spent then, so the client asks for a new link here too, not a
-retry with the same one.
+even with a short password; this stops probing the policy with made-up tokens. A
+policy failure keeps the link usable. For a link that the person requested,
+`FindByLoginAsync` must still resolve the login typed then to the same subject,
+and the subject must still resolve through `ISessionPrincipalSource`; otherwise
+the result is `Invalid` and the link is spent. A link issued by staff has no
+login to check. The new password is written as a Reset bound to the link's
+credential version, with `ResetSessionEffect` (`RevokeAll` by default), and
+clears the `RequireChangeAtLogin` marker. The reset routes do not sign the user
+in and answer 400 `Authentication.InvalidProof` for every link failure, so the
+client logic is "request a new link". One more answer exists: a [password write
+participant](doc:passwords#write-product-rows-with-the-password) that refuses
+the write gives 409 `Authentication.PasswordWriteRefused`. The link is already
+spent then, so the client asks for a new link here too, not a retry with the
+same one.
 
 An exception after the link is spent, from `ResolveSubjectAsync`, `FindByLoginAsync`,
 `ISessionPrincipalSource`, the hasher or the password store, propagates to the

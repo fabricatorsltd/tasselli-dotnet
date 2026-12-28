@@ -218,7 +218,14 @@ static async Task<IResult> DeleteProjectAsync(
     }
     // Runs Resolve again in this transaction and spends the ticket there.
     await http.ConsumeTasselliActionTicketAsync(cancellationToken);
-    db.Projects.Remove(project);
+    if (purge ?? false)
+    {
+        db.Projects.Remove(project);
+    }
+    else
+    {
+        project.Archived = true;
+    }
     await db.SaveChangesAsync(cancellationToken);
     await transaction.CommitAsync(cancellationToken);
     return Results.NoContent();
@@ -436,14 +443,15 @@ The route runs these steps in order:
    `Authentication.ActionConfirmationLimit` with `Retry-After`.
 3. Compare the phrase. Both sides lose the characters that nobody sees: the
    Unicode format characters, such as the bidirectional controls, the zero-width
-   ones and the soft hyphen, the variation selectors and the invisible fillers. A
-   phrase made only of them keeps them. Every run of white space, no-break and
-   other Unicode spaces and line breaks included, then counts as one plain space,
-   as a page shows it. Both are then normalized to NFC, are trimmed, and are upper-cased with the invariant culture unless
-   `PhraseCaseSensitive`. A
-   mismatch spends an attempt and answers 400 `Authentication.ActionPhraseMismatch`
-   with `attemptsLeft`; the last one locks the challenge and starts the
-   cooldown (429). The proof is not redeemed on a mismatch.
+   ones and the soft hyphen, the variation selectors and the invisible fillers.
+   A phrase made only of them keeps them. Every run of white space, no-break and
+   other Unicode spaces and line breaks included, then counts as one plain
+   space, as a page shows it. Both are then normalized to NFC, are trimmed, and
+   are upper-cased with the invariant culture unless `PhraseCaseSensitive`. A
+   mismatch spends an attempt and answers 400
+   `Authentication.ActionPhraseMismatch` with `attemptsLeft`; the last one locks
+   the challenge and starts the cooldown (429). The proof is not redeemed on a
+   mismatch.
 4. Check the assurance: the session's own authentication, an elevation window
    when the challenge allows it, or the step-up proof, against the requirement
    the challenge recorded. An unmet requirement answers as the assurance wrapper

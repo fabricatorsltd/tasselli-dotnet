@@ -27,7 +27,11 @@ La tabella `one_time_intents` contiene ID, scopo, authority, ID utente,
 versione delle credenziali, digest del token e colonne in tick UTC per
 creazione, scadenza, consumo e completamento. Un link di accesso via email e un link di
 reset richiesto dalla persona conservano anche il login digitato, e una conferma email il
-suo indirizzo, fino al consumo del link. È indicizzata per scadenza e per
+suo indirizzo, finché il link è consumato, o la sua riga è revocata, cancellata con
+l'interessato o ripulita. Un link mai usato è ripulito solo da
+[`AddTasselliIdentityCleanup`](doc:one-time-intents#clean-up), per impostazione
+predefinita un giorno dopo la scadenza: senza, la riga e il login restano finché chiami
+`PurgeAsync`. La tabella è indicizzata per scadenza e per
 soggetto (autorità e ID utente). Su una tabella PostgreSQL grande,
 costruisci l'indice per soggetto in modo concorrente modificando la migrazione generata, così le
 scritture sulla tabella non restano bloccate.

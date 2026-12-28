@@ -719,8 +719,8 @@
   the audit trail: without it such a definition is not published. See the guide
   `workflows`. Upgrade notes: no change to make; a class of yours that implements
   `IWorkflows` adds the overload.
-- A requested sign-in or reset link works only while its login resolves to the account.
-  Upgrade note: your resolver must find that login also when the link is used.
+- A requested login or reset link works only while its login resolves to the account:
+  a reset link now keeps that login. Upgrade note: the resolver must find it at use.
 - In a typed confirmation phrase every run of white space, a no-break space included,
   counts as one plain space on both sides. Upgrade notes: no change to make.
 - `Email.Create` also refuses `():"\`, a second `@` and more invisible characters.

@@ -221,7 +221,14 @@ static async Task<IResult> DeleteProjectAsync(
     }
     // Esegue di nuovo Resolve in questa transazione e vi consuma il ticket.
     await http.ConsumeTasselliActionTicketAsync(cancellationToken);
-    db.Projects.Remove(project);
+    if (purge ?? false)
+    {
+        db.Projects.Remove(project);
+    }
+    else
+    {
+        project.Archived = true;
+    }
     await db.SaveChangesAsync(cancellationToken);
     await transaction.CommitAsync(cancellationToken);
     return Results.NoContent();
@@ -442,16 +449,17 @@ La route esegue questi passi, in ordine:
 2. Rifiuta durante il cooldown del soggetto e dell'azione: 429
    `Authentication.ActionConfirmationLimit` con `Retry-After`.
 3. Confronta la frase. Entrambi i lati vengono privati dei caratteri che nessuno
-   vede: i caratteri di formato Unicode, come i controlli bidirezionali, quelli a
-   larghezza zero e il trattino morbido, i selettori di variante e i riempitivi
-   invisibili. Una frase fatta solo di questi li conserva. Ogni sequenza di spazi,
-   compresi quelli non separabili, gli altri spazi Unicode e gli a capo, conta poi come
-   un solo spazio normale, come la mostra una pagina. Entrambi vengono poi normalizzati in NFC, privati degli spazi ai bordi e, salvo
-   `PhraseCaseSensitive`, portati in maiuscolo con la cultura invariante. Una frase
-   errata consuma un
-   tentativo e risponde 400 `Authentication.ActionPhraseMismatch` con
-   `attemptsLeft`; l'ultimo blocca la challenge e avvia il cooldown (429). La
-   prova non viene riscattata in caso di frase errata.
+   vede: i caratteri di formato Unicode, come i controlli bidirezionali, quelli
+   a larghezza zero e il trattino morbido, i selettori di variante e i
+   riempitivi invisibili. Una frase fatta solo di questi li conserva. Ogni
+   sequenza di spazi, compresi quelli non separabili, gli altri spazi Unicode e
+   gli a capo, conta poi come un solo spazio normale, come la mostra una pagina.
+   Entrambi vengono poi normalizzati in NFC, privati degli spazi ai bordi e,
+   salvo `PhraseCaseSensitive`, portati in maiuscolo con la cultura invariante.
+   Una frase errata consuma un tentativo e risponde 400
+   `Authentication.ActionPhraseMismatch` con `attemptsLeft`; l'ultimo blocca la
+   challenge e avvia il cooldown (429). La prova non viene riscattata in caso di
+   frase errata.
 4. Controlla il livello di garanzia: l'autenticazione propria della sessione, una
    finestra di elevazione quando la challenge la consente, oppure la prova di
    verifica rafforzata, rispetto al requisito registrato nella challenge. Un
