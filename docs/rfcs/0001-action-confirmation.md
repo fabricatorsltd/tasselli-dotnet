@@ -104,7 +104,9 @@ app.MapDelete("/projects/{id:guid}", DeleteProjectAsync)
         action.Resolve = async (context, request, ct) =>
         {
             var db = context.Services.GetRequiredService<AppDbContext>();
-            Project? project = await db.Projects.FindAsync([context.Argument<Guid>(0)], ct);
+            Guid id = context.Argument<Guid>(0);
+            Project? project = await db.Projects.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Id == id, ct);
             if (project is null || !Projects.CanDelete(context.User, project))
                 return null; // 404, the same answer as an unknown id
             return new ActionState([new(project.Version.ToString(), project.Name)])
@@ -116,9 +118,13 @@ static async Task<IResult> DeleteProjectAsync(
     Guid id, bool purge, AppDbContext db, HttpContext http, CancellationToken ct)
 {
     await using var transaction = await db.Database.BeginTransactionAsync(ct);
+    // Read first: a later change of the row makes the save fail.
+    Project? project = await db.Projects.SingleOrDefaultAsync(item => item.Id == id, ct);
+    if (project is null)
+        return Results.NotFound();
     // Re-runs Resolve in the transaction and consumes the ticket there.
     await http.ConsumeTasselliActionTicketAsync(ct);
-    await Projects.DeleteAsync(db, id, purge, ct);
+    db.Projects.Remove(project);
     await db.SaveChangesAsync(ct);
     await transaction.CommitAsync(ct);
     return Results.NoContent();

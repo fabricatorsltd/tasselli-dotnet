@@ -13,8 +13,8 @@ public sealed class AccessChainOptions
     /// <summary>
     /// Chains Authentication.SessionRefreshed rows; true by default. When
     /// false those rows stay in authentication_audit unchained and the backfill
-    /// skips them too. Refresh conflicts and replay revocations are always
-    /// chained.
+    /// skips them too. Replay revocations are always chained. A refresh
+    /// conflict writes no event.
     /// </summary>
     public bool ChainRefreshEvents { get; set; } = true;
 

@@ -618,7 +618,7 @@
   "Chain and checkpoint hashes (format 1); lowercase hex SHA-256.",
   "Chain head and sealer lease; rebuildable from the seals.",
   "Chained events (a chain row exists) recorded between now minus OrphanWindow and now minus OrphanAge with neither a seal nor a pending row. Unchained events are the backfill's, not orphans.",
-  "Chains Authentication.SessionRefreshed rows; true by default. When false those rows stay in authentication_audit unchained and the backfill skips them too. Refresh conflicts and replay revocations are always chained.",
+  "Chains Authentication.SessionRefreshed rows; true by default. When false those rows stay in authentication_audit unchained and the backfill skips them too. Replay revocations are always chained. A refresh conflict writes no event.",
   "Chains sealed per pass.",
   "Chains that have pending rows ReadPendingAsync returns, at most limit.",
   "Chains whose head is past their last checkpoint, at most limit; interval checkpoints of idle chains.",
