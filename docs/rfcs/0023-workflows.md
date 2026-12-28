@@ -234,6 +234,11 @@ public interface IWorkflows
     Task<WorkflowMove> MoveAsync<TEntity>(DbContext db, TEntity entity, string transition,
         PermissionActor actor, string? locale, CancellationToken cancellationToken) where TEntity : class;
 
+    /// <summary>With a reason, also when the conditions are not met, for those who may pass them.</summary>
+    Task<WorkflowMove> MoveAsync<TEntity>(DbContext db, TEntity entity, string transition,
+        PermissionActor actor, string? locale, string? reason, CancellationToken cancellationToken)
+        where TEntity : class;
+
     /// <summary>Null when no transition from this state answers to the trigger with its conditions met.</summary>
     Task<WorkflowMove?> TriggerAsync<TEntity>(DbContext db, TEntity entity, string trigger,
         PermissionActor actor, CancellationToken cancellationToken) where TEntity : class;
@@ -269,7 +274,11 @@ public interface IWorkflowWriter
 }
 
 public sealed record WorkflowMove(Guid Id, string Kind, string EntityKey, string Scope, int Version,
-    string? Transition, string? From, string To, PermissionActor Actor, DateTimeOffset At, string Authority);
+    string? Transition, string? From, string To, PermissionActor Actor, DateTimeOffset At, string Authority)
+{
+    public string? OverrideReason { get; init; }                         // null when the conditions were met
+    public IReadOnlyList<WorkflowUnmetCondition> Unmet { get; init; } = [];
+}
 
 public enum WorkflowCategory { ToDo, InProgress, Done }
 
@@ -279,7 +288,10 @@ public sealed record WorkflowState(string Key, string Label, WorkflowCategory Ca
 public sealed record WorkflowView(WorkflowState State, IReadOnlyList<WorkflowTransitionView> Transitions);
 
 public sealed record WorkflowTransitionView(string Key, string Label, WorkflowState To, bool Allowed,
-    string? Message);
+    string? Message)
+{
+    public bool CanOverride { get; init; }
+}
 
 public interface IWorkflowAction<TEntity> where TEntity : class
 {
@@ -438,6 +450,41 @@ answer to one trigger, the first whose conditions are met is made.
   deleted gets `Workflows.Broken`. A role that was deleted is held by nobody.
 - There are no scripts, no regular expressions and no expressions typed as text.
 
+### Conditions passed with a reason
+
+A transition may name who can make it although its conditions are not met, by writing why:
+
+```json
+"when": { "all": [{ "field": "resolution", "is": "not-empty" }] },
+"override": { "who": [{ "role": "team-lead" }] }
+```
+
+- `override.who` has the entries and the limit of `who`, at least one. `override` needs `when`
+  and `who`. Whoever passes is admitted by both lists.
+- It covers the whole of `when`. It never passes the permission of an action, the state the
+  transition starts from, a definition that is broken, a value that cannot be read, or an entity
+  that changed. A trigger never uses it.
+- When the conditions are met, the reason is ignored and stored nowhere. Otherwise it has 1 to
+  1,000 characters without the white space around it. A longer one gets
+  `Workflows.ReasonTooLong`, and only someone who may pass learns that. Anybody else, and anybody
+  without a reason, gets `Workflows.ConditionNotMet` as before.
+- The entries of `override.who` follow the rule of `who` when one is broken: those that can be
+  checked decide, and only someone they admit gets `Workflows.Broken`. They are read only while
+  the conditions are not met, so they never stop a normal move.
+- **The reason goes in the audit entry of the move, or the move is refused.** There is no column
+  for it. So a definition with `override` is refused with `Workflows.Problem.AuditRequired` where
+  the host has no audit trail. A version published before the audit trail was removed lets nobody
+  pass, and otherwise works. Where the capture is switched off, or the entity has no key, a move
+  with a reason gets `Workflows.Broken`.
+- The entry has `workflow.override` (the paths of the unmet conditions),
+  `workflow.override-authority` and `workflow.reason`. The paths follow the capture rule of the
+  state, as the transition does. The reason is plain only when the state is: a protected or
+  excluded state makes it protected, because excluded would lose it.
+- `Authority` stays what `who` admitted. The view says `CanOverride`, and the answer for the
+  editor says `overrides` for each kind.
+- The reason is free text about people. It is in no log, metric, exception, notification or mail,
+  and in a webhook only when the host puts it there.
+
 ### What happens after
 
 | Entry | Does |
@@ -479,9 +526,9 @@ answer to one trigger, the first whose conditions are met is made.
    not retired. Someone may have moved the entity since the page was drawn: that is
    `Workflows.OtherState`.
 5. `when` is checked, on the values now in memory, so the resolution sent with the same
-   request counts. Only `actor` and `not-actor` still read the loaded values. A computed or
-   custom field is read once for each call. Up to here a refusal changes nothing in the
-   context.
+   request counts. When it is not met, an override with a reason is checked. Only `actor`
+   and `not-actor` still read the loaded values. A computed or custom field is read once for
+   each call. Up to here a refusal changes nothing in the context.
 6. The state is set, the actions run in order, and the rows of notifications, mails and
    webhooks are added. A recipient that is empty, or whose address the outbox refuses, is
    skipped and counted.
@@ -616,7 +663,7 @@ kind there. `IWorkflowManagement` offers the same in code.
 
 | Route | Does |
 | --- | --- |
-| `GET /kinds` | What the editor can offer for each kind: fields with operators and options, permissions, roles, marks, triggers, actions, languages, limits |
+| `GET /kinds` | What the editor can offer for each kind: fields with operators and options, permissions, roles, marks, triggers, actions, languages, limits, and whether conditions can be passed with a reason |
 | `GET /workflows`, `POST /workflows` | Lists them; creates one for a variant, as a copy |
 | `GET /workflows/{id}` | The current version, the draft, and the problems of each |
 | `PUT /workflows/{id}/draft`, `DELETE` | Saves the draft with the revision that was read; throws it away, and with it a workflow that was never published |
@@ -634,6 +681,7 @@ on the `Publish` route, which the call returns in `WorkflowRoutes`, as webhooks 
 | `Workflows.NotAllowed` | 403 | `who` refuses, from any state, or the transition does not exist: the same answer |
 | `Workflows.OtherState` | 409 | The transition does not start from the current state, or `PlaceAsync` names a state that is unknown or retired |
 | `Workflows.ConditionNotMet` | 409 | With the message of the administrator, never a value. `WorkflowException.UnmetConditions` has the path, field and operator of each condition that is not met, and the path alone of an `any` group; the answer leaves them out, because a field name can tell a person something they may not see |
+| `Workflows.ReasonTooLong` | 422 | The reason of someone who may pass the conditions has more than 1,000 characters |
 | `Workflows.Changed` | 409 | Another request changed the entity first, or the workflow that `IWorkflowWriter` seeds |
 | `Workflows.Broken` | 409 | The definition names something the application no longer has |
 | `Workflows.NotConfigured` | 409 | No workflow is published for the kind in this scope |
@@ -715,6 +763,9 @@ for any concurrency token. The guide shows how.
   removed between the view and the move; a subject that is no `Guid`; a request that sets
   the assignee, or the requester, against `who` and against a condition; a trigger without
   `who`, and one that crosses a move; the floor of an action, for a trigger too.
+- Override: each side of the two lists; a blank and a long reason; conditions that are met; a
+  trigger; a broken entry; the entry and its rollback; a protected and an excluded state; a
+  capture that is off; publication, seed and writer without the audit trail.
 - Versions: retired states, a first variant, a seed called by two nodes at once, a draft
   that changes before it is published, a restored database, an unknown member.
 - Tenants: the same kind in two databases, and a context of the wrong one.
@@ -742,6 +793,7 @@ scope. The host has to give that right as it gives the management of users.
 | Rule only in the page | A person calls the route of a hidden button | Every check runs again in `MoveAsync` |
 | Workflow of another tenant | A scope or variant from the request | Both come from the entity; management asks `IWorkflowAccess` for the scope |
 | Reading a field through conditions | Someone who draws writes "margin, more, 50000" and watches where the button appears | Only declared fields can be read. Whoever draws can learn all of them, so the host declares only what that person may know |
+| Conditions passed without a trace | Someone passes a four-eyes rule and nobody notices | Only those in `override.who`, with a reason in the audit entry, or the move is refused |
 | A private value in a mail | `{internal-note}` in the text for the customer | `ConditionsOnly` |
 | More rights through an action | A transition for everyone runs "refund the order" | Every action states in code the permission it requires, or that it requires none |
 | A person approves their own request | The rule "requester, is not the actor" cannot compare the two | The move is refused |

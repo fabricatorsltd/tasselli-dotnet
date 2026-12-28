@@ -712,6 +712,13 @@
 - `WorkflowException.UnmetConditions` says which conditions of a transition are not
   met: path, field and operator, never a value (RFC 0023). The HTTP answer stays as it
   is. Upgrade notes: no change to make.
+- A transition of a workflow can say with `override` who may make it although its
+  conditions are not met, by writing a reason (RFC 0023). `IWorkflows.MoveAsync` has an
+  overload with the reason, `WorkflowTransitionView.CanOverride` says who may pass, and
+  the reason is kept in the audit entry of the move, or the move is refused. It needs
+  the audit trail: without it such a definition is not published. See the guide
+  `workflows`. Upgrade notes: no change to make; a class of yours that implements
+  `IWorkflows` adds the overload.
 
 ## 0.39.2 (2026-12-24)
 

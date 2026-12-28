@@ -899,7 +899,7 @@ Address è escluso e registrato nel log: solo il codice li dichiara.
 | --- | --- |
 | `ViewAsync` | Lo stato e le transizioni che questo attore può fare |
 | `StartAsync` | Dà il primo stato a un'entità aggiunta, prima del primo salvataggio |
-| `MoveAsync` | Fa una transizione |
+| `MoveAsync` | Fa una transizione, e con un motivo anche [una le cui condizioni non sono soddisfatte](doc:workflows#superare-le-condizioni-con-un-motivo) |
 | `TriggerAsync` | Fa la prima transizione che risponde a un trigger, oppure restituisce null |
 | `PlaceAsync` | Imposta uno stato senza transizione: un'importazione, una riparazione |
 | `SaveAsync` | `SaveChangesAsync`, con `Workflows.Changed` per una gara persa |
@@ -967,7 +967,8 @@ chiedere un ruolo *e* l'assegnatario, metti il secondo nelle condizioni.
 
 `ViewAsync` omette ciò che l'attore non potrà mai fare. Una transizione le cui
 condizioni non sono soddisfatte è nell'elenco con `Allowed` false e il messaggio
-dell'amministratore. Una mossa che l'attore non può fare e una transizione che
+dell'amministratore, e con `CanOverride` true quando questo attore può superarle
+con un motivo. Una mossa che l'attore non può fare e una transizione che
 non esiste ricevono lo stesso `Workflows.NotAllowed`.
 
 ## Condizioni
@@ -1016,6 +1017,73 @@ soddisfatto è una voce sola con il solo percorso, perché basterebbe una qualsi
 delle sue condizioni. La risposta HTTP porta solo il messaggio
 dell'amministratore: **il nome di un campo può dire a una persona qualcosa che
 non può vedere**, quindi è il tuo codice a scegliere che cosa mostrare.
+
+### Superare le condizioni con un motivo
+
+A volte un ticket va chiuso anche se una condizione non è soddisfatta. Con
+`override`, una transizione dice chi può farlo scrivendo il perché:
+
+```json
+{
+  "key": "close", "from": ["new", "waiting"], "to": "closed", "label": { "en": "Close" },
+  "who": [{ "permission": "helpdesk.tickets.close" }, { "person": "assignee" }],
+  "when": { "all": [{ "field": "resolution", "is": "not-empty" }] },
+  "message": { "en": "Write a resolution first." },
+  "override": { "who": [{ "role": "team-lead" }] }
+}
+```
+
+`override.who` ha le stesse voci di `who`, da 1 a 20. Una transizione con
+`override` richiede `when` e `who`: chi supera le condizioni deve essere ammesso
+da `who` e da `override.who`. L'override vale per tutte le condizioni della
+transizione, anche per una come "il richiedente non è l'attore", quindi scegli
+quelle persone con cura.
+
+Passa a `MoveAsync` ciò che la persona ha scritto:
+
+```csharp
+WorkflowMove move = await workflows.MoveAsync(
+    db, ticket, "close", actor, locale, body.Reason, cancellationToken);
+await workflows.SaveAsync(db, cancellationToken);
+```
+
+- **Le condizioni sono soddisfatte:** è una mossa normale. Il motivo è ignorato e
+  non viene conservato da nessuna parte.
+- **Non sono soddisfatte, e l'attore può superarle:** la mossa viene fatta con un
+  motivo da 1 a 1.000 caratteri, senza contare gli spazi intorno. Uno più lungo
+  riceve `Workflows.ReasonTooLong`.
+- **In ogni altro caso**, anche senza un motivo, la risposta è lo stesso
+  `Workflows.ConditionNotMet` di prima. Non dice che altri possono superarle.
+
+Un motivo supera le condizioni e nient'altro: non il permesso di un'azione, lo
+stato da cui parte la transizione, una definizione che nomina qualcosa che
+l'applicazione non ha più, o un valore che non si può leggere. Un trigger non lo
+usa mai. Quando una voce di `override.who` è rotta, chi è ammesso da un'altra voce
+riceve `Workflows.Broken`.
+
+Per una pagina, `CanOverride` di una transizione (`canOverride` nel JSON) dice che
+questo attore può superarle: chiedi lì il motivo e invialo alla route che muove.
+Le tue azioni trovano `OverrideReason` e `Unmet` nel `WorkflowMove`. `Authority`
+resta ciò che `who` ha ammesso.
+
+**Il motivo è conservato nella [voce di audit](doc:workflows#audit) della mossa,
+oppure la mossa è rifiutata.** Per questo l'override richiede l'audit trail:
+
+- Senza, una definizione con `override` non può essere pubblicata né usata per un
+  seed: riceve il problema `Workflows.Problem.AuditRequired`. `GET /kinds`
+  risponde `overrides` false per il tipo, e una bozza si può comunque salvare.
+- Se togli l'audit trail in seguito, nessuno supera più le condizioni. La
+  transizione funziona ancora per chi le soddisfa.
+- Quando una `IAuditCapturePolicy` spegne la cattura per queste entità, o l'entità
+  ha una chiave vuota, una mossa con un motivo riceve `Workflows.Broken`. Lo si sa
+  solo quando la voce viene scritta, quindi il pulsante c'è, e il contesto è
+  bloccato come dopo [un effetto che
+  fallisce](doc:workflows#quando-un-effetto-fallisce).
+
+Il motivo è testo libero su persone. Tasselli non lo mette in nessun log, metrica,
+eccezione, notifica, mail o webhook, e `WorkflowMove.ToString()` lo omette. Un
+webhook i cui dati sono l'intero `WorkflowMove` come JSON invece lo invia: nomina i
+membri che vuoi. Ha la conservazione e la cancellazione dell'audit trail.
 
 ## Testi e lingue
 
@@ -1330,6 +1398,13 @@ Con l'[audit trail](doc:audit-trail) registrato:
   `workflow.transition`, `workflow.version` e cosa lo ha ammesso, per esempio
   `permission:helpdesk.tickets.close`. Una regola che protegge o esclude la
   proprietà dello stato vale anche per la transizione.
+- Una mossa che ha superato delle condizioni con un motivo ha tre campi in più:
+  `workflow.override` con i percorsi JSON delle condizioni non soddisfatte,
+  `workflow.override-authority` con ciò che `override.who` ha ammesso, e
+  `workflow.reason`. Quando lo stato è protetto, lo sono anche i percorsi e il
+  motivo. Quando è escluso, i percorsi sono esclusi e il motivo è protetto, così
+  non va perso e non è leggibile senza il diritto di rivelarlo. Entrambi
+  richiedono un `ISecretProtector`; senza, il tipo non offre l'override.
 - Un seed, una pubblicazione e `RemoveScopeAsync` scrivono una voce di tipo
   `tasselli.workflow`. Il tuo risolutore di partizione dell'audit riceve `Scope`,
   `Kind` e `Variant` come valori per queste voci.
@@ -1364,7 +1439,7 @@ Tasselli con `Cache-Control: no-store`.
 
 | Route | Fa |
 | --- | --- |
-| `GET /kinds` (`&variant=`) | Cosa può offrire l'editor: campi con operatori, permessi, ruoli, mark, trigger, azioni, lingue, limiti |
+| `GET /kinds` (`&variant=`) | Cosa può offrire l'editor: campi con operatori, permessi, ruoli, mark, trigger, azioni, lingue, limiti, e se le condizioni si possono superare con un motivo |
 | `GET /workflows`, `POST /workflows` `{kind, variant}` | Li elenca; ne crea uno per una variante, o restituisce quello che ha |
 | `GET /workflows/{id}` | La versione in vigore, la bozza e i problemi di ciascuna |
 | `PUT /workflows/{id}/draft` `{revision, definition}` | Salva la bozza |
@@ -1390,7 +1465,7 @@ sostituisce quella del gruppo per questa route.
 | Lingue | 16 |
 | Definizione | 256 KiB di JSON |
 | Chiavi di stati, transizioni e campi | Da 1 a 64 lettere, cifre, `-` o `_` |
-| Voci di `who` | 20 |
+| Voci di `who`, e di `override.who` | 20 ciascuna |
 | Condizioni di una transizione, livelli dei gruppi | 20, 3 |
 | Opzioni nominate da una condizione | 256 |
 | Caratteri di un valore guardati da `contains` | 4.000 |
@@ -1398,6 +1473,7 @@ sostituisce quella del gruppo per questa route.
 | Destinatari disegnati in un `notify` | 20 |
 | Persone raggiunte da un `notify` | 1.000 |
 | Nomi e titoli, testi e messaggi | 160 e 1.000 caratteri |
+| Un motivo | 1.000 caratteri |
 | Persone di cui parla un webhook | 8 |
 
 | Codice | Stato | Quando |
@@ -1405,6 +1481,7 @@ sostituisce quella del gruppo per questa route.
 | `Workflows.NotAllowed` | 403 | `who` o il permesso di un'azione rifiuta, o la transizione non esiste |
 | `Workflows.OtherState` | 409 | La transizione non parte dallo stato attuale, o porta a uno ritirato |
 | `Workflows.ConditionNotMet` | 409 | Con il messaggio dell'amministratore, mai un valore; `UnmetConditions` dell'eccezione dice di più |
+| `Workflows.ReasonTooLong` | 422 | Il motivo ha più di 1.000 caratteri, solo per chi può superare le condizioni |
 | `Workflows.Changed` | 409 | Un'altra richiesta ha cambiato prima l'entità, o il workflow di cui `IWorkflowWriter` fa il seed |
 | `Workflows.Broken` | 409 | La definizione nomina qualcosa che l'applicazione non ha più |
 | `Workflows.NotConfigured` | 409 | Nessun workflow è pubblicato per il tipo in questo scope |

@@ -892,7 +892,7 @@ out and logged: only code declares those.
 | --- | --- |
 | `ViewAsync` | The state and the transitions this actor may make |
 | `StartAsync` | Gives an added entity its first state, before the first save |
-| `MoveAsync` | Makes a transition |
+| `MoveAsync` | Makes a transition, and with a reason also [one whose conditions are not met](doc:workflows#pass-conditions-with-a-reason) |
 | `TriggerAsync` | Makes the first transition that answers to a trigger, or returns null |
 | `PlaceAsync` | Sets a state without a transition: an import, a repair |
 | `SaveAsync` | `SaveChangesAsync`, with `Workflows.Changed` for a lost race |
@@ -956,7 +956,8 @@ a role *and* for the assignee, put the second in the conditions.
 
 `ViewAsync` leaves out what the actor may never do. A transition whose
 conditions are not met is in the list with `Allowed` false and the message of
-the administrator. A move the actor may not make and a transition that does not
+the administrator, and with `CanOverride` true when this actor may pass them
+with a reason. A move the actor may not make and a transition that does not
 exist get the same `Workflows.NotAllowed`.
 
 ## Conditions
@@ -1005,6 +1006,71 @@ is one entry with its path alone, because each of its conditions would do. The
 HTTP answer carries only the message of the administrator: **the name of a field
 can tell a person something they may not see**, so your code chooses what to
 show.
+
+### Pass conditions with a reason
+
+Sometimes a ticket has to be closed although a condition is not met. With
+`override`, a transition says who may do that by writing why:
+
+```json
+{
+  "key": "close", "from": ["new", "waiting"], "to": "closed", "label": { "en": "Close" },
+  "who": [{ "permission": "helpdesk.tickets.close" }, { "person": "assignee" }],
+  "when": { "all": [{ "field": "resolution", "is": "not-empty" }] },
+  "message": { "en": "Write a resolution first." },
+  "override": { "who": [{ "role": "team-lead" }] }
+}
+```
+
+`override.who` has the same entries as `who`, 1 to 20 of them. A transition with
+`override` needs `when` and `who`: whoever passes must be admitted by `who` and
+by `override.who`. The override covers all the conditions of the transition, also
+one such as "the requester, is not the actor", so choose those people with care.
+
+Give what the person wrote to `MoveAsync`:
+
+```csharp
+WorkflowMove move = await workflows.MoveAsync(
+    db, ticket, "close", actor, locale, body.Reason, cancellationToken);
+await workflows.SaveAsync(db, cancellationToken);
+```
+
+- **The conditions are met:** it is a normal move. The reason is ignored and
+  stored nowhere.
+- **They are not met, and the actor may pass:** the move is made with a reason of
+  1 to 1,000 characters, without the white space around it. A longer one gets
+  `Workflows.ReasonTooLong`.
+- **In every other case**, without a reason too, the answer is the same
+  `Workflows.ConditionNotMet` as before. It does not say that others may pass.
+
+A reason passes conditions and nothing else: not the permission of an action, the
+state the transition starts from, a definition that names something the
+application no longer has, or a value that cannot be read. A trigger never uses
+it. When an entry of `override.who` is broken, somebody whom another entry admits
+gets `Workflows.Broken`.
+
+For a page, `CanOverride` of a transition (`canOverride` in JSON) says that this
+actor may pass: ask for the reason there, and send it to the route that moves.
+Your actions find `OverrideReason` and `Unmet` in the `WorkflowMove`. `Authority`
+stays what `who` admitted.
+
+**The reason is kept in the [audit entry](doc:workflows#audit) of the move, or the
+move is refused.** So the override needs the audit trail:
+
+- Without it, a definition with `override` cannot be published or seeded: it gets
+  the problem `Workflows.Problem.AuditRequired`. `GET /kinds` answers `overrides`
+  false for the kind, and a draft can still be saved.
+- When you take the audit trail away later, nobody passes any more. The
+  transition still works for whoever meets its conditions.
+- When an `IAuditCapturePolicy` switches the capture off for these entities, or
+  the entity has an empty key, a move with a reason gets `Workflows.Broken`. This
+  is known only when the entry is written, so the button is there, and the context
+  is blocked as after [an effect that fails](doc:workflows#when-an-effect-fails).
+
+The reason is free text about people. Tasselli puts it in no log, metric,
+exception, notification, mail or webhook, and `WorkflowMove.ToString()` leaves it
+out. A webhook whose data is the whole `WorkflowMove` as JSON does send it: name
+the members you want. It has the retention and the erasure of the audit trail.
 
 ## Texts and languages
 
@@ -1308,6 +1374,13 @@ With the [audit trail](doc:audit-trail) registered:
   states, `workflow.transition`, `workflow.version` and what admitted it, such
   as `permission:helpdesk.tickets.close`. A rule that protects or excludes the
   state property covers the transition too.
+- A move that passed conditions with a reason has three more fields:
+  `workflow.override` with the JSON paths of the conditions that were not met,
+  `workflow.override-authority` with what `override.who` admitted, and
+  `workflow.reason`. When the state is protected, the paths and the reason are
+  too. When it is excluded, the paths are excluded, and the reason is protected,
+  so that it is neither lost nor readable without the right to reveal it. Both
+  need an `ISecretProtector`; without one the kind does not offer the override.
 - A seed, a publication and `RemoveScopeAsync` write an entry of type
   `tasselli.workflow`. Your audit partition resolver gets `Scope`, `Kind` and
   `Variant` as values for these entries.
@@ -1340,7 +1413,7 @@ the scope is opened. Answers use the Tasselli result envelope with
 
 | Route | Does |
 | --- | --- |
-| `GET /kinds` (`&variant=`) | What the editor can offer: fields with operators, permissions, roles, marks, triggers, actions, languages, limits |
+| `GET /kinds` (`&variant=`) | What the editor can offer: fields with operators, permissions, roles, marks, triggers, actions, languages, limits, and whether conditions can be passed with a reason |
 | `GET /workflows`, `POST /workflows` `{kind, variant}` | Lists them; creates one for a variant, or returns the one it has |
 | `GET /workflows/{id}` | The version in force, the draft and the problems of each |
 | `PUT /workflows/{id}/draft` `{revision, definition}` | Saves the draft |
@@ -1366,7 +1439,7 @@ the group for this route.
 | Languages | 16 |
 | Definition | 256 KiB of JSON |
 | Keys of states, transitions and fields | 1 to 64 letters, digits, `-` or `_` |
-| Entries of `who` | 20 |
+| Entries of `who`, and of `override.who` | 20 each |
 | Conditions of a transition, levels of groups | 20, 3 |
 | Options that one condition names | 256 |
 | Characters of a value that `contains` looks at | 4,000 |
@@ -1374,6 +1447,7 @@ the group for this route.
 | Recipients drawn in one `notify` | 20 |
 | Persons that one `notify` reaches | 1,000 |
 | Names and titles, texts and messages | 160 and 1,000 characters |
+| A reason | 1,000 characters |
 | People a webhook is about | 8 |
 
 | Code | Status | When |
@@ -1381,6 +1455,7 @@ the group for this route.
 | `Workflows.NotAllowed` | 403 | `who` or the permission of an action refuses, or the transition does not exist |
 | `Workflows.OtherState` | 409 | The transition does not start from the current state, or leads to a retired one |
 | `Workflows.ConditionNotMet` | 409 | With the message of the administrator, never a value; `UnmetConditions` of the exception says more |
+| `Workflows.ReasonTooLong` | 422 | The reason has more than 1,000 characters, only for somebody who may pass the conditions |
 | `Workflows.Changed` | 409 | Another request changed the entity first, or the workflow that `IWorkflowWriter` seeds |
 | `Workflows.Broken` | 409 | The definition names something the application no longer has |
 | `Workflows.NotConfigured` | 409 | No workflow is published for the kind in this scope |
