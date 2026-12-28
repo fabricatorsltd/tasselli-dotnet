@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Infrastructure.DomainEvents;
 using Tasselli.Infrastructure.Persistence;
+using Tasselli.Integrations.Tests;
 using Tasselli.Kernel.Events;
 using Xunit;
 
@@ -344,6 +345,36 @@ public sealed class InfrastructurePrimitivesTests
     }
 
     [Fact]
+    public async Task Upsert_asks_once_for_the_owner_of_an_entity_with_a_tenant()
+    {
+        // The warning is written once in a process, so each case that counts
+        // on it has a context type of its own.
+        Assert.Equal(1, await WarningsAsync<First, string>(row => row.Number));
+        Assert.Equal(0, await WarningsAsync<First, string>(row => row.Number));
+
+        Assert.Equal(
+            0,
+            await WarningsAsync<Second, InvoiceKey>(row => new InvoiceKey(
+                row.TenantId,
+                row.Number
+            ))
+        );
+        Assert.Equal(
+            0,
+            await WarningsAsync<Second, string>(
+                row => row.Number,
+                owner: row => row.TenantId
+            )
+        );
+        // The rows of the current tenant are the only ones that it finds.
+        Assert.Equal(
+            0,
+            await WarningsAsync<Second, string>(row => row.Number, owned: true)
+        );
+        Assert.Equal(1, await WarningsAsync<Second, string>(row => row.Number));
+    }
+
+    [Fact]
     public async Task Repository_returns_a_saved_entity_when_a_handler_fails()
     {
         await using SqliteConnection connection = new("Data Source=:memory:");
@@ -492,6 +523,80 @@ public sealed class InfrastructurePrimitivesTests
                 Kind = DayOfWeek.Friday,
                 Day = new(2026, 1, 2),
             };
+    }
+
+    // The warnings of one batch, which is written in each case.
+    private static async Task<int> WarningsAsync<TCase, TKey>(
+        Expression<Func<Invoice, TKey>> key,
+        Func<Invoice, object?>? owner = null,
+        bool owned = false
+    )
+        where TKey : notnull
+    {
+        await using SqliteConnection connection = new("Data Source=:memory:");
+        await connection.OpenAsync();
+        TenantFactory<TCase> factory = new(connection, owned);
+        await using TenantInvoices<TCase> context = factory.CreateDbContext();
+        await context.Database.EnsureCreatedAsync();
+        CountingLogger<
+            EfBatchUpserter<TenantInvoices<TCase>, Invoice, TKey>
+        > logger = new();
+        EfBatchUpserter<TenantInvoices<TCase>, Invoice, TKey> upserter = new(
+            factory,
+            new EfUpsertMap<TenantInvoices<TCase>, Invoice, TKey>(
+                static db => db.Set<Invoice>(),
+                key
+            )
+            {
+                Owner = owner,
+            },
+            logger
+        );
+
+        await upserter.UpsertBatchAsync(
+            [new() { TenantId = "a", Number = "1" }],
+            static _ => true,
+            CancellationToken.None
+        );
+
+        Assert.Equal(1, await context.Set<Invoice>().CountAsync());
+        return logger.Warnings;
+    }
+
+    private sealed class First;
+
+    private sealed class Second;
+
+    private sealed class TenantInvoices<TCase>(
+        DbContextOptions<TenantInvoices<TCase>> options,
+        bool owned
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Invoice>();
+            if (owned)
+            {
+                modelBuilder
+                    .Entity<Invoice>()
+                    .HasAnnotation("Tasselli:TenantOwned", "TenantId");
+            }
+        }
+    }
+
+    private sealed class TenantFactory<TCase>(
+        SqliteConnection connection,
+        bool owned
+    ) : IDbContextFactory<TenantInvoices<TCase>>
+    {
+        // The model depends on the case, so its cache does not outlive one.
+        private readonly DbContextOptions<TenantInvoices<TCase>> _options =
+            new DbContextOptionsBuilder<TenantInvoices<TCase>>()
+                .UseSqlite(connection)
+                .EnableServiceProviderCaching(false)
+                .Options;
+
+        public TenantInvoices<TCase> CreateDbContext() => new(_options, owned);
     }
 
     private sealed class InvoiceRepository(InvoiceFactory factory)

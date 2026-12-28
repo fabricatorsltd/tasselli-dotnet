@@ -732,6 +732,9 @@
 - Security signals that name only an account raise at most a tenth of the alerts of
   their severity for each rule and hour, then one summary. Upgrade notes: no change to
   make; every signal is still stored.
+- An upsert writes a warning, once for each entity and key type, when the entity has
+  a `TenantId`, the key does not name it and `EfUpsertMap.Owner` is not set. See the
+  guide `tenant-isolation`. Upgrade notes: set `Owner` where it warns.
 
 ## 0.39.2 (2026-12-24)
 

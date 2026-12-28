@@ -15,6 +15,8 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
     where TEntity : class
     where TKey : notnull
 {
+    private const string TenantProperty = "TenantId";
+
     private static readonly MethodInfo ContainsMethod =
         new Func<IEnumerable<TKey>, TKey, bool>(Enumerable.Contains)
             .Method
@@ -24,6 +26,9 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
     private static readonly MethodInfo PartPredicateMethod =
         typeof(EfBatchUpserter<TDbContext, TEntity, TKey>)
             .GetMethod(nameof(PartPredicate), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    // The warning about a missing owner is written once.
+    private static int _ownerAsked;
 
     private readonly IDbContextFactory<TDbContext> _dbContextFactory;
     private readonly IEfUpsertMap<TDbContext, TEntity, TKey> _map;
@@ -72,6 +77,7 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
 
         await using TDbContext dbContext = await _dbContextFactory.CreateDbContextAsync(cancellationToken);
         DbSet<TEntity> set = _map.DbSet(dbContext);
+        AskForOwner(dbContext.Model);
 
         Expression<Func<TEntity, bool>> keyPredicate = _map.KeySelectorExpr.Body is NewExpression { Arguments.Count: > 1 } parts
             ? BuildPartsPredicate(parts, incoming)
@@ -128,6 +134,26 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
                 typeof(TEntity).Name,
                 changes);
         }
+    }
+
+    // A working host does not stop: the key can hold the tenant in a way that
+    // its expression does not show. IsTenantOwned needs no owner: its filter
+    // finds the rows of the current tenant only.
+    private void AskForOwner(IModel model)
+    {
+        if (_map.Owner is not null
+            || model.FindEntityType(typeof(TEntity)) is not { } type
+            // By name: this package does not reference the one of the rows.
+            || type.GetRootType().FindAnnotation("Tasselli:TenantOwned") is not null
+            || type.FindProperty(TenantProperty) is null
+            || MemberSearch.Finds(_map.KeySelectorExpr.Body, TenantProperty)
+            || Interlocked.Exchange(ref _ownerAsked, 1) != 0)
+        {
+            return;
+        }
+        _logger.LogWarning(
+            "The upsert key of {EntityName} does not name its TenantId, and the map has no Owner: a batch can change the row of another tenant that has the same key. Put the tenant in the key and set Owner.",
+            typeof(TEntity).Name);
     }
 
     // The key found the row, so a key without the owner reaches the rows of all.
@@ -235,6 +261,24 @@ public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<
             {
                 property.CurrentValue = value;
             }
+        }
+    }
+
+    private sealed class MemberSearch(string name) : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool Finds(Expression key, string name)
+        {
+            var search = new MemberSearch(name);
+            search.Visit(key);
+            return search._found;
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            _found |= node.Member.Name == name;
+            return base.VisitMember(node);
         }
     }
 

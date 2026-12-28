@@ -345,6 +345,34 @@ new one names it. It cannot start inside a tenant, and no tenant can be entered
 from inside it. `Find` and `LoadAsync` on owned entities throw there when they
 reach the database.
 
+### Import rows of several tenants
+
+`IBatchUpserter` pairs each incoming row with the stored row that has the same key. When
+rows belong to tenants, put the tenant in the key and set `Owner`:
+
+```csharp
+builder.Services.AddSingleton<IEfUpsertMap<OrdersDb, Order, OrderKey>>(
+    new EfUpsertMap<OrdersDb, Order, OrderKey>(
+        db => db.Orders,
+        row => new OrderKey(row.TenantId, row.Number))
+    {
+        Owner = row => row.TenantId,
+    });
+builder.Services.AddEfBatchUpserter<OrdersDb, Order, OrderKey>();
+```
+
+- The key decides which stored row a batch updates. With `row.Number` alone, the order 1
+  of one tenant updates the order 1 of another one.
+- `Owner` checks the pair. A batch whose key also matches a row of another owner is
+  refused with `InvalidOperationException`, and nothing is written.
+- The `scope` of `UpsertBatchAsync` does not narrow the rows. It only states what the
+  caller means to change.
+
+When the entity has a `TenantId`, the key does not name it and `Owner` is missing, the
+first batch writes a warning, once in a process for each entity and key type, and goes
+on. An entity marked with `IsTenantOwned` needs no `Owner`: its filter finds the rows of
+the current tenant only, and an import across tenants is refused.
+
 ### What stays open
 
 - `IgnoreQueryFilters()` without names removes the tenant filter too, also from

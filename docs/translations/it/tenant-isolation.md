@@ -356,6 +356,35 @@ il suo tenant e una nuova lo nomina. Non può iniziare dentro un tenant, e nessu
 tenant si può aprire dal suo interno. Lì `Find` e `LoadAsync` sulle entità di un
 tenant lanciano un'eccezione quando arrivano al database.
 
+### Importare righe di più tenant
+
+`IBatchUpserter` abbina ogni riga in arrivo alla riga salvata con la stessa chiave.
+Quando le righe appartengono a dei tenant, metti il tenant nella chiave e imposta
+`Owner`:
+
+```csharp
+builder.Services.AddSingleton<IEfUpsertMap<OrdersDb, Order, OrderKey>>(
+    new EfUpsertMap<OrdersDb, Order, OrderKey>(
+        db => db.Orders,
+        row => new OrderKey(row.TenantId, row.Number))
+    {
+        Owner = row => row.TenantId,
+    });
+builder.Services.AddEfBatchUpserter<OrdersDb, Order, OrderKey>();
+```
+
+- La chiave decide quale riga salvata viene aggiornata. Con il solo `row.Number`,
+  l'ordine 1 di un tenant aggiorna l'ordine 1 di un altro.
+- `Owner` controlla la coppia. Un batch la cui chiave trova anche una riga di un altro
+  proprietario è rifiutato con `InvalidOperationException`, e non si scrive niente.
+- Lo `scope` di `UpsertBatchAsync` non restringe le righe. Dichiara soltanto che cosa
+  chi chiama vuole cambiare.
+
+Quando l'entità ha un `TenantId`, la chiave non lo nomina e `Owner` manca, il primo batch
+scrive un avviso, una volta in un processo per ogni tipo di entità e di chiave, e
+prosegue. Un'entità segnata con `IsTenantOwned` non ha bisogno di `Owner`: il suo filtro
+trova solo le righe del tenant corrente, e un'importazione tra tenant è rifiutata.
+
 ### Cosa resta aperto
 
 - `IgnoreQueryFilters()` senza nomi toglie anche il filtro del tenant, anche
