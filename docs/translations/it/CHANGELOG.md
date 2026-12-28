@@ -824,6 +824,8 @@
   un contesto con audit in quella transazione è rifiutato quando un record ha una
   chiave generata dal database. Note di aggiornamento: annulla quella transazione
   invece di salvare di nuovo.
+- Una frase di conferma con un noncarattere Unicode non genera più un errore: il carattere
+  viene tralasciato da entrambi i lati. Note di aggiornamento: nessuna modifica da fare.
 
 ## 0.39.2 (2026-12-24)
 

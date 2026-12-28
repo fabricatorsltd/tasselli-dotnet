@@ -501,6 +501,25 @@ public sealed class ActionPayloadTests
         );
     }
 
+    // Noncharacters by number: Normalize throws on U+FFFE.
+    [Theory]
+    [InlineData(0xFFFE)]
+    [InlineData(0xFFFF)]
+    [InlineData(0xFDD0)]
+    [InlineData(0x1FFFE)]
+    public void ANoncharacterInThePhraseIsLeftOut(int code)
+    {
+        string hidden = char.ConvertFromUtf32(code);
+
+        Assert.Equal(
+            "BILLING",
+            ActionDigests.NormalizePhrase("Bil" + hidden + "ling", false)
+        );
+        // Nothing to type: the phrase stays one that nobody types by leaving
+        // the field empty.
+        Assert.Equal("\uFFFD", ActionDigests.NormalizePhrase(hidden, true));
+    }
+
     [Fact]
     public void PhrasesNormaliseToNfcTrimmedAndFolded()
     {

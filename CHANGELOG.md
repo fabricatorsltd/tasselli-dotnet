@@ -743,6 +743,8 @@
 - After a save that did not accept its changes, every other save of an audited context
   in that transaction is refused when a record has a database-generated key. Upgrade
   notes: roll back that transaction instead of saving again.
+- A confirmation phrase with a Unicode noncharacter no longer fails: the character is left
+  out on both sides. Upgrade notes: no change to make.
 
 ## 0.39.2 (2026-12-24)
 

@@ -120,14 +120,17 @@ internal static class ActionDigests
     // space, then NFC, trimmed and, unless case sensitive, folded with the
     // invariant culture, on both sides of a comparison: the person types what
     // the phrase shows, and a page shows a run as one space. A phrase of
-    // invisible characters only keeps them. The Kit has the same rule.
+    // invisible characters only keeps them, with each noncharacter, on which
+    // Normalize can throw, as U+FFFD. The Kit has the same rule.
     internal static string NormalizePhrase(string phrase, bool caseSensitive)
     {
         // Removed before NFC, so a control between a letter and its
         // combining mark does not keep them apart.
         string visible = WithoutInvisible(phrase);
         string text = WithSingleSpaces(
-                string.IsNullOrWhiteSpace(visible) ? phrase : visible
+                string.IsNullOrWhiteSpace(visible)
+                    ? WithReplacedNoncharacters(phrase)
+                    : visible
             )
             .Normalize(NormalizationForm.FormC)
             .Trim();
@@ -164,12 +167,28 @@ internal static class ActionDigests
         return builder.ToString();
     }
 
+    private static string WithReplacedNoncharacters(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            builder.Append(
+                (IsNoncharacter(rune) ? Rune.ReplacementChar : rune).ToString()
+            );
+        }
+        return builder.ToString();
+    }
+
+    private static bool IsNoncharacter(Rune rune) =>
+        rune.Value is >= 0xFDD0 and <= 0xFDEF
+        || (rune.Value & 0xFFFE) == 0xFFFE;
+
     private static string WithoutInvisible(string text)
     {
         var builder = new StringBuilder(text.Length);
         foreach (Rune rune in text.EnumerateRunes())
         {
-            if (!InvisibleText.IsInvisible(rune))
+            if (!InvisibleText.IsInvisible(rune) && !IsNoncharacter(rune))
             {
                 builder.Append(rune.ToString());
             }
