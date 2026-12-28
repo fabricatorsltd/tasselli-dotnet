@@ -371,7 +371,9 @@ builder.Services.AddEfBatchUpserter<OrdersDb, Order, OrderKey>();
 When the entity has a `TenantId`, the key does not name it and `Owner` is missing, the
 first batch writes a warning, once in a process for each entity and key type, and goes
 on. An entity marked with `IsTenantOwned` needs no `Owner`: its filter finds the rows of
-the current tenant only, and an import across tenants is refused.
+the current tenant only, and an import across tenants is refused. With a database for
+each tenant, or a key that is unique across tenants, the warning is a false alarm:
+setting `Owner` silences it.
 
 ### What stays open
 

@@ -900,12 +900,14 @@ entrambe. Finché l'elenco non è corretto:
   quell'indice. Una cancellazione riporta come `Failed` uno store come `mail:4` o
   `mail:-1`: correggi l'elenco e ripetila. Le passate del sigillatore, della
   conservazione e dei dispatcher falliscono solo per quell'indice;
-- il log ha un errore con la regola e l'indice, mai il tenant, e
-  [l'health check](doc:tenant-databases#health-check) è Degraded.
+- l'elenco scrive nel log un errore con la regola e l'indice, mai il tenant, e
+  [l'health check](doc:tenant-databases#health-check) è Degraded. Anche ogni passata di
+  quell'indice scrive il proprio errore, circa ogni 30 secondi, finché l'elenco non è
+  corretto.
 
 Fai rifiutare queste voci al tuo database, con due vincoli di unicità nella tua
-tabella: uno sull'indice e uno sull'id del tenant in minuscolo. Con Entity Framework
-Core il secondo sta su una colonna calcolata e salvata:
+tabella: uno sull'indice e uno sull'id del tenant in minuscolo, senza spazi alla fine.
+Con Entity Framework Core il secondo sta su una colonna calcolata e salvata:
 
 ```csharp
 modelBuilder.Entity<Tenant>(tenant =>
@@ -913,7 +915,7 @@ modelBuilder.Entity<Tenant>(tenant =>
     tenant.HasIndex(row => row.DatabaseIndex).IsUnique();
     tenant.Property<string>("LowerId")
         .HasMaxLength(128)
-        .HasComputedColumnSql("lower(\"Id\")", stored: true);
+        .HasComputedColumnSql("lower(rtrim(\"Id\"))", stored: true);
     tenant.HasIndex("LowerId").IsUnique();
 });
 ```

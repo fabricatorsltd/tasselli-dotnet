@@ -867,12 +867,13 @@ after a restart both can be left out. Until the list is right:
   keeps the index. An erasure reports a store such as `mail:4` or `mail:-1` as `Failed`:
   correct the list and run it again. The passes of the sealer, the retention and the
   dispatchers fail for that index alone;
-- the log has one error with the rule and the index, never the tenant, and
-  [the health check](doc:tenant-databases#health-check) is Degraded.
+- the list logs one error with the rule and the index, never the tenant, and
+  [the health check](doc:tenant-databases#health-check) is Degraded. Each pass of that
+  index also logs its own error, about every 30 seconds, until the list is right.
 
 Let your database refuse such entries, with two unique constraints in your own table:
-one on the index and one on the tenant id in lower case. With Entity Framework Core a
-stored computed column carries the second one:
+one on the index and one on the tenant id in lower case, without spaces at the end. With
+Entity Framework Core a stored computed column carries the second one:
 
 ```csharp
 modelBuilder.Entity<Tenant>(tenant =>
@@ -880,7 +881,7 @@ modelBuilder.Entity<Tenant>(tenant =>
     tenant.HasIndex(row => row.DatabaseIndex).IsUnique();
     tenant.Property<string>("LowerId")
         .HasMaxLength(128)
-        .HasComputedColumnSql("lower(\"Id\")", stored: true);
+        .HasComputedColumnSql("lower(rtrim(\"Id\"))", stored: true);
     tenant.HasIndex("LowerId").IsUnique();
 });
 ```

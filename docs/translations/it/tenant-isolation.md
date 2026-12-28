@@ -383,7 +383,9 @@ builder.Services.AddEfBatchUpserter<OrdersDb, Order, OrderKey>();
 Quando l'entità ha un `TenantId`, la chiave non lo nomina e `Owner` manca, il primo batch
 scrive un avviso, una volta in un processo per ogni tipo di entità e di chiave, e
 prosegue. Un'entità segnata con `IsTenantOwned` non ha bisogno di `Owner`: il suo filtro
-trova solo le righe del tenant corrente, e un'importazione tra tenant è rifiutata.
+trova solo le righe del tenant corrente, e un'importazione tra tenant è rifiutata. Con un
+database per ogni tenant, o con una chiave unica tra tutti i tenant, l'avviso è un falso
+allarme: impostare `Owner` lo toglie.
 
 ### Cosa resta aperto
 
