@@ -162,7 +162,7 @@ public sealed partial class OneTimeIntentService(
     public static bool IsWellFormed(string? token) =>
         TryParse(token, out _, out _);
 
-    // login: email login links only, stored until consumption.
+    // login: what the link was requested for, stored until consumption.
     internal Task<IssuedOneTimeIntent> IssueAsync(
         string purpose,
         AuthenticationSubject subject,

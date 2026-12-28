@@ -269,7 +269,9 @@ public interface IAuthenticationAccountResolver
     /// unknown login must cost the same (one indexed read each), or the
     /// timing tells them apart. A password reset
     /// request keeps using FindByLoginAsync, so return null there for
-    /// blocked accounts; its completion asks ResolveSubjectAsync. Override ResolveSubjectAsync with it: a resolver that
+    /// blocked accounts; its completion asks ResolveSubjectAsync, then
+    /// FindByLoginAsync again for the login requested. A link whose login
+    /// resolves to no account or to another one is refused. Override ResolveSubjectAsync with it: a resolver that
     /// overrides only one of the two fails when Tasselli first resolves it.
     /// </summary>
     async Task<AccountResolution?> ResolveLoginAsync(

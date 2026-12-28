@@ -719,6 +719,9 @@
   the audit trail: without it such a definition is not published. See the guide
   `workflows`. Upgrade notes: no change to make; a class of yours that implements
   `IWorkflows` adds the overload.
+- A sign-in or reset link that a person requested works only while the login typed for
+  it still resolves to the account. A reset link keeps that login until it is used, as
+  a sign-in link does. Upgrade notes: no change to make.
 
 ## 0.39.2 (2026-12-24)
 

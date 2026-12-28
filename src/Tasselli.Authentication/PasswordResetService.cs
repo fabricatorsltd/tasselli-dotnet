@@ -509,7 +509,9 @@ public sealed class PasswordResetService
     /// eligibility is checked again after. An account that
     /// IAuthenticationAccountResolver.ResolveSubjectAsync reports as blocked
     /// answers Blocked with the link spent and an
-    /// Authentication.LoginBlocked audit row. A staff-issued link is audited
+    /// Authentication.LoginBlocked audit row. A requested link whose login
+    /// IAuthenticationAccountResolver.FindByLoginAsync no longer resolves to
+    /// the account answers Invalid, also spent. A staff-issued link is audited
     /// with the actor key of the staff member who issued it. An exception
     /// after the link is spent propagates and leaves the link spent and the
     /// password unchanged: the user requests a new link.
@@ -604,7 +606,8 @@ public sealed class PasswordResetService
             return PasswordResetStatus.Invalid;
         }
         // After the link is spent, so an unblock never revives a link issued
-        // before the block. Reset intents keep no login: the subject decides.
+        // before the block. A link of staff keeps no login, and a blocked
+        // account must answer as one: the subject is asked first.
         AccountResolution? resolution = await _resolver.ResolveSubjectAsync(
             intent.Subject,
             cancellationToken
@@ -621,6 +624,17 @@ public sealed class PasswordResetService
                 cancellationToken
             );
             return PasswordResetStatus.Blocked;
+        }
+        // The login the link was requested for names no account or another one
+        // now, for example after a change of address. Read before the
+        // consumption cleared it; null for a link of staff.
+        if (
+            found.Login is { } login
+            && await _resolver.FindByLoginAsync(login, cancellationToken)
+                != intent.Subject
+        )
+        {
+            return PasswordResetStatus.Invalid;
         }
         if (
             await _principals.ResolveAsync(
@@ -805,6 +819,7 @@ public sealed class PasswordResetService
                 subject,
                 version,
                 _options.ResetLifetime,
+                login,
                 cancellationToken
             );
             await _mailer.SendAsync(

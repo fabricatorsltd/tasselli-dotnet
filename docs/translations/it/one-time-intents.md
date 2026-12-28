@@ -25,7 +25,9 @@ modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration("security"));
 
 La tabella `one_time_intents` contiene ID, scopo, authority, ID utente,
 versione delle credenziali, digest del token e colonne in tick UTC per
-creazione, scadenza, consumo e completamento. È indicizzata per scadenza e per
+creazione, scadenza, consumo e completamento. Un link di accesso via email e un link di
+reset richiesto dalla persona conservano anche il login digitato, e una conferma email il
+suo indirizzo, fino al consumo del link. È indicizzata per scadenza e per
 soggetto (autorità e ID utente). Su una tabella PostgreSQL grande,
 costruisci l'indice per soggetto in modo concorrente modificando la migrazione generata, così le
 scritture sulla tabella non restano bloccate.
@@ -234,7 +236,8 @@ delle credenziali dell'autenticazione forte e `ResetLifetime`; consulta
 [reimpostare una password](doc:passwords#reset-a-password). Non emettere
 intenti con questo scopo dal codice del prodotto. Revocali con
 `RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`, e i link di
-accesso via email con `EmailLinkLoginService.Purpose`.
+accesso via email con `EmailLinkLoginService.Purpose`. Un link richiesto dalla persona
+funziona solo finché il suo login risolve ancora all'account.
 
 Un reset dà una password a un account che non ne ha, per esempio uno che accede solo con
 una passkey o tramite il provider di un'azienda. Chi legge la casella può allora entrare

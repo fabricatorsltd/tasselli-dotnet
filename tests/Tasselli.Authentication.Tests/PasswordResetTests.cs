@@ -731,6 +731,84 @@ public sealed class PasswordResetTests
         );
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARequestedLinkNeedsItsLoginToNameTheAccountStill(
+        bool reassigned
+    )
+    {
+        var resolver = new LoginResolver();
+        await using var r = new ResetFixture(more: services =>
+            services.AddSingleton<IAuthenticationAccountResolver>(resolver)
+        );
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        resolver.Add("alice@example.com", r.F.Subject);
+        resolver.Add("alice", r.F.Subject);
+        foreach (string login in (string[])["alice@example.com", "alice"])
+        {
+            await r.Reset.RequestAsync(login, PasswordFixture.Network);
+        }
+        await r.Reset.IssueForSubjectAsync(r.F.Subject, "staff:42");
+        PasswordResetLink[] links = [.. r.Mailer.Links];
+        Assert.Equal(3, links.Length);
+        await using (PrimitivesContext context = r.Intents.CreateDbContext())
+        {
+            Assert.Equal(
+                ["", "alice", "alice@example.com"],
+                (
+                    await context
+                        .Set<OneTimeIntentRecord>()
+                        .Select(row => row.Login ?? "")
+                        .ToListAsync()
+                ).Order(StringComparer.Ordinal)
+            );
+        }
+        AuthenticationAccount before = await r.F.AccountAsync();
+
+        if (reassigned)
+        {
+            resolver.Add(
+                "alice@example.com",
+                new AuthenticationSubject("cloud", TestUserIds.Of("user-2"))
+            );
+        }
+        else
+        {
+            resolver.Remove("alice@example.com");
+        }
+
+        Assert.Equal(
+            PasswordResetStatus.Invalid,
+            await r.Reset.CompleteAsync(links[0].Token, NewPassword)
+        );
+        Assert.Equal(
+            before.CredentialVersion,
+            (await r.F.AccountAsync()).CredentialVersion
+        );
+        Assert.Equal(
+            PasswordResetStatus.AlreadyUsed,
+            await r.Reset.CompleteAsync(links[0].Token, NewPassword)
+        );
+        // A login that still names the account, or no login at all, works.
+        Assert.Equal(
+            PasswordResetStatus.Completed,
+            await r.Reset.CompleteAsync(
+                links[reassigned ? 1 : 2].Token,
+                NewPassword
+            )
+        );
+        await using PrimitivesContext spent = r.Intents.CreateDbContext();
+        Assert.False(
+            await spent
+                .Set<OneTimeIntentRecord>()
+                .AnyAsync(row =>
+                    row.Login != null && row.ConsumedUtcTicks != null
+                )
+        );
+    }
+
     [Fact]
     public async Task AResolverFailureAfterTheLinkIsSpentKeepsItSpentAndThePasswordUnchanged()
     {

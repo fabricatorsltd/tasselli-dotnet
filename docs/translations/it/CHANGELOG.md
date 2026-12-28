@@ -793,6 +793,10 @@
   senza, una definizione del genere non viene pubblicata. Vedi la guida `workflows`.
   Note di aggiornamento: nessuna modifica da fare; una tua classe che implementa
   `IWorkflows` aggiunge l'overload.
+- Un link di accesso o di reset richiesto da una persona funziona solo finché il login
+  digitato per richiederlo risolve ancora all'account. Un link di reset conserva quel
+  login fino all'uso, come fa un link di accesso. Note di aggiornamento: nessuna
+  modifica da fare.
 
 ## 0.39.2 (2026-12-24)
 

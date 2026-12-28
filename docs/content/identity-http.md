@@ -1113,11 +1113,16 @@ of the account or another spelling, so it proves no address. For an account with
 several addresses, mark the one your resolver gives for that login.
 A new address confirmed with
 [`EmailConfirmationReason.NewAddress`](doc:one-time-intents#confirm-a-new-address)
-revokes the login and reset links mailed before it. When your code removes or
-replaces an address in any other way, call
+revokes the login and reset links mailed before it. A login link, or a reset link
+that the person requested, also stops working when the login typed for it no longer
+resolves to the account: a link requested with the old address is refused once your
+resolver no longer knows that address, also when the request was still running during
+the change. That does not cover a link requested with another login of the account,
+such as a username, a reset link that staff issued or your own purposes. So when your
+code removes or replaces an address in any other way, still call
 `OneTimeIntentService.RevokeForSubjectAsync(subject)` after the change is saved,
-without a purpose. Otherwise a link sent to the old address still signs in, and
-would mark the new address as verified.
+without a purpose. Otherwise such a link in the old mailbox still works, and a login
+with it would mark the new address as verified.
 
 ## Confirm an email address
 

@@ -352,6 +352,8 @@ internal sealed class LoginResolver : IAuthenticationAccountResolver
         string? address = null
     ) => _logins[login] = (subject, blockedReason, address);
 
+    public void Remove(string login) => _logins.TryRemove(login, out _);
+
     public Task<AuthenticationSubject?> FindByLoginAsync(
         string login,
         CancellationToken cancellationToken

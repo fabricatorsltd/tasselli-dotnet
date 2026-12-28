@@ -346,9 +346,10 @@ bloccato sarebbe bloccato per alcuni metodi di accesso e attivo per gli altri.
 Una risposta che nomina un altro soggetto è un errore dell'host: Tasselli
 genera `InvalidOperationException` (500) e non tratta mai l'accesso come
 attivo. Una risposta null lascia comunque l'accesso alla sorgente del principal
-di sessione. Un link via email il cui login inviato ora risolve a un account
-diverso risponde `Authentication.InvalidProof`: il link è consumato e nessuna
-sessione parte.
+di sessione. Un link via email il cui login ora non risolve ad alcun account, o
+risolve a un account diverso, risponde `Authentication.InvalidProof`: il link è
+consumato e nessuna sessione parte. Un link di reset segue la stessa regola con
+`FindByLoginAsync`, dopo il controllo del blocco.
 
 `Reason` è un codice del prodotto di 1-64 caratteri tra `A-Z a-z 0-9 . _ -`. Un
 soggetto bloccato esegue le stesse letture e la stessa singola verifica
@@ -915,8 +916,10 @@ token ha corrisposto, per il soggetto a cui appartiene il link, quindi un link
 che non corrisponde risponde `Invalid`
 anche con una password corta; questo impedisce di
 sondare la policy con token inventati. Un fallimento della policy lascia il link
-utilizzabile. Il soggetto deve ancora essere risolto tramite
-`ISessionPrincipalSource`, altrimenti il risultato è `Invalid`. La nuova
+utilizzabile. Per un link richiesto dalla persona, `FindByLoginAsync` deve ancora
+risolvere allo stesso soggetto il login digitato allora, e il soggetto deve ancora
+essere risolto tramite `ISessionPrincipalSource`; altrimenti il risultato è `Invalid`
+e il link è consumato. Un link emesso dallo staff non ha un login da controllare. La nuova
 password viene scritta come un Reset legato alla versione delle credenziali del
 link, con `ResetSessionEffect` (`RevokeAll` per impostazione predefinita), e
 cancella il marcatore di `RequireChangeAtLogin`. Le route di reset non fanno

@@ -1187,11 +1187,16 @@ login dell'account o un'altra grafia, quindi non prova alcun indirizzo. Per un
 account con più indirizzi, segna quello che il tuo resolver dà per quel login.
 Un indirizzo nuovo confermato con
 [`EmailConfirmationReason.NewAddress`](doc:one-time-intents#confirm-a-new-address)
-revoca i link di accesso e di reset inviati prima. Quando il tuo codice toglie o
-sostituisce un indirizzo in qualsiasi altro modo, chiama
-`OneTimeIntentService.RevokeForSubjectAsync(subject)` dopo aver salvato il
-cambio, senza scopo. Altrimenti un link inviato al vecchio indirizzo permette
-ancora di accedere, e segnerebbe come verificato quello nuovo.
+revoca i link di accesso e di reset inviati prima. Un link di accesso, o un link di
+reset richiesto dalla persona, smette di funzionare anche quando il login digitato per
+richiederlo non risolve più all'account: un link richiesto con il vecchio indirizzo è
+rifiutato appena il tuo resolver non conosce più quell'indirizzo, anche se la richiesta
+era ancora in corso durante il cambio. Questo non copre un link richiesto con un altro
+login dell'account, come un nome utente, un link di reset emesso dallo staff né i tuoi
+scopi. Quindi, quando il tuo codice toglie o sostituisce un indirizzo in qualsiasi altro
+modo, chiama ancora `OneTimeIntentService.RevokeForSubjectAsync(subject)` dopo aver
+salvato il cambio, senza scopo. Altrimenti un link del genere nella vecchia casella
+funziona ancora, e un accesso con esso segnerebbe come verificato l'indirizzo nuovo.
 
 ## Conferma un indirizzo email
 

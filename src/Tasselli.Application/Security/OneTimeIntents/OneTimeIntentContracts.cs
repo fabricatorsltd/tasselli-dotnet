@@ -19,7 +19,7 @@ public sealed record OneTimeIntent(
     public DateTimeOffset? ConsumedAt { get; init; }
     public DateTimeOffset? FinishedAt { get; init; }
 
-    /// <summary>Email login links only: the login typed to request the link. Personal data: the store clears it at consumption, and stores that predate it may keep null.</summary>
+    /// <summary>The login typed to request an email login or password reset link, or the address of an email confirmation; null for a link that staff issued. Personal data: the store clears it at consumption, and stores that predate it may keep null.</summary>
     public string? Login { get; init; }
 
     public override string ToString() => "[one-time intent]";

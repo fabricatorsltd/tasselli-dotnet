@@ -329,8 +329,9 @@ active for the others.
 answer that names another subject is a host fault: Tasselli throws
 `InvalidOperationException` (500) and never treats the sign-in as active. A
 null answer still leaves the sign-in to the session principal source. An email
-link whose mailed login now resolves to a different account answers
-`Authentication.InvalidProof`: the link is spent and no session starts.
+link whose login now resolves to no account or to a different one answers
+`Authentication.InvalidProof`: the link is spent and no session starts. A reset link
+follows the same rule with `FindByLoginAsync`, after the blocked check.
 
 `Reason` is a product code of 1 to 64 characters from `A-Z a-z 0-9 . _ -`. A
 blocked subject takes the same reads and the same single hash verification as
@@ -848,8 +849,10 @@ when the resolver reports the account as blocked (see
 `Completed`. The policy is resolved only after the token matched, for the
 subject the link belongs to, so a link that does not match answers `Invalid`
 even with a short password; this stops probing the policy with made-up tokens. A policy failure keeps the
-link usable. The subject must still resolve through `ISessionPrincipalSource`,
-otherwise the result is `Invalid`. The new password is written as a Reset bound
+link usable. For a link that the person requested, `FindByLoginAsync` must still
+resolve the login typed then to the same subject, and the subject must still
+resolve through `ISessionPrincipalSource`; otherwise the result is `Invalid` and
+the link is spent. A link issued by staff has no login to check. The new password is written as a Reset bound
 to the link's credential version, with `ResetSessionEffect` (`RevokeAll` by
 default), and clears the `RequireChangeAtLogin` marker. The reset routes do not
 sign the user in and answer 400 `Authentication.InvalidProof` for every link

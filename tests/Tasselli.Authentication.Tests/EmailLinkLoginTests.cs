@@ -736,6 +736,37 @@ public sealed partial class EmailLinkLoginTests
         );
     }
 
+    // The address changed after the link was requested, or while it was.
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ALinkWhoseLoginNoLongerResolvesIsInvalid(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        var hook = new RecordingHook();
+        await using LoginHost host = await StartAsync(mailer, hook: hook);
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(profile);
+        host.Resolver.Add("old@example.com", host.F.Subject);
+        string token = await RequestAsync(client, mailer, "old@example.com");
+
+        host.Resolver.Remove("old@example.com");
+
+        await InvalidProofAsync(
+            await CompleteAsync(
+                client,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        Assert.Empty(hook.Logins);
+        Assert.Equal(
+            1,
+            await host.F.AuditCountAsync("Authentication.EmailLinkRejected")
+        );
+    }
+
     [Theory]
     [MemberData(nameof(Profiles))]
     public async Task OnlyTheNetworkLimitAnswers429AndAFullLoginKeyEndsSilently(

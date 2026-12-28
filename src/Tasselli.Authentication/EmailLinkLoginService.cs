@@ -230,8 +230,8 @@ public sealed class EmailLinkLoginService
     /// as LoginFlowService.StartAsync: signed in, or SecondFactorRequired with
     /// the link token itself as the continuation. A retry with the same link
     /// and requestId after a lost response gets the same session. Every link
-    /// failure, another client context included, throws
-    /// Authentication.InvalidProof. A blocked account answers
+    /// failure, another client context and a login that no longer resolves to
+    /// the account included, throws Authentication.InvalidProof. A blocked account answers
     /// Authentication.AccountBlocked after the link without a second factor,
     /// and only after the factor with one.
     /// </summary>
@@ -335,9 +335,9 @@ public sealed class EmailLinkLoginService
         if (found.Login is { } mailed)
         {
             resolution = await _resolver.ResolveLoginAsync(mailed, ct);
-            // The mailed login now names another account: the link no
-            // longer proves this one.
-            if (resolution is not null && resolution.Subject != intent.Subject)
+            // The mailed login names no account or another one now: the link
+            // no longer proves this one. A blocked account still resolves.
+            if (resolution?.Subject != intent.Subject)
             {
                 throw await RejectedAsync(intent.Subject, ct);
             }

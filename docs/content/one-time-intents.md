@@ -25,7 +25,9 @@ modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration("security"));
 
 The `one_time_intents` table holds the ID, purpose, authority, user ID,
 credential version, token digest and UTC tick columns for creation, expiry,
-consumption and completion. It is indexed by expiry and by subject (authority
+consumption and completion. An email login link and a reset link that the person
+requested also keep the login typed, and an email confirmation its address, until the
+link is consumed. It is indexed by expiry and by subject (authority
 and user ID). On a large PostgreSQL table, build the subject index concurrently by editing the
 generated migration, so writes to the table are not blocked.
 
@@ -224,7 +226,8 @@ credential version and `ResetLifetime`; see
 [reset a password](doc:passwords#reset-a-password). Do not issue intents with
 that purpose from product code. Revoke them with
 `RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`, and email login
-links with `EmailLinkLoginService.Purpose`.
+links with `EmailLinkLoginService.Purpose`. A link that the person requested works only
+while its login still resolves to the account.
 
 A reset gives a password to an account that has none, for example one that signs in
 only with a passkey or through a company's provider. Whoever reads the mailbox can then

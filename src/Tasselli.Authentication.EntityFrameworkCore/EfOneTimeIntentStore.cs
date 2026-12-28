@@ -28,7 +28,7 @@ public sealed class OneTimeIntentRecord
     public long? ConsumedUtcTicks { get; set; }
     public long? FinishedUtcTicks { get; set; }
 
-    /// <summary>Email login links only; cleared at consumption.</summary>
+    /// <summary>The login or the address a link was requested for; cleared at consumption.</summary>
     public string? Login { get; set; }
 }
 
