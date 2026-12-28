@@ -251,8 +251,10 @@ public sealed class AccessTenantSnapshotTests
         Assert.Equal(3, source.Calls);
     }
 
-    // The read waits for a lock on the server when its caller leaves. What the
-    // driver throws for the cancelled command is its own choice.
+    // The read waits for a lock on the server when its caller leaves. The SQL
+    // Server driver then throws an error that is no cancellation, the case
+    // that must not be remembered. Npgsql throws a cancellation, which was
+    // never remembered: there the test only shows that it still is not.
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task PostgresACancelledReadIsNotRemembered()
     {
@@ -289,12 +291,17 @@ public sealed class AccessTenantSnapshotTests
         }
 
         await caller.CancelAsync();
-        try
+        var limit = TimeSpan.FromMinutes(2);
+        if (TestServer.UsesSqlServer)
         {
-            Assert.Null(await read.WaitAsync(guard.Token));
+            Assert.Null(await read.WaitAsync(limit));
         }
-        catch (OperationCanceledException) when (!guard.IsCancellationRequested)
-        { }
+        else
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                read.WaitAsync(limit)
+            );
+        }
         await held.RollbackAsync(guard.Token);
 
         Assert.NotNull(await snapshots.GetAsync(Tenant, guard.Token));

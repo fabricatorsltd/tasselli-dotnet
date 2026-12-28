@@ -69,6 +69,40 @@ public sealed class OptionCopyTests
         );
     }
 
+    [Fact]
+    public void TheMfaPolicyHasEveryOption()
+    {
+        var options = new TasselliIdentityOptions
+        {
+            AllowRecoverySessions = false,
+            AllowRecoveryFactorReplacement = true,
+        };
+        options.Mfa.Required = true;
+        options.Mfa.TenantRoles = ["owner"];
+        options.Mfa.EnforceFrom = DateTimeOffset.UnixEpoch;
+        options.Mfa.RestrictSetupRequiredSessions = false;
+        options.Mfa.SetupSessionLifetime = TimeSpan.FromHours(2);
+        options.Mfa.AllowedFactors = StrongAuthenticationMethods.Totp;
+
+        MfaPolicy policy = OptionsIdentityPolicyProvider.Mfa(options, []);
+
+        // RequiredRoles only decides Required.
+        OptionCopies.AssertComplete(
+            options.Mfa,
+            policy,
+            nameof(TasselliMfaOptions.RequiredRoles)
+        );
+        // The other way round: no part of the policy is left at its default,
+        // except the one that has no option.
+        OptionCopies.AssertComplete(
+            policy,
+            policy,
+            nameof(MfaPolicy.AccountChange)
+        );
+        Assert.False(policy.AllowRecoverySessions);
+        Assert.True(policy.AllowRecoveryFactorReplacement);
+    }
+
     private static PasswordCredentialOptions Set(
         PasswordCredentialOptions options
     )
@@ -83,7 +117,11 @@ public sealed class OptionCopyTests
         options.LoginPairLimit = Limit(2);
         options.LoginNameLimits = [Limit(3)];
         options.NetworkLimit = Limit(4);
-        options.MaximumConcurrentVerifications = PasswordGate.MaximumSlots;
+        // The default follows the machine: never the value it has on this one.
+        options.MaximumConcurrentVerifications =
+            new PasswordCredentialOptions().MaximumConcurrentVerifications == 1
+                ? 2
+                : 1;
         options.DummyHash = "hash";
         options.ResetEnabled = true;
         options.ResetRequiresPassword = true;
