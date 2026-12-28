@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -35,26 +34,13 @@ public sealed class GraphMailOptions
     public int UploadChunkBytes { get; set; } = 3_932_160;
 
     public bool IsValid() =>
-        ServiceRoot is { IsAbsoluteUri: true }
-        && ServiceRoot.UserInfo.Length == 0
-        && ServiceRoot.Query.Length == 0
-        && ServiceRoot.Fragment.Length == 0
-        && ServiceRoot.AbsolutePath == "/v1.0/"
+        GraphServiceRoot.IsValid(ServiceRoot, AllowUnencryptedLoopback)
         && TimeoutMilliseconds is >= 1000 and <= 60000
         && MaximumMimeBytes > 0
         && MaximumRequestBytes is > 0 and <= 4_000_000
         && UploadChunkBytes is > 0 and <= 3_932_160
         && UploadChunkBytes % 327_680 == 0
-        && (!LargeMessages || MaximumRequestBytes >= 4_000_000)
-        && (
-            ServiceRoot.Scheme == "https"
-                && ServiceRoot.Host == "graph.microsoft.com"
-                && ServiceRoot.IsDefaultPort
-            || AllowUnencryptedLoopback
-                && ServiceRoot.Scheme == "http"
-                && IPAddress.TryParse(ServiceRoot.Host, out IPAddress? address)
-                && IPAddress.IsLoopback(address)
-        );
+        && (!LargeMessages || MaximumRequestBytes >= 4_000_000);
 }
 
 public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
