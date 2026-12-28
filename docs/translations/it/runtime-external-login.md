@@ -215,7 +215,7 @@ Nel Kit SvelteKit è la route di `oidcOwnCallback`.
 
 ### Mostrare l'indirizzo da registrare
 
-L'amministratore registra questo indirizzo presso il provider:
+L'amministratore [registra questo indirizzo presso il provider](doc:provider-applications):
 
 ```text
 https://app.example.test/api/auth/external/return/2535f027bd2100c17b063c72c27286a547fcec3c81488d14f5a7358f53d0a31a

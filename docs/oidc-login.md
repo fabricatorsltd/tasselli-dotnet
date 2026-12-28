@@ -28,6 +28,8 @@ transport records to become product database keys or force a data migration.
 
 ## Register the bridge
 
+First [create the application at the provider](doc:provider-applications).
+
 ```csharp
 services.AddTasselliOidc(new OidcProvider(
     "google",

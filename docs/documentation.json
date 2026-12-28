@@ -683,6 +683,23 @@
       ]
     },
     {
+      "id": "provider-applications",
+      "title": "Create the applications at Google and Microsoft",
+      "summary": "Every step in Google Cloud and Microsoft Entra ID for sign-in and mailboxes: return address, scopes, secret, approval and errors.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/provider-applications.md",
+      "keywords": [
+        "Google Cloud",
+        "Entra ID",
+        "OAuth",
+        "redirect URI",
+        "client secret",
+        "admin consent"
+      ]
+    },
+    {
       "id": "connecting-mailboxes",
       "title": "Connect a person's mailbox by consent",
       "summary": "Let people connect Microsoft 365 or Gmail mailboxes: register at both providers, run the flow, hold queued mail, disconnect and recover.",

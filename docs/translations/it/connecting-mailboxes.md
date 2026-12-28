@@ -44,6 +44,9 @@ Alla tua applicazione servono anche:
 
 ## Registrazione presso Microsoft
 
+Tutti i passaggi nelle due console sono in
+[creare le applicazioni](doc:provider-applications). Qui c'è ciò che serve alle caselle.
+
 In Microsoft Entra ID registra un'applicazione solo per le caselle. L'avvio
 fallisce se ha il client id di un provider con cui le persone fanno l'accesso,
 compresi quelli delle sue app native. I client id dei
@@ -726,5 +729,6 @@ Prova questi punti nel tuo tenant e nel tuo progetto prima di farci affidamento:
 - la revoca presso Google: quanto impiega e cosa chiude negli altri client del
   progetto;
 - un indirizzo Google rinominato;
+- un file tra 2.999.000 e 3.000.000 byte presso Microsoft;
 - se un token chiesto solo per `Mail.Send` porta ancora un `Mail.ReadWrite`
   approvato in precedenza.

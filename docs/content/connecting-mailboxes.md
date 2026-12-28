@@ -43,6 +43,9 @@ Your application also needs:
 
 ## Register at Microsoft
 
+Every step in the two consoles is in
+[create the applications](doc:provider-applications). This is what mailboxes need.
+
 Register an application in Microsoft Entra ID for mailboxes only. Start fails
 when it has the client id of a provider that people sign in with, those of its
 native apps included. The client ids of [runtime providers](doc:runtime-external-login)
@@ -696,5 +699,6 @@ Try these in your own tenant and project before you rely on them:
 - revoking at Google: how long it takes, and what it ends in other clients of the
   project;
 - a renamed Google address;
+- a file between 2,999,000 and 3,000,000 bytes at Microsoft;
 - whether a token asked for `Mail.Send` alone still carries a `Mail.ReadWrite`
   approved before.

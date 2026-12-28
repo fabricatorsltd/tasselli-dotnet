@@ -241,7 +241,7 @@ On the SvelteKit Kit this is the route of `oidcOwnCallback`.
 
 ### Show the address to register
 
-The administrator registers this address with the provider:
+The administrator [registers this address with the provider](doc:provider-applications):
 
 ```text
 https://app.example.test/api/auth/external/return/2535f027bd2100c17b063c72c27286a547fcec3c81488d14f5a7358f53d0a31a
