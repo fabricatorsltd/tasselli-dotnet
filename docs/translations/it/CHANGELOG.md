@@ -840,6 +840,9 @@
 - Le route di Tasselli con una policy di rate limiting registrano un avviso, una volta per
   policy, quando vengono servite senza `UseRateLimiter`. Note di aggiornamento: chiamalo
   dopo `UseRouting`.
+- Crea una sottoscrizione webhook su SQL Server senza errori quando più creazioni
+  avvengono insieme: la lettura della nuova sottoscrizione ora fa parte del tentativo
+  che Tasselli ripete dopo un deadlock.
 
 ## 0.39.2 (2026-12-24)
 

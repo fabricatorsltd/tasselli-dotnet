@@ -970,7 +970,7 @@ internal sealed partial class EfWebhookSubscriptions(
             long now = Now();
             string? actor = await ActorAsync(cancellationToken);
             WebhookSecretIssued? issued = null;
-            WebhookSubscriptionCreated? repeated = null;
+            WebhookSubscriptionCreated? created = null;
             for (int attempt = 1; ; attempt++)
             {
                 // The count and the insert run in one serializable
@@ -992,7 +992,7 @@ internal sealed partial class EfWebhookSubscriptions(
                             );
                         try
                         {
-                            repeated = keyed
+                            created = keyed
                                 ? await RepeatedAsync(
                                     context,
                                     scope,
@@ -1002,7 +1002,7 @@ internal sealed partial class EfWebhookSubscriptions(
                                     cancellationToken
                                 )
                                 : null;
-                            if (repeated is not null)
+                            if (created is not null)
                             {
                                 return true;
                             }
@@ -1017,7 +1017,20 @@ internal sealed partial class EfWebhookSubscriptions(
                                 checkedRequest,
                                 cancellationToken
                             );
+                            // Read before the commit: SQL Server can pick
+                            // this read as the victim of a deadlock too, and
+                            // here the attempt runs again.
+                            WebhookSubscription subscription = await ReadAsync(
+                                context,
+                                scope,
+                                id,
+                                cancellationToken
+                            )
+                                ?? throw new WebhookException(
+                                    WebhookErrors.NotFound
+                                );
                             await transaction.CommitAsync(cancellationToken);
+                            created = new(subscription, issued);
                             return true;
                         }
                         catch (Exception error) when (LostCreate(error))
@@ -1038,17 +1051,7 @@ internal sealed partial class EfWebhookSubscriptions(
                     break;
                 }
             }
-            if (repeated is not null)
-            {
-                return repeated;
-            }
-            WebhookSubscription subscription = await ReadAsync(
-                context,
-                scope,
-                id,
-                cancellationToken
-            ) ?? throw new WebhookException(WebhookErrors.NotFound);
-            return new(subscription, issued);
+            return created!;
         }
     }
 

@@ -756,6 +756,9 @@
   `Unavailable` when it cannot answer: an `AdmitAsync` that throws closes the connection.
 - The Tasselli routes with a rate limiting policy log a warning, once per policy, when
   they are served without `UseRateLimiter`. Upgrade notes: call it after `UseRouting`.
+- Create a webhook subscription on SQL Server without an error when several creates
+  run at once: the read of the new subscription is now part of the attempt that
+  Tasselli repeats after a deadlock.
 
 ## 0.39.2 (2026-12-24)
 
