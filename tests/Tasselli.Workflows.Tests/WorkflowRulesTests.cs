@@ -853,6 +853,74 @@ public sealed class WorkflowRulesTests
         await RefusedAsBeforeAsync(admitted, null);
     }
 
+    // A human whose subject is no user id: nobody knows whether they are the assignee.
+    [Theory]
+    [InlineData("""{ "field": "assignee", "is": "not-actor" }""")]
+    [InlineData(
+        """{ "field": "subject", "is": "empty" }, { "field": "assignee", "is": "not-actor" }"""
+    )]
+    [InlineData(
+        """{ "any": [{ "field": "subject", "is": "empty" }, { "field": "assignee", "is": "not-actor" }] }"""
+    )]
+    [InlineData(
+        """{ "field": "subject", "is": "empty" }, { "any": [{ "field": "priority", "is": "not-empty" }, { "field": "assignee", "is": "actor" }] }"""
+    )]
+    public async Task APersonWhoCannotBeComparedNeverPasses(string when)
+    {
+        Host As(PermissionActor actor)
+        {
+            var host = new Host(Pass(when: when)) { Actor = actor };
+            host.Roles.Held.UnionWith(["support", "boss"]);
+            return host;
+        }
+        Host unknown = As(Human(Anna) with { Subject = "anna" });
+
+        foreach (string reason in new[] { "Urgent", new('x', 5000) })
+        {
+            WorkflowException refused = await unknown.RefusedAsync(
+                "a",
+                "go",
+                "it",
+                reason
+            );
+            Assert.Equal(WorkflowErrors.ConditionNotMet, refused.Code);
+            Assert.Equal("Aspetta", refused.ClientError!.Description);
+            Assert.NotEmpty(refused.UnmetConditions);
+        }
+        WorkflowOffer offer = Assert.Single(
+            await unknown.OffersAsync("a", "it")
+        );
+        Assert.Equal(
+            (false, "Aspetta", false),
+            (offer.Allowed, offer.Message, offer.CanOverride)
+        );
+
+        // The assignee, who is known, passes the same conditions.
+        Host known = As(Human(Anna));
+        Assert.NotNull(
+            (await known.MoveAsync("a", "go", reason: "Urgent")).Override
+        );
+        Assert.True(Assert.Single(await known.OffersAsync("a")).CanOverride);
+    }
+
+    // There is nobody to compare with.
+    [Fact]
+    public async Task AnEmptyPersonIsAConditionLikeAnother()
+    {
+        var host = new Host(
+            Pass(when: """{ "field": "assignee", "is": "not-actor" }""")
+        )
+        {
+            Actor = Human(Anna) with { Subject = "anna" },
+            Loaded = WorkflowValue.Empty,
+        };
+        host.Roles.Held.UnionWith(["support", "boss"]);
+
+        Assert.NotNull(
+            (await host.MoveAsync("a", "go", reason: "Urgent")).Override
+        );
+    }
+
     // The field is read for the override alone, before the decision, and as it was loaded.
     [Fact]
     public async Task APersonPassesAsLoaded()

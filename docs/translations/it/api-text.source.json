@@ -4390,7 +4390,7 @@
   "A condition is not met; the description is the message of the administrator. 409.",
   "The reason to pass the conditions is longer than WorkflowLimits.MaximumReasonLength. Only someone who may pass them gets it. 422.",
   "Another request changed the entity first, or the workflow that IWorkflowWriter seeds. 409.",
-  "The definition names something the application no longer has. 409.",
+  "The definition names something the application no longer has, or the audit trail does not keep the reason of a move. 409.",
   "No workflow is published for the kind in this scope. 409.",
   "The draft has another revision. 409.",
   "The definition has problems, listed. 422.",

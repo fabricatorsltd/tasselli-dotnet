@@ -212,12 +212,46 @@ public sealed class OverrideTests
         );
         Assert.True(await host.SeedAsync(Hidden("crate"), kind: "crate"));
 
-        Assert.Equal(
-            WorkflowErrors.Broken,
-            await CodeAsync(() => PassAsync(host, new Crate { Code = "" }))
-        );
-
-        Assert.True((await SentAsync(host)).IsEmpty);
+        await host.WorkAsync(async workflows =>
+        {
+            await using SendDb db = host.Context();
+            foreach (
+                (string code, bool may) in new[] { ("", false), ("c1", true) }
+            )
+            {
+                var crate = new Crate { Code = code };
+                db.Add(crate);
+                await workflows.PlaceAsync(db, crate, "new", Anna, default);
+                await workflows.SaveAsync(db, default);
+                WorkflowView view = await workflows.ViewAsync(
+                    db,
+                    crate,
+                    Anna,
+                    null,
+                    default
+                );
+                Assert.Equal(may, Assert.Single(view.Transitions).CanOverride);
+                if (!may)
+                {
+                    Assert.Equal(
+                        WorkflowErrors.ConditionNotMet,
+                        await CodeAsync(() =>
+                            workflows.MoveAsync(
+                                db,
+                                crate,
+                                "go",
+                                Anna,
+                                null,
+                                Reason,
+                                default
+                            )
+                        )
+                    );
+                }
+                // Nothing was changed, and the context goes on.
+                Assert.Equal(EntityState.Unchanged, db.Entry(crate).State);
+            }
+        });
     }
 
     // Without a protector the reason of a hidden state would be lost or exposed.

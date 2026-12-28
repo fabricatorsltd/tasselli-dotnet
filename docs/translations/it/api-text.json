@@ -4428,7 +4428,7 @@
   "A condition is not met; the description is the message of the administrator. 409.": "Una condizione non è soddisfatta; la descrizione è il messaggio dell'amministratore. 409.",
   "The reason to pass the conditions is longer than WorkflowLimits.MaximumReasonLength. Only someone who may pass them gets it. 422.": "Il motivo per superare le condizioni è più lungo di WorkflowLimits.MaximumReasonLength. Lo riceve solo chi può superarle. 422.",
   "Another request changed the entity first, or the workflow that IWorkflowWriter seeds. 409.": "Un'altra richiesta ha cambiato prima l'entità, o il workflow di cui IWorkflowWriter fa il seed. 409.",
-  "The definition names something the application no longer has. 409.": "La definizione nomina qualcosa che l'applicazione non ha più. 409.",
+  "The definition names something the application no longer has, or the audit trail does not keep the reason of a move. 409.": "La definizione nomina qualcosa che l'applicazione non ha più, o l'audit trail non conserva il motivo di una mossa. 409.",
   "No workflow is published for the kind in this scope. 409.": "Nessun workflow è pubblicato per il tipo in questo scope. 409.",
   "The draft has another revision. 409.": "La bozza ha un'altra revisione. 409.",
   "The definition has problems, listed. 422.": "La definizione ha dei problemi, elencati. 422.",

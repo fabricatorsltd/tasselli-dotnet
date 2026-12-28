@@ -20,7 +20,7 @@ public static class WorkflowErrors
     /// <summary>Another request changed the entity first, or the workflow that IWorkflowWriter seeds. 409.</summary>
     public const string Changed = "Workflows.Changed";
 
-    /// <summary>The definition names something the application no longer has. 409.</summary>
+    /// <summary>The definition names something the application no longer has, or the audit trail does not keep the reason of a move. 409.</summary>
     public const string Broken = "Workflows.Broken";
 
     /// <summary>No workflow is published for the kind in this scope. 409.</summary>

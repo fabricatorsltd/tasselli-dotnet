@@ -20,6 +20,9 @@ internal sealed class WorkflowAdmission(
 
     public WorkflowActor Actor => actor;
 
+    // Without a key the audit has no entry for the entity.
+    public bool HasKey => entity.Id.Length > 0;
+
     // The first entry that admits the actor, or null. The persons were read before. An entry that names something the
     // kind no longer has admits nobody.
     public async ValueTask<WorkflowWho?> AdmitAsync(
@@ -345,12 +348,20 @@ internal sealed class WorkflowRules(
             cancellationToken
         );
 
-    // Asked only while the conditions are not met. The permissions of the actions were asked before.
+    // Asked only while the conditions are not met. The permissions of the actions were asked before. Nobody passes a
+    // condition that could not be checked, or gives a reason that has no place.
     private async ValueTask<WorkflowWho?> AdmitOverrideAsync(
         WorkflowTransition transition,
         CancellationToken cancellationToken
     ) =>
-        transition.Override.Count > 0 && catalog.Overrides
+        transition.Override.Count > 0
+        && catalog.Overrides
+        && admission.HasKey
+        && WorkflowConditions.Comparable(
+            transition.When,
+            values,
+            admission.Actor
+        )
             ? await AdmitAsync(
                     transition.Override,
                     transition.OverrideFields,

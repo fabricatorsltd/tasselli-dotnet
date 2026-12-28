@@ -111,6 +111,27 @@ internal static class WorkflowConditions
         return unmet;
     }
 
+    // Whether every rule on a person could compare the actor, also one whose group is decided by another entry. An empty
+    // field has nobody to compare.
+    public static bool Comparable(
+        WorkflowRule? rule,
+        WorkflowValues values,
+        WorkflowActor actor
+    ) =>
+        rule switch
+        {
+            WorkflowGroup group => group.Rules.All(item =>
+                Comparable(item, values, actor)
+            ),
+            WorkflowCondition
+            {
+                Operator: WorkflowOperator.Actor or WorkflowOperator.NotActor
+            } condition => values.Loaded(condition.Field) is { IsEmpty: true }
+                || actor.IsOneOf(values.Loaded(condition.Field).AsPeople)
+                    is not null,
+            _ => true,
+        };
+
     private static void AddUnmet(
         WorkflowRule? rule,
         WorkflowValues values,

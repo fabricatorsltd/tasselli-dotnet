@@ -181,7 +181,7 @@ public sealed class WorkflowGuideHostTests
 
         using HttpResponseMessage refused = await client.PostAsJsonAsync(
             ticket + "/moves",
-            new MoveTicket("close", null)
+            new MoveTicket("close", null, null)
         );
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         string refusal = await refused.Content.ReadAsStringAsync();
@@ -190,7 +190,7 @@ public sealed class WorkflowGuideHostTests
         Assert.DoesNotContain("not-empty", refusal);
         using HttpResponseMessage moved = await client.PostAsJsonAsync(
             ticket + "/moves",
-            new MoveTicket("close", "Replaced the toner.")
+            new MoveTicket("close", "Replaced the toner.", null)
         );
         Assert.Equal(HttpStatusCode.NoContent, moved.StatusCode);
 
@@ -557,7 +557,11 @@ internal static class Caller
 
 internal sealed record NewTicket(string Subject, Guid? AssigneeId);
 
-internal sealed record MoveTicket(string Transition, string? Resolution);
+internal sealed record MoveTicket(
+    string Transition,
+    string? Resolution,
+    string? Reason
+);
 
 internal sealed record RenameTicket(string Subject);
 
@@ -931,6 +935,7 @@ internal static class HelpdeskApp
                     body.Transition,
                     user.Actor(),
                     lang,
+                    body.Reason,
                     cancellationToken
                 );
                 await workflows.SaveAsync(db, cancellationToken);
