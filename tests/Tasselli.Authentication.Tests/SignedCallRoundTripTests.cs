@@ -78,17 +78,17 @@ public sealed class SignedCallRoundTripTests : IAsyncLifetime, IAsyncDisposable
         (string secondPrivate, string secondPublic) = SignedCallTestKeys.New();
         HttpClient client = await StartAsync(first);
         using var stop = new CancellationTokenSource();
-        int answered = 0;
+        int[] answered = new int[8];
         Task[] callers =
         [
             .. Enumerable
-                .Range(0, 8)
-                .Select(async _ =>
+                .Range(0, answered.Length)
+                .Select(async caller =>
                 {
                     while (!stop.IsCancellationRequested)
                     {
                         await CallAsync(client);
-                        Interlocked.Increment(ref answered);
+                        Interlocked.Increment(ref answered[caller]);
                     }
                 }),
         ];
@@ -116,14 +116,15 @@ public sealed class SignedCallRoundTripTests : IAsyncLifetime, IAsyncDisposable
             );
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
 
-        // Forty more answers, or the failure of a caller.
+        // Five more answers for every caller, or the failure of one. A call
+        // signed before a change is over then: it may not outlive its key.
         async Task MoreCallsAsync()
         {
-            int enough = Volatile.Read(ref answered) + 40;
-            while (Volatile.Read(ref answered) < enough)
+            int[] enough = [.. answered.Select(count => count + 5)];
+            while (answered.Zip(enough).Any(pair => pair.First < pair.Second))
             {
-                await Task.WhenAny(Task.WhenAny(callers), Task.Delay(5));
-                Assert.DoesNotContain(callers, caller => caller.IsFaulted);
+                Task ended = await Task.WhenAny([.. callers, Task.Delay(5)]);
+                await ended;
             }
         }
     }
