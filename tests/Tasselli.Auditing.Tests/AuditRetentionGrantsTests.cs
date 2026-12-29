@@ -865,11 +865,22 @@ public sealed class AuditRetentionGrantsTests
             contextFactory is null ? null : _ => contextFactory
         );
         await using ServiceProvider provider = services.BuildServiceProvider();
+        IAuditChainReader reader =
+            provider.GetRequiredService<IAuditChainReader>();
         AuditChainPage page = (
-            await provider
-                .GetRequiredService<IAuditChainReader>()
-                .ListAsync(new AuditChainQuery(AuditStream.Records), default)
+            await reader.ListAsync(
+                new AuditChainQuery(AuditStream.Records),
+                default
+            )
         )!;
+        AuditChainTotals totals = (
+            await reader.TotalAsync(AuditStream.Records, 0, default)
+        )!;
+        Assert.Equal(page.Items.Sum(chain => chain.Waiting), totals.Waiting);
+        Assert.Equal(
+            page.Items.Min(chain => chain.UncoveredSince),
+            totals.UncoveredSince
+        );
         return page
             .Items.Select(chain => chain.ChainId)
             .Order(StringComparer.Ordinal);

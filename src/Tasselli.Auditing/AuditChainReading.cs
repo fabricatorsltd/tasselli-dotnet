@@ -17,7 +17,7 @@ public sealed record AuditChainQuery(AuditStream Stream)
 
     private const int MaximumCursorLength = 1024;
 
-    /// <summary>The database that holds the Records chains: 0 with one database. The Access stream takes 0 only.</summary>
+    /// <summary>The database that holds the Records chains: with one database 0, or the index given to AddTasselliSingleTenantDatabase. The Access stream takes 0 only.</summary>
     public short DatabaseIndex { get; init; }
 
     /// <summary>1 to 100 chains; 50 by default.</summary>
@@ -59,7 +59,23 @@ public sealed record AuditChainView(
     DateTimeOffset? UncoveredSince
 )
 {
+    /// <summary>The id of the key that signed the last checkpoint, as stored; null without one.</summary>
+    public string? CheckpointKeyId { get; init; }
+
     public override string ToString() => "[audit chain view]";
+}
+
+/// <summary>The state of every chain of one stream in one database, over the chains that ListAsync lists; no hash and no signature is checked.</summary>
+/// <param name="Waiting">The entries that wait for their seal, those of closed chains included.</param>
+/// <param name="WaitingSince">When the oldest of them was recorded; null when nothing waits. An entry of a closed chain stays the oldest for ever.</param>
+/// <param name="UncoveredSince">The earliest UncoveredSince of the chains; null when the checkpoints cover every seal.</param>
+public sealed record AuditChainTotals(
+    long Waiting,
+    DateTimeOffset? WaitingSince,
+    DateTimeOffset? UncoveredSince
+)
+{
+    public override string ToString() => "[audit chain totals]";
 }
 
 /// <summary>
@@ -79,6 +95,17 @@ public interface IAuditChainReader
         AuditChainQuery query,
         CancellationToken cancellationToken
     );
+
+    /// <summary>
+    /// The totals of a stream in one database, without its pages. Null in the
+    /// cases of ListAsync. Throws Audit.InvalidValue for an unknown stream, a
+    /// negative index, or an index other than 0 with the Access stream.
+    /// </summary>
+    Task<AuditChainTotals?> TotalAsync(
+        AuditStream stream,
+        short databaseIndex,
+        CancellationToken cancellationToken
+    );
 }
 
 // One chain as its source reads it; the ticks are stored numbers.
@@ -88,6 +115,14 @@ internal sealed record AuditChainState(
     long Waiting,
     long? CheckpointSequence,
     long? CheckpointUtcTicks,
+    long? UncoveredUtcTicks,
+    string? CheckpointKeyId
+);
+
+// The totals of a chain source; the ticks are stored numbers.
+internal readonly record struct AuditChainSums(
+    long Waiting,
+    long? WaitingUtcTicks,
     long? UncoveredUtcTicks
 );
 
@@ -101,6 +136,10 @@ internal interface IAuditChainListSource
         int limit,
         CancellationToken cancellationToken
     );
+
+    // Null when its database holds no audit tables. The queue is read first:
+    // an entry sealed in between is counted twice, never missed.
+    Task<AuditChainSums?> SumChainsAsync(CancellationToken cancellationToken);
 }
 
 internal static class AuditChainList
@@ -130,6 +169,18 @@ internal static class AuditChainList
             );
     }
 
+    public static async Task<AuditChainTotals?> TotalAsync(
+        IAuditChainListSource source,
+        CancellationToken cancellationToken
+    ) =>
+        await source.SumChainsAsync(cancellationToken) is { } sums
+            ? new AuditChainTotals(
+                sums.Waiting,
+                Instant(sums.WaitingUtcTicks),
+                Instant(sums.UncoveredUtcTicks)
+            )
+            : null;
+
     private static AuditChainView View(AuditChainState chain) =>
         new(
             chain.ChainId,
@@ -138,7 +189,10 @@ internal static class AuditChainList
             chain.CheckpointSequence,
             Instant(chain.CheckpointUtcTicks),
             Instant(chain.UncoveredUtcTicks)
-        );
+        )
+        {
+            CheckpointKeyId = chain.CheckpointKeyId,
+        };
 
     // A row may hold any number; a date may not.
     private static DateTimeOffset? Instant(long? ticks) =>

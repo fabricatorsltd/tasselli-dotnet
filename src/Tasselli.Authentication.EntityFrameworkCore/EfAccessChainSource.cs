@@ -159,9 +159,66 @@ public sealed class EfAccessChainSource<TContext>(
                         .Where(seal => seal.ChainId == row.ChainId)
                         .OrderBy(seal => seal.Sequence)
                         .Select(seal => (long?)seal.SealedUtcTicks)
-                        .FirstOrDefault()
+                        .FirstOrDefault(),
+                checkpoints
+                    .Where(checkpoint => checkpoint.ChainId == row.ChainId)
+                    .OrderByDescending(checkpoint => checkpoint.Sequence)
+                    .Select(checkpoint => checkpoint.KeyId)
+                    .FirstOrDefault()
             ))
             .ToListAsync(cancellationToken);
+    }
+
+    async Task<AuditChainSums?> IAuditChainListSource.SumChainsAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IQueryable<AccessPendingRecord> pending = Pending(context);
+        var waiting = await pending
+            .GroupBy(_ => 1)
+            .Select(group => new
+            {
+                Count = group.LongCount(),
+                Oldest = group.Min(row => row.OccurredUtcTicks),
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        IQueryable<AccessCheckpointRecord> checkpoints =
+            context.Set<AccessCheckpointRecord>();
+        IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
+        // The chains of the list, each with the first seal after its last
+        // checkpoint. Distinct makes them a table of their own: SQL Server
+        // takes no aggregate over a subquery.
+        long? uncovered = await context
+            .Set<AccessChainHeadRecord>()
+            .Select(head => head.ChainId)
+            .Union(pending.Select(row => row.ChainId))
+            .Select(chainId =>
+                checkpoints.Any(checkpoint => checkpoint.ChainId == chainId)
+                    ? seals
+                        .Where(seal =>
+                            seal.ChainId == chainId
+                            && seal.Sequence
+                                > checkpoints
+                                    .Where(checkpoint =>
+                                        checkpoint.ChainId == chainId
+                                    )
+                                    .Max(checkpoint => checkpoint.Sequence)
+                        )
+                        .OrderBy(seal => seal.Sequence)
+                        .Select(seal => (long?)seal.SealedUtcTicks)
+                        .FirstOrDefault()
+                    : seals
+                        .Where(seal => seal.ChainId == chainId)
+                        .OrderBy(seal => seal.Sequence)
+                        .Select(seal => (long?)seal.SealedUtcTicks)
+                        .FirstOrDefault()
+            )
+            .Distinct()
+            .MinAsync(cancellationToken);
+        return new(waiting?.Count ?? 0, waiting?.Oldest, uncovered);
     }
 
     public async Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(

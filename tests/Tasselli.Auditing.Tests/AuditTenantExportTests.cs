@@ -368,6 +368,11 @@ public sealed class AuditTenantExportTests
                 )
                     is not null
             );
+            Assert.Equal(
+                index == 1,
+                await chains.TotalAsync(AuditStream.Records, index, default)
+                    is not null
+            );
         }
     }
 

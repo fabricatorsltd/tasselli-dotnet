@@ -139,6 +139,24 @@ public sealed partial class AuditChainTests
         IAuditChainReader reader = ChainReader(f, access.Source);
         var records = new AuditChainQuery(AuditStream.Records) { Limit = 1 };
         string cursor = (await reader.ListAsync(records, default))!.NextCursor!;
+        foreach (
+            (AuditStream stream, short index) in new[]
+            {
+                (AuditStream.Records, (short)-1),
+                (AuditStream.Access, (short)1),
+                ((AuditStream)7, (short)0),
+            }
+        )
+        {
+            Assert.Equal(
+                AuditErrorCodes.InvalidValue,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        reader.TotalAsync(stream, index, default)
+                    )
+                ).Code
+            );
+        }
 
         foreach (
             AuditChainQuery invalid in new[]
@@ -212,6 +230,8 @@ public sealed partial class AuditChainTests
         await access.InitializeAsync();
 
         IAuditChainReader reader = ChainReader(f);
+        Assert.Null(await reader.TotalAsync(AuditStream.Records, 1, default));
+        Assert.Null(await reader.TotalAsync(AuditStream.Access, 0, default));
         Assert.Null(
             await reader.ListAsync(
                 new AuditChainQuery(AuditStream.Records) { DatabaseIndex = 1 },
@@ -234,6 +254,11 @@ public sealed partial class AuditChainTests
         services.AddSingleton<IDbContextFactory<AccessChainContext>>(access);
         services.AddTasselliAuditChainReader<AccessChainContext>();
         await using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.Null(
+            await provider
+                .GetRequiredService<IAuditChainReader>()
+                .TotalAsync(AuditStream.Records, 0, default)
+        );
         Assert.Null(
             await provider
                 .GetRequiredService<IAuditChainReader>()
@@ -346,9 +371,26 @@ public sealed partial class AuditChainTests
             step => Assert.Contains(step.Split(' ')[1], read)
         );
         Assert.Equal(
-            8,
+            9,
             plan.Steps.Count(step =>
                 step.StartsWith("SEARCH", StringComparison.Ordinal)
+            )
+        );
+
+        plan.Steps.Clear();
+        Assert.NotNull(await source.SumChainsAsync(default));
+        string[] scanned = ["a", "a0"];
+        Assert.All(
+            plan.Steps.Where(step =>
+                step.StartsWith("SCAN", StringComparison.Ordinal)
+            ),
+            step => Assert.Contains(step.Split(' ')[1], scanned)
+        );
+        Assert.Equal(
+            // The queue twice, then the last checkpoint and the first seal.
+            8,
+            plan.Steps.Count(step =>
+                step.StartsWith("SEARCH a", StringComparison.Ordinal)
             )
         );
     }
@@ -433,6 +475,10 @@ public sealed partial class AuditChainTests
             ],
             chains
         );
+        string key = (
+            await f.Source.LastCheckpointAsync("Records:covered", default)
+        )!.KeyId;
+        Assert.Equal([key, key, null], chains.Select(c => c.CheckpointKeyId));
         await WaitsLikeAVerificationAsync(f.Source, chains);
     }
 
@@ -542,7 +588,14 @@ public sealed partial class AuditChainTests
             ],
             page.Items
         );
+        Assert.Equal(checkpoint.KeyId, page.Items[0].CheckpointKeyId);
         await WaitsLikeAVerificationAsync(f.Source, page.Items);
+        await TotalsAreOfTheListAsync(
+            ChainReader(records, f.Source),
+            AuditStream.Access,
+            f.Source,
+            page.Items
+        );
     }
 
     // Names that databases order in different ways.
@@ -736,6 +789,39 @@ public sealed partial class AuditChainTests
         Assert.Equal(expected.Select(Parts), actual.Select(Parts));
     }
 
+    private static async Task TotalsAreOfTheListAsync(
+        IAuditChainReader reader,
+        AuditStream stream,
+        IAuditChainSource source,
+        IReadOnlyList<AuditChainView> chains
+    )
+    {
+        long? oldest = null;
+        foreach (AuditChainView chain in chains.Where(item => item.Waiting > 0))
+        {
+            long recorded = (
+                await ((IAuditPendingSource)source).CountPendingAsync(
+                    chain.ChainId,
+                    default
+                )
+            )
+                .OldestUtcTicks!
+                .Value;
+            oldest = Math.Min(oldest ?? recorded, recorded);
+        }
+
+        AuditChainTotals totals = (
+            await reader.TotalAsync(stream, 0, default)
+        )!;
+
+        Assert.Equal(chains.Sum(chain => chain.Waiting), totals.Waiting);
+        Assert.Equal(oldest, totals.WaitingSince?.UtcTicks);
+        Assert.Equal(
+            chains.Min(chain => chain.UncoveredSince),
+            totals.UncoveredSince
+        );
+    }
+
     private static async Task<IReadOnlyList<AuditChainView>> ChainsAsync(
         AuditFixture f
     )
@@ -745,6 +831,12 @@ public sealed partial class AuditChainTests
                 .ListAsync(new AuditChainQuery(AuditStream.Records), default)
         )!;
         Assert.Null(page.NextCursor);
+        await TotalsAreOfTheListAsync(
+            ChainReader(f),
+            AuditStream.Records,
+            f.Source,
+            page.Items
+        );
         return page.Items;
     }
 

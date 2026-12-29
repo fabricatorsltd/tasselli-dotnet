@@ -82,10 +82,10 @@ internal sealed class EfAuditChainReader(
         string? after = query.Cursor is null
             ? null
             : AuditChainCursor.Read(query);
-        IAuditChainListSource? source =
-            query.Stream == AuditStream.Access
-                ? Access()
-                : await RecordsAsync(query.DatabaseIndex, cancellationToken);
+        IAuditChainListSource? source = await SourceAsync(
+            query,
+            cancellationToken
+        );
         return source is null
             ? null
             : await AuditChainList.ReadAsync(
@@ -95,6 +95,37 @@ internal sealed class EfAuditChainReader(
                 cancellationToken
             );
     }
+
+    public async Task<AuditChainTotals?> TotalAsync(
+        AuditStream stream,
+        short databaseIndex,
+        CancellationToken cancellationToken
+    )
+    {
+        var query = new AuditChainQuery(stream)
+        {
+            DatabaseIndex = databaseIndex,
+        };
+        if (!query.IsValid())
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+        IAuditChainListSource? source = await SourceAsync(
+            query,
+            cancellationToken
+        );
+        return source is null
+            ? null
+            : await AuditChainList.TotalAsync(source, cancellationToken);
+    }
+
+    private async ValueTask<IAuditChainListSource?> SourceAsync(
+        AuditChainQuery query,
+        CancellationToken cancellationToken
+    ) =>
+        query.Stream == AuditStream.Access
+            ? Access()
+            : await RecordsAsync(query.DatabaseIndex, cancellationToken);
 
     // The registered source, as export and verification use it; a source of
     // the host cannot list.
