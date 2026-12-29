@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.Access;
 using Tasselli.Kernel.Net;
@@ -46,17 +47,45 @@ internal static class ApproximateLocations
     // center would claim more than the center holds.
     private const int CenterRadius = 11;
 
+    // The host's resolver, or null when none is registered. It is built only
+    // for a lookup, in a scope that ends with it: a lookup can outlive the
+    // request, and shares nothing scoped with it.
+    public static Func<
+        IPAddress,
+        CancellationToken,
+        Task<ApproximateLocation?>
+    >? From(IServiceProvider services)
+    {
+        if (
+            !services
+                .GetRequiredService<IServiceProviderIsService>()
+                .IsService(typeof(IApproximateLocationResolver))
+        )
+        {
+            return null;
+        }
+        IServiceScopeFactory scopes =
+            services.GetRequiredService<IServiceScopeFactory>();
+        return async (address, token) =>
+        {
+            await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+            return await scope
+                .ServiceProvider.GetRequiredService<IApproximateLocationResolver>()
+                .ResolveAsync(address, token);
+        };
+    }
+
     // Null without a resolver, for an address that is not public, and when
     // the lookup finds nothing or fails: it informs the person and never
     // stops an approval.
     public static async Task<ApproximateLocation?> ResolveAsync(
-        IApproximateLocationResolver? resolver,
+        Func<IPAddress, CancellationToken, Task<ApproximateLocation?>>? resolve,
         IPAddress? address,
         TimeSpan timeout,
         CancellationToken cancellationToken
     )
     {
-        if (resolver is null)
+        if (resolve is null)
         {
             return null;
         }
@@ -68,16 +97,22 @@ internal static class ApproximateLocations
             DeviceKeyApprovalTelemetry.Located(DeviceKeyApprovalTelemetry.None);
             return null;
         }
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken
+        // Neither timed nor linked: a callback of the resolver that throws
+        // would do so on the timer or in the abort of the request.
+        var stop = new CancellationTokenSource();
+        CancellationToken stopped = stop.Token;
+        // On the pool, since a resolver may block before its first await.
+        Task<ApproximateLocation?> lookup = Task.Run(
+            () => resolve(address, stopped),
+            CancellationToken.None
         );
-        budget.CancelAfter(timeout);
         try
         {
-            ApproximateLocation? found = await resolver
-                .ResolveAsync(address, budget.Token)
-                .AsTask()
-                .WaitAsync(timeout, cancellationToken);
+            ApproximateLocation? found = await lookup.WaitAsync(
+                timeout,
+                cancellationToken
+            );
+            cancellationToken.ThrowIfCancellationRequested();
             ApproximateLocation? kept = found is null ? null : Coarsen(found);
             DeviceKeyApprovalTelemetry.Located(
                 kept is null
@@ -99,6 +134,10 @@ internal static class ApproximateLocations
                 DeviceKeyApprovalTelemetry.Failed
             );
             return null;
+        }
+        finally
+        {
+            _ = EndAsync(lookup, stop);
         }
     }
 
@@ -134,6 +173,22 @@ internal static class ApproximateLocations
             Latitude = centered ? Round(found.Latitude!.Value) : null,
             Longitude = centered ? Round(found.Longitude!.Value) : null,
         };
+    }
+
+    // Stops a lookup nobody waits for any more, never awaited by the request:
+    // what the resolver or its callbacks throw or block ends here.
+    private static async Task EndAsync(
+        Task lookup,
+        CancellationTokenSource stop
+    )
+    {
+        if (!lookup.IsCompleted)
+        {
+            await stop.CancelAsync()
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        await lookup.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        stop.Dispose();
     }
 
     private static string? Name(string? value) =>

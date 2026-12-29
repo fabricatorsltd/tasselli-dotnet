@@ -251,6 +251,8 @@ public sealed class DeviceKeyApprovalContractTests
 
         Assert.Equal("https://app.example.com", approvals.Options.Origin);
         Assert.IsType<ApprovalContinuations>(approvals.Continuations);
+        // No resolver is registered.
+        Assert.Null(approvals.Locate);
         using ServiceProvider without = Services(
                 methods: StrongAuthenticationMethods.Totp
                     | StrongAuthenticationMethods.DeviceKey,

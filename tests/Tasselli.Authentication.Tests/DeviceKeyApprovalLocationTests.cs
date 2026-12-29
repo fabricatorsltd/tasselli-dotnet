@@ -1,7 +1,11 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -11,6 +15,7 @@ namespace Tasselli.Integrations.Tests;
 public sealed class DeviceKeyApprovalLocationTests
 {
     private const string InvalidProof = "Authentication.InvalidProof";
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);
 
     private static readonly ApproximateLocation Milan = new(
         "IT",
@@ -67,6 +72,27 @@ public sealed class DeviceKeyApprovalLocationTests
 
         Assert.Null((await h.OpenAsync(started.ApprovalId)).Location);
         Assert.Equal(["requests step-up"], sink.Counted);
+        // The stored state is the one of a host that never had the port.
+        using var stored = JsonDocument.Parse(
+            (await h.RowAsync(started.ApprovalId))!.VerifierState
+        );
+        Assert.Equal(
+            [
+                "Purpose",
+                "RequesterBindingHash",
+                "Number",
+                "SessionVersion",
+                "Status",
+                "ContinuationId",
+                "ActionChallengeId",
+                "Action",
+                "ApproverBindingHash",
+                "NumberAttempts",
+                "ApproverKeyId",
+                "Message",
+            ],
+            stored.RootElement.EnumerateObject().Select(item => item.Name)
+        );
     }
 
     [Theory]
@@ -151,6 +177,172 @@ public sealed class DeviceKeyApprovalLocationTests
         );
         Assert.NotNull((await h.PollAsync(started.ApprovalId)).Ticket);
         Assert.Equal("location failed", sink.Counted.First());
+    }
+
+    [Fact]
+    public async Task AResolverThatCannotBeBuiltStopsNoLoginAndNoApproval()
+    {
+        using var sink = new TelemetrySink();
+        const StrongAuthenticationMethods both =
+            StrongAuthenticationMethods.DeviceKey
+            | StrongAuthenticationMethods.DeviceKeyApproval;
+        int built = 0;
+        await using LoginHost host = await DeviceKeyLoginHttpTests.StartAsync(
+            options =>
+            {
+                options.StepUpMethods |= both;
+                options.AccountChange.Mode = AccountChangeMode.FreshFactor;
+                options.Mfa.Required = true;
+                options.Mfa.AllowedFactors = both;
+            },
+            more: services =>
+                services
+                    .Configure<StrongAuthenticationOptions>(options =>
+                        options.Methods |= both
+                    )
+                    .AddTasselliDeviceKeyApprovals(options =>
+                    {
+                        options.Link = "https://app.example.com/approve";
+                        options.LocationTimeout = TimeSpan.FromSeconds(3);
+                    })
+                    .AddScoped<IApproximateLocationResolver>(_ =>
+                    {
+                        Interlocked.Increment(ref built);
+                        throw new InvalidOperationException("No database.");
+                    })
+        );
+        host.Peer = "8.8.8.8";
+        using ECDsa key = DeviceKeyLoginHttpTests.NewKey();
+        await host.SeedAsync();
+        await DeviceKeyLoginHttpTests.SeedKeyAsync(host, key);
+        LoginClient browser = await host.ClientAsync(SessionProfile.Browser);
+
+        JsonElement login = await LoginHost.ValueAsync(
+            await browser.LoginAsync()
+        );
+        Assert.Equal(0, built);
+        JsonElement started = await LoginHost.ValueAsync(
+            await browser.PostAsync(
+                browser.Path("/second-factor/device-key-approval"),
+                new
+                {
+                    continuation = login
+                        .GetProperty("continuation")
+                        .GetString(),
+                }
+            )
+        );
+
+        Assert.True(started.TryGetProperty("approvalId", out _));
+        Assert.Equal(1, built);
+        Assert.Equal(["location failed", "requests sign-in"], sink.Counted);
+    }
+
+    [Fact]
+    public async Task AResolverThatBlocksItsThreadHoldsNoApproval()
+    {
+        using var sink = new TelemetrySink();
+        await using DeviceKeyApprovalHarness h = await CreateAsync();
+        h.Options.LocationTimeout = TimeSpan.FromMilliseconds(100);
+        using var release = new ManualResetEventSlim();
+        TaskCompletionSource left = NewSignal();
+        h.Locations = new FakeLocations(_ =>
+        {
+            release.Wait(CancellationToken.None);
+            left.SetResult();
+            return Task.FromResult<ApproximateLocation?>(Milan);
+        });
+
+        try
+        {
+            // Off this thread: without the protection the begin blocks its own.
+            DeviceKeyApprovalStarted started = await Task.Run(() =>
+                    h.BeginAsync()
+                )
+                .WaitAsync(Guard);
+
+            Assert.Null((await h.OpenAsync(started.ApprovalId)).Location);
+            Assert.Equal(["location failed", "requests step-up"], sink.Counted);
+        }
+        finally
+        {
+            release.Set();
+            await left.Task.WaitAsync(Guard);
+        }
+    }
+
+    // The callback blocks first, then throws: neither reaches the begin.
+    [Fact]
+    public async Task ATimeoutCancelsTheResolverWhoseCallbackStopsNoApproval()
+    {
+        using var sink = new TelemetrySink();
+        await using DeviceKeyApprovalHarness h = await CreateAsync();
+        h.Options.LocationTimeout = TimeSpan.FromMilliseconds(100);
+        using var release = new ManualResetEventSlim();
+        TaskCompletionSource cancelled = NewSignal();
+        TaskCompletionSource left = NewSignal();
+        h.Locations = new FakeLocations(async token =>
+        {
+            token.Register(() =>
+            {
+                cancelled.SetResult();
+                release.Wait(CancellationToken.None);
+                left.SetResult();
+                throw new InvalidOperationException("Callback.");
+            });
+            await left.Task;
+            return Milan;
+        });
+
+        try
+        {
+            DeviceKeyApprovalStarted started = await Task.Run(() =>
+                    h.BeginAsync()
+                )
+                .WaitAsync(Guard);
+
+            await cancelled.Task.WaitAsync(Guard);
+            Assert.Null((await h.OpenAsync(started.ApprovalId)).Location);
+            Assert.Equal(["location failed", "requests step-up"], sink.Counted);
+        }
+        finally
+        {
+            release.Set();
+        }
+        await left.Task.WaitAsync(Guard);
+    }
+
+    [Fact]
+    public async Task AScopedResolverLivesAsLongAsItsLookupNotAsTheRequest()
+    {
+        var answer = new TaskCompletionSource<ApproximateLocation?>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        List<ScopedLocations> built = [];
+        await using ServiceProvider provider = new ServiceCollection()
+            .AddScoped<IApproximateLocationResolver>(_ =>
+            {
+                var resolver = new ScopedLocations(answer.Task);
+                built.Add(resolver);
+                return resolver;
+            })
+            .BuildServiceProvider(
+                new ServiceProviderOptions { ValidateScopes = true }
+            );
+        Task<ApproximateLocation?> lookup;
+        await using (AsyncServiceScope request = provider.CreateAsyncScope())
+        {
+            lookup = ApproximateLocations.From(request.ServiceProvider)!(
+                IPAddress.Parse("8.8.8.8"),
+                default
+            );
+        }
+
+        ScopedLocations resolver = Assert.Single(built);
+        Assert.False(resolver.Disposed);
+        answer.SetResult(Milan);
+        Assert.Equal(Milan, await lookup.WaitAsync(Guard));
+        Assert.True(resolver.Disposed);
     }
 
     [Fact]
@@ -512,6 +704,23 @@ public sealed class DeviceKeyApprovalLocationTests
 
     private static Task<DeviceKeyApprovalHarness> CreateAsync() =>
         DeviceKeyApprovalHarness.CreateAsync();
+
+    private static TaskCompletionSource NewSignal() =>
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private sealed class ScopedLocations(Task<ApproximateLocation?> answer)
+        : IApproximateLocationResolver,
+            IDisposable
+    {
+        public bool Disposed { get; private set; }
+
+        public ValueTask<ApproximateLocation?> ResolveAsync(
+            IPAddress address,
+            CancellationToken cancellationToken
+        ) => new(answer);
+
+        public void Dispose() => Disposed = true;
+    }
 }
 
 // A resolver that answers as the test says and records what it was asked.

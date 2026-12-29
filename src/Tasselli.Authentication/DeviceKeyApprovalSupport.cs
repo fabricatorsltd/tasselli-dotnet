@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -86,7 +88,8 @@ internal sealed record DeviceKeyApprovalState(
     public string? Message { get; init; }
 
     // Where the browser seems to be, for the app that opens it; gone once the
-    // approval is approved or refused.
+    // approval is approved or refused. Omitted without one.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ApproximateLocation? Location { get; init; }
 
     public override string ToString() => "[device key approval state]";
@@ -104,7 +107,11 @@ internal sealed record DeviceKeyApprovalSupport(
     internal DeviceKeySignalState Expired { get; init; } = new();
 
     // The host's lookup, or null: no approval has a location then.
-    internal IApproximateLocationResolver? Locations { get; init; }
+    internal Func<
+        IPAddress,
+        CancellationToken,
+        Task<ApproximateLocation?>
+    >? Locate { get; init; }
 
     // An expired row takes no write, so the process remembers which ones it
     // counted: true once per approval, however often a browser polls it.
@@ -127,6 +134,6 @@ internal sealed record DeviceKeyApprovalSupport(
             )
             {
                 Expired = registered.Expired,
-                Locations = services.GetService<IApproximateLocationResolver>(),
+                Locate = ApproximateLocations.From(services),
             };
 }

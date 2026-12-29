@@ -556,7 +556,7 @@ public sealed partial class StrongAuthenticationService
             token
         );
         ApproximateLocation? location = await ApproximateLocations.ResolveAsync(
-            approvals.Locations,
+            approvals.Locate,
             requester,
             options.LocationTimeout,
             token

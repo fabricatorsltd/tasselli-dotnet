@@ -1075,8 +1075,10 @@ public sealed partial class SessionHttpTests
             options.Methods |= StrongAuthenticationMethods.DeviceKeyApproval
         );
         services.AddTasselliDeviceKeyApprovals(options =>
-            options.Link = "https://app.example.com/approve"
-        );
+        {
+            options.Link = "https://app.example.com/approve";
+            options.LocationTimeout = TimeSpan.FromSeconds(3);
+        });
     }
 
     // A BFF at 8.8.4.4 that names 8.8.8.8 as the browser, with or without the

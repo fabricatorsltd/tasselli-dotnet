@@ -462,8 +462,10 @@ public sealed class DeviceKeyApprovalTelemetryTests
                     options.Methods |= both
                 );
                 services.AddTasselliDeviceKeyApprovals(options =>
-                    options.Link = "https://app.example.com/approve"
-                );
+                {
+                    options.Link = "https://app.example.com/approve";
+                    options.LocationTimeout = TimeSpan.FromSeconds(3);
+                });
                 services.AddSingleton<IApproximateLocationResolver>(
                     new FakeLocations(
                         new ApproximateLocation("IT", "Lombardy", "Milan", 50)

@@ -44,6 +44,8 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
         {
             Link = "https://app.example.com/approve",
             Origin = "https://app.example.com",
+            // A busy machine never turns a lookup into a failed one.
+            LocationTimeout = TimeSpan.FromSeconds(30),
         };
     public TasselliIdentityOptions Identity { get; } = new();
     public StrongAuthenticationMethods Methods { get; set; } = AllMethods;
@@ -307,7 +309,10 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
                     ? new(Options, Continuations)
                     {
                         Expired = _expired,
-                        Locations = Locations,
+                        Locate = Locations is { } locations
+                            ? (address, token) =>
+                                locations.ResolveAsync(address, token).AsTask()
+                            : null,
                     }
                     : null,
             },
