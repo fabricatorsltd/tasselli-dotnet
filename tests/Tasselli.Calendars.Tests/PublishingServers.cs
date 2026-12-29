@@ -294,6 +294,9 @@ internal sealed class GraphPublishingServer : PublishingServer
     private const string Property =
         "String {7a0f7c0e-5b1e-4d53-9d0c-3f6f0a6b8e21} Name tasselli-key";
 
+    // Each event as it was created: Graph compares a repeated id with it.
+    private readonly Dictionary<string, string> _sent = [];
+
     // The filter answers an empty page first, with a link to the next.
     public bool PagesEmpty { get; set; }
 
@@ -382,8 +385,8 @@ internal sealed class GraphPublishingServer : PublishingServer
             return Find(call, calendar);
         }
         Assert.Equal(HttpMethod.Post, call.Method);
-        string transaction = (string)call.Body!["transactionId"]!;
-        Assert.True(Guid.TryParse(transaction, out _));
+        string? transaction = (string?)call.Body!["transactionId"];
+        Assert.True(transaction is null || Guid.TryParse(transaction, out _));
         Assert.Equal(
             Property,
             (string?)call.Body["singleValueExtendedProperties"]![0]!["id"]
@@ -392,22 +395,32 @@ internal sealed class GraphPublishingServer : PublishingServer
         {
             foreach ((string id, JsonObject known) in other.Events)
             {
-                if ((string?)known["transactionId"] == transaction)
+                if (
+                    transaction is null
+                    || (string?)known["transactionId"] != transaction
+                )
                 {
-                    // The event as it is, without what was sent now.
-                    return ReferenceEquals(other, calendar)
-                        ? Json(
-                            HttpStatusCode.Created,
-                            new JsonObject { ["id"] = id }
-                        )
-                        : Error(
-                            HttpStatusCode.BadRequest,
-                            "ErrorDuplicateTransactionId"
-                        );
+                    continue;
+                }
+                if (_sent[id] != call.Body.ToJsonString())
+                {
+                    return Error(
+                        HttpStatusCode.BadRequest,
+                        "ErrorDuplicateTransactionId"
+                    );
+                }
+                if (ReferenceEquals(other, calendar))
+                {
+                    // The event as it is now.
+                    return Json(
+                        HttpStatusCode.Created,
+                        new JsonObject { ["id"] = id }
+                    );
                 }
             }
         }
         string made = "AAMkEvent/" + ++Made + "+=";
+        _sent[made] = call.Body.ToJsonString();
         calendar.Events[made] = call.Body;
         return Json(HttpStatusCode.Created, new JsonObject { ["id"] = made });
     }

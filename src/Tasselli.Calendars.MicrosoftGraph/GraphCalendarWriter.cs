@@ -118,7 +118,7 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
                     Event(events, first),
                     token,
                     GraphCalendarApi.ImmutableIds,
-                    Body(item),
+                    Change(item),
                     Meaning,
                     cancellationToken
                 );
@@ -208,6 +208,15 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
             ["isReminderOn"] = false,
         };
 
+    // A person can have made a series of the event, and only a named null ends
+    // it.
+    private static JsonObject Change(PublishedEvent item)
+    {
+        JsonObject body = Body(item);
+        body["recurrence"] = null;
+        return body;
+    }
+
     private static JsonObject Time(CalendarTime time) =>
         new()
         {
@@ -275,11 +284,53 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
         CancellationToken cancellationToken
     )
     {
-        JsonObject body = Body(item);
-        // Graph makes one event of all that carry the same one.
-        body["transactionId"] = new Guid(
+        // Graph makes one event of all that carry the same id and content, and
+        // refuses the id with another content.
+        string transaction = new Guid(
             Convert.FromHexString(item.Key).AsSpan(0, 16)
         ).ToString();
+        try
+        {
+            return await PostAsync(
+                events,
+                item,
+                transaction,
+                token,
+                cancellationToken
+            );
+        }
+        catch (CalendarException error)
+            when (error.StatusCode == 400
+                && error.Failure == CalendarFailure.Conflict
+            )
+        {
+            // Another writer was first, or a person moved the event to another
+            // calendar, where it is theirs.
+            List<string> found = await FindAsync(
+                events,
+                item.Key,
+                token,
+                cancellationToken
+            );
+            return found.Count > 0
+                ? found[0]
+                : await PostAsync(events, item, null, token, cancellationToken);
+        }
+    }
+
+    private async Task<string> PostAsync(
+        string events,
+        PublishedEvent item,
+        string? transaction,
+        CalendarAccessToken token,
+        CancellationToken cancellationToken
+    )
+    {
+        JsonObject body = Body(item);
+        if (transaction is not null)
+        {
+            body["transactionId"] = transaction;
+        }
         body["singleValueExtendedProperties"] = new JsonArray(
             new JsonObject { ["id"] = KeyProperty, ["value"] = item.Key }
         );
@@ -289,7 +340,10 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
             token,
             GraphCalendarApi.ImmutableIds,
             body,
-            null,
+            (status, code) =>
+                (status, code) is (400, "ErrorDuplicateTransactionId")
+                    ? CalendarFailure.Conflict
+                    : null,
             cancellationToken
         );
         return Id(made.RootElement);

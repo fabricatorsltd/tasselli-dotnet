@@ -134,6 +134,7 @@ public sealed class ProviderPublishingTests
         {
             JsonObject owned = item.DeepClone().AsObject();
             owned.Remove("transactionId");
+            owned.Remove("recurrence");
             owned.Remove("singleValueExtendedProperties");
             AssertJson(expected, owned);
         }
@@ -264,6 +265,45 @@ public sealed class ProviderPublishingTests
         server.PagesEmpty = true;
         await host.RemoveAsync();
         Assert.Empty(server.Only.Events);
+    }
+
+    [Fact]
+    public async Task Graph_writes_again_an_event_that_a_person_moved()
+    {
+        using var host = new PublishingHost(CalendarProvider.MicrosoftGraph);
+        await host.CreateAsync();
+        PublishedCalendar mine = host.Server.Only;
+        await host.PutAsync(Full);
+        (string moved, JsonObject item) = Assert.Single(mine.Events);
+        mine.Events.Remove(moved);
+        var other = new PublishedCalendar("Theirs");
+        other.Events[moved] = item;
+        host.Server.Calendars["AAMkTheirs="] = other;
+        string before = item.ToJsonString();
+
+        await host.PutAsync(WholeDay);
+        await host.PutAsync(WholeDay);
+
+        Assert.Equal(
+            "Day",
+            (string?)Assert.Single(mine.Events).Value["subject"]
+        );
+        Assert.Equal(before, Assert.Single(other.Events).Value.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Graph_ends_the_series_that_a_person_made_of_an_event()
+    {
+        using var host = new PublishingHost(CalendarProvider.MicrosoftGraph);
+        await host.CreateAsync();
+        await host.PutAsync(Full);
+        JsonObject item = Assert.Single(host.Server.Only.Events).Value;
+        item["recurrence"] = new JsonObject();
+
+        await host.PutAsync(Full);
+
+        Assert.True(item.ContainsKey("recurrence"));
+        Assert.Null(item["recurrence"]);
     }
 
     // An empty page with a link to another says nothing yet.
