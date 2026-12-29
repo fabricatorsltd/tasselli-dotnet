@@ -26,6 +26,8 @@
     <ProjectReference Include="../../src/Tasselli.Mailing.MailKit/Tasselli.Mailing.MailKit.csproj" />
     <ProjectReference Include="../../src/Tasselli.Mailing.MicrosoftGraph/Tasselli.Mailing.MicrosoftGraph.csproj" />
     <ProjectReference Include="../../src/Tasselli.Mailing.Google/Tasselli.Mailing.Google.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Calendars.Google/Tasselli.Calendars.Google.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Calendars.MicrosoftGraph/Tasselli.Calendars.MicrosoftGraph.csproj" />
     <ProjectReference Include="../../src/Tasselli.Validation/Tasselli.Validation.csproj" />
     <ProjectReference Include="../../src/Tasselli.Scheduling.Cronos/Tasselli.Scheduling.Cronos.csproj" />
     <ProjectReference Include="../../src/Tasselli.Observability/Tasselli.Observability.csproj" />

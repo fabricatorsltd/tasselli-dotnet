@@ -1,12 +1,15 @@
 using System.Text.Json;
+using Tasselli.Application.Calendars;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Scheduling;
 using Tasselli.Infrastructure.Persistence;
 using Tasselli.Caching.FusionCache;
+using Tasselli.Calendars;
 using Tasselli.Calendars.Google;
 using Tasselli.Calendars.MicrosoftGraph;
 using Tasselli.Mailing;
 using Tasselli.Mailing.Google;
+using Tasselli.Infrastructure.Calendars;
 using Tasselli.Infrastructure.Mailing;
 using Tasselli.Mailing.MailKit;
 using Tasselli.Mailing.MicrosoftGraph;
@@ -144,7 +147,13 @@ _ = new ServiceCollection().AddTasselliGoogleSystemMail(_ => { });
 _ = new ServiceCollection().AddTasselliConnectedGmail();
 _ = new ServiceCollection()
     .AddTasselliGraphCalendars()
-    .AddTasselliGoogleCalendars();
+    .AddTasselliGoogleCalendars()
+    .AddTasselliCalendarProviders(new OidcProvider(
+        "google-calendar", OidcProviderProfile.Google, "package-consumer-calendar",
+        new Uri("https://login.example.test")))
+    .AddTasselliCalendarTokens()
+    .AddTasselliCalendarGrants<ConsumerContext>()
+    .AddTasselliCalendarConsent<ConsumerCalendars>();
 _ = new ServiceCollection()
     .AddTasselliMailboxProviders(new OidcProvider(
         "google-mail", OidcProviderProfile.Google, "package-consumer-mail",
@@ -272,6 +281,11 @@ Console.WriteLine("Independent adapters and installed MCP tool passed.");
 public sealed class ConsumerMailboxes : IMailboxConsentCompletion
 {
     public Task CompleteAsync(MailboxConsent consent, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+}
+public sealed class ConsumerCalendars : ICalendarConsentCompletion
+{
+    public Task CompleteAsync(CalendarConsent consent, CancellationToken cancellationToken) =>
         Task.CompletedTask;
 }
 public sealed record Payload(string Name)

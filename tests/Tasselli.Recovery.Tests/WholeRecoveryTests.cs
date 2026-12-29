@@ -432,6 +432,8 @@ public sealed class WholeRecoveryTests
             && Count(whole.World.Revoked, "unbound") == 1
             && Count(whole.World.Revoked, "box-gone")
                 == Count(before, "revoked box-gone") + 1
+            && Count(whole.World.Revoked, "calendar-gone")
+                == Count(before, "revoked calendar-gone") + 1
             && Count(whole.World.Revoked, "box-before")
                 == Count(before, "revoked box-before") + 1
         );
