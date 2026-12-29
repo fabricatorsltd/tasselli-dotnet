@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.SignedCalls;
 using Tasselli.Kernel.AspNetCore;
 
 namespace Tasselli.Authentication.AspNetCore;
@@ -109,6 +110,25 @@ internal sealed class SignedCallReports(
                 context
             );
         }
+    }
+
+    // After Verified: the same call arrived twice.
+    public void Repeated(SignedCall call)
+    {
+        SignedCallMetrics.Count("repeated", call.Caller);
+        SignedCallLog.Repeated(logger, call.RequestId, call.Caller);
+    }
+
+    // The type only: a message of a database can hold values.
+    public void Unrecorded(SignedCall call, Exception error)
+    {
+        SignedCallMetrics.Count("unrecorded", call.Caller);
+        SignedCallLog.Unrecorded(
+            logger,
+            call.RequestId,
+            call.Caller,
+            error.GetType().Name
+        );
     }
 
     // Once per process: every request finds the same order.
@@ -222,7 +242,7 @@ internal static class SignedCallMetrics
     private static readonly Counter<long> Requests =
         Telemetry.CreateCounter<long>(
             "tasselli.signed_calls.requests",
-            description: "Requests to a receiver of signed calls by caller and outcome: verified, or the reason of the refusal."
+            description: "Requests to a receiver of signed calls by caller and outcome: verified, or the reason of the refusal. A verified call that is refused as a copy counts again as repeated, and one that could not be recorded as unrecorded."
         );
 
     private static readonly Histogram<long> Ages =
@@ -270,6 +290,27 @@ internal static partial class SignedCallLog
         string caller,
         string keyId,
         string address
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Signed call {RequestId} of {Caller} arrived before, and this copy was refused."
+    )]
+    internal static partial void Repeated(
+        ILogger logger,
+        string requestId,
+        string caller
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "Signed call {RequestId} of {Caller} could not be recorded and was not run: {ErrorType}."
+    )]
+    internal static partial void Unrecorded(
+        ILogger logger,
+        string requestId,
+        string caller,
+        string errorType
     );
 
     [LoggerMessage(

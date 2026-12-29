@@ -29,7 +29,7 @@ public static class SignedCallReceiverExtensions
     /// <summary>
     /// Closes the whole host: a request without a valid signature of a configured caller gets the same 401
     /// before routing, for a known path or not. Only a GET or HEAD of an entry of OpenPaths passes without one.
-    /// A signed request must be a GET or HEAD too. The context of a call is not read. The start stops for
+    /// A signed request must be a GET or HEAD too, unless MaximumCommandBytes opens the other methods. The context of a call is not read. The start stops for
     /// options outside their range, for a file of public keys with a fault, and for an endpoint that neither
     /// has RequireSignedCall nor is an open path. Call it once, after the registration of request
     /// correlation: a second call throws InvalidOperationException.
@@ -271,7 +271,7 @@ internal sealed class SignedCallMiddleware(
             await next(context);
             return;
         }
-        if (Verify(context) is not { } call)
+        if (await VerifyAsync(context) is not { } call)
         {
             await SignedCallAnswer.RefuseAsync(context);
             return;
@@ -313,12 +313,12 @@ internal sealed class SignedCallMiddleware(
     }
 
     private bool IsOpen(HttpContext context) =>
-        IsRead(context.Request)
+        SignedCallFormat.IsRead(context.Request.Method)
         && !HasMethodOverride(context.Request)
         && !ChangesProtocol(context)
         && _openPaths.Contains(TargetOf(context));
 
-    private SignedCallFeature? Verify(HttpContext context)
+    private async Task<SignedCallFeature?> VerifyAsync(HttpContext context)
     {
         SignedCallParameters? sent = SignedCallParameters.TryParse(
             One(context.Request.Headers, SignedCallFormat.InputHeader),
@@ -326,7 +326,28 @@ internal sealed class SignedCallMiddleware(
         )
             ? parameters
             : null;
-        SignedCallFeature? call = Check(context, out string reason);
+        SignedCallMessage? message = Check(context, out string reason);
+        SignedCallFeature? call = null;
+        if (message is not null)
+        {
+            // Read only now, so that nobody without a key makes this host wait
+            // for a body or keep one.
+            byte[]? body;
+            try
+            {
+                body = SignedCallFormat.IsRead(context.Request.Method)
+                    ? []
+                    : await ReadBodyAsync(context.Request);
+            }
+            catch (Exception error)
+                when (error is IOException or OperationCanceledException)
+            {
+                // Cut, too slow or over a limit of the server, which answers.
+                reports.Refused(context, SignedCallRefusal.Body, sent);
+                throw;
+            }
+            call = Accept(message, body, out reason);
+        }
         if (call is null)
         {
             reports.Refused(context, reason, sent);
@@ -338,8 +359,9 @@ internal sealed class SignedCallMiddleware(
         return call;
     }
 
-    // Null with the reason of the first failure.
-    private SignedCallFeature? Check(HttpContext context, out string reason)
+    // All but the body and the context. Null with the reason of the first
+    // failure.
+    private SignedCallMessage? Check(HttpContext context, out string reason)
     {
         HttpRequest request = context.Request;
         if (!request.IsHttps)
@@ -348,7 +370,7 @@ internal sealed class SignedCallMiddleware(
             return null;
         }
         if (
-            !IsRead(request)
+            !IsAccepted(request.Method)
             || HasMethodOverride(request)
             || ChangesProtocol(context)
         )
@@ -357,8 +379,9 @@ internal sealed class SignedCallMiddleware(
             return null;
         }
         if (
-            context.Features.Get<IHttpRequestBodyDetectionFeature>()
-            is not { CanHaveBody: false }
+            SignedCallFormat.IsRead(request.Method)
+                ? CanHaveBody(context)
+                : !IsAcceptedBody(request)
         )
         {
             reason = SignedCallRefusal.Body;
@@ -404,19 +427,34 @@ internal sealed class SignedCallMiddleware(
             reason = SignedCallRefusal.Receiver;
             return null;
         }
-        if (
-            age > _options.MaximumAge.TotalSeconds
-            || age < -_options.ClockLead.TotalSeconds
-        )
+        if (!IsCurrent(age))
         {
             reason = SignedCallRefusal.Age;
             return null;
         }
-        if (!message.HasEmptyDigest)
+        reason = "";
+        return message;
+    }
+
+    // The rest, with the body that arrived; null for one that is refused.
+    private SignedCallFeature? Accept(
+        SignedCallMessage message,
+        byte[]? body,
+        out string reason
+    )
+    {
+        if (body is null || !message.HasDigestOf(body))
         {
             reason = SignedCallRefusal.Body;
             return null;
         }
+        // Again: a body can take its time.
+        if (!IsCurrent(message.Parameters.AgeSeconds(time.GetUtcNow())))
+        {
+            reason = SignedCallRefusal.Age;
+            return null;
+        }
+        string caller = message.Parameters.Caller;
         object? value = null;
         if (
             _contexts is not null
@@ -441,9 +479,51 @@ internal sealed class SignedCallMiddleware(
         );
     }
 
-    // Exact, as the method is signed.
-    private static bool IsRead(HttpRequest request) =>
-        request.Method is "GET" or "HEAD";
+    private bool IsAccepted(string method) =>
+        _options.MaximumCommandBytes > 0 && SignedCallFormat.IsCommand(method)
+        || SignedCallFormat.IsRead(method);
+
+    private bool IsCurrent(long age) =>
+        age <= _options.MaximumAge.TotalSeconds
+        && age >= -_options.ClockLead.TotalSeconds;
+
+    private static bool CanHaveBody(HttpContext context) =>
+        context.Features.Get<IHttpRequestBodyDetectionFeature>()
+            is not { CanHaveBody: false };
+
+    // What the headers of a command say about its body. An encoding would let
+    // a later middleware read other bytes than the signed ones.
+    private bool IsAcceptedBody(HttpRequest request) =>
+        !request.Headers.ContainsKey("Content-Encoding")
+        && !(request.ContentLength > _options.MaximumCommandBytes);
+
+    // The whole body, which the endpoint then reads from memory; null when it
+    // is larger than the option or is not JSON.
+    private async Task<byte[]?> ReadBodyAsync(HttpRequest request)
+    {
+        // One byte more shows a body without a length that goes on.
+        byte[] buffer = new byte[
+            (request.ContentLength ?? _options.MaximumCommandBytes) + 1
+        ];
+        int length = await request.Body.ReadAtLeastAsync(
+            buffer,
+            buffer.Length,
+            throwOnEndOfStream: false,
+            request.HttpContext.RequestAborted
+        );
+        // The type counts only now: over HTTP/2 a request without a body can
+        // look as if it had one until its end arrives.
+        if (
+            length > _options.MaximumCommandBytes
+            || length > 0 && !SignedCallFormat.IsJson(request.ContentType)
+        )
+        {
+            return null;
+        }
+        byte[] body = buffer[..length];
+        request.Body = new MemoryStream(body, writable: false);
+        return body;
+    }
 
     private static bool HasMethodOverride(HttpRequest request) =>
         request.Headers.ContainsKey(MethodOverrideHeader);

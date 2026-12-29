@@ -25,6 +25,14 @@
 - `AuditChainView` ha `CheckpointKeyId`, l'id della chiave che ha firmato l'ultimo
   checkpoint, e `IAuditChainReader.TotalAsync` dà le voci in attesa, la più vecchia e il
   sigillo più vecchio senza checkpoint di un database.
+- Le [chiamate firmate](docs/content/signed-calls.md) portano comandi: POST, PUT, PATCH
+  e DELETE, senza body o con un JSON di 64 KiB al massimo, di cui il ricevente
+  controlla il digest firmato prima del routing. Un ricevente li accetta solo dopo che
+  ha impostato `MaximumCommandBytes`. Aggiorna i riceventi prima che un chiamante invii
+  il primo.
+- `RefuseRepeatedSignedCall` su un endpoint rifiuta la seconda copia di una richiesta
+  firmata con un 409 `SignedCalls.Repeated`. Usa la tabella di
+  `AddTasselliIdempotencyStore`, oppure un `ISignedCallRecorder` dell'applicazione.
 - Breaking: un host che implementa `IAuditChainReader`, per esempio nei suoi test,
   deve aggiungere `TotalAsync`.
 

@@ -12,13 +12,13 @@ RFC 0025. A host that registers nothing sees no change.
 
 ## What it covers and what it does not
 
-- The signature covers the method, the path, the query, the name of the receiver,
-  the person, the account and the context. No other header can be trusted, so
+- The signature covers the method, the path, the query, the body, the name of the
+  receiver, the person, the account and the context. No other header can be trusted, so
   not `Host` and not `traceparent`.
-- Only GET and HEAD are accepted. A call with a body, or with another method, is
-  refused even with a signature.
+- Only GET and HEAD are accepted, without a body, until the receiver [opens
+  commands](doc:signed-calls#take-commands): POST, PUT, PATCH and DELETE.
 - A copied request works again until it is too old, 60 seconds by default. For a
-  read this is acceptable.
+  read this is acceptable. For a command, the endpoint can refuse the copy.
 - The receiver knows that the caller named this person and this account. It does
   not know whether the person belongs to the account: check membership, role and
   account state in your own database, on every call.
@@ -116,13 +116,36 @@ the context refuses anything else. It ignores a member that it does not know, so
 can send a new one at any time. Before you rely on a member that limits what a call
 may do, every receiver must read it.
 
+### Send a command
+
+Set the method and a JSON content on the request. Both are signed:
+
+```csharp
+using var request = new HttpRequestMessage(HttpMethod.Post, "/orders/1042/cancel")
+{
+    Content = JsonContent.Create(new CancelOrder(commandId, "late")),
+};
+request.SignFor(http.GetSignedCallPerson("acct-1042"));
+```
+
+The body has 65,536 bytes at most and is `application/json` in UTF-8. The client
+keeps it in memory, so a retry handler sends the same bytes again. A command may
+also have no body.
+
+Update the receiver and set its `MaximumCommandBytes` before a caller sends the
+first command. Until then the receiver answers with the 401.
+
 ### What the client refuses
 
 The client sends nothing and throws `InvalidOperationException` when
 
 - the request has no person, or one of another authority;
 - the scheme, host or port is not that of `BaseAddress`;
-- the method is not `GET` or `HEAD`, in uppercase, or the request has a body;
+- the method is not `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`, in
+  uppercase;
+- a GET or HEAD has a body, or the body of a command is too large, is not
+  `application/json` in UTF-8 or has a `Content-Encoding`;
+- a command has `Expect: 100-continue`, with which .NET could send it twice;
 - the request, or `DefaultRequestHeaders`, has a `Host`, `Authorization` or
   `Cookie` header;
 - the target has more than 4,096 characters, or ends with a `?` that starts no
@@ -150,7 +173,12 @@ The signature is made after every handler that you add to the client. So a retry
 handler gets a new time and a new request id for each attempt, and a handler that
 changes the path has the new path signed. A primary handler that you set is not
 used. There is one exception: when a kept connection turns out to be closed, .NET
-can send the same attempt again by itself, with the same request id.
+can send the same GET or HEAD again by itself, with the same request id. The client
+prevents this for a command.
+
+A command that ends without an answer, for example with an `HttpRequestException` or
+a timeout, may have run. A retry is a new call and [runs it
+again](doc:signed-calls#run-a-command-once).
 
 A `SignedCallException` is not an `HttpRequestException`, so the usual retry
 handlers do not repeat it.
@@ -188,6 +216,7 @@ endpoint, the request gets a 503, and an exception in Development.
 | `Callers[...].PublicKeysFile` | none | A PEM file with one to three public keys, 4 KiB at most, or the word `none` |
 | `Callers[...].Authority` | none | The identity authority of the persons, 128 characters at most. It is not sent: write the value that the caller has |
 | `OpenPaths` | empty | 8 at most |
+| `MaximumCommandBytes` | 0 | 0 to 65,536, the largest body of a [command](doc:signed-calls#take-commands). With 0 only GET and HEAD are accepted |
 | `MaximumAge` | 60 seconds | 10 seconds to 5 minutes |
 | `ClockLead` | 10 seconds | 0 to 60 seconds, how far the clock of a caller may be ahead |
 
@@ -240,6 +269,60 @@ A rate limiter can divide by `GetSignedCall().Caller` or by the person: the call
 is there before every middleware of `Program.cs`. On an open path there is none,
 and `GetSignedCall` throws.
 
+### Take commands
+
+`MaximumCommandBytes` opens POST, PUT, PATCH and DELETE for the whole host. Look at
+your endpoints before you set it: one that maps such a method and has
+`RequireSignedCall` can be called from then on.
+
+```csharp
+options.MaximumCommandBytes = 16 * 1024;
+```
+
+```csharp
+app.MapPost("/orders/{id}/cancel", async (
+    string id, CancelOrder command, HttpContext http, OrderAccess access, CancellationToken ct) =>
+{
+    SignedCall call = http.GetSignedCall();
+    OrderWriter? orders = await access.FindWriterAsync(call.Subject, call.AccountId, ct);
+    return orders is null ? Results.NotFound() : await orders.CancelAsync(id, command, ct);
+}).RequireSignedCall("edge").RefuseRepeatedSignedCall();
+```
+
+The body is read only after the signature, the receiver name and the age are right.
+It is compared with the signed digest before routing, and the endpoint then reads
+it from memory. A body must be `application/json`, with no charset or with
+`utf-8`, and without `Content-Encoding`: these headers are not signed, so no other
+value is accepted. A command without a body needs none of them.
+
+#### Refuse a copy
+
+`RefuseRepeatedSignedCall()` lets each signed request through once. It writes the
+caller and the request id down after the authorization and before the endpoint runs.
+
+| Answer | What it means |
+| --- | --- |
+| 409 `SignedCalls.Repeated` | A copy of this request arrived before, on this node or another. What it did is not known here: it may have failed |
+| 503 `SignedCalls.Unavailable` | The request could not be written down, and the endpoint did not run |
+
+By default the record goes to the table of
+[`AddTasselliIdempotencyStore`](doc:idempotency-key), in the account database, and
+its purge deletes it after a day. No Idempotency-Key is needed for this. To keep the
+records elsewhere, register an `ISignedCallRecorder` of your own as a singleton. All
+nodes of a receiver must share what it writes, and of two copies at the same moment
+one gets `true`.
+
+The start stops for an endpoint that has it without `RequireSignedCall`, twice, or
+without a store.
+
+#### Run a command once
+
+A retry is not a copy: it has a new request id, and the endpoint runs again. When a
+command must run once, put an id of the operation in its body, which is signed, and
+save it in the same transaction as the change, in a column with a unique index. A
+header such as `Idempotency-Key` is not signed, so whoever copies a request can
+change it.
+
 ### Read the context
 
 The context is a small, flat record that your product adds to each call.
@@ -290,8 +373,11 @@ the base and the pattern does not, so add both.
 | --- | --- |
 | No signature, a wrong one, an unknown or removed key, another receiver, too old or too far ahead | 401 |
 | One of the seven headers missing, twice or in another form | 401 |
-| Any method but GET and HEAD, `X-HTTP-Method-Override`, CORS preflights | 401, also with a signature |
-| A body, also an empty chunked one | 401 |
+| POST, PUT, PATCH or DELETE while `MaximumCommandBytes` is 0 | 401, also with a signature |
+| Any other method but GET and HEAD, `X-HTTP-Method-Override`, CORS preflights | 401, also with a signature |
+| A GET or HEAD with a body, also an empty chunked one | 401 |
+| A command whose body is not the signed one, is too large, is not JSON in UTF-8 or is encoded | 401 |
+| A second copy, on an endpoint with `RefuseRepeatedSignedCall` | 409 `SignedCalls.Repeated` |
 | CONNECT, `Connection: Upgrade` | 401, also on an open path |
 | Plain HTTP | 401, except on an open path |
 
@@ -300,7 +386,7 @@ Every 401 is the same `ResultEnvelope` with the code `SignedCalls.Unauthorized`,
 says why. A cookie or an `Authorization` header next to a signature changes
 nothing: the person is the one of the signature.
 
-The check reads no body, database or file. Kestrel has no limit of connections by
+The check reads no database or file, and a body only after a right signature. Kestrel has no limit of connections by
 default, so set `MaxConcurrentConnections`.
 
 ### Name the actor in the audit trail
@@ -317,14 +403,15 @@ which still answers outside a call.
 
 ### Read the log, the metrics and the signals
 
-None of them has the person, the account, the context, the path, the query or a
-signature. The request logs of ASP.NET Core are separate and have the path.
+None of them has the person, the account, the context, the path, the query, the body
+or a signature. The request logs of ASP.NET Core are separate and have the path.
 
 **Log.** One entry for each call: `Information` with the request id for a verified
 one, `Warning` with the reason for a refused one. Both have the caller, the key id
 and the address of the sender. The reason is `unsigned`, `malformed`, `https`,
 `method`, `body`, `unknown-key`, `signature`, `receiver`, `age` or `context`. A
-request on an open path has no entry.
+request on an open path has no entry. A copy that `RefuseRepeatedSignedCall` refuses
+has a second entry, a `Warning`, and a call that it could not write down an `Error`.
 
 **Metrics.** On the meter `Tasselli.Authentication`, in
 [observability](doc:observability#signed-call-metrics).

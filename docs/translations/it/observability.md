@@ -745,13 +745,18 @@ strumenti al meter `Tasselli.Authentication`.
 
 | Strumento | Tag e valori |
 | --- | --- |
-| `tasselli.signed_calls.requests` | `outcome`: `verified`, oppure il motivo `unsigned`, `malformed`, `https`, `method`, `body`, `unknown-key`, `signature`, `receiver`, `age`, `context`; `caller`: un nome configurato o `unknown` |
+| `tasselli.signed_calls.requests` | `outcome`: `verified`, oppure il motivo `unsigned`, `malformed`, `https`, `method`, `body`, `unknown-key`, `signature`, `receiver`, `age`, `context`; anche `repeated`, `unrecorded`; `caller`: un nome configurato o `unknown` |
 | `tasselli.signed_calls.age` (istogramma, `s`) | `caller` |
 
 L'età è registrata per ogni chiamata con una firma giusta, anche per una troppo
 vecchia. È negativa quando l'orologio del chiamante è avanti, quindi mostra un orologio
 che si sposta prima che le chiamate falliscano. Le richieste su un percorso aperto non
 sono contate.
+
+Una chiamata verificata a un endpoint con
+[`RefuseRepeatedSignedCall`](doc:signed-calls#refuse-a-copy) conta una seconda volta
+quando viene rifiutata: `repeated` per una copia, e `unrecorded` quando non è stato
+possibile annotarla.
 
 ### Contatore della pulizia delle identità
 

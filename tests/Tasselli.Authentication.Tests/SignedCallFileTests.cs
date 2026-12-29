@@ -512,6 +512,7 @@ public sealed class SignedCallFileTests : IDisposable
             Guid.NewGuid(),
             "acct-1042",
             SignedCallFormat.NoContext,
+            [],
             DateTimeOffset.UtcNow,
             SignedCallFormat.NewRequestId()
         );

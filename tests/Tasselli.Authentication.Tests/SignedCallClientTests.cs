@@ -1,6 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
+using System.Net.Http.Json;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -92,7 +96,7 @@ public sealed partial class SignedCallClientTests : IAsyncLifetime, IDisposable
         Assert.Equal("orders-eu", call.Receiver);
         Assert.Equal(Person.Subject.UserId, call.User);
         Assert.Equal("acct-1042", call.Account);
-        Assert.True(call.HasEmptyDigest);
+        Assert.True(call.HasDigestOf([]));
         Assert.Equal(
             "{\"channel\":\"web\",\"locale\":null}",
             Encoding.UTF8.GetString(call.DecodeContext())
@@ -151,6 +155,198 @@ public sealed partial class SignedCallClientTests : IAsyncLifetime, IDisposable
         Assert.DoesNotContain(request.Headers, header =>
             SignedCallFormat.Headers.Contains(header.Key)
         );
+    }
+
+    [Theory]
+    [InlineData("POST", 1)]
+    [InlineData("PUT", 2)]
+    [InlineData("PATCH", 1)]
+    [InlineData("DELETE", 2)]
+    public async Task Each_attempt_of_a_command_sends_the_signed_body(
+        string method,
+        int version
+    )
+    {
+        ConcurrentQueue<byte[]> bodies = new();
+        _server.Answer = async http =>
+        {
+            using var body = new MemoryStream();
+            await http.Request.Body.CopyToAsync(body);
+            bodies.Enqueue(body.ToArray());
+            http.Response.StatusCode = bodies.Count < 3 ? 503 : 200;
+        };
+        HttpClient client = await StartAsync(more: builder =>
+            builder.AddHttpMessageHandler(() => new Retry(3))
+        );
+        using var request = new HttpRequestMessage(
+            new HttpMethod(method),
+            "/orders"
+        )
+        {
+            Version = new(version, 0),
+            // Up to the limit, with the two quotes.
+            Content = JsonContent.Create(new string('a', 65_534)),
+        };
+        request.Content.Headers.TryAddWithoutValidation(
+            "X-Tasselli-Account",
+            "acct-1"
+        );
+        request.SignFor(Person);
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        SignedCallMessage[] calls = [.. _server.Arrivals.Select(Verified)];
+        Assert.Equal(3, calls.Length);
+        Assert.All(calls.Zip(bodies), pair =>
+            Assert.True(pair.First.HasDigestOf(pair.Second))
+        );
+        Assert.All(bodies, body => Assert.Equal(65_536, body.Length));
+        Assert.Equal(
+            3,
+            calls.Select(call => call.Parameters.RequestId).Distinct().Count()
+        );
+    }
+
+    [Theory]
+    [InlineData("POST")]
+    [InlineData("DELETE")]
+    public async Task A_command_without_a_body_signs_the_empty_one(
+        string method
+    )
+    {
+        HttpClient client = await StartAsync();
+        using var request = new HttpRequestMessage(
+            new HttpMethod(method),
+            "/orders"
+        );
+        request.SignFor(Person);
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(Verified(Assert.Single(_server.Arrivals)).HasDigestOf([]));
+    }
+
+    // .NET repeats a request without a content by itself when a kept connection
+    // turns out to be closed. A command may have run then.
+    [Theory]
+    [InlineData("GET", false, 3)]
+    [InlineData("POST", true, 2)]
+    [InlineData("POST", false, 2)]
+    [InlineData("DELETE", false, 2)]
+    public async Task A_closed_connection_does_not_send_a_command_twice(
+        string method,
+        bool body,
+        int expected
+    )
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        ConcurrentQueue<string> arrived = new();
+        Task serving = ServeAsync();
+        HttpClient client = await StartAsync(client: options =>
+            options.BaseAddress = new(
+                "https://localhost:" + ((IPEndPoint)listener.LocalEndpoint).Port
+            )
+        );
+
+        await SendAsync();
+        if (expected == 3)
+        {
+            await SendAsync();
+        }
+        else
+        {
+            await Assert.ThrowsAsync<HttpRequestException>(SendAsync);
+        }
+
+        Assert.Equal(expected, arrived.Count);
+        Assert.Equal(2, arrived.Distinct().Count());
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => serving);
+
+        async Task SendAsync()
+        {
+            using var request = new HttpRequestMessage(new(method), "/orders");
+            if (body)
+            {
+                request.Content = JsonContent.Create("a");
+            }
+            request.SignFor(Person);
+            using HttpResponseMessage response = await client.SendAsync(
+                request,
+                stop.Token
+            );
+            Assert.Equal(body, request.Content is not null);
+        }
+
+        // Answers the first request, and closes the connection after it has
+        // read the second one.
+        async Task ServeAsync()
+        {
+            while (true)
+            {
+                using TcpClient connection =
+                    await listener.AcceptTcpClientAsync(stop.Token);
+                await using var tls = new SslStream(connection.GetStream());
+                await tls.AuthenticateAsServerAsync(
+                    new SslServerAuthenticationOptions
+                    {
+                        ServerCertificateContext =
+                            SignedCallTestAuthority.UnderFirst,
+                    },
+                    stop.Token
+                );
+                do
+                {
+                    arrived.Enqueue(await ReadAsync(tls));
+                    if (arrived.Count != 2)
+                    {
+                        await tls.WriteAsync(
+                            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"u8.ToArray(),
+                            stop.Token
+                        );
+                    }
+                } while (arrived.Count == 1);
+                await tls.ShutdownAsync();
+            }
+        }
+
+        // The signature of one request, read to its end.
+        async Task<string> ReadAsync(SslStream tls)
+        {
+            using var reader = new StreamReader(tls, leaveOpen: true);
+            string signature = "";
+            int length = 0;
+            while (
+                await reader.ReadLineAsync(stop.Token) is { Length: > 0 } line
+            )
+            {
+                string[] parts = line.Split(": ", 2);
+                switch (parts[0])
+                {
+                    case "Signature":
+                        signature = parts[1];
+                        break;
+                    case "Content-Length":
+                        length = int.Parse(
+                            parts[1],
+                            CultureInfo.InvariantCulture
+                        );
+                        break;
+                    default:
+                        break;
+                }
+            }
+            // A read of nothing would still wait for the next bytes.
+            if (length > 0)
+            {
+                await reader.ReadBlockAsync(new char[length], stop.Token);
+            }
+            return signature;
+        }
     }
 
     [Fact]
@@ -287,11 +483,45 @@ public sealed partial class SignedCallClientTests : IAsyncLifetime, IDisposable
             target: "https://127.0.0.1:" + address.Port
         );
         await RefusedAsync("BaseAddress", target: "https://localhost:1/");
-        await RefusedAsync("GET or a HEAD", method: "get");
-        await RefusedAsync("GET or a HEAD", method: "POST");
-        await RefusedAsync("GET or a HEAD", method: "DELETE");
+        await RefusedAsync("GET, HEAD, POST", method: "get");
+        await RefusedAsync("GET, HEAD, POST", method: "post");
+        await RefusedAsync("GET, HEAD, POST", method: "OPTIONS");
         await RefusedAsync("no body", change: request =>
             request.Content = new ByteArrayContent([])
+        );
+        foreach (
+            string? type in new[]
+            {
+                null,
+                "text/plain",
+                "application/json; charset=utf-16",
+            }
+        )
+        {
+            await RefusedAsync("in UTF-8", "POST", change: request =>
+            {
+                request.Content = new ByteArrayContent([1]);
+                request.Content.Headers.TryAddWithoutValidation(
+                    "Content-Type",
+                    type
+                );
+            });
+        }
+        await RefusedAsync("without an encoding", "PUT", change: request =>
+        {
+            request.Content = JsonContent.Create("a");
+            request.Content.Headers.ContentEncoding.Add("gzip");
+        });
+        await RefusedAsync("65536 bytes", "PUT", change: request =>
+            request.Content = JsonContent.Create(new string('a', 65_535))
+        );
+        await RefusedAsync("Expect", "DELETE", change: request =>
+            request.Headers.ExpectContinue = true
+        );
+        using var kept = JsonContent.Create(new string('a', 65_535));
+        await kept.LoadIntoBufferAsync();
+        await RefusedAsync("65536 bytes", "PUT", change: request =>
+            request.Content = kept
         );
         foreach (string name in new[] { "Host", "Authorization", "Cookie" })
         {

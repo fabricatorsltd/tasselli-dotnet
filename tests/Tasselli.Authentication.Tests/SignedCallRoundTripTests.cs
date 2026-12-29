@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -69,6 +70,61 @@ public sealed class SignedCallRoundTripTests : IAsyncLifetime, IAsyncDisposable
             body,
             StringComparison.Ordinal
         );
+    }
+
+    [Fact]
+    public async Task A_command_carries_its_body()
+    {
+        _receiver.Options = options => options.MaximumCommandBytes = 1024;
+        _receiver.Map = app =>
+            app.MapPost("/orders/{**rest}", (string rest, CallContext body) =>
+                    $"{rest} {body.Channel}"
+                )
+                .RequireSignedCall(_receiver.Edge);
+        HttpClient client = await StartAsync(NewKey());
+        using var request = new HttpRequestMessage(HttpMethod.Post, Target)
+        {
+            Content = JsonContent.Create(
+                new CallContext { Channel = "caffè" },
+                CallJson.Default.CallContext
+            ),
+        };
+        request.SignFor(
+            Person,
+            new CallContext { Channel = "web" },
+            CallJson.Default.CallContext
+        );
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("a%2Fb caffè", await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task A_command_needs_no_body(int version)
+    {
+        _receiver.Options = options => options.MaximumCommandBytes = 1024;
+        _receiver.Map = app =>
+            app.MapDelete("/orders/{**rest}", (string rest) => rest)
+                .RequireSignedCall(_receiver.Edge);
+        HttpClient client = await StartAsync(NewKey());
+        using var request = new HttpRequestMessage(HttpMethod.Delete, Target)
+        {
+            Version = new(version, 0),
+            VersionPolicy = HttpVersionPolicy.RequestVersionExact,
+        };
+        request.SignFor(
+            Person,
+            new CallContext { Channel = "web" },
+            CallJson.Default.CallContext
+        );
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [Fact]

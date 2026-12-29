@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Tasselli.Application.Security.SignedCalls;
@@ -46,8 +47,21 @@ internal sealed class SignedCallClientHandler(
         CancellationToken cancellationToken
     )
     {
-        SignedCallHeaders headers = Sign(request);
+        Check(request);
+        byte[] body = request.Content is { } content
+            ? await ReadAsync(content, cancellationToken)
+            : [];
+        SignedCallHeaders headers = Sign(request, body);
         Remove(request);
+        // On a kept connection that was closed, .NET sends a request without a
+        // content again by itself, and a command could then run twice.
+        bool isBare =
+            request.Content is null
+            && SignedCallFormat.IsCommand(request.Method.Method);
+        if (isBare)
+        {
+            request.Content = new ByteArrayContent([]);
+        }
         HttpResponseMessage response;
         try
         {
@@ -63,6 +77,10 @@ internal sealed class SignedCallClientHandler(
         finally
         {
             Remove(request);
+            if (isBare)
+            {
+                request.Content = null;
+            }
         }
         HttpStatusCode status = response.StatusCode;
         if ((int)status is 401 or >= 300 and <= 303 or 307 or 308)
@@ -84,6 +102,7 @@ internal sealed class SignedCallClientHandler(
         foreach (string name in SignedCallFormat.Headers)
         {
             request.Headers.Remove(name);
+            request.Content?.Headers.Remove(name);
         }
     }
 
@@ -97,7 +116,7 @@ internal sealed class SignedCallClientHandler(
 
     // Contains, not the typed properties: it also sees a value that was added
     // without validation.
-    private SignedCallHeaders Sign(HttpRequestMessage request)
+    private void Check(HttpRequestMessage request)
     {
         Require(
             request.RequestUri is { IsAbsoluteUri: true } target
@@ -111,16 +130,73 @@ internal sealed class SignedCallClientHandler(
         );
         // HttpMethod itself compares without case, and the text is signed.
         Require(
-            request.Method.Method is "GET" or "HEAD",
-            "A signed call is a GET or a HEAD, in uppercase."
+            SignedCallFormat.IsRead(request.Method.Method)
+                || SignedCallFormat.IsCommand(request.Method.Method),
+            "A signed call is a GET, HEAD, POST, PUT, PATCH or DELETE, in uppercase."
         );
-        Require(request.Content is null, "A signed call has no body.");
+        Require(
+            request.Content is null
+                || !SignedCallFormat.IsRead(request.Method.Method),
+            "A signed GET or HEAD has no body."
+        );
+        Require(
+            request.Content is null || IsJson(request.Content),
+            "The body of a signed call is application/json in UTF-8, without an encoding."
+        );
+        // With it, .NET may send the command twice by itself.
+        Require(
+            request.Headers.ExpectContinue != true
+                || SignedCallFormat.IsRead(request.Method.Method),
+            "A signed command has no Expect header."
+        );
         Require(
             !request.Headers.Contains("Host")
                 && !request.Headers.Contains("Authorization")
                 && !request.Headers.Contains("Cookie"),
             "A signed call has no Host, Authorization or Cookie header of its own."
         );
+    }
+
+    // As sent, also when a value was added without validation.
+    private static bool IsJson(HttpContent content) =>
+        !content.Headers.NonValidated.Contains("Content-Encoding")
+        && content.Headers.NonValidated.TryGetValues(
+            "Content-Type",
+            out HeaderStringValues type
+        )
+        && SignedCallFormat.IsJson(type.ToString());
+
+    // Kept in the content, so that what is sent is what was signed, also when
+    // a handler of the host sends the request again.
+    private static async Task<byte[]> ReadAsync(
+        HttpContent content,
+        CancellationToken cancellationToken
+    )
+    {
+        const string tooLarge =
+            "The body of a signed call has 65536 bytes at most.";
+        try
+        {
+            await content.LoadIntoBufferAsync(
+                SignedCallFormat.MaximumBodyBytes,
+                cancellationToken
+            );
+        }
+        catch (HttpRequestException error)
+            when (error.HttpRequestError
+                == HttpRequestError.ConfigurationLimitExceeded
+            )
+        {
+            throw new InvalidOperationException(tooLarge);
+        }
+        byte[] body = await content.ReadAsByteArrayAsync(cancellationToken);
+        // A content that was kept before was not measured.
+        Require(body.Length <= SignedCallFormat.MaximumBodyBytes, tooLarge);
+        return body;
+    }
+
+    private SignedCallHeaders Sign(HttpRequestMessage request, byte[] body)
+    {
         SignedCallOrder order = request.GetSignedCallOrder()
             ?? throw new InvalidOperationException(
                 "A signed call needs a person: call SignFor on the request."
@@ -130,7 +206,8 @@ internal sealed class SignedCallClientHandler(
             // What the connection writes as the request target.
             request.RequestUri!.PathAndQuery,
             _receiver,
-            order
+            order,
+            body
         );
     }
 }
@@ -151,7 +228,8 @@ internal sealed class SignedCallSigner(
         string method,
         string target,
         string receiver,
-        SignedCallOrder order
+        SignedCallOrder order,
+        ReadOnlySpan<byte> body
     )
     {
         SignedCallPerson person = order.Person;
@@ -172,6 +250,7 @@ internal sealed class SignedCallSigner(
             subject.UserId,
             person.AccountId,
             order.Context,
+            body,
             time.GetUtcNow(),
             SignedCallFormat.NewRequestId()
         );

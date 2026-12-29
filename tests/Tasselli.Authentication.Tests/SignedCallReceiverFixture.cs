@@ -245,7 +245,8 @@ internal sealed class SignedCallReceiverFixture : IAsyncDisposable
         string context = Web,
         TimeSpan age = default,
         SignedCallSigningKey? key = null,
-        string? requestId = null
+        string? requestId = null,
+        string body = ""
     )
     {
         SignedCallHeaders headers = SignedCallFormat.Sign(
@@ -256,6 +257,7 @@ internal sealed class SignedCallReceiverFixture : IAsyncDisposable
             User,
             Account,
             Encoding.UTF8.GetBytes(context),
+            Encoding.UTF8.GetBytes(body),
             (Clock ?? Now).GetUtcNow() - age,
             requestId ?? SignedCallFormat.NewRequestId()
         );
@@ -277,7 +279,8 @@ internal sealed class SignedCallReceiverFixture : IAsyncDisposable
         IEnumerable<KeyValuePair<string, string>>? headers = null,
         string method = "GET",
         string body = "",
-        bool plain = false
+        bool plain = false,
+        Action? beforeBody = null
     )
     {
         using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(1));
@@ -311,7 +314,26 @@ internal sealed class SignedCallReceiverFixture : IAsyncDisposable
         {
             text.Append(name).Append(": ").Append(value).Append("\r\n");
         }
-        text.Append("\r\n").Append(body);
+        if (beforeBody is not null)
+        {
+            // The server answers 100 when somebody starts to read the body.
+            text.Append("Expect: 100-continue\r\n\r\n");
+            await connection.WriteAsync(
+                Encoding.Latin1.GetBytes(text.ToString()),
+                guard.Token
+            );
+            Assert.Equal(
+                100,
+                (await ReadAsync(connection, true, guard.Token)).Status
+            );
+            beforeBody();
+            text.Clear();
+        }
+        else
+        {
+            text.Append("\r\n");
+        }
+        text.Append(body);
         await connection.WriteAsync(
             Encoding.Latin1.GetBytes(text.ToString()),
             guard.Token

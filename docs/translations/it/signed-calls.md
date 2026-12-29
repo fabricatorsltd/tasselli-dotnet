@@ -13,13 +13,14 @@ non vede cambiamenti.
 
 ## Che cosa copre e che cosa non copre
 
-- La firma copre il metodo, il percorso, la query, il nome del ricevente, la
+- La firma copre il metodo, il percorso, la query, il body, il nome del ricevente, la
   persona, l'account e il contesto. Di nessun altro header ci si può fidare,
   quindi né di `Host` né di `traceparent`.
-- Sono accettati solo GET e HEAD. Una chiamata con un body, o con un altro metodo,
-  è rifiutata anche se è firmata.
+- Sono accettati solo GET e HEAD, senza body, finché il ricevente non [apre i
+  comandi](doc:signed-calls#take-commands): POST, PUT, PATCH e DELETE.
 - Una richiesta copiata funziona di nuovo finché non è troppo vecchia, 60 secondi
-  come valore predefinito. Per una lettura è accettabile.
+  come valore predefinito. Per una lettura è accettabile. Per un comando,
+  l'endpoint può rifiutare la copia.
 - Il ricevente sa che il chiamante ha indicato questa persona e questo account. Non
   sa se la persona appartiene all'account: controlla appartenenza, ruolo e stato
   dell'account nel tuo database, a ogni chiamata.
@@ -120,13 +121,35 @@ contesto rifiuta tutto il resto. Ignora un membro che non conosce, quindi puoi
 inviarne uno nuovo in qualsiasi momento. Prima di affidarti a un membro che limita
 ciò che una chiamata può fare, tutti i riceventi devono leggerlo.
 
+### Inviare un comando
+
+Imposta il metodo e un contenuto JSON sulla richiesta. Sono firmati entrambi:
+
+```csharp
+using var request = new HttpRequestMessage(HttpMethod.Post, "/orders/1042/cancel")
+{
+    Content = JsonContent.Create(new CancelOrder(commandId, "late")),
+};
+request.SignFor(http.GetSignedCallPerson("acct-1042"));
+```
+
+Il body ha al massimo 65.536 byte ed è `application/json` in UTF-8. Il client lo
+tiene in memoria, quindi un handler che ripete invia di nuovo gli stessi byte. Un
+comando può anche non avere un body.
+
+Aggiorna il ricevente e imposta il suo `MaximumCommandBytes` prima che un chiamante
+invii il primo comando. Fino ad allora il ricevente risponde con il 401.
+
 ### Cosa rifiuta il client
 
 Il client non invia nulla e lancia `InvalidOperationException` quando
 
 - la richiesta non ha una persona, o ne ha una di un'altra autorità;
 - lo schema, l'host o la porta non sono quelli di `BaseAddress`;
-- il metodo non è `GET` o `HEAD`, in maiuscolo, o la richiesta ha un body;
+- il metodo non è `GET`, `HEAD`, `POST`, `PUT`, `PATCH` o `DELETE`, in maiuscolo;
+- un GET o HEAD ha un body, oppure il body di un comando è troppo grande, non è
+  `application/json` in UTF-8 o ha un `Content-Encoding`;
+- un comando ha `Expect: 100-continue`, con cui .NET potrebbe inviarlo due volte;
 - la richiesta, o `DefaultRequestHeaders`, ha un header `Host`, `Authorization` o
   `Cookie`;
 - il target ha più di 4.096 caratteri, o finisce con un `?` che non inizia nessuna
@@ -153,8 +176,12 @@ La firma viene fatta dopo tutti gli handler che aggiungi al client. Quindi un
 handler che ripete ha un nuovo orario e un nuovo id di richiesta per ogni tentativo,
 e se un handler cambia il percorso viene firmato quello nuovo. Un handler primario
 che imposti tu non viene usato. C'è un'eccezione: quando una connessione conservata
-risulta chiusa, .NET può inviare di nuovo da solo lo stesso tentativo, con lo stesso
-id di richiesta.
+risulta chiusa, .NET può inviare di nuovo da solo lo stesso GET o HEAD, con lo stesso
+id di richiesta. Per un comando il client lo impedisce.
+
+Un comando che finisce senza una risposta, per esempio con una `HttpRequestException` o
+un timeout, può essere stato eseguito. Una ripetizione è una chiamata nuova e [lo esegue
+di nuovo](doc:signed-calls#run-a-command-once).
 
 Una `SignedCallException` non è una `HttpRequestException`, quindi gli handler che
 ripetono di solito non la ripetono.
@@ -192,6 +219,7 @@ già scelto un endpoint, la richiesta riceve un 503, e un'eccezione in Developme
 | `Callers[...].PublicKeysFile` | nessuno | Un file PEM con una, due o tre chiavi pubbliche, al massimo 4 KiB, oppure la parola `none` |
 | `Callers[...].Authority` | nessuno | L'autorità di identità delle persone, al massimo 128 caratteri. Non viene inviata: scrivi il valore che ha il chiamante |
 | `OpenPaths` | vuoto | Al massimo 8 |
+| `MaximumCommandBytes` | 0 | Da 0 a 65.536, il body più grande di un [comando](doc:signed-calls#take-commands). Con 0 sono accettati solo GET e HEAD |
 | `MaximumAge` | 60 secondi | Da 10 secondi a 5 minuti |
 | `ClockLead` | 10 secondi | Da 0 a 60 secondi, quanto può essere avanti l'orologio di un chiamante |
 
@@ -243,6 +271,61 @@ che rilegge le sue route: gli endpoint si leggono una volta sola. Un host che ch
 Un rate limiter può dividere per `GetSignedCall().Caller` o per persona: la chiamata
 c'è già prima di ogni middleware di `Program.cs`. Su un percorso aperto non c'è, e
 `GetSignedCall` lancia un'eccezione.
+
+### Ricevere comandi
+
+`MaximumCommandBytes` apre POST, PUT, PATCH e DELETE per tutto l'host. Guarda i tuoi
+endpoint prima di impostarlo: uno che mappa un metodo di questi e ha
+`RequireSignedCall` si può chiamare da quel momento.
+
+```csharp
+options.MaximumCommandBytes = 16 * 1024;
+```
+
+```csharp
+app.MapPost("/orders/{id}/cancel", async (
+    string id, CancelOrder command, HttpContext http, OrderAccess access, CancellationToken ct) =>
+{
+    SignedCall call = http.GetSignedCall();
+    OrderWriter? orders = await access.FindWriterAsync(call.Subject, call.AccountId, ct);
+    return orders is null ? Results.NotFound() : await orders.CancelAsync(id, command, ct);
+}).RequireSignedCall("edge").RefuseRepeatedSignedCall();
+```
+
+Il body viene letto solo dopo che la firma, il nome del ricevente e l'età sono
+giusti. Viene confrontato con il digest firmato prima del routing, e l'endpoint lo
+legge poi dalla memoria. Un body deve essere `application/json`, senza charset o con
+`utf-8`, e senza `Content-Encoding`: questi header non sono firmati, quindi nessun
+altro valore è accettato. A un comando senza body non ne serve nessuno.
+
+#### Rifiutare una copia
+
+`RefuseRepeatedSignedCall()` fa passare ogni richiesta firmata una volta sola. Annota
+il chiamante e l'id di richiesta dopo l'autorizzazione e prima che l'endpoint venga
+eseguito.
+
+| Risposta | Che cosa significa |
+| --- | --- |
+| 409 `SignedCalls.Repeated` | Una copia di questa richiesta è già arrivata, su questo nodo o su un altro. Che cosa ha fatto qui non si sa: può essere fallita |
+| 503 `SignedCalls.Unavailable` | Non è stato possibile annotare la richiesta, e l'endpoint non è stato eseguito |
+
+Come valore predefinito l'annotazione va nella tabella di
+[`AddTasselliIdempotencyStore`](doc:idempotency-key), nel database degli account, e la
+sua pulizia la cancella dopo un giorno. Per questo non serve nessuna Idempotency-Key.
+Per tenere le annotazioni altrove, registra un tuo `ISignedCallRecorder` come
+singleton. Tutti i nodi di un ricevente devono condividere quello che scrive, e di due
+copie nello stesso momento una sola riceve `true`.
+
+L'avvio si ferma per un endpoint che lo ha senza `RequireSignedCall`, due volte o
+senza uno store.
+
+#### Eseguire un comando una volta sola
+
+Una ripetizione non è una copia: ha un nuovo id di richiesta, e l'endpoint viene
+eseguito di nuovo. Quando un comando deve essere eseguito una volta sola, metti un id
+dell'operazione nel suo body, che è firmato, e salvalo nella stessa transazione della
+modifica, in una colonna con un indice univoco. Un header come `Idempotency-Key` non
+è firmato, quindi chi copia una richiesta può cambiarlo.
 
 ### Leggere il contesto
 
@@ -297,8 +380,11 @@ ha la base e il pattern no, quindi aggiungi entrambi.
 | --- | --- |
 | Nessuna firma, una sbagliata, una chiave sconosciuta o rimossa, un altro ricevente, troppo vecchia o troppo avanti | 401 |
 | Uno dei sette header mancante, doppio o in un'altra forma | 401 |
-| Qualsiasi metodo tranne GET e HEAD, `X-HTTP-Method-Override`, preflight CORS | 401, anche con una firma |
-| Un body, anche uno chunked vuoto | 401 |
+| POST, PUT, PATCH o DELETE mentre `MaximumCommandBytes` è 0 | 401, anche con una firma |
+| Qualsiasi altro metodo tranne GET e HEAD, `X-HTTP-Method-Override`, preflight CORS | 401, anche con una firma |
+| Un GET o HEAD con un body, anche uno chunked vuoto | 401 |
+| Un comando il cui body non è quello firmato, è troppo grande, non è JSON in UTF-8 o è codificato | 401 |
+| Una seconda copia, su un endpoint con `RefuseRepeatedSignedCall` | 409 `SignedCalls.Repeated` |
 | CONNECT, `Connection: Upgrade` | 401, anche su un percorso aperto |
 | HTTP in chiaro | 401, tranne che su un percorso aperto |
 
@@ -307,8 +393,8 @@ Ogni 401 è lo stesso `ResultEnvelope` con il codice `SignedCalls.Unauthorized`,
 il perché. Un cookie o un header `Authorization` accanto a una firma non cambia
 nulla: la persona è quella della firma.
 
-Il controllo non legge body, database o file. Kestrel non ha un limite predefinito di
-connessioni, quindi imposta `MaxConcurrentConnections`.
+Il controllo non legge database o file, e legge un body solo dopo una firma giusta.
+Kestrel non ha un limite predefinito di connessioni, quindi imposta `MaxConcurrentConnections`.
 
 ### Indicare l'attore nel registro di audit
 
@@ -325,15 +411,17 @@ quale servizio ha chiamato. Chiamalo dopo la registrazione di un altro
 
 ### Leggere il log, le metriche e i segnali
 
-Nessuno di loro contiene la persona, l'account, il contesto, il percorso, la query o
-una firma. I log delle richieste di ASP.NET Core sono separati e contengono il
+Nessuno di loro contiene la persona, l'account, il contesto, il percorso, la query, il
+body o una firma. I log delle richieste di ASP.NET Core sono separati e contengono il
 percorso.
 
 **Log.** Una voce per ogni chiamata: `Information` con l'id di richiesta per una
 verificata, `Warning` con il motivo per una rifiutata. Entrambe hanno il chiamante,
 l'id della chiave e l'indirizzo del mittente. Il motivo è `unsigned`, `malformed`,
 `https`, `method`, `body`, `unknown-key`, `signature`, `receiver`, `age` o `context`.
-Una richiesta su un percorso aperto non ha voci.
+Una richiesta su un percorso aperto non ha voci. Una copia rifiutata da
+`RefuseRepeatedSignedCall` ha una seconda voce, un `Warning`, e una chiamata che non ha
+potuto annotare un `Error`.
 
 **Metriche.** Sul meter `Tasselli.Authentication`, in
 [osservabilità](doc:observability#signed-call-metrics).

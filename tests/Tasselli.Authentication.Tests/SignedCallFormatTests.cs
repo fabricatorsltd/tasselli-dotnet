@@ -196,7 +196,7 @@ public sealed class SignedCallFormatTests
         Assert.Equal("orders-eu", message.Receiver);
         Assert.Equal(User, message.User);
         Assert.Equal("acct-1042", message.Account);
-        Assert.True(message.HasEmptyDigest);
+        Assert.True(message.HasDigestOf([]));
         Assert.Equal(
             "{\"channel\":\"web\"}",
             Encoding.UTF8.GetString(message.DecodeContext())
@@ -296,6 +296,7 @@ public sealed class SignedCallFormatTests
             User,
             new string('a', 128),
             new byte[4096],
+            [],
             DateTimeOffset.MaxValue,
             SignedCallFormat.NewRequestId()
         );
@@ -435,6 +436,7 @@ public sealed class SignedCallFormatTests
             user ?? User,
             account,
             context ?? "{\"channel\":\"web\"}"u8.ToArray(),
+            [],
             now ?? Now,
             requestId
         );

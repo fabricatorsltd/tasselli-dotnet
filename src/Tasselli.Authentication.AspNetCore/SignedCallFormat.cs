@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Net.Http.Headers;
 
 namespace Tasselli.Authentication.AspNetCore;
 
@@ -24,6 +25,8 @@ internal static class SignedCallFormat
     public const string EmptyDigest =
         "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:";
 
+    // The largest body of a command.
+    public const int MaximumBodyBytes = 65_536;
     public const int MaximumTargetLength = 4096;
     public const int MaximumContextBytes = 4096;
     public const int SignatureBytes = 64;
@@ -68,6 +71,43 @@ internal static class SignedCallFormat
     // The JSON of a call without a context.
     public static ReadOnlySpan<byte> NoContext => "{}"u8;
 
+    // Exact, as the method is signed.
+    public static bool IsRead(string method) => method is "GET" or "HEAD";
+
+    // The methods that may have a body.
+    public static bool IsCommand(string method) =>
+        method is "POST" or "PUT" or "PATCH" or "DELETE";
+
+    // UTF-8 JSON and nothing else: no signature covers the content type, so no
+    // other value may give the signed bytes another meaning.
+    public static bool IsJson(string? contentType) =>
+        MediaTypeHeaderValue.TryParse(
+            contentType,
+            out MediaTypeHeaderValue? type
+        )
+        && type.MediaType.Equals(
+            "application/json",
+            StringComparison.OrdinalIgnoreCase
+        )
+        && type.Parameters.Count <= 1
+        && type.Parameters.All(parameter =>
+            parameter.Name.Equals("charset", StringComparison.OrdinalIgnoreCase)
+            && HeaderUtilities
+                .RemoveQuotes(parameter.Value)
+                .Equals("utf-8", StringComparison.OrdinalIgnoreCase)
+        );
+
+    public static string DigestOf(ReadOnlySpan<byte> body)
+    {
+        if (body.IsEmpty)
+        {
+            return EmptyDigest;
+        }
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(body, hash);
+        return string.Concat(DigestPrefix, Convert.ToBase64String(hash), ":");
+    }
+
     // The name of a caller or a receiver.
     public static bool IsName(ReadOnlySpan<char> value) =>
         value.Length is >= 1 and <= 64
@@ -107,6 +147,7 @@ internal static class SignedCallFormat
         Guid user,
         string account,
         ReadOnlySpan<byte> context,
+        ReadOnlySpan<byte> body,
         DateTimeOffset now,
         string requestId
     )
@@ -143,7 +184,7 @@ internal static class SignedCallFormat
             "The time or the request id of a signed call is not in its form."
         );
         var headers = new SignedCallHeaders(
-            EmptyDigest,
+            DigestOf(body),
             receiver,
             user.ToString("D"),
             account,
@@ -461,9 +502,6 @@ internal sealed class SignedCallMessage
 
     public string Account => _headers.Account;
 
-    public bool HasEmptyDigest =>
-        _headers.ContentDigest == SignedCallFormat.EmptyDigest;
-
     private SignedCallMessage(
         string method,
         string target,
@@ -561,6 +599,10 @@ internal sealed class SignedCallMessage
             ArrayPool<byte>.Shared.Return(text, clearArray: true);
         }
     }
+
+    // False for a body other than the signed one.
+    public bool HasDigestOf(ReadOnlySpan<byte> body) =>
+        _headers.ContentDigest == SignedCallFormat.DigestOf(body);
 
     // The context as UTF-8 JSON, which nobody has read yet.
     public byte[] DecodeContext() =>

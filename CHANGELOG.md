@@ -25,6 +25,13 @@
 - `AuditChainView` has `CheckpointKeyId`, the id of the key that signed the last
   checkpoint, and `IAuditChainReader.TotalAsync` answers the entries that wait, the
   oldest of them and the oldest seal without a checkpoint in one database.
+- [Signed calls](docs/content/signed-calls.md) carry commands: POST, PUT, PATCH and
+  DELETE, without a body or with JSON of 64 KiB at most, whose signed digest the
+  receiver checks before routing. A receiver accepts them only after it sets
+  `MaximumCommandBytes`. Update the receivers before a caller sends the first one.
+- `RefuseRepeatedSignedCall` on an endpoint refuses the second copy of a signed request
+  with a 409 `SignedCalls.Repeated`. It uses the table of
+  `AddTasselliIdempotencyStore`, or an `ISignedCallRecorder` of the application.
 - Breaking: a host that implements `IAuditChainReader`, such as in its tests, must add
   `TotalAsync`.
 

@@ -43,7 +43,10 @@ public sealed class SignedCallReceiverOptions
     /// <summary>The request targets that a GET or HEAD reaches without a call, also over plain HTTP, such as those of health probes; 8 at most. A target is compared as sent, and one with a query is never open.</summary>
     public IList<string> OpenPaths { get; } = [];
 
-    /// <summary>How old a call may be: 10 seconds to 5 minutes, 60 seconds by default. A copied request works that long.</summary>
+    /// <summary>The largest body of a signed command, in bytes: 0 to 65536. With 0, the default, only GET and HEAD are accepted. Any other value also accepts POST, PUT, PATCH and DELETE, without a body or with one of application/json in UTF-8, whose signed digest is checked before the endpoint runs.</summary>
+    public int MaximumCommandBytes { get; set; }
+
+    /// <summary>How old a call may be: 10 seconds to 5 minutes, 60 seconds by default. A copied request works that long, unless the endpoint has RefuseRepeatedSignedCall.</summary>
     public TimeSpan MaximumAge { get; set; } = TimeSpan.FromSeconds(60);
 
     /// <summary>How far the clock of a caller may be ahead: 0 to 60 seconds, 10 seconds by default.</summary>
@@ -106,6 +109,12 @@ internal sealed class SignedCallReceiverOptionsValidator(
         Require(
             options.OpenPaths.All(SignedCallOpenPath.IsValid),
             "An entry of OpenPaths is a path such as /health/live, with a slash first, no query, no percent-encoding and no empty or dot segment."
+        );
+        Require(
+            options.MaximumCommandBytes
+                is >= 0
+                    and <= SignedCallFormat.MaximumBodyBytes,
+            "MaximumCommandBytes is 0 to 65536."
         );
         Require(
             options.MaximumAge >= TimeSpan.FromSeconds(10)
