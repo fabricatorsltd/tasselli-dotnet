@@ -1,8 +1,8 @@
 # Identity providers and connected mailboxes
 
 Available in this release. Tasselli supplies
-[connected sending and reading contracts](doc:connected-mail). The [OIDC bridge](doc:oidc-login) supports the flows described for the selected version; product admission,
-other OAuth acquisition and incoming adapters remain separate work; the consent of
+[connected sending](doc:connected-mail) and [reading](doc:reading-mailboxes). The [OIDC bridge](doc:oidc-login) supports the flows described for the selected version; product admission
+and other OAuth acquisition remain separate work; the consent of
 a person's mailbox is [supplied](doc:connecting-mailboxes).
 No real provider or mailbox configuration is performed.
 
@@ -15,7 +15,8 @@ trusted authority/principal resolution, migrations and real authorization policy
 
 The legacy mail port retains one configured SMTP transport. Connection-bound
 SMTP/Graph dispatch, Cc/Bcc and reply/thread metadata are also supplied.
-OAuth grant lifecycle, actual reading and incoming attachments remain separate requirements.
+Readers for Microsoft 365 and IMAP open messages and their attachments, and the grants
+of [mailboxes connected by consent](doc:connecting-mailboxes) can be stored and renewed.
 
 ## Tasselli responsibilities
 
@@ -25,11 +26,11 @@ OAuth grant lifecycle, actual reading and incoming attachments remain separate r
 | Password hashing | Argon2id password hashing supplied through Infrastructure; opt-in protected storage, enumeration-safe verification, attempt limits, import and a reset service ([passwords](doc:passwords)) | Login lookup, login and reset routes, reset mail delivery and account lifecycle |
 | Mail connections | Provider-neutral references, capabilities, grant/token lifecycle and protected-store ports | Ownership, current authorization, credential persistence, consent and disconnect workflow |
 | Sending | Connection-bound SMTP submission, separately selected Microsoft Graph and Gmail adapters, and a durable outbox with retry and a delivery log | Sender admission, system versus customer connection selection, observer actions on failed and unknown mail |
-| Reading | Bounded folder/message/continuation/checkpoint contracts; later Graph/IMAP adapters | Durable ingestion, shared mail storage, app projections, leases, retention and privacy |
+| Reading | Bounded folder/message/continuation/checkpoint contracts, with separately selected Microsoft Graph and IMAP readers | Durable ingestion, shared mail storage, app projections, leases, retention and privacy |
 
-The current implementation supplies SMTP/Graph sending and common connection/
-reading contracts. Incoming Graph/IMAP synchronization, incoming attachments and webhook
-workers remain separate work. New code reuses the existing MimeKit dependency
+The current implementation supplies SMTP, Graph and Gmail sending and Graph and IMAP
+reading. The job that imports the messages, their storage and the change notifications
+of a provider remain the work of the product. New code reuses the existing MimeKit dependency
 and .NET HTTP primitives; it introduces no Graph SDK or new OAuth library.
 
 ## Identity and mailbox authorization are separate
@@ -63,7 +64,7 @@ serialization and disconnect fencing. Products own the actual store and migratio
 No secret belongs in ToString, URLs, errors, traces or public DTOs. Client-supplied
 IDs, folders or continuation URLs must not redirect credentials to arbitrary hosts.
 
-## Sending now and integrating incoming mail later
+## Sending and integrating incoming mail
 
 Keep old constructors/ports compatible or introduce an explicitly versioned richer
 request. Declare capability/bounds for recipients, reply/thread headers and attachments.

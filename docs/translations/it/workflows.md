@@ -904,7 +904,7 @@ Address è escluso e registrato nel log: solo il codice li dichiara.
 | --- | --- |
 | `ViewAsync` | Lo stato e le transizioni che questo attore può fare |
 | `StartAsync` | Dà il primo stato a un'entità aggiunta, prima del primo salvataggio |
-| `MoveAsync` | Fa una transizione, e con un motivo anche [una le cui condizioni non sono soddisfatte](doc:workflows#superare-le-condizioni-con-un-motivo) |
+| `MoveAsync` | Fa una transizione, e con un motivo anche [una le cui condizioni non sono soddisfatte](doc:workflows#pass-conditions-with-a-reason) |
 | `TriggerAsync` | Fa la prima transizione che risponde a un trigger, oppure restituisce null |
 | `PlaceAsync` | Imposta uno stato senza transizione: un'importazione, una riparazione |
 | `SaveAsync` | `SaveChangesAsync`, con `Workflows.Changed` per una gara persa |
@@ -1094,7 +1094,7 @@ oppure la mossa è rifiutata.** Per questo l'override richiede l'audit trail:
 - Quando una `IAuditCapturePolicy` spegne la cattura per queste entità, una mossa
   con un motivo riceve `Workflows.Broken`. Lo si sa solo quando la voce viene
   scritta, quindi il pulsante c'è, e il contesto è bloccato come dopo [un effetto che
-  fallisce](doc:workflows#quando-un-effetto-fallisce).
+  fallisce](doc:workflows#when-an-effect-fails).
 
 Il motivo è testo libero su persone. Tasselli non lo mette in nessun log, metrica,
 eccezione, notifica, mail o webhook, e `WorkflowMove.ToString()` lo omette. Un

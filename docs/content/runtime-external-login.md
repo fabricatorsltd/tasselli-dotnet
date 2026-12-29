@@ -566,8 +566,8 @@ the secret, not the registration of the address in use: for that, test the defin
 once more after the change.
 
 For the provider the test is a sign-in like any other. It appears in the log there, a
-consent given during it remains, and the tokens stay valid until they expire. The
-SvelteKit Kit cannot run a test through its BFF yet.
+consent given during it remains, and the tokens stay valid until they expire. A site
+on the SvelteKit Kit needs Kit 0.10.0 to run a test through its BFF.
 
 ## Revoke provider tokens with a keyed adapter
 

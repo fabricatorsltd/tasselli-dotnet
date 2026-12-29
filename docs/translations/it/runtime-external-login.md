@@ -1,39 +1,45 @@
 # Configurare i provider di login a runtime
 
-L'integrazione
-esistente con Google, Apple e Microsoft resta invariata.
+L'integrazione esistente con [Google/Apple/Microsoft](doc:oidc-login)
+resta invariata.
 
-Tasselli offre due driver aggiuntivi basati sugli handler ASP.NET Core: OIDC
-valida gli ID token firmati; OAuth ricava l'identità dalle API autenticate del
-provider. Entrambi consegnano il risultato al prodotto, che applica il proprio
-flusso di sessione locale e MFA. Non creano automaticamente un account né una
-sessione applicativa.
+Usa `Tasselli.Authentication.OpenIdConnect` per due driver additivi con flusso
+di codice: OIDC convalida gli ID token firmati con discovery e chiavi di firma
+pubbliche; OAuth ricava un'identità stabile tramite API autenticate del provider.
+Entrambi usano gestori ASP.NET Core mantenuti. Nessuno dei due firma il principal del
+provider nella sessione dell'applicazione. L'adattatore di completamento crea il
+passaggio esistente a [sessione locale/MFA](doc:strong-authentication).
 
 ## Policy dell'host e configurazione dei tenant
 
-L'host registra gli `ExternalProviderDriver` all'avvio: protocollo, scope
-predefiniti, autenticazione del client tramite secret POST o Basic e origini HTTPS
-approvate separatamente per autorizzazione, discovery, chiavi, token e profilo.
-Un tenant può scegliere un driver registrato, ma non caricare codice o ampliare
-queste autorizzazioni di rete. Per OAuth vengono approvati anche gli URL esatti
-di autorizzazione, token e profilo dell'utente autenticato: `/users/altra-persona`
-sullo stesso dominio non può sostituire l'endpoint del proprio profilo.
+L'host registra all'avvio le definizioni `ExternalProviderDriver`. Un driver
+seleziona OIDC o OAuth, scope predefiniti, autenticazione client con secret POST o
+Basic e origini HTTPS approvate separatamente per autorizzazione, discovery,
+chiavi di firma, scambio token e UserInfo. Queste policy sono configurazione
+dell'host eseguibile; i dati del tenant non possono installare driver né ampliare
+l'accesso di rete. I driver OAuth approvano anche URL esatti di autorizzazione,
+token e profilo dell'utente autenticato. L'approvazione della sola origine non è
+sufficiente: `/users/altra-persona` su un'API attendibile non può sostituire
+l'endpoint di profilo dell'utente autenticato. Le letture API aggiuntive restano
+codice dell'adattatore dell'host.
 
-`IExternalProviderSource` risolve la configurazione corrente per
-`ExternalProviderKey(TenantId, ProviderId)`. Il tenant vuoto identifica una
-configurazione dell'host. `StaticExternalProviderSource` copre la configurazione
-all'avvio; un'implementazione del prodotto su database permette modifiche a
-runtime senza riavvio. La sorgente deve rendere visibili disabilitazioni e cambi
-di revisione, senza nasconderli dietro cache obsolete.
+`IExternalProviderSource` risolve i dati correnti di `ExternalProviderDefinition`
+per una `ExternalProviderKey(TenantId, ProviderId)` già ammessa. Un ID tenant
+vuoto identifica la configurazione a livello host. Usa
+`StaticExternalProviderSource` per la configurazione all'avvio o implementa la
+sorgente sul database per le impostazioni runtime del tenant. Entrambi i percorsi
+usano lo stesso bridge, senza riavvio. La sorgente non deve nascondere dietro cache
+di configurazione obsolete una disabilitazione o una modifica della revisione.
 
-`ExternalProviderDefinition` contiene client ID, namespace stabile dell'istanza
-client, revisione, issuer, endpoint e scope, **senza segreti**.
-`IExternalProviderSecretSource` risolve la credenziale per quel preciso binding e
-quella revisione. Persistenza, cifratura dei segreti, autorizzazioni amministrative
-e schermate restano responsabilità del consumer.
+Una definizione non contiene credenziali: ID client, namespace stabile dell'istanza
+client, revisione, issuer, endpoint e scope sono separati da
+`IExternalProviderSecretSource`. Risolvi il segreto per il **binding e la
+revisione esatti**. Usa le esistenti [funzionalità di protezione dei segreti](doc:secret-protection)
+per la persistenza gestita dal prodotto; non inserire segreti in definizioni,
+stato o log.
 
-Scope non impostati usano i default del driver (`openid email` per OIDC, nessuno
-scope per OAuth). Una lista esplicita li sostituisce; OIDC richiede `openid`.
+Una lista di scope non impostata usa i valori predefiniti del driver (`openid email`
+per OIDC, nessuno scope per OAuth). Una lista esplicita li sostituisce; OIDC richiede `openid`.
 PKCE è attivo per default. Per un provider OIDC che lo rifiuta, imposta
 `AllowPkceDisabled` nel driver e `UsePkce = false` nella definizione: il nonce dell'ID
 token lega comunque il codice al browser che lo ha chiesto. OAuth non ha un nonce, quindi
@@ -46,36 +52,66 @@ accesso in corso ricomincia, e i collegamenti restano. Se il tuo
 `IExternalProviderSecretSource` confronta il fingerprint, salva la definizione con una
 nuova `Revision` e il suo secret per il nuovo binding, altrimenti gli accessi falliscono
 per mancanza del secret.
-
 Anche la riautenticazione OIDC richiede un'abilitazione del
 driver e della configurazione. OAuth non dimostra un'autenticazione recente.
 
-## Adapter OAuth estendibili
+## Registrare un driver OAuth riusabile
 
-Un driver GitHub registra `github.com` per autorizzazione e token e
-`api.github.com` per le API del profilo. La configurazione del tenant specifica
-`https://github.com/login/oauth/authorize`,
+Per esempio, un driver GitHub può usare il lettore JSON standard:
+
+```csharp
+services.AddTasselliExternalProviders(
+    new OidcBffOptions(new Uri("https://app.example.test"), "/api"),
+    new ExternalProviderDriver("github", ExternalLoginProtocol.OAuth2)
+    {
+        AuthorizationOrigins = [new Uri("https://github.com")],
+        AuthorizationEndpoints = [new Uri("https://github.com/login/oauth/authorize")],
+        TokenOrigins = [new Uri("https://github.com")],
+        TokenEndpoints = [new Uri("https://github.com/login/oauth/access_token")],
+        UserInfoOrigins = [new Uri("https://api.github.com")],
+        UserInfoEndpoints = [new Uri("https://api.github.com/user")],
+        DefaultScopes = ["read:user", "user:email"],
+    });
+services.AddKeyedSingleton<IExternalOAuthIdentityReader>(
+    "github",
+    new JsonOAuthIdentityReader(
+        subjectProperty: "id",
+        pictureProperty: "avatar_url"));
+```
+
+Registra le implementazioni del prodotto di `IExternalProviderSource`,
+`IExternalProviderSecretSource`, `IExternalLoginIntentStore` e
+`IExternalLoginCompletion`. Una definizione tenant seleziona il driver `github`
+registrato e configura `https://github.com/login/oauth/authorize`,
 `https://github.com/login/oauth/access_token` e `https://api.github.com/user`.
-Non occorre aggiornare Tasselli per aggiungere un'altra piattaforma: il
-consumer registra un driver e, quando serve, un adapter tipizzato.
+Usa un `ClientNamespace` stabile per questa applicazione provider; ricreare
+un'applicazione provider non correlata non deve riutilizzare silenziosamente
+vecchie chiavi di account esterni. Modificare driver/autorità dell'identità crea
+ugualmente un namespace distinto di collegamento account; la rotazione del secret
+non modifica quell'autorità stabile.
 
-`JsonOAuthIdentityReader` legge ID stringa o numerici interi, nome, email e foto.
-Per GitHub si può mappare `id` e `avatar_url`. La verifica email è falsa per
-default: per scegliere un'email privata verificata serve un adapter che controlli
-la risposta autenticata di `/user/emails`; chiedere lo scope `user:email` da solo
-non dimostra che l'email del profilo sia verificata. La costruzione degli URL
-avatar Discord resta analogamente nell'adapter.
+Il lettore accetta ID soggetto stringa o interi senza segno, mai nomi visualizzati
+come identità. La verifica dell'email è falsa per impostazione predefinita. La
+selezione di un'email privata GitHub richiede un adattatore consumer che controlli
+la risposta autenticata `/user/emails`; richiedere solo `user:email` non dimostra
+che un'email del profilo pubblico sia verificata. Anche la composizione dell'URL
+avatar Discord è comportamento dell'adattatore. Un lettore con chiave
+personalizzata usa `ExternalOAuthIdentityContext.GetAsync` per richieste API del
+provider limitate e approvate per ruolo, senza esporre l'access token. Le richieste
+API inviano uno User-Agent Tasselli stabile. Le immagini restituite vengono
+convalidate ma non scaricate.
 
-Gli adapter si registrano come `IExternalOAuthIdentityReader` con chiave pari
-all'ID del driver. `ExternalOAuthIdentityContext.GetAsync` consente ulteriori
-letture delle API approvate con limiti di rete e risposta, senza esporre il token.
-Le richieste hanno uno User-Agent Tasselli; le immagini non vengono scaricate.
-Un driver OIDC generico usa invece issuer esatto, discovery e claim firmate.
-Espone anche i claim firmati `xms_edov` e `is_private_email` in
-`ExternalLoginIdentity.EmailDomainOwnerVerified` e `IsPrivateEmail`, con le
-[stesse regole](doc:oidc-scopes-profile#read-optional-email-claims). Le identità
-OAuth lasciano entrambi i valori a null. Un emittente configurato dal tenant può
-inviare claim con gli stessi nomi, quindi controlla prima l'`Issuer`
+Per un driver OIDC generico, configura le policy per metadata, chiavi,
+autorizzazione e origine token e imposta `Issuer` e `MetadataAddress` esatti nella
+definizione tenant. La discovery deve restituire quell'issuer esatto e endpoint
+approvati. Una lista scope come `openid profile email` richiede dati firmati
+facoltativi di nome/foto. Scope e disponibilità del profilo restano specifici del
+provider. Il driver espone anche i claim firmati `xms_edov` e
+`is_private_email` in `ExternalLoginIdentity.EmailDomainOwnerVerified` e
+`IsPrivateEmail` con le
+[stesse regole](doc:oidc-scopes-profile#read-optional-email-claims).
+Le identità OAuth lasciano entrambi i valori a null. Un emittente configurato dal
+tenant può inviare claim con gli stessi nomi, quindi controlla prima l'`Issuer`
 dell'identità: `xms_edov` ha significato solo da Microsoft e `is_private_email`
 solo da Apple.
 
@@ -90,7 +126,9 @@ condivisa è `/auth/external/callback`, sotto l'eventuale prefisso pubblico del 
 con origine `https://app.example.test` e prefisso `/api` diventa
 `https://app.example.test/api/auth/external/callback`. Un provider può anche avere
 [un indirizzo di ritorno proprio](doc:runtime-external-login#give-a-provider-its-own-return-address), che
-è la scelta giusta per ogni definizione nuova.
+è la scelta giusta per ogni definizione nuova. Vedi il
+[trasporto BFF](doc:bff-authentication): header del browser inoltrati
+arbitrariamente non possono stabilire l'origine pubblica né un tenant ammesso.
 
 Un POST JSON del prodotto, protetto da CSRF, risolve il tenant/provider dopo le
 verifiche di ammissione e chiama `ExternalLoginBridge.BeginAsync`. Non si deve
@@ -555,8 +593,8 @@ segreto, non la registrazione dell'indirizzo in uso: per quella, prova ancora un
 definizione in uso dopo la modifica.
 
 Per il provider la prova è un accesso come gli altri. Compare nel suo log, un consenso dato
-durante la prova resta, e i token restano validi fino alla scadenza. Il Kit SvelteKit non
-può ancora eseguire una prova attraverso il suo BFF.
+durante la prova resta, e i token restano validi fino alla scadenza. Un sito sul
+Kit SvelteKit richiede il Kit 0.10.0 per eseguire una prova attraverso il suo BFF.
 
 ## Revocare i token del provider con un adapter con chiave
 
@@ -638,26 +676,54 @@ limitato come quello di un adapter integrato, e un'eccezione vale `Unavailable`.
 
 ## Rete e limiti
 
-HTTPS e origini approvate per ruolo sono obbligatori. Redirect e proxy automatici
-sono disabilitati; l'IP risolto viene verificato e usato nella connessione reale.
-Un server interno richiede `AllowPrivateNetwork` nella policy dell'host, mantenendo
-la verifica del certificato. Risposte: massimo 1 MiB; richieste: 15 secondi.
+I consumer possono riusare le stesse protezioni HTTP al di
+fuori del login Tasselli tramite `ExternalHttpClientPolicy` pubblico e
+`ExternalHttpClientFactory.Create(policy)`. Sono obbligatorie `AllowedOrigins`
+HTTPS esplicite; `PinnedEndpoints` facoltativo limita ogni richiesta a URL esatti.
+Il client restituito è gestito dal chiamante e conserva i controlli SSRF di
+DNS/socket, restrizioni su redirect, proxy e cookie, convalida TLS e gli stessi
+budget di risposta/tempo. Le policy appartengono alla configurazione dell'host
+attendibile. Override dell'host/SNI, HTTP/3 e policy di upgrade del protocollo
+sono rifiutati, affinché le richieste non aggirino l'origine approvata o il
+controllo della connessione TCP. HTTP/1.1 e HTTP/2 restano supportati.
 Per URL scelti da tenant o clienti, senza un elenco fisso di origini, usa invece il
 [client protetto](doc:guarded-http); entrambi condividono il nucleo di connessione e
-la regola degli indirizzi.
-La cache dei soli metadata/chiavi pubbliche ha 128 elementi, cinque minuti di
-scadenza scorrevole e quindici assoluta, separati per binding. Con più di 128 provider in
-uso insieme gli accessi restano corretti, ma quelli che non trovano posto nella cache
-rileggono ogni volta il documento di discovery e le chiavi. Non si accumulano
-schemi globali per ogni tenant.
+la regola degli indirizzi. Le
+richieste OAuth runtime usano lo stesso livello HTTP. La selezione iniziale del
+profilo proprio resta fissata nella definizione del provider; letture API
+aggiuntive da un adattatore attendibile mantengono la propria policy di origine e
+possono seguire l'ordine necessario all'adattatore. Discovery/JWKS restano
+limitati da policy di origine dedicate perché i relativi URL provengono dalla
+discovery. Un'origine approvata da sola non può autorizzare un percorso di profilo
+pubblico arbitrario come identità iniziale di accesso.
 
-Sono supportati client confidenziali con `client_secret_post` e
-`client_secret_basic`. Restano esclusi `private_key_jwt`, client pubblici, OAuth
-1.0, device authorization e scambi arbitrari di token forniti dal client. Le API
-OIDC native già esistenti mantengono le proprie regole audience/nonce. Gli errori
-pubblici sono sanitizzati; i log verbosi degli handler sono disabilitati perché
-possono contenere stato, cookie e risposte del provider. Il prodotto mantiene
-l'audit applicativo senza serializzare record riservati o credenziali.
+Per più frontend pubblici, vedi [il contratto BFF per origine e cookie](doc:bff-authentication#serve-several-public-frontends).
+La persistenza dei collegamenti esterni esistenti resta del prodotto: un adattatore
+esplicito può mantenere un formato legacy di chiavi verificato senza migrazione,
+se preserva la separazione approvata provider/client/emittente e non collega mai
+per la sola email.
+
+HTTPS e origini approvate per ruolo sono obbligatori. Redirect e proxy automatici
+sono disabilitati. I risultati DNS vengono controllati e l'IP selezionato è usato
+per la connessione effettiva; le destinazioni private richiedono un opt-in
+`AllowPrivateNetwork` dell'host attendibile, mantenendo la convalida del
+certificato. Le risposte sono limitate a 1 MiB e le richieste a 15 secondi. Le
+cache di soli metadata/chiavi pubbliche hanno 128 elementi, scadenza scorrevole di
+cinque minuti e assoluta di quindici, e sono isolate dal binding completo della
+configurazione. Con più di 128 provider in uso insieme gli accessi restano corretti,
+ma quelli che non trovano posto nella cache rileggono ogni volta il documento di
+discovery e le chiavi. Le opzioni di autenticazione denominate sono locali alla richiesta
+e non accumulano globalmente schemi tenant.
+
+I client confidenziali supportano `client_secret_post` e `client_secret_basic`.
+Restano fuori da questo percorso additivo `private_key_jwt`, client pubblici,
+OAuth 1.0, device authorization e scambi arbitrari di access token/nativi forniti
+dal client. Le API OIDC native esistenti mantengono le proprie policy esplicite
+per audience/nonce. Gli errori normali espongono solo un codice sicuro. Il logging
+di framework per challenge/errori token è soppresso su questi gestori locali alla
+richiesta perché può contenere stato, cookie e corpi delle risposte del provider.
+I prodotti dovrebbero registrare esiti di ammissione sanitizzati e il proprio
+audit, senza serializzare i record solo-server o le credenziali.
 
 Una callback di accesso rifiutata lascia una riga nella categoria di log
 `Tasselli.Authentication.OpenIdConnect.ExternalLoginBridge`, con l'id del provider, l'id
