@@ -276,8 +276,7 @@ The price:
   connected again, and those changed to small messages or to sending only have the
   larger permission again. The report says what to check before you start the processes;
 - [calendar connections](doc:connecting-calendars#after-a-restore) disconnected after it
-  are connected again and can be read, and published to;
-- the calendars that Tasselli created are remembered as at the restore point.
+  are connected again and can be read, and published to.
 
 When erased people may be back, the report says so before the steps, their
 mailboxes and calendars included. It lists what you then have to check by hand, also when a later

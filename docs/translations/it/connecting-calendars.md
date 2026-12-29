@@ -32,8 +32,8 @@ Alla tua applicazione servono anche:
   [proteggere i segreti](doc:secret-protection));
 - un `IDbContextFactory` del tuo context;
 - con più nodi web, un solo key ring di ASP.NET Core Data Protection per tutti;
-- il runtime ASP.NET Core in ogni processo che legge, worker compresi, perché il pacchetto
-  con i provider vi fa riferimento.
+- il runtime ASP.NET Core in ogni processo che legge o pubblica, worker compresi, perché il
+  pacchetto con i provider vi fa riferimento.
 
 ## Registrazione presso Microsoft
 
@@ -94,7 +94,7 @@ confronta il progetto del tuo accesso: controllali tu.
 ```csharp
 Uri publicOrigin = new("https://app.example.com");
 
-// In every process that reads calendars, also a worker without a web server.
+// In every process that reads or publishes, also a worker without a web server.
 builder.Services.AddTasselliCalendarProviders(
     new OidcProvider("google-calendar", OidcProviderProfile.Google,
         googleCalendarClientId, publicOrigin),
@@ -302,7 +302,7 @@ public sealed class ConnectCalendar(
 
 ## Far scegliere i calendari alla persona
 
-Un consenso apre presso il provider tutti i calendari dell'account, quindi
+Un consenso di lettura apre presso il provider tutti i calendari dell'account, quindi
 `ReadableCalendars` è l'unico limite. **Con un elenco vuoto non si legge nulla.** Chiedi
 alla persona dopo il collegamento e salva solo id restituiti da `ListCalendarsAsync`:
 
@@ -471,7 +471,7 @@ né ricorrenze: pubblica ogni occorrenza con la sua chiave.
 - **Può cancellare il calendario.** `PutAsync` allora risponde `CalendarNotFound`, come
   prima che il calendario sia creato. Proponi di ricrearlo, non farlo mai senza richiesta,
   e poi ripubblica tutti gli eventi. Google se ne accorge con ritardo: per un po' una put
-  può riuscire, e `CreateCalendarAsync` può restituire ancora il calendario vecchio.
+  può riuscire, e `CreateCalendarAsync` potrebbe restituire ancora il calendario vecchio.
 
 ### Creare il calendario
 
@@ -499,7 +499,7 @@ errore.
 | `Unavailable` | Il provider, la rete o il tuo store non hanno risposto, la chiamata ha superato 60 secondi, o il tuo snapshot della connessione è più vecchio di uno già usato | Riprova più tardi |
 | `Throttled` | Il provider chiede di aspettare, o tutti i posti della cache dei token sono occupati | Aspetta `RetryAfter` quando c'è |
 | `AuthenticationRequired` | Il consenso manca, è terminato o non copre la chiamata, o `AddTasselliCalendarTokens` non è registrato | Chiedi alla persona di ricollegare |
-| `AccessDenied` | La tua authority non ha restituito nulla, il calendario non è in `ReadableCalendars`, o il provider ha rifiutato | Controlla connessione e scelta |
+| `AccessDenied` | La tua authority non ha restituito nulla o non consente la capability, il calendario non è in `ReadableCalendars`, o il provider ha rifiutato | Controlla connessione e scelta |
 | `CalendarNotFound` | L'account non ha quel calendario, o non più. In pubblicazione, anche non ancora creato | Toglilo dalla scelta; in pubblicazione, proponi di crearlo |
 | `InvalidConfiguration` | Client secret sbagliato, `AccountId` mancante o sbagliato, o il provider della connessione non è registrato | Correggi l'host |
 | `Rejected` | Il provider ha rifiutato la richiesta o ha dato una risposta illeggibile | Guarda `StatusCode`; riprova più tardi |
@@ -514,9 +514,9 @@ disabilita la connessione o alzane la revisione.
 ## Quando un consenso termina
 
 Un consenso può terminare senza che nessuno lo chieda: un reset della password, una regola
-di accesso dell'organizzazione, un lungo periodo senza uso. La chiamata allora fallisce con
-`AuthenticationRequired` e non si legge nulla finché la persona non ricollega, con lo stesso
-account.
+di accesso dell'organizzazione, un lungo periodo senza uso. La chiamata allora fallisce
+con `AuthenticationRequired` e non si legge né si pubblica nulla finché la persona non
+ricollega, con lo stesso account.
 
 Per tenere vive le connessioni inutilizzate, il passaggio in background rinnova un consenso
 non rinnovato da 30 giorni (`CalendarGrantStoreOptions.RenewIdleAfter`).
@@ -615,9 +615,10 @@ allora i consensi indicati, e il passaggio in background li revoca dopo l'avvio 
 Anche la tua riga è tornata indietro: disabilita quelle scollegate in un tuo passo allo
 stadio `Product`.
 
-Senza history, **un calendario scollegato dopo il backup risulta di nuovo collegato** e può
-essere letto, e usato per pubblicare, appena gli host partono. Prima di avviarli, confronta il tuo elenco di
-connessioni con ciò che sai, poi disabilita e scollega quelle che non dovrebbero esserci.
+Senza history, **un calendario scollegato dopo il backup risulta di nuovo collegato** e
+può essere letto, e usato per pubblicare, appena gli host partono. Prima di avviarli,
+confronta il tuo elenco di connessioni con ciò che sai, poi disabilita e scollega quelle
+che non dovrebbero esserci.
 
 I calendari scelti sono quelli del punto di ripristino, e nessun evento della history dice
 che sono cambiati. Un consenso dato dopo il backup qui è perso ed è ancora valido presso il

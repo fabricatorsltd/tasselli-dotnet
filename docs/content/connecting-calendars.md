@@ -31,8 +31,8 @@ Your application also needs:
   [protect secrets](doc:secret-protection));
 - an `IDbContextFactory` of your context;
 - with several web nodes, one ASP.NET Core Data Protection key ring for all of them;
-- the ASP.NET Core runtime in every process that reads, workers included, because the
-  package with the providers refers to it.
+- the ASP.NET Core runtime in every process that reads or publishes, workers included,
+  because the package with the providers refers to it.
 
 ## Register at Microsoft
 
@@ -92,7 +92,7 @@ it does not compare the project of your sign-in: check those yourself.
 ```csharp
 Uri publicOrigin = new("https://app.example.com");
 
-// In every process that reads calendars, also a worker without a web server.
+// In every process that reads or publishes, also a worker without a web server.
 builder.Services.AddTasselliCalendarProviders(
     new OidcProvider("google-calendar", OidcProviderProfile.Google,
         googleCalendarClientId, publicOrigin),
@@ -297,9 +297,9 @@ public sealed class ConnectCalendar(
 
 ## Let the person choose the calendars
 
-A consent opens every calendar of the account at the provider, so `ReadableCalendars` is
-the only limit. **An empty list reads nothing.** Ask the person after connecting, and save
-only ids that `ListCalendarsAsync` returned:
+A consent to read opens every calendar of the account at the provider, so
+`ReadableCalendars` is the only limit. **An empty list reads nothing.** Ask the person
+after connecting, and save only ids that `ListCalendarsAsync` returned:
 
 ```csharp
 app.MapPut("/calendars/{id}/readable", async (string id, string[] chosen,
@@ -462,7 +462,7 @@ reminders and no recurrence: publish each occurrence with its own key.
 - **They can delete the calendar.** `PutAsync` then answers `CalendarNotFound`, as it does
   before the calendar is created. Offer to create it again, never do it unasked, and then
   publish every event again. Google notices with a delay: for a while a put can succeed,
-  and `CreateCalendarAsync` can still return the old calendar.
+  and `CreateCalendarAsync` may still return the old calendar.
 
 ### Create the calendar
 
@@ -488,7 +488,7 @@ Reading and publishing throw `CalendarException`. The message names the failure 
 | `Unavailable` | The provider, the network or your store did not answer, the call took over 60 seconds, or your snapshot of the connection is older than one already used | Try again later |
 | `Throttled` | The provider asks to wait, or every slot of the token cache is busy | Wait `RetryAfter` when it is set |
 | `AuthenticationRequired` | The consent is missing, ended or does not cover the call, or `AddTasselliCalendarTokens` is not registered | Ask the person to connect again |
-| `AccessDenied` | Your authority returned nothing, the calendar is not in `ReadableCalendars`, or the provider refused | Check the connection and the choice |
+| `AccessDenied` | Your authority returned nothing or does not allow the capability, the calendar is not in `ReadableCalendars`, or the provider refused | Check the connection and the choice |
 | `CalendarNotFound` | The account has no such calendar, or no longer. When publishing, also not created yet | Take it out of the choice; when publishing, offer to create it |
 | `InvalidConfiguration` | A wrong client secret, a missing or wrong `AccountId`, or the provider of the connection is not registered | Fix the host |
 | `Rejected` | The provider refused the request or gave an answer that cannot be read | Look at `StatusCode`; try later |
@@ -504,7 +504,7 @@ revision.
 
 A consent can end without anyone asking: a password reset, a sign-in rule of the
 organization, a long time without use. The call then fails with `AuthenticationRequired`
-and nothing is read until the person connects again, with the same account.
+and nothing is read or published until the person connects again, with the same account.
 
 To keep unused connections alive, the background pass renews a consent that was not renewed
 for 30 days (`CalendarGrantStoreOptions.RenewIdleAfter`).
@@ -598,8 +598,9 @@ named consents, and the background pass revokes them after the hosts start. Your
 went back too: disable the disconnected ones in a step of your own at the `Product` stage.
 
 Without a history, **a calendar disconnected after the backup is connected again** and can
-be read, and published to, as soon as the hosts start. Before you start them, compare your list of
-connections with what you know, then disable and disconnect those that should not be there.
+be read, and published to, as soon as the hosts start. Before you start them, compare your
+list of connections with what you know, then disable and disconnect those that should not
+be there.
 
 The chosen calendars are as they were at the restore point, and no event of the history says
 they changed. A consent given after the backup is lost here and still valid at the provider.

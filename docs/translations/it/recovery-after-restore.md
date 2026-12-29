@@ -282,8 +282,7 @@ perso. Il prezzo:
   nuovo collegate, e quelle passate ai messaggi piccoli o al solo invio hanno di nuovo il
   permesso più ampio. Il report dice cosa controllare prima di avviare i processi;
 - le [connessioni di calendari](doc:connecting-calendars#after-a-restore) scollegate dopo
-  sono di nuovo collegate e possono essere lette, e da lì si può pubblicare;
-- i calendari creati da Tasselli sono ricordati come al punto di ripristino.
+  sono di nuovo collegate e possono essere lette, e da lì si può pubblicare.
 
 Quando possono essere tornate persone cancellate, il report lo dice prima dei
 passi, caselle e calendari compresi. Elenca ciò che poi devi controllare a mano, anche quando un
