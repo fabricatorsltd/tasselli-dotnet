@@ -17,11 +17,11 @@
   migrazione solo a un host che le usa.
 - L'avvio rifiuta un provider di calendari con il client id di un provider di caselle, o
   dello stesso progetto Google Cloud, nello stesso processo.
-
 - `AddTasselliSingleTenantDatabase` ha un overload con l'indice del database, per un
   processo che apre un solo database tra diversi. L'audit trail accetta allora solo le
   partizioni di azienda di quell'indice. Lancia un'eccezione se un router è già
-  registrato.
+  registrato. Non usarlo per spostare un database che lavora già con l'indice 0: i
+  dati salvati portano l'indice.
 - `AuditChainView` ha `CheckpointKeyId`, l'id della chiave che ha firmato l'ultimo
   checkpoint, e `IAuditChainReader.TotalAsync` dà le voci in attesa, la più vecchia e il
   sigillo più vecchio senza checkpoint di un database.

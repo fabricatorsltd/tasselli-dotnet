@@ -1553,7 +1553,8 @@ sigillata nel frattempo può contare in tutti e due, mai in nessuno dei due.
   altro stream o database, lancia `Audit.InvalidValue`.
 - **Stream e database.** Una chiamata legge uno stream. Con un database per tenant
   `DatabaseIndex` nomina il database delle chain `Records`; `Access` sta nel database
-  delle identità e accetta solo 0. La risposta è null per un database sconosciuto,
+  delle identità e accetta solo 0. Un host che ha dato un indice al suo unico database
+  passa quell'indice per `Records`, qui e a `TotalAsync`. La risposta è null per un database sconosciuto,
   per uno senza tabelle di audit e per uno stream `Access` che nessuna sorgente
   registrata di Tasselli contiene.
 - **Costo.** Una pagina legge una volta tutta la coda, con la voce e il sigillo di

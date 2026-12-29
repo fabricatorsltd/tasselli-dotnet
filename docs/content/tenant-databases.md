@@ -58,9 +58,17 @@ any other. Unprefixed partitions go on as with index 0, unless
 `AuditPartitionOptions.PrefixedPartitionsOnly` is set. Call it before the
 features, which otherwise register index 0 themselves.
 
-Every process that opens the database uses the same index, and it does not change
-later: the partitions of the audit trail and the seals of connected mailboxes and
-calendars carry it.
+**Choose the index before the database holds data.** Every process that opens it
+uses the same index, and it does not change later. A database that already works
+with index 0 stays at 0: a move to 1 is such a change. Stored data carries the
+index, and after a change:
+
+- queued mail and pending webhook deliveries fail, because their payload cannot be
+  read;
+- the stored secrets of webhook subscriptions cannot be read;
+- the unsubscribe links already sent are refused;
+- the consents of connected mailboxes and calendars cannot be read;
+- the audit trail refuses the partitions of the old index.
 
 ## A database per tenant
 

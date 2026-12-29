@@ -4848,7 +4848,7 @@
   "The version of the calendar that the provider no longer has; null when there was none.",
   "Writes to the one calendar that Tasselli created for the connection, and to no other; see ICalendarPublisher.",
   "Writes to the one calendar that Tasselli creates for a connection. No call takes the id of a calendar, so none can reach another one. Every call needs CalendarCapability.Publish in the consent and from the authority of the host, and throws CalendarException when it cannot answer.",
-  "Registers the built-in router for a host that opens one database out of several, under the index that database has in the others: it is also the account database, IndexOfAsync answers this index for any context, and only company partitions with its prefix are written. Keep the index: stored consents and partitions carry it. Throws when a router is already registered, so call this before the features that use it.",
+  "Registers the built-in router for a host that opens one database out of several, under the index that database has in the others: it is also the account database, IndexOfAsync answers this index for any context, and only company partitions with its prefix are written. Keep the index: stored data carries it, so a database already used with index 0 stays at 0. Throws when a router is already registered, so call this before the features that use it.",
   "The index of the database; 0 or more.",
   "The factory that connects as the sealer; null shares the one of the application.",
   "The factory that connects as the retention principal; null for a host without retention.",

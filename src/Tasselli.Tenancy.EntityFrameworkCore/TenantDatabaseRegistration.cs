@@ -40,9 +40,9 @@ public static class TenantDatabaseRegistration
     /// of several, under the index that database has in the others: it is
     /// also the account database, IndexOfAsync answers this index for any
     /// context, and only company partitions with its prefix are written.
-    /// Keep the index: stored consents and partitions carry it. Throws when a
-    /// router is already registered, so call this before the features that
-    /// use it.
+    /// Keep the index: stored data carries it, so a database already used
+    /// with index 0 stays at 0. Throws when a router is already registered,
+    /// so call this before the features that use it.
     /// </summary>
     /// <typeparam name="TContext">The context type.</typeparam>
     /// <param name="services">The service collection.</param>

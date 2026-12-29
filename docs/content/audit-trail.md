@@ -1467,7 +1467,8 @@ between can count in both, never in neither.
   throws `Audit.InvalidValue`.
 - **Streams and databases.** One call reads one stream. With a database per tenant
   `DatabaseIndex` names the database of the `Records` chains; `Access` is in the
-  identity database and takes 0 only. The answer is null for an unknown database,
+  identity database and takes 0 only. A host that gave its one database an index
+  passes that index for `Records`, here and to `TotalAsync`. The answer is null for an unknown database,
   one without audit tables, and an `Access` stream that no registered source of
   Tasselli holds.
 - **Cost.** A page reads the whole queue once, with the entry and the seal of each

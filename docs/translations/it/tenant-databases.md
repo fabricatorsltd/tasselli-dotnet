@@ -58,9 +58,17 @@ ogni altro. Le partizioni senza prefisso continuano come con l'indice 0, a meno 
 sia impostato `AuditPartitionOptions.PrefixedPartitionsOnly`. Chiamalo prima delle
 funzionalità, che altrimenti registrano da sole l'indice 0.
 
-Ogni processo che apre il database usa lo stesso indice, che in seguito non cambia: lo
-portano le partizioni dell'audit trail e i sigilli delle caselle e dei calendari
-collegati.
+**Scegli l'indice prima che il database contenga dati.** Ogni processo che lo apre usa
+lo stesso indice, che in seguito non cambia. Un database che lavora già con l'indice 0
+resta a 0: anche passare a 1 è un cambio. I dati salvati portano l'indice, e dopo un
+cambio:
+
+- la posta in coda e le consegne dei webhook in attesa falliscono, perché il loro
+  contenuto non si può leggere;
+- i segreti salvati delle sottoscrizioni webhook non si possono leggere;
+- i link di disiscrizione già inviati vengono rifiutati;
+- i consensi delle caselle e dei calendari collegati non si possono leggere;
+- l'audit trail rifiuta le partizioni del vecchio indice.
 
 ## Un database per tenant
 

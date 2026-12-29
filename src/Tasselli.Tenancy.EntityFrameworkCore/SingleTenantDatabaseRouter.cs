@@ -5,8 +5,9 @@ using Microsoft.Extensions.Logging;
 namespace Tasselli.Tenancy;
 
 // The built-in router for a host with one database, also the account database,
-// whose index is 0 unless the host chose one. Each access role maps to its own factory; Sealer falls back to the
-// application factory with a warning, Retention never falls back.
+// whose index is 0 unless the host chose one. Each access role maps to its own
+// factory; Sealer falls back to the application factory with a warning,
+// Retention never falls back.
 internal sealed class SingleTenantDatabaseRouter<TContext>(
     IDbContextFactory<TContext> application,
     IDbContextFactory<TContext>? sealer,
