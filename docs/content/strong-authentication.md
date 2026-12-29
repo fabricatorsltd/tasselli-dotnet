@@ -683,8 +683,9 @@ internal sealed class GeoIpResolver(IGeoDatabase database) : IApproximateLocatio
   region too. A center is rounded to one decimal degree, about 11 km, and the radius is
   then at least 11 km.
 - The location is personal data. It stays in the protected state of the approval until
-  the app approves or refuses it or a newer code replaces it; one that expires is
-  deleted with its row, about an hour later. Only the app of the same person sees it:
+  the app approves or refuses it; one that expires is deleted with its row, about an
+  hour later. A newer code normally removes it too, but a replaced approval may keep it,
+  still protected, until that deletion. Only the app of the same person sees it:
   the browser, the audit, the logs, the traces, the metrics and the signed message
   never carry it. The `reported` signal names the country. The notice to people is yours.
 

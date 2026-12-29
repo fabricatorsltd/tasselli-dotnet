@@ -753,11 +753,12 @@ internal sealed class GeoIpResolver(IGeoDatabase database) : IApproximateLocatio
   Un centro è arrotondato a un decimale di grado, circa 11 km, e il raggio è allora di
   almeno 11 km.
 - La posizione è un dato personale. Resta nello stato protetto dell'approvazione finché
-  l'app la approva o la rifiuta, o un codice più recente la sostituisce; quella di
-  un'approvazione scaduta è eliminata con la sua riga, circa un'ora dopo. La vede solo
-  l'app della stessa persona: il browser, l'audit, i log, le tracce, le metriche e il
-  messaggio firmato non la portano mai. Il segnale `reported` nomina il paese.
-  L'informativa alle persone è tua.
+  l'app la approva o la rifiuta; quella di un'approvazione scaduta è eliminata con la sua
+  riga, circa un'ora dopo. Di norma la toglie anche un codice più recente, ma
+  un'approvazione sostituita può conservarla, sempre protetta, fino a quell'eliminazione.
+  La vede solo l'app della stessa persona: il browser, l'audit, i log, le tracce, le
+  metriche e il messaggio firmato non la portano mai. Il segnale `reported` nomina il
+  paese. L'informativa alle persone è tua.
 
 **Che cosa non impedisce.** Un proxy di phishing in tempo reale può mostrare alla
 persona il codice e il numero veri, come può inoltrare un codice TOTP. Il numero
