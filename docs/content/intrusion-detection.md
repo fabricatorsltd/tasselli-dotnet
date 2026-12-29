@@ -816,7 +816,7 @@ id, number or key id.
 
 | Rule | Severity | Raised when |
 | --- | --- | --- |
-| `tasselli.device-key-approval.reported` | High | The person refuses a request with "This wasn't me" |
+| `tasselli.device-key-approval.reported` | High | The person refuses a request with "This wasn't me". The detail names the country of the request when the host [looks it up](doc:strong-authentication#approve-a-browser-request-with-a-device-key) |
 | `tasselli.device-key-approval.mismatch` | Medium | The last wrong number refuses a request |
 | `tasselli.device-key-approval.foreign` | Low | An app session names the approval of another subject. The signal carries the subject of the session that acted, not the owner of the code |
 
@@ -1234,7 +1234,9 @@ this guide notes where they appear.
   Set `SourcePrecision = Truncated` when you do not need the host part. A webhook
   sends the source only with `IncludeSourceAddress`, and a mail never does by
   default.
-- Tasselli derives no location from an address.
+- Tasselli derives no location from an address by itself. On a host that registers an
+  `IApproximateLocationResolver`, the signal of a refused device key approval names the
+  country.
 - Decoy personas are generated. Never put the name of a real person in a persona
   source.
 - `TenantDomain` places fake identities in data your customer controls. You need

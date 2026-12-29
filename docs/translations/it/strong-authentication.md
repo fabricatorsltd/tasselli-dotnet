@@ -655,6 +655,7 @@ builder.Services.AddTasselliDeviceKeyApprovals(options =>
 | `MaximumNumberAttempts` | 3 | Da 1 a 5 numeri errati rifiutano un'approvazione |
 | `RetryAfterSeconds` | 2 | Da 1 a 10, l'intervallo di polling comunicato al browser |
 | `BeginLimit` | 20 all'ora | Approvazioni per soggetto, chiave `device-key-approval.begin.subject` |
+| `LocationTimeout` | 1 secondo | Da 100 millisecondi a 3 secondi in cui l'avvio attende il tuo `IApproximateLocationResolver`; senza, non è usato |
 
 L'avvio fallisce quando `DeviceKeyApproval` è in `StrongAuthenticationOptions.Methods`
 senza `AddTasselliDeviceKeyApprovals` o il contrario, senza `AddTasselliDeviceKeys`,
@@ -706,11 +707,63 @@ rafforzata non può soddisfare. Dichiara il requisito per quei soggetti tramite
 [`IIdentityPolicyProvider`](doc:identity-http#resolve-the-policy-from-the-product),
 così il login la chiede.
 
+**Mostra dove sembra essere il browser.** Registra un `IApproximateLocationResolver` e
+l'app riceve con la richiesta una posizione approssimativa. Senza, non cambia nulla:
+nessun indirizzo viene cercato e `location` è null. Tasselli non include dati di
+geolocalizzazione, quindi la fonte, la sua licenza, la sua attribuzione e i suoi
+aggiornamenti sono tuoi; una fonte che è un servizio web riceve l'indirizzo della
+persona.
+
+```csharp
+// La tua classe sopra un database o un servizio di geolocalizzazione.
+builder.Services.AddSingleton<IApproximateLocationResolver, GeoIpResolver>();
+
+internal sealed class GeoIpResolver(IGeoDatabase database) : IApproximateLocationResolver
+{
+    public async ValueTask<ApproximateLocation?> ResolveAsync(
+        IPAddress address, CancellationToken cancellationToken) =>
+        await database.FindAsync(address, cancellationToken) is { } area
+            ? new ApproximateLocation(area.CountryCode, area.Region, area.City, area.RadiusKilometers)
+            {
+                Latitude = area.Latitude,   // facoltative, per una mappa: entrambe o nessuna
+                Longitude = area.Longitude,
+            }
+            : null;
+}
+```
+
+- È approssimativa ed è sbagliata abbastanza spesso: una rete mobile, una rete aziendale
+  o una VPN spostano una persona di decine o centinaia di chilometri. Un attaccante può
+  anche affittare un indirizzo vicino alla persona. La aiuta a notare una richiesta che
+  arriva da lontano, e non è una prova né un controllo. Scrivi "approssimativa" sullo
+  schermo.
+- L'indirizzo è quello visto dal server, mai una posizione dichiarata dal browser. Il
+  resolver viene chiamato una volta, all'avvio di un'approvazione, e solo per un
+  indirizzo pubblico.
+- Dietro un BFF, attiva il suo
+  [inoltro autenticato dell'indirizzo](doc:conditional-access#say-where-the-client-address-comes-from).
+  Con l'inoltro attivo, una richiesta senza un indirizzo autenticato non ha posizione.
+  Con l'inoltro spento, Tasselli non può distinguere il BFF da un browser, e l'app
+  mostrerebbe il data center.
+- Un'eccezione, nessuna risposta entro `LocationTimeout` o un valore fuori dai limiti
+  non danno una posizione, e l'approvazione prosegue. I limiti sono quelli di
+  `ApproximateLocation`; un nome vuoto ne è fuori, quindi passa null.
+- Tasselli conserva meno di quanto gli dai. Oltre 100 km di raggio toglie la città e il
+  centro, perché il centro restituirebbe la città; oltre 500 km toglie anche la regione.
+  Un centro è arrotondato a un decimale di grado, circa 11 km, e il raggio è allora di
+  almeno 11 km.
+- La posizione è un dato personale. Resta nello stato protetto dell'approvazione finché
+  l'app la approva o la rifiuta, o un codice più recente la sostituisce; quella di
+  un'approvazione scaduta è eliminata con la sua riga, circa un'ora dopo. La vede solo
+  l'app della stessa persona: il browser, l'audit, i log, le tracce, le metriche e il
+  messaggio firmato non la portano mai. Il segnale `reported` nomina il paese.
+  L'informativa alle persone è tua.
+
 **Che cosa non impedisce.** Un proxy di phishing in tempo reale può mostrare alla
 persona il codice e il numero veri, come può inoltrare un codice TOTP. Il numero
 obbliga la persona a guardare lo schermo che ha chiesto l'approvazione; non prova che
-quello schermo sia del prodotto. Nulla rileva un inoltro, e questa versione non mostra
-nessuna posizione. Proteggi le operazioni sensibili con la
+quello schermo sia del prodotto. Nulla rileva un inoltro, e una posizione è solo un
+indizio debole. Proteggi le operazioni sensibili con la
 [conferma di azione](doc:action-confirmation) PhishingResistant, che un'approvazione
 non soddisfa mai.
 

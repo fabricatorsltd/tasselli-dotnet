@@ -4867,5 +4867,15 @@
   "The entries that wait for their seal, those of closed chains included.",
   "When the oldest of them was recorded; null when nothing waits. An entry of a closed chain stays the oldest for ever.",
   "The earliest UncoveredSince of the chains; null when the checkpoints cover every seal.",
-  "The totals of a stream in one database, without its pages. Null in the cases of ListAsync. Throws Audit.InvalidValue for an unknown stream, a negative index, or an index other than 0 with the Access stream."
+  "The totals of a stream in one database, without its pages. Null in the cases of ListAsync. Throws Audit.InvalidValue for an unknown stream, a negative index, or an index other than 0 with the Access stream.",
+  "How long the begin of an approval waits for the IApproximateLocationResolver of the host, 100 milliseconds to 3 seconds; then it goes on without a location. Not used without a resolver.",
+  "Host supplied lookup of where the browser that asks for a device key approval seems to be, for the app to show; no geolocation database is bundled. Without a registered resolver nothing is looked up and the app sees no location.",
+  "The approximate location of a public address, or null for none. Called once when an approval begins. An exception, an invalid value or no answer within DeviceKeyApprovalOptions.LocationTimeout is a failed lookup, and the approval goes on without a location.",
+  "The area an address seems to be in, from an IP geolocation source: approximate, often wrong, and never a position the browser reported. Tasselli keeps less than it is given: no city and no center above 100 km of radius, no region above 500 km.",
+  "The ISO 3166-1 alpha-2 code.",
+  "The display name of the region, 1 to 64 characters, or null when unknown.",
+  "The display name of the city, 1 to 64 characters, or null when unknown.",
+  "The uncertainty of the source, 1 to 20000. With a center it is kept as 11 at least, the precision of the center.",
+  "The latitude of the center of the area, -90 to 90, or null; set both coordinates or neither. Kept with one decimal, about 11 km.",
+  "The longitude of the center of the area, -180 to 180, or null; set both coordinates or neither. Kept with one decimal."
 ]

@@ -717,12 +717,13 @@ log.
 ### Contatori dell'approvazione con la chiave del dispositivo
 
 Le [approvazioni](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
-aggiungono due contatori al meter `Tasselli.Authentication`.
+aggiungono tre contatori al meter `Tasselli.Authentication`.
 
 | Strumento | Tag e valori |
 | --- | --- |
 | `tasselli.device_key_approval.requests` | `purpose`: `sign-in`, `step-up`, `action`, `account-change` |
 | `tasselli.device_key_approval.outcomes` | `purpose` come sopra; `outcome`: `approved`, `redeemed`, `refused`, `reported`, `mismatch`, `expired` |
+| `tasselli.device_key_approval.location` | `outcome`: `resolved`, `none`, `failed` |
 
 `requests` conta i codici avviati da un browser. `refused` è un rifiuto `cancelled`
 nell'app, `reported` uno `notMe` e `mismatch` l'ultimo numero errato. `expired` è
@@ -730,8 +731,12 @@ contato quando un browser interroga un codice dopo la scadenza, una volta per
 approvazione per processo. Un'approvazione conta `approved` e poi anche `redeemed`,
 oppure `expired` quando non è mai stata riscattata. Un codice sostituito da uno più
 recente, o mai interrogato dopo la scadenza, non ha un esito, quindi la somma degli
-esiti non corrisponde alle richieste. Nessun id, numero, id della chiave o soggetto è
-mai un tag o compare in una riga di log.
+esiti non corrisponde alle richieste. Nessun id, numero, id della chiave, soggetto o
+posizione è mai un tag o compare in una riga di log.
+
+`location` conta solo su un host con un `IApproximateLocationResolver`, una volta per
+approvazione avviata. `none` è un browser senza un indirizzo pubblico, o un indirizzo
+senza posizione; `failed` è un'eccezione, un timeout o un valore non valido.
 
 All'accesso ogni polling è uno span `tasselli.authentication.login` con
 `tasselli.login.step` `second_factor` e `tasselli.login.factor` `DeviceKeyApproval`; un

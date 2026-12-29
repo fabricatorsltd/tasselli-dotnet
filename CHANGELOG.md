@@ -32,6 +32,11 @@
 - `RefuseRepeatedSignedCall` on an endpoint refuses the second copy of a signed request
   with a 409 `SignedCalls.Repeated`. It uses the table of
   `AddTasselliIdempotencyStore`, or an `ISignedCallRecorder` of the application.
+- The app that approves a browser request with its device key can show where the browser
+  seems to be: register an `IApproximateLocationResolver` over a geolocation source of
+  yours. `location` in the answer of `/device-key-approvals/open` is then `{country,
+  region, city, radiusKilometers, latitude, longitude}`, approximate and coarsened, and
+  stays null without one. `DeviceKeyApprovalOptions.LocationTimeout` limits the wait.
 - Breaking: a host that implements `IAuditChainReader`, such as in its tests, must add
   `TotalAsync`.
 

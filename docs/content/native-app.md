@@ -1958,7 +1958,8 @@ The session's own assurance does not matter: the signature is the factor.
    it, and it can open it again. Show `origin`, `requestedAt` and what `purpose`
    names. `action` is the RFC 0001 action name for `action`, such as
    `project.delete`, and null otherwise; the answer names no resource.
-   `location` is always null in this version.
+   `location` is where the browser seems to be, or null; see
+   [show the location](doc:native-app#show-the-location).
 
    | `purpose` | What the app asks |
    | --- | --- |
@@ -1981,6 +1982,37 @@ The session's own assurance does not matter: the signature is the factor.
 
 The browser writes the request as `purpose: "accountChange"`; the message and
 the open answer name it `account-change`.
+
+### Show the location
+
+`location` is null unless the host
+[registers a source](doc:strong-authentication#approve-a-browser-request-with-a-device-key),
+and also when the lookup found nothing or failed:
+
+```json
+{
+  "country": "IT",
+  "region": "Lombardy",
+  "city": "Milan",
+  "radiusKilometers": 50,
+  "latitude": 45.5,
+  "longitude": 9.2
+}
+```
+
+- Every field except `country` and `radiusKilometers` can be null. `latitude` and
+  `longitude` come together or not at all.
+- Write "Approximate location: near Milan, Lombardy, Italy (within 50 km)" with the
+  parts that are there, and "Location unavailable" for null. Never block the approval on
+  it, and never tell the person that a request is safe because the place looks right:
+  it is wrong often enough.
+- On a map, draw a circle of `radiusKilometers` around the center. It is an area, never
+  a pin: the center is rounded to about 11 km and is nobody's position. Without
+  coordinates show the words alone, and do not look up the city to place it.
+- A map provider sees the coordinates the app asks it to draw, together with the
+  address of the phone. Name it in your privacy notice, or show the words alone.
+- Do not store the location or send it to analytics. It is not in the message the key
+  signs.
 
 ### Check the approval message
 

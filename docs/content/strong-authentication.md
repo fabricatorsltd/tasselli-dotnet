@@ -589,6 +589,7 @@ builder.Services.AddTasselliDeviceKeyApprovals(options =>
 | `MaximumNumberAttempts` | 3 | 1 to 5 wrong numbers refuse an approval |
 | `RetryAfterSeconds` | 2 | 1 to 10, the polling interval the browser is told |
 | `BeginLimit` | 20 an hour | Approvals per subject, key `device-key-approval.begin.subject` |
+| `LocationTimeout` | 1 second | 100 milliseconds to 3 seconds that a begin waits for your `IApproximateLocationResolver`; not used without one |
 
 Start fails when `DeviceKeyApproval` is in `StrongAuthenticationOptions.Methods`
 without `AddTasselliDeviceKeyApprovals` or the reverse, without
@@ -639,10 +640,58 @@ the requirement for those subjects through
 [`IIdentityPolicyProvider`](doc:identity-http#resolve-the-policy-from-the-product),
 so that the login asks for it.
 
+**Show where the browser seems to be.** Register an `IApproximateLocationResolver`
+and the app receives an approximate location with the request. Without one nothing
+changes: no address is looked up and `location` is null. Tasselli bundles no
+geolocation data, so the source, its licence, its attribution and its updates are
+yours; a source that is a web service receives the address of the person.
+
+```csharp
+// Your class over a geolocation database or service.
+builder.Services.AddSingleton<IApproximateLocationResolver, GeoIpResolver>();
+
+internal sealed class GeoIpResolver(IGeoDatabase database) : IApproximateLocationResolver
+{
+    public async ValueTask<ApproximateLocation?> ResolveAsync(
+        IPAddress address, CancellationToken cancellationToken) =>
+        await database.FindAsync(address, cancellationToken) is { } area
+            ? new ApproximateLocation(area.CountryCode, area.Region, area.City, area.RadiusKilometers)
+            {
+                Latitude = area.Latitude,   // optional, for a map: both or neither
+                Longitude = area.Longitude,
+            }
+            : null;
+}
+```
+
+- It is approximate and wrong often enough: a mobile network, a company network or
+  a VPN puts a person tens or hundreds of kilometers away. An attacker can also rent an
+  address near the person. It helps the person notice a request from far away, and it
+  is no proof and no control. Say "approximate" on the screen.
+- The address is the one the server saw, never a position the browser reports. The
+  resolver is called once, when an approval begins, and only for a public address.
+- Behind a BFF, turn on its
+  [authenticated forwarding of the address](doc:conditional-access#say-where-the-client-address-comes-from).
+  With the forwarding on, a request without an authenticated address has no location.
+  With it off, Tasselli cannot tell the BFF from a browser, and the app would show the
+  data center.
+- An exception, no answer within `LocationTimeout` or a value out of its bounds gives
+  no location, and the approval goes on. The bounds are those of
+  `ApproximateLocation`; an empty name is out of them, so pass null.
+- Tasselli keeps less than you give it. Above 100 km of radius it drops the city and
+  the center, since the center would give the city back; above 500 km it drops the
+  region too. A center is rounded to one decimal degree, about 11 km, and the radius is
+  then at least 11 km.
+- The location is personal data. It stays in the protected state of the approval until
+  the app approves or refuses it or a newer code replaces it; one that expires is
+  deleted with its row, about an hour later. Only the app of the same person sees it:
+  the browser, the audit, the logs, the traces, the metrics and the signed message
+  never carry it. The `reported` signal names the country. The notice to people is yours.
+
 **What it does not prevent.** A real-time phishing proxy can show the real code
 and number to the person, as it can relay a TOTP code. The number makes the
 person look at the screen that asked; it does not prove that the screen is the
-product's. Nothing detects a relay, and this version shows no location. Protect
+product's. Nothing detects a relay, and a location is only a weak hint. Protect
 sensitive operations with PhishingResistant
 [action confirmation](doc:action-confirmation), which an approval never meets.
 

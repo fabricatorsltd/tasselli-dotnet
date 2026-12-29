@@ -861,7 +861,7 @@ effort, senza id dell'approvazione, numero o id della chiave.
 
 | Regola | Gravità | Alzata quando |
 | --- | --- | --- |
-| `tasselli.device-key-approval.reported` | High | La persona rifiuta una richiesta con "Non sono stato io" |
+| `tasselli.device-key-approval.reported` | High | La persona rifiuta una richiesta con "Non sono stato io". Il dettaglio nomina il paese della richiesta quando l'host [lo cerca](doc:strong-authentication#approve-a-browser-request-with-a-device-key) |
 | `tasselli.device-key-approval.mismatch` | Medium | L'ultimo numero errato rifiuta una richiesta |
 | `tasselli.device-key-approval.foreign` | Low | Una sessione dell'app nomina l'approvazione di un altro soggetto. Il segnale porta il soggetto della sessione che ha agito, non il proprietario del codice |
 
@@ -1318,7 +1318,9 @@ questa guida segnala dove compaiono.
   `SignalRetention`. Imposta `SourcePrecision = Truncated` quando non ti serve la
   parte host. Un webhook invia l'origine solo con `IncludeSourceAddress`, e
   un'email non lo fa mai per impostazione predefinita.
-- Tasselli non ricava alcuna posizione da un indirizzo.
+- Tasselli non ricava da sé alcuna posizione da un indirizzo. Su un host che registra un
+  `IApproximateLocationResolver`, il segnale di un'approvazione rifiutata con la chiave
+  del dispositivo nomina il paese.
 - Le persone dei decoy sono generate. Non mettere mai il nome di una persona
   reale in una sorgente delle persone.
 - `TenantDomain` colloca identità false in dati che il tuo cliente controlla.

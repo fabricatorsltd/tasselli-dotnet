@@ -661,12 +661,13 @@ key id, subject or client id is ever a tag or in a log line.
 ### Device key approval counters
 
 [Approvals](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
-add two counters to the meter `Tasselli.Authentication`.
+add three counters to the meter `Tasselli.Authentication`.
 
 | Instrument | Tags and values |
 | --- | --- |
 | `tasselli.device_key_approval.requests` | `purpose`: `sign-in`, `step-up`, `action`, `account-change` |
 | `tasselli.device_key_approval.outcomes` | `purpose` as above; `outcome`: `approved`, `redeemed`, `refused`, `reported`, `mismatch`, `expired` |
+| `tasselli.device_key_approval.location` | `outcome`: `resolved`, `none`, `failed` |
 
 `requests` counts the codes a browser began. `refused` is a `cancelled` refusal in
 the app, `reported` a `notMe` one and `mismatch` the last wrong number. `expired`
@@ -674,7 +675,11 @@ is counted when a browser polls a code after its expiry, once per approval per
 process. An approval counts `approved` and later also `redeemed`, or `expired`
 when it was never redeemed. A code replaced by a newer one, or never polled after
 it expired, has no outcome, so the outcomes do not add up to the requests. No id,
-number, key id or subject is ever a tag or in a log line.
+number, key id, subject or location is ever a tag or in a log line.
+
+`location` counts only on a host with an `IApproximateLocationResolver`, once for each
+approval begun. `none` is a browser without a public address, or an address without a
+location; `failed` is an exception, a timeout or an invalid value.
 
 At sign-in every poll is a `tasselli.authentication.login` span with
 `tasselli.login.step` `second_factor` and `tasselli.login.factor`

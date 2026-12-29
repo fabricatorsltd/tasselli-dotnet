@@ -2008,8 +2008,9 @@ rifiutate. La garanzia propria della sessione non conta: il fattore è la firma.
 1. **Open.** La prima sessione che apre un codice è l'unica che può rispondere, e può
    riaprirlo. Mostra `origin`, `requestedAt` e ciò che `purpose` indica. `action` è il
    nome dell'azione della RFC 0001 per `action`, per esempio `project.delete`, ed è
-   null negli altri casi; la risposta non nomina nessuna risorsa. In questa versione
-   `location` è sempre null.
+   null negli altri casi; la risposta non nomina nessuna risorsa. `location`
+   è dove sembra essere il browser, oppure null; vedi
+   [mostra la posizione](doc:native-app#show-the-location).
 
    | `purpose` | Che cosa chiede l'app |
    | --- | --- |
@@ -2032,6 +2033,38 @@ rifiutate. La garanzia propria della sessione non conta: il fattore è la firma.
 
 Il browser scrive la richiesta come `purpose: "accountChange"`; il messaggio e la
 risposta di open la chiamano `account-change`.
+
+### Mostra la posizione
+
+`location` è null se l'host non
+[registra una fonte](doc:strong-authentication#approve-a-browser-request-with-a-device-key),
+e anche quando la ricerca non ha trovato nulla o è fallita:
+
+```json
+{
+  "country": "IT",
+  "region": "Lombardy",
+  "city": "Milan",
+  "radiusKilometers": 50,
+  "latitude": 45.5,
+  "longitude": 9.2
+}
+```
+
+- Ogni campo tranne `country` e `radiusKilometers` può essere null. `latitude` e
+  `longitude` arrivano insieme o per niente.
+- Scrivi "Posizione approssimativa: vicino a Milano, Lombardia, Italia (entro 50 km)" con
+  le parti presenti, e "Posizione non disponibile" per null. Non bloccare mai
+  l'approvazione per questo, e non dire mai alla persona che una richiesta è sicura perché
+  il luogo sembra giusto: è sbagliata abbastanza spesso.
+- Su una mappa disegna un cerchio di `radiusKilometers` attorno al centro. È un'area, mai
+  una puntina: il centro è arrotondato a circa 11 km e non è la posizione di nessuno.
+  Senza coordinate mostra solo le parole, e non cercare la città per collocarla.
+- Un fornitore di mappe vede le coordinate che l'app gli chiede di disegnare, insieme
+  all'indirizzo del telefono. Nominalo nella tua informativa sulla privacy, oppure mostra
+  solo le parole.
+- Non conservare la posizione e non inviarla a strumenti di analisi. Non è nel messaggio
+  che la chiave firma.
 
 ### Controlla il messaggio di approvazione
 
