@@ -32,11 +32,19 @@ internal sealed class EfCalendarPublicationStore(
             key,
             cancellationToken
         );
-        return
-            row is not null
-            && await GrantAsync(context, key, cancellationToken) is { } grant
-            && row.AccountHash == grant.AccountHash
-            && IsOf(grant, databaseIndex, accountId)
+        CalendarGrantRecord? grant = await GrantAsync(
+            context,
+            key,
+            cancellationToken
+        );
+        if (
+            grant is not { EndedUtcTicks: null }
+            || !IsOf(grant, databaseIndex, accountId)
+        )
+        {
+            throw new CalendarException(CalendarFailure.AuthenticationRequired);
+        }
+        return row is not null && row.AccountHash == grant.AccountHash
             ? new(connectionId, databaseIndex, row.Version, row.CalendarId)
             : null;
     }
@@ -99,6 +107,17 @@ internal sealed class EfCalendarPublicationStore(
         return await database.TransactAsync(
             async (context, again) =>
             {
+                // Another person can have connected the account since the
+                // reservation, without seeing its row.
+                CalendarGrantRecord? grant = await LockAsync(
+                    context,
+                    key,
+                    cancellationToken
+                )
+                    ? await GrantAsync(context, key, cancellationToken)
+                    : null;
+                string account = grant?.AccountHash ?? string.Empty;
+                string subject = grant?.SubjectKey ?? string.Empty;
                 DbSet<CalendarPublicationRecord> rows =
                     context.Set<CalendarPublicationRecord>();
                 return await rows.Where(row =>
@@ -116,6 +135,13 @@ internal sealed class EfCalendarPublicationStore(
                                     .SetProperty(
                                         row => row.CreatedUtcTicks,
                                         now
+                                    )
+                                    .SetProperty(
+                                        row => row.SubjectKey,
+                                        row =>
+                                            row.AccountHash == account
+                                                ? subject
+                                                : row.SubjectKey
                                     )
                                     .SetProperty(row => row.Version, after),
                             cancellationToken
@@ -173,21 +199,10 @@ internal sealed class EfCalendarPublicationStore(
         CancellationToken cancellationToken
     )
     {
-        // Locks the consent and changes nothing. Callers of one connection go
-        // one after the other, and an erasure, which ends the consent first,
-        // never misses a row that is written here.
+        // Callers of one connection go one after the other, and an erasure,
+        // which ends the consent first, never misses a row written here.
         if (
-            await context
-                .Set<CalendarGrantRecord>()
-                .Where(row => row.KeyHash == key && row.EndedUtcTicks == null)
-                .ExecuteUpdateAsync(
-                    update =>
-                        update.SetProperty(
-                            row => row.Version,
-                            row => row.Version
-                        ),
-                    cancellationToken
-                ) != 1
+            !await LockAsync(context, key, cancellationToken)
             || await GrantAsync(context, key, cancellationToken)
                 is not {
                     AccountHash: { } account,
@@ -233,7 +248,7 @@ internal sealed class EfCalendarPublicationStore(
                         <= (now - CalendarPublication.ReservedFor).UtcTicks
                     : row.Version == replaces
             );
-        // A completion takes no lock on the consent, so the version decides.
+        // A completion after a disconnect locks nothing: the version decides.
         Guid before = row.Version;
         string provider = grant.ProviderId;
         return free
@@ -258,6 +273,21 @@ internal sealed class EfCalendarPublicationStore(
                     cancellationToken
                 ) == 1;
     }
+
+    // Locks the live consent and changes nothing; false without one.
+    private static async Task<bool> LockAsync(
+        DbContext context,
+        string key,
+        CancellationToken cancellationToken
+    ) =>
+        await context
+            .Set<CalendarGrantRecord>()
+            .Where(row => row.KeyHash == key && row.EndedUtcTicks == null)
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(row => row.Version, row => row.Version),
+                cancellationToken
+            ) == 1;
 
     // The sealed account of the consent is the only one with its name. An
     // erased consent has none.

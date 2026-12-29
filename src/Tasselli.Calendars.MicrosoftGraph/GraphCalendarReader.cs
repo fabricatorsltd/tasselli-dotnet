@@ -36,6 +36,7 @@ internal sealed class GraphCalendarReader(CalendarHttp http)
             first,
             token,
             null,
+            null,
             MaximumCalendarPages,
             entry =>
             {
@@ -87,6 +88,7 @@ internal sealed class GraphCalendarReader(CalendarHttp http)
             first,
             token,
             GraphCalendarApi.ImmutableIds,
+            null,
             MaximumEventPages,
             entry =>
             {

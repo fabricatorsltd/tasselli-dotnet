@@ -82,10 +82,6 @@ internal sealed class ConnectedCalendarPublisher(
             }
             return await FindAsync(call, limit) switch
             {
-                // The consent ended, or is of another account now.
-                null => throw new CalendarException(
-                    CalendarFailure.AuthenticationRequired
-                ),
                 // Another caller was faster.
                 { CalendarId: { } made } other when other.Version != replaces =>
                     made,
@@ -129,7 +125,7 @@ internal sealed class ConnectedCalendarPublisher(
             }
             if (
                 !await store.TryRemoveAsync(known, limit)
-                && await FindAsync(call, limit) is not null
+                && await HasAnotherAsync(call, limit)
             )
             {
                 // Somebody creates another one at the same time.
@@ -311,8 +307,26 @@ internal sealed class ConnectedCalendarPublisher(
             limit
         );
 
-    // The consent is asked first: the store answers null both without a
-    // calendar and without a consent.
+    // Asked after the entry was not there to remove. Without a consent it went
+    // away with the person.
+    private async Task<bool> HasAnotherAsync(
+        CalendarCall<ICalendarProviderWriter> call,
+        CancellationToken limit
+    )
+    {
+        try
+        {
+            return await FindAsync(call, limit) is not null;
+        }
+        catch (CalendarException error)
+            when (error.Failure == CalendarFailure.AuthenticationRequired)
+        {
+            return false;
+        }
+    }
+
+    // The token comes first: a consent without Publish asks nothing of the
+    // store.
     private Task<T> RunAsync<T>(
         string connectionId,
         short? databaseIndex,

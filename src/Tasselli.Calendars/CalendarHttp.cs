@@ -278,17 +278,20 @@ internal sealed class CalendarHttp : IDisposable
             408 or >= 500 => CalendarFailure.Unavailable,
             _ => CalendarFailure.Rejected,
         };
-        // A read has nothing to tell apart but a 403.
+        // A read has nothing to tell apart but these two.
         if (
             meaning is not null
-            && (status == 403 || !reads && status is >= 400 and < 500)
+            && (status is 403 or 404 || !reads && status is >= 400 and < 500)
         )
         {
+            // An answer without a reason has a meaning too.
             failure = await ReasonAsync(
                 response,
                 reason => meaning(status, reason),
                 cancellationToken
-            ) ?? failure;
+            )
+                ?? meaning(status, string.Empty)
+                ?? failure;
         }
         return new(
             failure,

@@ -57,7 +57,11 @@ public interface ICalendarPublisher
     );
 }
 
-/// <summary>An event for ICalendarPublisher. It invites nobody, and reminds nobody.</summary>
+/// <summary>
+/// An event for ICalendarPublisher. It invites nobody, and reminds nobody. When
+/// the person adds guests to it at Microsoft, a later change or removal can
+/// make Microsoft write to them.
+/// </summary>
 /// <param name="Key">The host's name for the event, such as the id of what it shows; case-sensitive, 1 to 200 characters. The same key is the same event. It is not sent to the provider.</param>
 /// <param name="Title">1 to 1024 characters on one line.</param>
 /// <param name="Start">The start. A moment is written in whole seconds.</param>
@@ -69,7 +73,10 @@ public sealed record PublishedEvent(
     CalendarTime End
 )
 {
-    /// <summary>Plain text, at most 8192 characters.</summary>
+    /// <summary>
+    /// Plain text, at most 8192 characters. Google counts an ampersand as five
+    /// and an angle bracket as four, and what goes beyond is cut there.
+    /// </summary>
     public string? Description { get; init; }
 
     /// <summary>At most 1024 characters on one line.</summary>

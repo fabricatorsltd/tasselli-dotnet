@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Tasselli.Application.Calendars;
@@ -13,6 +14,8 @@ internal sealed class GoogleCalendarWriter(CalendarHttp http)
     : ICalendarProviderWriter
 {
     private const string Silent = "?sendUpdates=none";
+
+    private const int MaximumHtmlLength = 8192;
 
     public CalendarProvider Provider => CalendarProvider.Google;
 
@@ -100,7 +103,18 @@ internal sealed class GoogleCalendarWriter(CalendarHttp http)
         {
             // Another writer created it since.
         }
-        await SendAsync(HttpMethod.Put, place);
+        try
+        {
+            await SendAsync(HttpMethod.Put, place);
+        }
+        catch (CalendarException error) when (error.StatusCode == 404)
+        {
+            // The calendar knew the event a moment ago.
+            throw new CalendarException(
+                CalendarFailure.Conflict,
+                statusCode: 404
+            );
+        }
 
         Task SendAsync(HttpMethod method, Uri address) =>
             http.ApplyAsync(
@@ -151,11 +165,27 @@ internal sealed class GoogleCalendarWriter(CalendarHttp http)
 
     // Google shows a description as HTML. Only what would start a tag or an
     // entity is changed, so that a client that shows it as it is stays legible.
-    private static string Html(string? text) =>
-        (text ?? string.Empty)
-            .Replace("&", "&amp;", StringComparison.Ordinal)
-            .Replace("<", "&lt;", StringComparison.Ordinal)
-            .Replace(">", "&gt;", StringComparison.Ordinal);
+    // Google cuts the result without a word, also inside an entity.
+    private static string Html(string? text)
+    {
+        var html = new StringBuilder();
+        foreach (Rune rune in (text ?? string.Empty).EnumerateRunes())
+        {
+            string part = rune.Value switch
+            {
+                '&' => "&amp;",
+                '<' => "&lt;",
+                '>' => "&gt;",
+                _ => rune.ToString(),
+            };
+            if (html.Length + part.Length > MaximumHtmlLength)
+            {
+                break;
+            }
+            html.Append(part);
+        }
+        return html.ToString();
+    }
 
     private static JsonObject Time(CalendarTime time) =>
         time.IsDate

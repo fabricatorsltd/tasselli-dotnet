@@ -7,7 +7,9 @@ namespace Tasselli.Calendars.MicrosoftGraph;
 
 /// <summary>
 /// Writes to one calendar of a Microsoft 365 account. The consent opens every
-/// calendar, so each address goes through the given one. The key of an event is
+/// calendar, and Graph takes the id of an event of another one in any address.
+/// So only an id that the given calendar just listed or made is written to, and
+/// it is one that changes when a person moves the event. The key of an event is
 /// in a property of its own that Outlook does not show.
 /// </summary>
 internal sealed class GraphCalendarWriter(CalendarHttp http)
@@ -32,8 +34,8 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
             using JsonDocument _ = await http.GetAsync(
                 new Uri(Calendar(calendarId) + "/events?$select=id&$top=1"),
                 token,
-                GraphCalendarApi.ImmutableIds,
                 null,
+                Meaning,
                 cancellationToken
             );
             return true;
@@ -79,7 +81,7 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
                 token,
                 null,
                 null,
-                null,
+                Meaning,
                 cancellationToken
             );
         }
@@ -117,9 +119,9 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
                     HttpMethod.Patch,
                     Event(events, first),
                     token,
-                    GraphCalendarApi.ImmutableIds,
+                    null,
                     Change(item),
-                    Meaning,
+                    MeaningOfEvent,
                     cancellationToken
                 );
             }
@@ -140,7 +142,8 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
             }
             foreach (string other in found.Skip(1))
             {
-                await DeleteAsync(events, other, token, cancellationToken);
+                // One that stays is taken away by the next call.
+                await TryDeleteAsync(events, other, token, cancellationToken);
             }
             return;
         }
@@ -154,27 +157,57 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
     )
     {
         string events = Calendar(calendarId) + "/events";
-        List<string> found;
-        try
+        for (bool again = false; ; again = true)
         {
-            found = await FindAsync(events, eventKey, token, cancellationToken);
-        }
-        catch (CalendarException error) when (IsGone(error))
-        {
-            // The whole calendar is gone, and the event with it.
-            return;
-        }
-        foreach (string id in found)
-        {
-            await DeleteAsync(events, id, token, cancellationToken);
+            List<string> found;
+            try
+            {
+                found = await FindAsync(
+                    events,
+                    eventKey,
+                    token,
+                    cancellationToken
+                );
+            }
+            catch (CalendarException error) when (IsGone(error))
+            {
+                // The whole calendar is gone, and the event with it.
+                return;
+            }
+            bool isSure = true;
+            foreach (string id in found)
+            {
+                isSure &= await TryDeleteAsync(
+                    events,
+                    id,
+                    token,
+                    cancellationToken
+                );
+            }
+            if (isSure)
+            {
+                return;
+            }
+            if (again)
+            {
+                throw new CalendarException(CalendarFailure.Rejected);
+            }
+            // Only the calendar can say whether the event is gone.
         }
     }
 
-    // An event that is gone answers 400, and a calendar 404.
+    // A calendar that is gone has this code. Another 404, such as one of a
+    // mailbox that does not answer now, says nothing about it.
     private static CalendarFailure? Meaning(int status, string code) =>
+        status != 404 ? null
+        : code == "ErrorItemNotFound" ? CalendarFailure.CalendarNotFound
+        : CalendarFailure.Unavailable;
+
+    // An event that is gone answers 400.
+    private static CalendarFailure? MeaningOfEvent(int status, string code) =>
         (status, code) is (400, "ErrorInvalidRequest")
             ? CalendarFailure.CalendarNotFound
-            : null;
+            : Meaning(status, code);
 
     private static bool IsGone(CalendarException error) =>
         error.Failure == CalendarFailure.CalendarNotFound;
@@ -260,7 +293,8 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
                     )
             ),
             token,
-            GraphCalendarApi.ImmutableIds,
+            null,
+            Meaning,
             MaximumPages,
             entry =>
             {
@@ -338,18 +372,20 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
             HttpMethod.Post,
             new Uri(events),
             token,
-            GraphCalendarApi.ImmutableIds,
+            null,
             body,
             (status, code) =>
                 (status, code) is (400, "ErrorDuplicateTransactionId")
                     ? CalendarFailure.Conflict
-                    : null,
+                    : Meaning(status, code),
             cancellationToken
         );
         return Id(made.RootElement);
     }
 
-    private async Task DeleteAsync(
+    // False when the event may be gone already, or was refused with the same
+    // answer.
+    private async Task<bool> TryDeleteAsync(
         string events,
         string id,
         CalendarAccessToken token,
@@ -362,15 +398,16 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
                 HttpMethod.Delete,
                 Event(events, id),
                 token,
-                GraphCalendarApi.ImmutableIds,
                 null,
-                Meaning,
+                null,
+                MeaningOfEvent,
                 cancellationToken
             );
+            return true;
         }
         catch (CalendarException error) when (IsGone(error))
         {
-            // Somebody removed it before.
+            return false;
         }
     }
 }

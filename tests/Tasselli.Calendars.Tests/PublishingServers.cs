@@ -313,6 +313,19 @@ internal sealed class GraphPublishingServer : PublishingServer
         return copy;
     }
 
+    /// <summary>A person moves the only event to a calendar of their own.</summary>
+    public PublishedCalendar Move()
+    {
+        (string id, JsonObject item) = Assert.Single(Only.Events);
+        Only.Events.Remove(id);
+        string moved = "AAMkMoved" + ++Made + "=";
+        _sent[moved] = _sent[id];
+        var other = new PublishedCalendar("Theirs");
+        other.Events[moved] = item;
+        Calendars["AAMkTheirs="] = other;
+        return other;
+    }
+
     public static HttpResponseMessage Error(
         HttpStatusCode status,
         string code
@@ -369,10 +382,11 @@ internal sealed class GraphPublishingServer : PublishingServer
             return new(HttpStatusCode.NoContent);
         }
         Assert.Equal("events", path[1]);
-        Assert.Equal("IdType=\"ImmutableId\"", call.Prefer);
+        // With an immutable id, a write would follow an event that a person moved.
+        Assert.Empty(call.Prefer);
         return path.Length == 2
             ? Collection(call, calendar)
-            : Event(call, calendar, Assert.Single(path[2..]));
+            : Event(call, Assert.Single(path[2..]));
     }
 
     private HttpResponseMessage Collection(
@@ -472,13 +486,16 @@ internal sealed class GraphPublishingServer : PublishingServer
         );
     }
 
-    private static HttpResponseMessage Event(
-        PublishingCall call,
-        PublishedCalendar calendar,
-        string id
-    )
+    // Graph takes the id of an event of any calendar here.
+    private HttpResponseMessage Event(PublishingCall call, string id)
     {
-        if (!calendar.Events.TryGetValue(id, out JsonObject? known))
+        PublishedCalendar? calendar = Calendars.Values.FirstOrDefault(known =>
+            known.Events.ContainsKey(id)
+        );
+        if (
+            calendar is null
+            || !calendar.Events.TryGetValue(id, out JsonObject? known)
+        )
         {
             return Error(HttpStatusCode.BadRequest, "ErrorInvalidRequest");
         }

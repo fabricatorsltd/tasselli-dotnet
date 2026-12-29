@@ -194,7 +194,7 @@ public sealed class CalendarPublicationStoreTests
     {
         await using Host host = await Host.CreateAsync(server);
         // Without a consent there is nothing to reserve for.
-        Assert.Null(await host.FindAsync());
+        await host.RefusesAsync();
         Assert.Null(await host.ReserveAsync());
         await host.ConnectAsync(Account, Ada);
         Assert.Null(await host.FindAsync());
@@ -219,13 +219,8 @@ public sealed class CalendarPublicationStoreTests
         Assert.NotEqual(reserved.Version, first.Version);
 
         // Another connection, told apart by case on every server.
-        Assert.Null(
-            await host.Store.FindAsync(
-                Id.ToUpperInvariant(),
-                null,
-                Account,
-                default
-            )
+        await Assert.ThrowsAsync<CalendarException>(() =>
+            host.Store.FindAsync(Id.ToUpperInvariant(), null, Account, default)
         );
 
         // However old it is, only its version replaces a calendar.
@@ -333,21 +328,20 @@ public sealed class CalendarPublicationStoreTests
         await host.ConnectAsync(Account, Ada);
         await host.CreateAsync("mine");
         // A token of another account than the consent reaches nothing.
-        Assert.Null(await host.FindAsync(Other));
+        await host.RefusesAsync(Other);
         Assert.Null(await host.ReserveAsync(Other));
 
         // The same account finds it again, but not without a consent.
         await host.DisconnectAsync();
         Assert.Equal(1, await host.CountAsync());
-        Assert.Null(await host.FindAsync());
+        await host.RefusesAsync();
         Assert.Null(await host.ReserveAsync());
         await host.ConnectAsync(Account, Ada);
         CalendarPublication mine = (await host.FindAsync())!;
         Assert.Equal("mine", mine.CalendarId);
 
-        // One that ended is only asked for again.
         await host.EndAsync();
-        Assert.Equal(mine, await host.FindAsync());
+        await host.RefusesAsync();
         Assert.Null(await host.ReserveAsync(replaces: mine.Version));
         await host.ConnectAsync(Account, Ada);
         CalendarPublication pending = (
@@ -358,7 +352,7 @@ public sealed class CalendarPublicationStoreTests
         await host.DisconnectAsync();
         await host.ConnectAsync(Other, Ada);
         Assert.Null(await host.FindAsync(Other));
-        Assert.Null(await host.FindAsync(Account));
+        await host.RefusesAsync();
         CalendarPublication other = (await host.ReserveAsync(Other))!;
         Assert.False(
             await host.Store.TryCompleteAsync(pending, "late", default)
@@ -462,6 +456,29 @@ public sealed class CalendarPublicationStoreTests
         await host.DisconnectAsync();
         Assert.Equal(1, (await host.EraseAsync(Bob)).Deleted);
 
+        // Also when the reservation was not there yet for the new consent.
+        await host.RevokeAsync();
+        await host.ConnectAsync(Account, Ada);
+        CalendarPublication unseen = (await host.ReserveAsync())!;
+        string ada = await host.PersonAsync();
+        await host.DisconnectAsync();
+        await host.ConnectAsync(Account, Bob);
+        await using (DbContext context = host.CreateDbContext())
+        {
+            await context
+                .Set<CalendarPublicationRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.SubjectKey, ada)
+                );
+        }
+        Assert.True(
+            await host.Store.TryCompleteAsync(unseen, "unseen", default)
+        );
+        Assert.Equal(0, (await host.EraseAsync(Ada)).Deleted);
+        await host.DisconnectAsync();
+        Assert.Equal(1, (await host.EraseAsync(Bob)).Deleted);
+        await host.RevokeAsync();
+
         // That of another account stays with its own person.
         await host.ConnectAsync(Account, Ada);
         await host.CreateAsync("mine");
@@ -481,7 +498,7 @@ public sealed class CalendarPublicationStoreTests
             new() { Apply = true, History = [new CalendarDisconnected(Id)] }
         );
         Assert.Equal(1, await host.CountAsync());
-        Assert.Null(await host.FindAsync());
+        await host.RefusesAsync();
         await host.RevokeAsync();
         await host.ConnectAsync(Account, Ada);
         Assert.Equal("mine", (await host.FindAsync())!.CalendarId);
@@ -595,6 +612,26 @@ public sealed class CalendarPublicationStoreTests
 
         public Task<CalendarPublication?> FindAsync(string account) =>
             Store.FindAsync(Id, null, account, default);
+
+        // No live consent of this account.
+        public async Task RefusesAsync(string account = Account) =>
+            Assert.Equal(
+                CalendarFailure.AuthenticationRequired,
+                (
+                    await Assert.ThrowsAsync<CalendarException>(() =>
+                        FindAsync(account)
+                    )
+                ).Failure
+            );
+
+        public async Task<string> PersonAsync()
+        {
+            await using Publications context = CreateDbContext();
+            return await context
+                .Set<CalendarPublicationRecord>()
+                .Select(row => row.SubjectKey)
+                .SingleAsync();
+        }
 
         public Task<CalendarPublication?> ReserveAsync(
             string account = Account,

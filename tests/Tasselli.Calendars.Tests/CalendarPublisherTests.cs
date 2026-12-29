@@ -623,6 +623,38 @@ public sealed class CalendarPublisherTests
         Assert.Empty(host.Server.Calls);
     }
 
+    // The token of a consent that ended elsewhere can still be held.
+    [Theory, MemberData(nameof(Providers))]
+    public async Task Without_a_consent_nothing_is_said_to_be_removed(
+        CalendarProvider provider
+    )
+    {
+        using var host = new PublishingHost(provider);
+        await host.CreateAsync();
+        await host.PutAsync(PublishingHost.Item());
+        host.Store.IsEnded = true;
+        int before = host.Server.Calls.Count;
+
+        foreach (
+            Func<Task> call in new Func<Task>[]
+            {
+                () => host.RemoveAsync(),
+                host.DeleteAsync,
+                () => host.PutAsync(PublishingHost.Item()),
+                () => host.CreateAsync(),
+            }
+        )
+        {
+            await PublishingHost.FailsAsync(
+                CalendarFailure.AuthenticationRequired,
+                call
+            );
+        }
+
+        Assert.Equal(before, host.Server.Calls.Count);
+        Assert.NotNull(host.Store.Row);
+    }
+
     [Theory, MemberData(nameof(Providers))]
     public async Task A_throttled_write_is_not_repeated(
         CalendarProvider provider

@@ -43,8 +43,9 @@ public interface ICalendarPublicationStore
 {
     /// <summary>
     /// The calendar of the connection, or its reservation. Null when there is
-    /// none, and when the entry or the consent of the connection is of another
-    /// account than accountId.
+    /// none for this account. Without a live consent of the account it throws
+    /// CalendarException with AuthenticationRequired: a null would say that
+    /// there is nothing to remove.
     /// </summary>
     /// <param name="connectionId">The connection.</param>
     /// <param name="databaseIndex">Its database; null on a host without tenant databases.</param>

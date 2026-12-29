@@ -151,9 +151,11 @@ internal sealed class MemoryPublications : ICalendarPublicationStore
         lock (_gate)
         {
             Asked++;
-            return Task.FromResult(
-                !IsEnded && _account == accountId ? Row : null
-            );
+            return IsEnded
+                ? throw new CalendarException(
+                    CalendarFailure.AuthenticationRequired
+                )
+                : Task.FromResult(_account == accountId ? Row : null);
         }
     }
 

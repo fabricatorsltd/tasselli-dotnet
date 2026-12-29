@@ -28,6 +28,7 @@ internal static class GraphCalendarApi
         Uri first,
         CalendarAccessToken token,
         string? prefer,
+        Func<int, string, CalendarFailure?>? meaning,
         int maximumPages,
         Func<JsonElement, bool> take,
         CancellationToken cancellationToken
@@ -44,7 +45,7 @@ internal static class GraphCalendarApi
                 address,
                 token,
                 prefer,
-                null,
+                meaning,
                 cancellationToken
             );
             bool more = true;

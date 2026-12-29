@@ -267,19 +267,29 @@ public sealed class ProviderPublishingTests
         Assert.Empty(server.Only.Events);
     }
 
-    [Fact]
-    public async Task Graph_writes_again_an_event_that_a_person_moved()
+    // Before the write, and between the moment it is found and the change.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Graph_leaves_an_event_that_a_person_moved_and_writes_another(
+        bool meanwhile
+    )
     {
         using var host = new PublishingHost(CalendarProvider.MicrosoftGraph);
+        var server = (GraphPublishingServer)host.Server;
         await host.CreateAsync();
-        PublishedCalendar mine = host.Server.Only;
+        PublishedCalendar mine = server.Only;
         await host.PutAsync(Full);
-        (string moved, JsonObject item) = Assert.Single(mine.Events);
-        mine.Events.Remove(moved);
-        var other = new PublishedCalendar("Theirs");
-        other.Events[moved] = item;
-        host.Server.Calendars["AAMkTheirs="] = other;
-        string before = item.ToJsonString();
+        string before = Assert.Single(mine.Events).Value.ToJsonString();
+        PublishedCalendar? other = meanwhile ? null : server.Move();
+        server.Before = call =>
+        {
+            if (call.Method == HttpMethod.Patch)
+            {
+                other ??= server.Move();
+            }
+            return Task.FromResult<HttpResponseMessage?>(null);
+        };
 
         await host.PutAsync(WholeDay);
         await host.PutAsync(WholeDay);
@@ -288,7 +298,107 @@ public sealed class ProviderPublishingTests
             "Day",
             (string?)Assert.Single(mine.Events).Value["subject"]
         );
-        Assert.Equal(before, Assert.Single(other.Events).Value.ToJsonString());
+        Assert.Equal(before, Assert.Single(other!.Events).Value.ToJsonString());
+        await host.RemoveAsync();
+        Assert.Empty(mine.Events);
+        Assert.Single(other.Events);
+    }
+
+    // Such as one of a mailbox that does not answer now.
+    [Theory]
+    [InlineData("MailboxNotEnabledForRESTAPI")]
+    [InlineData("")]
+    public async Task Graph_that_does_not_find_the_mailbox_has_not_lost_the_calendar(
+        string code
+    )
+    {
+        using var host = new PublishingHost(CalendarProvider.MicrosoftGraph);
+        string calendar = await host.CreateAsync();
+        await host.PutAsync(Full);
+        host.Server.Before = _ =>
+            Task.FromResult<HttpResponseMessage?>(
+                code.Length > 0
+                    ? GraphPublishingServer.Error(HttpStatusCode.NotFound, code)
+                    : new(HttpStatusCode.NotFound)
+            );
+        foreach (
+            Func<Task> call in new Func<Task>[]
+            {
+                () => host.RemoveAsync(),
+                () => host.PutAsync(Full),
+                host.DeleteAsync,
+                () => host.CreateAsync(),
+            }
+        )
+        {
+            await PublishingHost.FailsAsync(CalendarFailure.Unavailable, call);
+        }
+
+        host.Server.Before = null;
+        Assert.Equal(calendar, await host.CreateAsync());
+        Assert.Single(host.Server.Only.Events);
+    }
+
+    [Fact]
+    public async Task Graph_that_never_removes_an_event_does_not_say_it_did()
+    {
+        using var host = new PublishingHost(CalendarProvider.MicrosoftGraph);
+        await host.CreateAsync();
+        await host.PutAsync(Full);
+        host.Server.Before = call =>
+            Task.FromResult(
+                call.Method == HttpMethod.Delete
+                    ? GraphPublishingServer.Error(
+                        HttpStatusCode.BadRequest,
+                        "ErrorInvalidRequest"
+                    )
+                    : null
+            );
+
+        await PublishingHost.FailsAsync(CalendarFailure.Rejected, () =>
+            host.RemoveAsync()
+        );
+
+        Assert.Single(host.Server.Only.Events);
+    }
+
+    // Google cuts at the same length without a word, also inside an entity.
+    [Fact]
+    public async Task Google_gets_a_long_description_cut_between_characters()
+    {
+        using var host = new PublishingHost(CalendarProvider.Google);
+        await host.CreateAsync();
+
+        await host.PutAsync(
+            Full with
+            {
+                Description = "a" + new string('&', 8000),
+            }
+        );
+
+        string sent = (string)
+            Assert.Single(host.Server.Only.Shown)["description"]!;
+        Assert.Equal(8191, sent.Length);
+        Assert.EndsWith("&amp;", sent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Google_that_loses_an_event_it_just_had_keeps_the_calendar()
+    {
+        using var host = new PublishingHost(CalendarProvider.Google);
+        await host.CreateAsync();
+        host.Server.Before = call =>
+            Task.FromResult(
+                call.Method == HttpMethod.Put
+                    ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : call.Method == HttpMethod.Post
+                    ? new HttpResponseMessage(HttpStatusCode.Conflict)
+                : null
+            );
+
+        await PublishingHost.FailsAsync(CalendarFailure.Conflict, () =>
+            host.PutAsync(Full)
+        );
     }
 
     [Fact]
