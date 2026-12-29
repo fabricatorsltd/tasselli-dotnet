@@ -47,7 +47,7 @@ secret, each service that can check a call can also forge one.
 The first version fits a first adopter: one hop, and a person and an account in
 every call. The receiver checks membership, role and account state in its own
 database, so none of them is sent: a copy can be out of date. Requests have no
-body now, and small JSON commands come later. There is no proxy between the two,
+body in the first release, and small JSON commands follow. There is no proxy between the two,
 and TLS uses an internal certificate authority.
 
 ## Guide-level explanation
@@ -161,8 +161,8 @@ names no caller stops the start. Take the account from `call.AccountId`: an
 account id in the path is signed too, but nothing has compared the two.
 
 A copied request is accepted for about a minute. For a read this is acceptable,
-and the first release has reads only: any method but GET and HEAD gets the 401.
-[Commands come later](#delivery-plan).
+and a receiver takes reads only until it opens [commands](#commands): any method
+but GET and HEAD gets the 401.
 
 ### The caller
 
@@ -351,6 +351,7 @@ public sealed class SignedCallReceiverOptions
     public string Name { get; set; } = "";
     public IDictionary<string, SignedCallerOptions> Callers { get; }
     public IList<string> OpenPaths { get; }
+    public int MaximumCommandBytes { get; set; }
     public TimeSpan MaximumAge { get; set; } = TimeSpan.FromSeconds(60);
     public TimeSpan ClockLead { get; set; } = TimeSpan.FromSeconds(10);
 }
@@ -366,12 +367,16 @@ public sealed class SignedCallClientOptions
     public string? TrustedRootsFile { get; set; }
 }
 public sealed class SignedCallException : Exception { public HttpStatusCode StatusCode { get; } }
+public interface ISignedCallRecorder
+{
+    Task<bool> TryRecordAsync(string caller, string requestId, DateTimeOffset until, CancellationToken cancellationToken);
+}
 ```
 
 | On | Members |
 | --- | --- |
 | `IServiceCollection` | `AddTasselliSignedCallReceiver(Action<SignedCallReceiverOptions> configure)`, `AddTasselliSignedCallReceiver<TContext>(Action<SignedCallReceiverOptions> configure, JsonTypeInfo<TContext> typeInfo)`, `AddTasselliSignedCallSigner(Action<SignedCallSignerOptions> configure)`, `IHttpClientBuilder AddTasselliSignedCallClient(string name, Action<SignedCallClientOptions> configure)`, `AddTasselliAuditSignedCallActor()` |
-| `IEndpointConventionBuilder` | `RequireSignedCall(params string[] callers)` |
+| `IEndpointConventionBuilder` | `RequireSignedCall(params string[] callers)`, `RefuseRepeatedSignedCall()` |
 | `HttpContext` | `SignedCall GetSignedCall()`, `TContext GetSignedCallContext<TContext>()`, `SignedCallPerson GetSignedCallPerson(string accountId)` |
 | `HttpRequestMessage` | `SignFor(SignedCallPerson person)`, `SignFor<TContext>(SignedCallPerson person, TContext context, JsonTypeInfo<TContext> typeInfo)` |
 | Tests, in `Tasselli.Authentication.AspNetCore` | `HttpClient SignedCallTestClient.Create(SignedCallSignerOptions signer, SignedCallClientOptions options, HttpMessageHandler transport, TimeProvider clock)`, `string SignedCallTestClient.PublicKey(SignedCallSignerOptions signer)` |
@@ -457,7 +462,8 @@ second one any peer could declare that its plain HTTP request came over HTTPS.
 | Request | Answer |
 | --- | --- |
 | GET or HEAD whose raw target equals an entry of `OpenPaths`, which has no query | Passes without a call, also over plain HTTP. The seven headers are removed from it, and `RequireSignedCall` still refuses it. This is for health probes |
-| Any other method | 401 even with a signature, until [commands](#delivery-plan) come |
+| POST, PUT, PATCH or DELETE | 401 even with a signature, unless the receiver opens [commands](#commands) |
+| Any other method | 401 even with a signature |
 | OPTIONS, `OPTIONS *` included | No exception. Browsers do not call a receiver, so a CORS preflight gets the 401 |
 | CONNECT, `Connection: Upgrade`, extended CONNECT | 401 even with a signature or on an open path, because no signature covers what follows. So there are no WebSockets |
 | Plain HTTP | 401. Credentials need HTTPS too (`src/Tasselli.Authentication.AspNetCore/CredentialHttp.cs`) |
@@ -472,15 +478,16 @@ browsers in the first version. So it has no session, and makes no signed calls.
 The first failure ends the request:
 
 1. HTTPS, GET or HEAD, no upgrade, no `X-HTTP-Method-Override`, no body
-   (`IHttpRequestBodyDetectionFeature.CanHaveBody`), a target that starts with
+   (`IHttpRequestBodyDetectionFeature.CanHaveBody`), or a
+   [command](#commands) whose headers fit, a target that starts with
    `/`, each of the seven headers once and in its form, and `Signature-Input`
    equal to the text written again.
 2. The named caller has a key with this thumbprint, and the signature is right.
    An unknown key id ends here, without cryptography. Key ids are no secret, so
    the shorter time tells nothing of use.
 3. The receiver name is `Name`, and the age is in the window.
-4. The digest is that of an empty body, and the context is valid for its type.
-   Without a type it is not read.
+4. The digest is that of the body, which is empty for a read, and the context is
+   valid for its type. Without a type it is not read.
 
 After step 2 the values come from the caller, so a wrong clock is logged as a
 wrong clock. The check then stores the call and removes the seven headers, so no
@@ -489,6 +496,52 @@ later code can read them raw or log them.
 Each failure gives the same 401: a `ResultEnvelope` with the code
 `SignedCalls.Unauthorized`, `Cache-Control: no-store` and the challenge that RFC
 9110 asks for (section 15.5.2), `WWW-Authenticate: TasselliSignedCall`.
+
+### Commands
+
+`MaximumCommandBytes` is 0 by default, and then a receiver takes reads only. The
+401 comes before routing, so no endpoint could open its own method, and an update
+of Tasselli must not make an endpoint reachable that was not. Any other value, up
+to 65,536, opens POST, PUT, PATCH and DELETE.
+
+A command has no body, or one of `application/json` without a charset or with
+`utf-8`. `Content-Type` and `Content-Encoding` are not signed. With a free
+choice, somebody who copies a request could have the same bytes read as another
+format, so every other type and every encoding is refused. A `Content-Length`
+over the limit and an encoding are refused with the headers, and the type once the
+body is there: over HTTP/2 a request without one can look as if it had one.
+
+The body is read after step 3, so without a right signature nobody makes the
+receiver wait for a body or keep one. A body without a length is read up to one
+byte over the limit. Then the digest of the bytes that arrived is compared, the
+age is checked again because a body can take its time, and the endpoint reads the
+same bytes from memory. Trailers stay unsigned.
+
+`RefuseRepeatedSignedCall` on an endpoint or group records the caller and the
+request id after the authorization and before the endpoint. A second copy gets a
+409 `SignedCalls.Repeated`, not the 401: the caller would read that as a fault of
+its key or clock, and here the first copy may have done its work. A record that
+fails gives a 503 `SignedCalls.Unavailable`, and the endpoint does not run. The
+record stays when the endpoint fails, because nobody knows how far it came.
+
+The records are rows of the `Idempotency-Key` store
+(`src/Tasselli.Infrastructure/Idempotency/EfIdempotencyStore.cs`), so there is no
+new table. Their key is a hash of the caller and the request id, and they are kept
+an hour at least, longer than the longest window of six minutes with the clocks of
+the nodes apart. They have no subject key: an erasure would delete them while the
+copy still works. An `ISignedCallRecorder` of the product replaces them. The
+`Idempotency-Key` header itself does not protect from a copy, because it is not
+signed.
+
+A retry has a new id and runs the command again. A command that must run once has
+an id of the operation in its signed body, which the product saves with the
+change.
+
+The client keeps the body in memory and computes the digest for each attempt, so
+a retry handler sends what was signed. .NET sends a request without a content
+again by itself when a kept connection turns out to be closed. The client gives a
+command without a body an empty content, which prevents that, and refuses
+`Expect: 100-continue`, which would allow it again.
 
 ### What an endpoint gets
 
@@ -543,6 +596,7 @@ Options outside their range stop the start. Requests over a limit get the 401.
 | Account id | 1 to 128 of `A-Z a-z 0-9 . _ : -`, so no email address | fixed |
 | `created` | 1 to 12 digits, no leading zero | fixed |
 | Callers, open paths | 16 and 8 | fixed |
+| `MaximumCommandBytes`, the largest body of a [command](#commands) | 0, reads only | 0 to 65,536 |
 | Files with keys or roots | Read again every minute, and five seconds after a change; a key file has 4 KiB at most | fixed |
 
 ### The client
@@ -554,9 +608,10 @@ it. Each attempt gets a new `nonce` and `created`. The seven headers replace old
 ones and are removed after it. Redirects, cookies and proxies are off.
 
 The handler sends nothing and throws `InvalidOperationException` when the
-scheme, host or port is not that of `BaseAddress`, when there is a body or a
-`Host`, `Authorization` or `Cookie` header, when the method is not GET or HEAD
-in uppercase, when the target ends with a `?` that starts no query, when the
+scheme, host or port is not that of `BaseAddress`, when a read has a body or a
+command one that breaks the [rules](#commands), when there is a `Host`,
+`Authorization` or `Cookie` header, when the method is not GET, HEAD or that of a
+command in uppercase, when the target ends with a `?` that starts no query, when the
 person is missing or of another authority, or when a limit is exceeded. A
 synchronous `Send` throws `NotSupportedException`. No trace header is sent, and
 .NET then makes no client span.
@@ -586,8 +641,8 @@ account, the context, the path, the query, a private key or a signature.
 
 | Where | What |
 | --- | --- |
-| Log | One entry for each call, with the caller, the key id as sent and the address of the sender. A verified call has the request id. A refused one has the reason: `unsigned`, `malformed`, `https`, `method`, `body`, `unknown-key`, `signature`, `receiver`, `age` or `context`. A value in a wrong form is written as `unknown`. At start, at each change and once a day, one entry with the ids of the keys, and at a caller with the thumbprints of its root certificates. One entry for a file with a fault, repeated every hour while that lasts. The request logs of ASP.NET Core and `IHttpClientFactory` are separate, and the host configures them |
-| Metrics | On the meter `Tasselli.Authentication`: the counter `tasselli.signed_calls.requests` with the tags `outcome` and `caller`, and the histogram `tasselli.signed_calls.age`, which shows a clock that drifts before calls fail |
+| Log | One entry for each call, with the caller, the key id as sent and the address of the sender. A verified call has the request id. A refused one has the reason: `unsigned`, `malformed`, `https`, `method`, `body`, `unknown-key`, `signature`, `receiver`, `age` or `context`. A copy that is refused has a second entry, and so has a call that could not be recorded. A value in a wrong form is written as `unknown`. At start, at each change and once a day, one entry with the ids of the keys, and at a caller with the thumbprints of its root certificates. One entry for a file with a fault, repeated every hour while that lasts. The request logs of ASP.NET Core and `IHttpClientFactory` are separate, and the host configures them |
+| Metrics | On the meter `Tasselli.Authentication`: the counter `tasselli.signed_calls.requests` with the tags `outcome` and `caller`, where a copy counts again as `repeated` and a call that could not be recorded as `unrecorded`, and the histogram `tasselli.signed_calls.age`, which shows a clock that drifts before calls fail |
 | Signals | `tasselli.signed-call.invalid` (Medium) for a wrong signature or an unknown key id, and `tasselli.signed-call.stale` (Low) for a call outside the window: one an hour at most for each caller and network of a sender, an IPv4 address or an IPv6 /64, so one sender does not hide another. A node follows 4,096 senders; past that, new ones share one signal for each rule and caller. In metrics and signals, a name that is not configured counts as `unknown`. `tasselli.signed-call.keys` (Medium) when a key file has had a fault for an hour: until it is good again, no key can be withdrawn there |
 | Security events | No new `SecurityEventKind`: its members report committed changes to an account (`src/Tasselli.Application/Security/StrongAuthentication/LoginEventContracts.cs:83`) |
 | Audit | `AddTasselliAuditSignedCallActor` is opt-in. The actor of a signed call is the person, with the same subject key as at the caller, and the account id as `ContextKey`. That is what the caller named, before the receiver checks the membership, so a partition resolver does not choose from it alone. Without a signed call the source registered before it answers. With this method the check also opens an audit scope whose correlation id is the request id, in place of the trace id, and with it the log tells which service called |
@@ -598,6 +653,7 @@ account, the context, the path, the query, a private key or a signature.
 | --- | --- |
 | Format | The example above; the vector B.2.4 of RFC 9421; each part and parameter changed alone; another order, label, space or parameter |
 | Receiver | On real Kestrel with TLS, over HTTP/1.1 and HTTP/2: the same 401 for known and unknown paths, OPTIONS and each reason; probes; an upgrade on an open path; duplicates; trailers; a method override; percent-encoding; `UsePathBase`; a body, also chunked; both edges of the window; a signed DELETE; the 503 when something ran before, and the two mistakes that stop the start |
+| Commands | Closed by default; each method over HTTP/1.1 and HTTP/2, with a length, chunked and without a body; a body that is changed, cut, longer or missing; both sides of the limit; other content types and encodings; a refusal while the body never arrives; copies at the same moment on SQLite, PostgreSQL and SQL Server, after a failure and with another `Idempotency-Key`; a retry handler; a kept connection that closes |
 | Context | An unknown member passes, and one that is missing, repeated or null does not; a receiver without a type accepts any context; each kind of type and of options that stops the start |
 | Client | A new id for each attempt of a retry handler on the same message; redirects; another host; a lowercase method; a certificate of another authority; an address without TLS and a file without certificates; no session, a restricted one and an impersonation |
 | Keys | Each fault, at start and while the service runs, at both ends: the start stops, or the earlier keys stay and the log and the signal say so. A key change under load in its three steps, without a lost call and without a restart. A stolen key: refused after the next read. A rename, a write in place, and a read between the two keys of one. A repaired mode. `none`. A key that two callers have, at start and after a change. New root certificates |
@@ -620,20 +676,13 @@ DI, so no production option can replace the transport.
 1. The format, the two kinds of key file and the vectors. Nothing public yet.
 2. The receiver, for GET and HEAD.
 3. The signer, the client and the test client.
+4. [Commands](#commands): POST, PUT, PATCH and DELETE.
 
-The three parts ship in the same release. Each has its guide, the Italian copy
+The first three parts shipped in 0.40.0. Part 4 follows in a later release. It
+keeps the format and its `tag`, because the digest of the body was signed from the
+start: an older receiver refuses a command with the 401. So a receiver is updated
+and opened before its callers send one. Each part has its guide, the Italian copy
 and a `CHANGELOG.md` entry.
-
-Commands (POST, PUT, PATCH and DELETE) are part 4. They come later, after an
-update of this RFC. The format is ready for them, because the digest of the body
-is always signed. The intended rules:
-
-- A body is JSON of 64 KiB at most, and its digest is checked before the
-  endpoint runs.
-- An endpoint can refuse a second copy of a request. The receiver then records
-  the request id in its own database before the handler runs.
-- A retry has a new id and runs the command again. A command that must run once
-  needs its own check.
 
 ## Security considerations
 
@@ -641,8 +690,8 @@ is always signed. The intended rules:
 | --- | --- |
 | A process on the private network calls the receiver | The same 401 for every path, before routing. It learns that a receiver is there, and what the open paths answer |
 | Someone changes a request on its way | TLS, and the signature over method, target, body, person, account and context |
-| A request is copied and sent again | It works for the same request only, and for `MaximumAge` plus `ClockLead` at most, 70 seconds by default. The first release has reads only |
-| A header without a signature changes how a request is read | `X-HTTP-Method-Override` is refused, `ASPNETCORE_FORWARDEDHEADERS_ENABLED` and an endpoint with `RequireHost` stop the start |
+| A request is copied and sent again | It works for the same request only, and for `MaximumAge` plus `ClockLead` at most, 70 seconds by default. An endpoint with a command can [refuse the copy](#commands) |
+| A header without a signature changes how a request is read | `X-HTTP-Method-Override`, an encoded body and any content type but JSON in UTF-8 are refused, `ASPNETCORE_FORWARDEDHEADERS_ENABLED` and an endpoint with `RequireHost` stop the start |
 | The caller sends to the wrong server | The client takes only `https`, with the internal roots if they are given, and never falls back to others |
 | A request for one environment is sent to another | The name of the receiver is signed, so each environment needs its own name |
 | Somebody else writes the public keys at a receiver | Who can do that can sign for any person toward that receiver. A file that its group or others can write is a fault. Mount it read-only, and guard the step of your deployment that writes it |
