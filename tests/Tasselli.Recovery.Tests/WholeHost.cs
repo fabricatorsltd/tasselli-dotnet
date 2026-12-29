@@ -386,9 +386,15 @@ internal sealed class WholeHost : IAsyncDisposable
         source.BackupDatabase(target);
     }
 
-    // Nothing has the database open.
-    public void PutBack(string name = "backup") =>
+    // Nothing has the database open. Connections that close at the same moment
+    // can leave the log of the old file, and SQLite would write it into the
+    // copy at the next opening.
+    public void PutBack(string name = "backup")
+    {
+        File.Delete(_file + "-wal");
+        File.Delete(_file + "-shm");
         File.Copy(_file + "." + name, _file, overwrite: true);
+    }
 
     // Every value of every row, except the given columns. The times of the
     // recovery itself count as one.
