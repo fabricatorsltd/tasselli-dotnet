@@ -208,16 +208,24 @@ public sealed class DeviceKeyApprovalTelemetryTests
     // A sign-in, a report, an exhausted number and an account change, all over
     // HTTP with a real key.
     [Fact]
-    public async Task NoIdNumberKeyLinkOrMessageReachesLogsTagsTracesOrAudit()
+    public async Task NoIdNumberKeyLinkLocationOrMessageReachesLogsTagsTracesOrAudit()
     {
         using var sink = new TelemetrySink();
         await using LoginHost host = await StartAsync(sink);
+        host.Peer = "8.8.8.8";
         using ECDsa key = DeviceKeyLoginHttpTests.NewKey();
         string keyId = DeviceKeyHarness.KeyId(key);
         await host.SeedAsync();
         await DeviceKeyLoginHttpTests.SeedKeyAsync(host, key);
         LoginClient phone = await PhoneAsync(host, key);
-        List<string> secrets = [keyId, DeviceKeyHarness.PublicKey(key)];
+        List<string> secrets =
+        [
+            keyId,
+            DeviceKeyHarness.PublicKey(key),
+            "Lombardy",
+            "Milan",
+            "Latitude",
+        ];
 
         async Task<JsonElement> BeginAsync(
             LoginClient client,
@@ -230,6 +238,9 @@ public sealed class DeviceKeyApprovalTelemetryTests
             );
             secrets.Add(Text(started, "approvalId"));
             secrets.Add(Text(started, "link"));
+            // The location is for the app that opens it, never the browser.
+            Assert.DoesNotContain("Milan", started.GetRawText());
+            Assert.False(started.TryGetProperty("location", out _));
             return started;
         }
 
@@ -242,8 +253,23 @@ public sealed class DeviceKeyApprovalTelemetryTests
             return response.StatusCode;
         }
 
-        Task<HttpStatusCode> OpenAsync(JsonElement started) =>
-            AppAsync("open", new { approvalId = Text(started, "approvalId") });
+        async Task<HttpStatusCode> OpenAsync(JsonElement started)
+        {
+            using HttpResponseMessage response = await phone.PostAsync(
+                App + "open",
+                new { approvalId = Text(started, "approvalId") }
+            );
+            Assert.Equal(
+                "Milan",
+                Text(
+                    (await LoginHost.ValueAsync(response)).GetProperty(
+                        "location"
+                    ),
+                    "city"
+                )
+            );
+            return response.StatusCode;
+        }
 
         async Task ApproveAsync(JsonElement started)
         {
@@ -363,13 +389,17 @@ public sealed class DeviceKeyApprovalTelemetryTests
 
         Assert.Equal(
             [
+                "location resolved",
                 "requests sign-in",
                 "outcomes sign-in approved",
                 "outcomes sign-in redeemed",
+                "location resolved",
                 "requests step-up",
                 "outcomes step-up reported",
+                "location resolved",
                 "requests step-up",
                 "outcomes step-up mismatch",
+                "location resolved",
                 "requests account-change",
                 "outcomes account-change approved",
                 "outcomes account-change redeemed",
@@ -433,6 +463,15 @@ public sealed class DeviceKeyApprovalTelemetryTests
                 );
                 services.AddTasselliDeviceKeyApprovals(options =>
                     options.Link = "https://app.example.com/approve"
+                );
+                services.AddSingleton<IApproximateLocationResolver>(
+                    new FakeLocations(
+                        new ApproximateLocation("IT", "Lombardy", "Milan", 50)
+                        {
+                            Latitude = 45.4642,
+                            Longitude = 9.19,
+                        }
+                    )
                 );
                 services.AddSingleton<ISecuritySignalWriter>(sink);
                 services.AddLogging(logging =>

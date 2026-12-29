@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -48,6 +49,8 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
     public StrongAuthenticationMethods Methods { get; set; } = AllMethods;
     public int MaximumAttempts { get; set; } = 5;
     public bool Registered { get; set; } = true;
+    public IApproximateLocationResolver? Locations { get; set; }
+    public IPAddress? Requester { get; set; } = IPAddress.Parse("8.8.8.8");
     public AuthenticationPolicy BrowserPolicy { get; set; } =
         Policy(
             StrongAuthenticationMethods.Totp
@@ -155,6 +158,22 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
                 .ToArrayAsync();
         }
         return [.. codes.Where(code => code != "Test.Seeded")];
+    }
+
+    // The opened payload of the row in the database, a consumed one too.
+    public async Task<string> PayloadAsync(string id)
+    {
+        string key = AuthenticationRules.Hash(id);
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            _f.Factory.CreateDbContext();
+        return _f.StateProtector.Unprotect(
+            "challenge:" + key,
+            await context
+                .Set<AuthenticationChallengeRecord>()
+                .Where(row => row.Key == key)
+                .Select(row => row.ProtectedPayload)
+                .SingleAsync()
+        );
     }
 
     // The row as the session pruner leaves it: gone.
@@ -285,7 +304,11 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
                 Signals = Signals,
                 SignalState = _signalled,
                 Approvals = Registered
-                    ? new(Options, Continuations) { Expired = _expired }
+                    ? new(Options, Continuations)
+                    {
+                        Expired = _expired,
+                        Locations = Locations,
+                    }
                     : null,
             },
             AccountChanges = new(evaluator),
@@ -298,7 +321,12 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
         bool accountChange = false
     ) =>
         BrowserOf(binding)
-            .BeginDeviceKeyApprovalStepUpAsync(action, accountChange, default);
+            .BeginDeviceKeyApprovalStepUpAsync(
+                action,
+                accountChange,
+                Requester,
+                default
+            );
 
     public Task<DeviceKeyApprovalDetails> OpenAsync(
         string id,

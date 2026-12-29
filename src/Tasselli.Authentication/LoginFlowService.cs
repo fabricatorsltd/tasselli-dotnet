@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -583,6 +584,7 @@ public sealed class LoginFlowService
         string continuation,
         SessionClient client,
         string? networkPartition,
+        IPAddress? requester,
         CancellationToken ct = default
     )
     {
@@ -611,6 +613,7 @@ public sealed class LoginFlowService
                     current.ExpiresAt,
                     current.Epoch,
                     blockedPolicy,
+                    requester,
                     ct
                 )
         );

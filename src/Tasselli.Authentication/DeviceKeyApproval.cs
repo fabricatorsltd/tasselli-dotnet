@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -16,10 +17,12 @@ public sealed partial class StrongAuthenticationService
 {
     // The browser's step-up begin. actionChallengeId names an RFC 0001 action
     // of this subject and session, accountChange an RFC 0010 account change;
-    // not both. The new approval is the browser's only current one.
+    // not both. The new approval is the browser's only current one. requester
+    // is the address the server saw the browser at, or null when unknown.
     internal async Task<DeviceKeyApprovalStarted> BeginDeviceKeyApprovalStepUpAsync(
         string? actionChallengeId,
         bool accountChange,
+        IPAddress? requester,
         CancellationToken cancellationToken
     )
     {
@@ -87,7 +90,8 @@ public sealed partial class StrongAuthenticationService
                     ActionChallengeId = actionChallengeId,
                     Action = action,
                 },
-                approvals.Options.Lifetime,
+                null,
+                requester,
                 cancellationToken
             );
         await RefuseReplacedApprovalAsync(
@@ -138,12 +142,13 @@ public sealed partial class StrongAuthenticationService
     // approval is current only once the caller has reserved the continuation's
     // attempt with its id (LoginContinuation.ChallengeId); it then hands the
     // id that reservation replaced to RefuseReplacedApprovalAsync. notAfter is
-    // the continuation's expiry.
+    // the continuation's expiry, requester as at a step-up.
     internal async Task<DeviceKeyApprovalStarted> BeginDeviceKeyApprovalLoginAsync(
         Guid continuationId,
         DateTimeOffset notAfter,
         LoginEpoch epoch,
         AuthenticationPolicy? policyOverride,
+        IPAddress? requester,
         CancellationToken cancellationToken
     )
     {
@@ -171,11 +176,6 @@ public sealed partial class StrongAuthenticationService
             AuthenticationPurpose.Login,
             account
         );
-        TimeSpan left = notAfter - clock.GetUtcNow();
-        if (left <= TimeSpan.Zero)
-        {
-            throw Error("Authentication.InvalidProof");
-        }
         (_, DeviceKeyApprovalStarted started) = await StartApprovalAsync(
             support,
             approvals,
@@ -192,9 +192,8 @@ public sealed partial class StrongAuthenticationService
             {
                 ContinuationId = continuationId,
             },
-            left < approvals.Options.Lifetime
-                ? left
-                : approvals.Options.Lifetime,
+            notAfter,
+            requester,
             cancellationToken
         );
         return started;
@@ -314,7 +313,8 @@ public sealed partial class StrongAuthenticationService
             Origin(approver.Approvals),
             state.Action,
             challenge.CreatedAt,
-            challenge.ExpiresAt
+            challenge.ExpiresAt,
+            state.Location
         );
     }
 
@@ -530,7 +530,8 @@ public sealed partial class StrongAuthenticationService
         }
     }
 
-    // The begin limit, then the row.
+    // The begin limit, the location of the browser, then the row, which ends
+    // at notAfter at the latest however long the lookup took.
     private async Task<(
         AuthenticationChallenge,
         DeviceKeyApprovalStarted
@@ -541,7 +542,8 @@ public sealed partial class StrongAuthenticationService
         AuthenticationPolicy policy,
         AuthenticationAccount account,
         DeviceKeyApprovalState state,
-        TimeSpan lifetime,
+        DateTimeOffset? notAfter,
+        IPAddress? requester,
         CancellationToken token
     )
     {
@@ -553,6 +555,20 @@ public sealed partial class StrongAuthenticationService
             account.Subject,
             token
         );
+        ApproximateLocation? location = await ApproximateLocations.ResolveAsync(
+            approvals.Locations,
+            requester,
+            options.LocationTimeout,
+            token
+        );
+        TimeSpan lifetime = options.Lifetime;
+        if (notAfter - clock.GetUtcNow() is { } left && left < lifetime)
+        {
+            lifetime =
+                left > TimeSpan.Zero
+                    ? left
+                    : throw Error("Authentication.InvalidProof");
+        }
         AuthenticationChallenge challenge = Challenge(
             actor,
             policy,
@@ -560,7 +576,7 @@ public sealed partial class StrongAuthenticationService
             AuthenticationPurpose.DeviceKeyApproval,
             StrongAuthenticationMethods.DeviceKeyApproval,
             account.SecurityVersion,
-            JsonSerializer.Serialize(state),
+            JsonSerializer.Serialize(state with { Location = location }),
             lifetime,
             account.CredentialVersion
         ) with
@@ -711,6 +727,8 @@ public sealed partial class StrongAuthenticationService
             : null;
     }
 
+    // Only an approval the app can still open keeps its location. An approved
+    // one loses it here because its redemption never rewrites the state.
     private Task<bool> UpdateApprovalAsync(
         AuthenticationChallenge challenge,
         DeviceKeyApprovalState state,
@@ -720,7 +738,16 @@ public sealed partial class StrongAuthenticationService
         store.UpdateChallengeAsync(
             challenge with
             {
-                VerifierState = JsonSerializer.Serialize(state),
+                VerifierState = JsonSerializer.Serialize(
+                    state.Status
+                        is DeviceKeyApprovalStatus.Pending
+                            or DeviceKeyApprovalStatus.Opened
+                        ? state
+                        : state with
+                        {
+                            Location = null,
+                        }
+                ),
             },
             challenge.Version,
             clock.GetUtcNow(),
@@ -848,7 +875,12 @@ public sealed partial class StrongAuthenticationService
             {
                 if (move.Outcome is { } outcome)
                 {
-                    Settled(approver, state.Purpose, outcome);
+                    Settled(
+                        approver,
+                        state.Purpose,
+                        outcome,
+                        state.Location?.Country
+                    );
                 }
                 return move.Refusal is { } refusal
                     ? throw refusal
@@ -863,7 +895,8 @@ public sealed partial class StrongAuthenticationService
     private void Settled(
         Approver approver,
         DeviceKeyApprovalPurpose purpose,
-        string outcome
+        string outcome,
+        string? country
     )
     {
         DeviceKeyApprovalTelemetry.Ended(purpose, outcome);
@@ -874,7 +907,10 @@ public sealed partial class StrongAuthenticationService
                 SecuritySeverity.High,
                 approver.Subject,
                 clock.GetUtcNow(),
+                // In the detail: a placement key would merge the alerts of
+                // several people.
                 "The person refused an approval as not theirs."
+                    + (country is null ? "" : " Country: " + country + ".")
             );
         }
         else if (outcome == DeviceKeyApprovalTelemetry.Mismatch)

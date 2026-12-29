@@ -802,6 +802,9 @@ public sealed partial class SessionHttpTests
         /// <summary>Runs the fixture primary login through AuthenticationActorScope.RunAsAsync.</summary>
         public bool PrimaryThroughSeam { get; set; }
 
+        /// <summary>The socket peer of every request; null leaves the one an earlier middleware set.</summary>
+        public string? Peer { get; set; } = "192.0.2.45";
+
         /// <summary>Lets an AsyncLocal of the test, such as AccessMetrics, reach the request pipeline.</summary>
         public bool PreserveContext { get; set; }
 
@@ -889,9 +892,10 @@ public sealed partial class SessionHttpTests
             App.Use(
                 async (http, next) =>
                 {
-                    http.Connection.RemoteIpAddress = IPAddress.Parse(
-                        "192.0.2.45"
-                    );
+                    if (Peer is not null)
+                    {
+                        http.Connection.RemoteIpAddress = IPAddress.Parse(Peer);
+                    }
                     try
                     {
                         await next(http);

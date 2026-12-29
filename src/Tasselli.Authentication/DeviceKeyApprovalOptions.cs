@@ -24,6 +24,9 @@ public sealed class DeviceKeyApprovalOptions
     public AttemptLimit BeginLimit { get; set; } =
         new(TimeSpan.FromHours(1), 20);
 
+    /// <summary>How long the begin of an approval waits for the IApproximateLocationResolver of the host, 100 milliseconds to 3 seconds; then it goes on without a location. Not used without a resolver.</summary>
+    public TimeSpan LocationTimeout { get; set; } = TimeSpan.FromSeconds(1);
+
     public bool IsValid() =>
         ValidLink(Link)
         && (Origin is null || DeviceKeyApprovalMessage.ValidOrigin(Origin))
@@ -31,7 +34,9 @@ public sealed class DeviceKeyApprovalOptions
         && Lifetime <= TimeSpan.FromMinutes(5)
         && MaximumNumberAttempts is >= 1 and <= 5
         && RetryAfterSeconds is >= 1 and <= 10
-        && PasswordCredentialOptions.ValidLimit(BeginLimit);
+        && PasswordCredentialOptions.ValidLimit(BeginLimit)
+        && LocationTimeout >= TimeSpan.FromMilliseconds(100)
+        && LocationTimeout <= TimeSpan.FromSeconds(3);
 
     // The string of the QR code and of the "Open in the app" link.
     internal string LinkTo(string approvalId) => Link + "#" + approvalId;

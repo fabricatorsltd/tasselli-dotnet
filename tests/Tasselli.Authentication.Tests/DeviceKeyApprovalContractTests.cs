@@ -177,6 +177,7 @@ public sealed class DeviceKeyApprovalContractTests
         Assert.Equal(3, defaults.MaximumNumberAttempts);
         Assert.Equal(2, defaults.RetryAfterSeconds);
         Assert.Equal(new(TimeSpan.FromHours(1), 20), defaults.BeginLimit);
+        Assert.Equal(TimeSpan.FromSeconds(1), defaults.LocationTimeout);
 
         Action<DeviceKeyApprovalOptions>[] accepted =
         [
@@ -186,6 +187,8 @@ public sealed class DeviceKeyApprovalContractTests
             options => options.MaximumNumberAttempts = 5,
             options => options.RetryAfterSeconds = 1,
             options => options.RetryAfterSeconds = 10,
+            options => options.LocationTimeout = TimeSpan.FromMilliseconds(100),
+            options => options.LocationTimeout = TimeSpan.FromSeconds(3),
         ];
         Action<DeviceKeyApprovalOptions>[] refused =
         [
@@ -195,6 +198,8 @@ public sealed class DeviceKeyApprovalContractTests
             options => options.MaximumNumberAttempts = 6,
             options => options.RetryAfterSeconds = 0,
             options => options.RetryAfterSeconds = 11,
+            options => options.LocationTimeout = TimeSpan.FromMilliseconds(99),
+            options => options.LocationTimeout = TimeSpan.FromSeconds(3.1),
             options => options.BeginLimit = new(TimeSpan.FromHours(1), 0),
             options => options.Origin = "http://app.example.com",
         ];

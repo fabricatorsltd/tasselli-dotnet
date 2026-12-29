@@ -43,7 +43,8 @@ public sealed class DeviceKeyApprovalServiceTests
                 "https://app.example.com",
                 null,
                 begun,
-                started.ExpiresAt
+                started.ExpiresAt,
+                null
             ),
             await h.OpenAsync(id)
         );
@@ -750,7 +751,12 @@ public sealed class DeviceKeyApprovalServiceTests
         Assert.Equal(
             Unavailable,
             await CodeAsync(() =>
-                native.BeginDeviceKeyApprovalStepUpAsync(null, false, default)
+                native.BeginDeviceKeyApprovalStepUpAsync(
+                    null,
+                    false,
+                    null,
+                    default
+                )
             )
         );
         Assert.Equal(
@@ -769,6 +775,7 @@ public sealed class DeviceKeyApprovalServiceTests
                     Guid.NewGuid(),
                     h.Clock.GetUtcNow().AddMinutes(5),
                     new(0, 0, 0),
+                    null,
                     null,
                     default
                 )
@@ -805,6 +812,7 @@ public sealed class DeviceKeyApprovalServiceTests
                     browser.BeginDeviceKeyApprovalStepUpAsync(
                         null,
                         false,
+                        null,
                         default
                     )
                 )
@@ -1363,6 +1371,7 @@ public sealed class DeviceKeyApprovalServiceTests
             continuation.ExpiresAt,
             continuation.Epoch,
             null,
+            h.Requester,
             default
         );
 

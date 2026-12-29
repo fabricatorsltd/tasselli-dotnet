@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -247,6 +248,81 @@ public sealed partial class SessionHttpTests
             "deviceKeyApproval",
             other.GetRawText(),
             StringComparison.Ordinal
+        );
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheAppAloneIsShownTheLocationOfTheBrowser(bool centered)
+    {
+        var resolver = new FakeLocations(
+            new ApproximateLocation("IT", "Lombardy", "Milan", 50)
+            {
+                Latitude = centered ? 45.4642 : null,
+                Longitude = centered ? 9.19 : null,
+            }
+        );
+        await using ApprovalHttp f = await ApprovalHttp.StartAsync(
+            more: services =>
+                services.AddSingleton<IApproximateLocationResolver>(resolver)
+        );
+        f.Host.Peer = "8.8.8.8";
+
+        JsonElement started = await f.BeginAsync();
+        Assert.Equal(
+            ["approvalId", "link", "number", "expiresAt", "retryAfterSeconds"],
+            Names(started)
+        );
+        await f.WaitsAsync(started, "pending");
+        JsonElement location = (await f.OpenAsync(started)).GetProperty(
+            "location"
+        );
+        // WaitsAsync names every field of the answer to a poll.
+        await f.WaitsAsync(started, "opened");
+
+        Assert.Equal(
+            centered
+                ? """{"country":"IT","region":"Lombardy","city":"Milan","radiusKilometers":50,"latitude":45.5,"longitude":9.2}"""
+                : """{"country":"IT","region":"Lombardy","city":"Milan","radiusKilometers":50,"latitude":null,"longitude":null}""",
+            location.GetRawText()
+        );
+        Assert.Equal([IPAddress.Parse("8.8.8.8")], resolver.Asked);
+    }
+
+    // The peer of every request is the public address of a BFF.
+    [Theory]
+    [InlineData(false, false, "8.8.4.4")]
+    [InlineData(true, false, null)]
+    [InlineData(true, true, "8.8.8.8")]
+    public async Task WithTheForwardingOnOnlyAnAddressTheBffVouchedForIsLookedUp(
+        bool forwarding,
+        bool authenticated,
+        string? asked
+    )
+    {
+        var resolver = new FakeLocations(
+            new ApproximateLocation("IT", null, null, 50)
+        );
+        await using ApprovalHttp f = await ApprovalHttp.StartAsync(
+            more: services =>
+                services
+                    .AddSingleton<IApproximateLocationResolver>(resolver)
+                    .AddSingleton<IStartupFilter>(
+                        new BffFilter(forwarding, authenticated)
+                    )
+        );
+        f.Host.Peer = null;
+
+        JsonElement started = await f.BeginAsync();
+        JsonElement location = (await f.OpenAsync(started)).GetProperty(
+            "location"
+        );
+
+        Assert.Equal(asked, resolver.Asked.SingleOrDefault()?.ToString());
+        Assert.Equal(
+            asked is null ? JsonValueKind.Null : JsonValueKind.Object,
+            location.ValueKind
         );
     }
 
@@ -1001,6 +1077,43 @@ public sealed partial class SessionHttpTests
         services.AddTasselliDeviceKeyApprovals(options =>
             options.Link = "https://app.example.com/approve"
         );
+    }
+
+    // A BFF at 8.8.4.4 that names 8.8.8.8 as the browser, with or without the
+    // secret that vouches for it.
+    private sealed class BffFilter(bool forwarding, bool authenticated)
+        : IStartupFilter
+    {
+        private const string Secret = "bff-secret-of-32-characters-or-more";
+
+        public Action<IApplicationBuilder> Configure(
+            Action<IApplicationBuilder> next
+        ) =>
+            app =>
+            {
+                app.Use(
+                    (http, call) =>
+                    {
+                        http.Connection.RemoteIpAddress = IPAddress.Parse(
+                            "8.8.4.4"
+                        );
+                        http.Request.Headers["X-Bff-Client-IP"] = "8.8.8.8";
+                        if (authenticated)
+                        {
+                            http.Request.Headers["X-Bff-Secret"] = Secret;
+                        }
+                        return call(http);
+                    }
+                );
+                app.UseBffClientIp(
+                    new BffClientIpOptions
+                    {
+                        TrustBffClientIpHeader = forwarding,
+                        BffClientIpSecret = forwarding ? Secret : null,
+                    }
+                );
+                next(app);
+            };
     }
 
     // A host with approvals, a browser and the ios app of one subject, whose

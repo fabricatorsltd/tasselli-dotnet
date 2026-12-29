@@ -34,6 +34,9 @@ internal sealed class LoginHost : IAsyncDisposable
     public WebApplication App { get; private set; } = null!;
     public HttpClient Client { get; private set; } = null!;
 
+    // The socket peer of every request.
+    public string Peer { get; set; } = "192.0.2.45";
+
     private LoginHost(
         Action<TasselliIdentityOptions>? identity,
         Action<IServiceCollection>? services,
@@ -310,7 +313,7 @@ internal sealed class LoginHost : IAsyncDisposable
             async (http, next) =>
             {
                 http.Connection.RemoteIpAddress = System.Net.IPAddress.Parse(
-                    "192.0.2.45"
+                    Peer
                 );
                 await next(http);
             }

@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -50,6 +51,7 @@ public static partial class IdentityEndpoints
                                     await service.BeginDeviceKeyApprovalStepUpAsync(
                                         input.ActionChallengeId,
                                         accountChange,
+                                        RequesterAddress(http),
                                         http.RequestAborted
                                     )
                                 )
@@ -140,7 +142,17 @@ public static partial class IdentityEndpoints
                                     details.Action,
                                     details.RequestedAt,
                                     details.ExpiresAt,
-                                    location = (object?)null,
+                                    location = details.Location is { } place
+                                        ? new
+                                        {
+                                            place.Country,
+                                            place.Region,
+                                            place.City,
+                                            place.RadiusKilometers,
+                                            place.Latitude,
+                                            place.Longitude,
+                                        }
+                                        : null,
                                 }
                             );
                         })
@@ -268,6 +280,7 @@ public static partial class IdentityEndpoints
                                     input.Continuation,
                                     client,
                                     http.GetClientIpPartition(),
+                                    RequesterAddress(http),
                                     http.RequestAborted
                                 )
                             )
@@ -334,6 +347,15 @@ public static partial class IdentityEndpoints
             );
         }
     }
+
+    // The address the server saw the browser at. With the BFF forwarding on
+    // and no address it vouched for, the peer is the BFF: unknown.
+    private static IPAddress? RequesterAddress(HttpContext http) =>
+        http.Features.Get<BffClientIpFeature>()
+            is { ForwardingEnabled: true, AuthenticatedAddress: null }
+        || http.GetClientIp() is not { } address
+            ? null
+            : IPAddress.Parse(address);
 
     private static object ApprovalStartedAnswer(
         DeviceKeyApprovalStarted started

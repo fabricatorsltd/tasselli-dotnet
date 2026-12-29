@@ -34,7 +34,8 @@ internal sealed record DeviceKeyApprovalDetails(
     string Origin,
     string? Action,
     DateTimeOffset RequestedAt,
-    DateTimeOffset ExpiresAt
+    DateTimeOffset ExpiresAt,
+    ApproximateLocation? Location
 )
 {
     public override string ToString() => "[device key approval details]";
@@ -84,6 +85,10 @@ internal sealed record DeviceKeyApprovalState(
     public string? ApproverKeyId { get; init; }
     public string? Message { get; init; }
 
+    // Where the browser seems to be, for the app that opens it; gone once the
+    // approval is approved or refused.
+    public ApproximateLocation? Location { get; init; }
+
     public override string ToString() => "[device key approval state]";
 }
 
@@ -97,6 +102,9 @@ internal sealed record DeviceKeyApprovalSupport(
 {
     // Apart from the signals, whose hours an entry here must never clear.
     internal DeviceKeySignalState Expired { get; init; } = new();
+
+    // The host's lookup, or null: no approval has a location then.
+    internal IApproximateLocationResolver? Locations { get; init; }
 
     // An expired row takes no write, so the process remembers which ones it
     // counted: true once per approval, however often a browser polls it.
@@ -119,5 +127,6 @@ internal sealed record DeviceKeyApprovalSupport(
             )
             {
                 Expired = registered.Expired,
+                Locations = services.GetService<IApproximateLocationResolver>(),
             };
 }

@@ -3,7 +3,7 @@ using System.Diagnostics.Metrics;
 namespace Tasselli.Authentication;
 
 // Counters of the approvals on the Authentication meter. Tags are fixed names;
-// never an approval id, a number, a key id or a subject.
+// never an approval id, a number, a key id, a subject or a location.
 internal static class DeviceKeyApprovalTelemetry
 {
     internal const string Approved = "approved";
@@ -12,6 +12,10 @@ internal static class DeviceKeyApprovalTelemetry
     internal const string Reported = "reported";
     internal const string Mismatch = "mismatch";
     internal const string Expired = "expired";
+
+    internal const string Resolved = "resolved";
+    internal const string None = "none";
+    internal const string Failed = "failed";
 
     private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
@@ -26,6 +30,15 @@ internal static class DeviceKeyApprovalTelemetry
             "tasselli.device_key_approval.outcomes",
             description: "Device key approvals by purpose and outcome: approved, redeemed, refused, reported, mismatch or expired. An approval that is approved is counted again when it is redeemed or expires; one replaced by a newer code, or never polled after it expired, has no outcome."
         );
+
+    private static readonly Counter<long> Locations =
+        Telemetry.CreateCounter<long>(
+            "tasselli.device_key_approval.location",
+            description: "Location lookups of device key approvals on a host with an IApproximateLocationResolver, by outcome: resolved, none (no public address of the browser, or no location for it) or failed (an exception, a timeout or an invalid value)."
+        );
+
+    internal static void Located(string outcome) =>
+        Locations.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
 
     internal static void Requested(DeviceKeyApprovalPurpose purpose) =>
         Requests.Add(1, Purpose(purpose));
