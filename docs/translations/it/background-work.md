@@ -1060,12 +1060,14 @@ calendario, un evento o un database.
 | `tasselli.calendars.calls` | counter | `provider` | Chiamate di lettura dei calendari per una connessione nota |
 | `tasselli.calendars.events` | counter | `provider` | Eventi restituiti dalle finestre lette |
 | `tasselli.calendars.failures` | counter | `provider`, `failure` | Chiamate di lettura dei calendari fallite, per nome di `CalendarFailure` |
+| `tasselli.calendars.publish_calls` | counter | `provider` | Chiamate di pubblicazione nei calendari per una connessione nota |
+| `tasselli.calendars.publish_failures` | counter | `provider`, `failure` | Chiamate di pubblicazione fallite, per nome di `CalendarFailure` |
 | `tasselli.calendars.flows` | counter | `provider`, `outcome` | Flussi che collegano i calendari |
 | `tasselli.calendars.renewals` | counter | `provider`, `outcome` | Rinnovi dei calendari collegati |
 | `tasselli.calendars.consents_ended` | counter | `provider` | Consensi che un rinnovo ha trovato terminati |
 | `tasselli.calendars.revocations` | counter | `provider`, `outcome` | Tentativi di chiudere presso il provider il consenso di calendari scollegati |
 
-Gli strumenti di lettura hanno in `provider` il nome di `CalendarProvider`, gli altri l'id
+Gli strumenti di lettura e pubblicazione hanno in `provider` il nome di `CalendarProvider`, gli altri l'id
 del tuo provider. `AddTasselliObservability` sottoscrive il meter; un host con una propria
 configurazione OpenTelemetry aggiunge `AddMeter("Tasselli.Calendars")`.
 

@@ -94,6 +94,7 @@ scopes**, select them or paste them under **Manually add scopes**, press **Updat
 | Sign-in | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/userinfo.profile` |
 | Mailboxes | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/gmail.send` |
 | Calendars | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/calendar.events.readonly`, `https://www.googleapis.com/auth/calendar.calendarlist.readonly` |
+| Calendars, to publish | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/calendar.app.created`; with reading, add it to the row above |
 
 The first two of Google's long names are what Tasselli asks for as `email` and `profile`.
 
@@ -171,6 +172,7 @@ permissions**:
 | Mailboxes, to read them too | Also `Mail.Read` |
 | [Shared mailboxes](doc:connecting-mailboxes#connect-a-shared-mailbox) | Also `Mail.Send.Shared`, and as needed `Mail.ReadWrite.Shared` and `Mail.Read.Shared` |
 | Calendars | `openid`, `profile`, `offline_access`, `User.Read`, `Calendars.Read` |
+| Calendars, to publish | `openid`, `profile`, `offline_access`, `User.Read`, `Calendars.ReadWrite` |
 
 Choose **Delegated**, not **Application**: `Mail.Send` as an application permission can
 send from every mailbox of the directory. For a shared mailbox without a person, limit
@@ -178,8 +180,8 @@ the application to it with
 [RBAC for Applications](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications).
 `Mail.ReadWrite` is for messages with more than about 2 MB of files; see
 [what the others have to do](doc:connecting-mailboxes#register-at-microsoft).
-For `Calendars.Read`, an administrator has to approve with the recommended settings of
-Microsoft: see [calendars](doc:connecting-calendars#register-at-microsoft).
+For `Calendars.Read` and `Calendars.ReadWrite`, an administrator has to approve with the
+recommended settings of Microsoft: see [calendars](doc:connecting-calendars#register-at-microsoft).
 
 ### Approve it
 

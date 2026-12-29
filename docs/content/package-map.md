@@ -103,9 +103,9 @@ with `app.UseRateLimiter()` in the host.
 
 | Package | Layer | What it does | What protects it | Uses |
 | --- | --- | --- | --- | --- |
-| `Calendars` | Core | Checks who may read which calendar, then reads it. | No route of its own. A calendar that you did not allow is refused before any call. | `Application` |
-| `Calendars.Google` | Core | Reads Google Calendar. | Calls only the official address of Google. | `Calendars` |
-| `Calendars.MicrosoftGraph` | Core | Reads the calendars of Microsoft 365. | Calls only the official address of Microsoft. | `Calendars` |
+| `Calendars` | Core | Checks who may read or publish, then does it. | No route of its own. A calendar that you did not allow is not read, and it writes only to the calendar it created. | `Application` |
+| `Calendars.Google` | Core | Reads Google Calendar, and writes into a calendar of its own. | Calls only the official address of Google. | `Calendars` |
+| `Calendars.MicrosoftGraph` | Core | Reads the calendars of Microsoft 365, and writes into one of its own. | Calls only the official address of Microsoft. | `Calendars` |
 
 ### Agents (MCP)
 

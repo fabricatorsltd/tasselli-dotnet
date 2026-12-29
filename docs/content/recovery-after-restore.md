@@ -276,7 +276,8 @@ The price:
   connected again, and those changed to small messages or to sending only have the
   larger permission again. The report says what to check before you start the processes;
 - [calendar connections](doc:connecting-calendars#after-a-restore) disconnected after it
-  are connected again and can be read.
+  are connected again and can be read, and published to;
+- the calendars that Tasselli created are remembered as at the restore point.
 
 When erased people may be back, the report says so before the steps, their
 mailboxes and calendars included. It lists what you then have to check by hand, also when a later
@@ -636,7 +637,7 @@ the participants again.
 | Security alerts | Sent again | Tell your security team |
 | Provider grants | Kept | Those waiting for revocation, and usually those `unbound`, are revoked at the provider soon after the start; that person consents again |
 | Consents of connected mailboxes | Kept; those the history names are ended | Without a history, [disconnected mailboxes are connected again](doc:connecting-mailboxes#after-a-restore) |
-| Consents of connected calendars | Kept; those the history names are ended | Without a history, [disconnected calendars are connected again](doc:connecting-calendars#after-a-restore) |
+| Consents of connected calendars, and the calendars created for them | Kept; consents that the history names are ended | Without a history, [disconnected calendars are connected again](doc:connecting-calendars#after-a-restore) |
 | Decoy registry | Kept | Compare it with its export |
 | Audit chains | Continue from the restored head, with one `recovery.completed` event | A later checkpoint kept elsewhere is reported as `Truncated`, or `CheckpointMismatch` once the chain has grown past it. That is correct |
 | Audit verifications that waited | Kept | They start again or expire |
@@ -696,7 +697,8 @@ history. It needs no production keys. It:
 - ends all outgoing work, whatever its date;
 - disables every webhook subscription;
 - deletes the provider grants, and the consents and waiting revocations of
-  connected mailboxes and calendars, without calling a provider or reading a token;
+  connected mailboxes and calendars, without calling a provider or reading a token, and
+  forgets the calendars that Tasselli created;
 - deletes the decoy registry;
 - ends sessions and links;
 - runs your `Product` steps and records itself in the audit trail;
@@ -972,6 +974,8 @@ The report repeats the first part of this list. Check what matters to you.
   [calendars](doc:connecting-calendars#after-a-restore) connected after the restore point
   is lost here and still valid at the provider.
 - Which calendars may be read is as it was at the restore point.
+- A calendar that Tasselli created after the restore point is unknown here and stays at
+  the provider. So do the events published after it.
 - Mail and events created after the restore point are gone, with their
   deduplication markers. What your product creates again has new ids.
 - What your own tables and your other systems did in the meantime.

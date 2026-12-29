@@ -94,6 +94,7 @@ scopes**, selezionali o incollali in **Manually add scopes**, premi **Update** e
 | Accesso | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/userinfo.profile` |
 | Caselle | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/gmail.send` |
 | Calendari | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/calendar.events.readonly`, `https://www.googleapis.com/auth/calendar.calendarlist.readonly` |
+| Calendari, per pubblicare | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/calendar.app.created`; con la lettura, aggiungilo alla riga sopra |
 
 I primi due nomi lunghi di Google sono ciò che Tasselli chiede come `email` e `profile`.
 
@@ -173,6 +174,7 @@ permissions**:
 | Caselle, anche per leggerle | Anche `Mail.Read` |
 | [Caselle condivise](doc:connecting-mailboxes#connect-a-shared-mailbox) | Anche `Mail.Send.Shared`, e se servono `Mail.ReadWrite.Shared` e `Mail.Read.Shared` |
 | Calendari | `openid`, `profile`, `offline_access`, `User.Read`, `Calendars.Read` |
+| Calendari, per pubblicare | `openid`, `profile`, `offline_access`, `User.Read`, `Calendars.ReadWrite` |
 
 Scegli **Delegated**, non **Application**: `Mail.Send` come permesso dell'applicazione può
 inviare da ogni casella della directory. Per una casella condivisa senza una persona,
@@ -180,7 +182,7 @@ limita l'applicazione a quella con
 [RBAC for Applications](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications).
 `Mail.ReadWrite` serve ai messaggi con più di circa 2 MB di file; vedi
 [cosa devono fare gli altri](doc:connecting-mailboxes#register-at-microsoft).
-Per `Calendars.Read`, con le impostazioni consigliate da Microsoft deve approvare un
+Per `Calendars.Read` e `Calendars.ReadWrite`, con le impostazioni consigliate da Microsoft deve approvare un
 amministratore: vedi [i calendari](doc:connecting-calendars#register-at-microsoft).
 
 ### Approvarla

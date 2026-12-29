@@ -3,15 +3,18 @@
 ## Unreleased
 
 - Una persona che ha fatto l'accesso può collegare con il consenso i propri calendari
-  Google o Microsoft 365, e l'applicazione li legge: `AddTasselliCalendarProviders`,
-  `AddTasselliCalendarConsent<TCompletion>`, `ICalendarReader` e un
-  `ICalendarConnectionAuthority` dell'host, che limita anche i calendari leggibili.
-  Nessun calendario viene mai modificato. La guida è `connecting-calendars`.
+  Google o Microsoft 365. L'applicazione li legge, pubblica eventi in un calendario che
+  Tasselli crea per la connessione, o tutte e due le cose:
+  `AddTasselliCalendarProviders`, `AddTasselliCalendarConsent<TCompletion>`,
+  `ICalendarReader`, `AddTasselliCalendarPublishing` con `ICalendarPublisher` e un
+  `ICalendarConnectionAuthority` dell'host, che limita anche i calendari leggibili. La
+  pubblicazione non tocca nessun altro calendario. La guida è `connecting-calendars`.
 - Aggiunge i pacchetti `Tasselli.Calendars`, `Tasselli.Calendars.Google` e
   `Tasselli.Calendars.MicrosoftGraph`.
 - `AddTasselliCalendarGrants<TContext>` con `ApplyTasselliCalendarGrants` aggiunge le
-  tabelle `calendar_grants` e `calendar_revocations`, con cancellazione e recupero dopo
-  un ripristino (`CalendarDisconnected`). Serve una migrazione solo a un host che le usa.
+  tabelle `calendar_grants`, `calendar_revocations` e `calendar_publications`, con
+  cancellazione e recupero dopo un ripristino (`CalendarDisconnected`). Serve una
+  migrazione solo a un host che le usa.
 - L'avvio rifiuta un provider di calendari con il client id di un provider di caselle, o
   dello stesso progetto Google Cloud, nello stesso processo.
 

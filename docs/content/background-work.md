@@ -1004,14 +1004,16 @@ calendar, an event or a database.
 | `tasselli.calendars.calls` | counter | `provider` | Calendar reading calls for a known connection |
 | `tasselli.calendars.events` | counter | `provider` | Events returned by the windows read |
 | `tasselli.calendars.failures` | counter | `provider`, `failure` | Calendar reading calls that failed, by `CalendarFailure` name |
+| `tasselli.calendars.publish_calls` | counter | `provider` | Calendar publishing calls for a known connection |
+| `tasselli.calendars.publish_failures` | counter | `provider`, `failure` | Calendar publishing calls that failed, by `CalendarFailure` name |
 | `tasselli.calendars.flows` | counter | `provider`, `outcome` | Flows that connect calendars |
 | `tasselli.calendars.renewals` | counter | `provider`, `outcome` | Renewals of connected calendars |
 | `tasselli.calendars.consents_ended` | counter | `provider` | Consents that a renewal found ended |
 | `tasselli.calendars.revocations` | counter | `provider`, `outcome` | Tries to end the consent of disconnected calendars at their provider |
 
-The reading instruments tag `provider` with the `CalendarProvider` name, the others
-with the id of your provider. `AddTasselliObservability` subscribes the meter; a host
-with its own OpenTelemetry setup adds `AddMeter("Tasselli.Calendars")`.
+The instruments of reading and publishing tag `provider` with the `CalendarProvider`
+name, the others with the id of your provider. `AddTasselliObservability` subscribes the
+meter; a host with its own OpenTelemetry setup adds `AddMeter("Tasselli.Calendars")`.
 
 The background pass of `AddTasselliCalendarGrants` runs on each node, at start and
 every five minutes. It revokes the consents of disconnected calendars and renews those

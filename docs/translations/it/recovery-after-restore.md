@@ -282,7 +282,8 @@ perso. Il prezzo:
   nuovo collegate, e quelle passate ai messaggi piccoli o al solo invio hanno di nuovo il
   permesso più ampio. Il report dice cosa controllare prima di avviare i processi;
 - le [connessioni di calendari](doc:connecting-calendars#after-a-restore) scollegate dopo
-  sono di nuovo collegate e possono essere lette.
+  sono di nuovo collegate e possono essere lette, e da lì si può pubblicare;
+- i calendari creati da Tasselli sono ricordati come al punto di ripristino.
 
 Quando possono essere tornate persone cancellate, il report lo dice prima dei
 passi, caselle e calendari compresi. Elenca ciò che poi devi controllare a mano, anche quando un
@@ -647,7 +648,7 @@ password casuale ed esegue di nuovo i partecipanti.
 | Alert di sicurezza | Inviati di nuovo | Avvisa il tuo team di sicurezza |
 | Grant dei provider | Conservati | Quelli in attesa di revoca, e di solito quelli `unbound`, vengono revocati presso il provider poco dopo l'avvio; la persona dà di nuovo il consenso |
 | Consensi delle caselle collegate | Conservati; quelli indicati dalla history vengono chiusi | Senza history, [le caselle scollegate sono di nuovo collegate](doc:connecting-mailboxes#after-a-restore) |
-| Consensi dei calendari collegati | Conservati; quelli indicati dalla history vengono chiusi | Senza history, [i calendari scollegati sono di nuovo collegati](doc:connecting-calendars#after-a-restore) |
+| Consensi dei calendari collegati, e i calendari creati per loro | Conservati; i consensi indicati dalla history vengono chiusi | Senza history, [i calendari scollegati sono di nuovo collegati](doc:connecting-calendars#after-a-restore) |
 | Registro dei decoy | Conservato | Confrontalo con il suo export |
 | Catene di audit | Proseguono dalla testa ripristinata, con un evento `recovery.completed` | Un checkpoint successivo tenuto altrove è segnalato come `Truncated`, o `CheckpointMismatch` quando la catena lo ha superato. È corretto |
 | Verifiche di audit in attesa | Conservate | Ripartono o scadono |
@@ -709,7 +710,8 @@ legge la history. Non servono le chiavi di produzione. La copia:
 - chiude tutto il lavoro in uscita, qualunque sia la data;
 - disabilita ogni sottoscrizione webhook;
 - elimina i grant dei provider, e i consensi e le revoche in attesa delle caselle
-  collegate e dei calendari collegati, senza chiamare un provider né leggere un token;
+  collegate e dei calendari collegati, senza chiamare un provider né leggere un token, e
+  dimentica i calendari creati da Tasselli;
 - elimina il registro dei decoy;
 - chiude sessioni e link;
 - esegue i tuoi passi `Product` e si registra nell'audit trail;
@@ -994,6 +996,8 @@ Il report ripete la prima parte di questo elenco. Controlla ciò che ti riguarda
   [calendari](doc:connecting-calendars#after-a-restore) collegati dopo il punto di
   ripristino qui è perso, e presso il provider è ancora valido.
 - I calendari che si possono leggere sono quelli del punto di ripristino.
+- Un calendario creato da Tasselli dopo il punto di ripristino qui è sconosciuto e resta
+  presso il provider. Così anche gli eventi pubblicati dopo.
 - Posta ed eventi creati dopo il punto di ripristino sono spariti, con i loro
   marcatori di deduplicazione. Ciò che il tuo prodotto ricrea ha id nuovi.
 - Ciò che le tue tabelle e i tuoi altri sistemi hanno fatto nel frattempo.

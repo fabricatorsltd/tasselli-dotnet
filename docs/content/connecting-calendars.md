@@ -1,9 +1,10 @@
 # Connect and read a person's calendar
 
 A signed-in person connects their own Microsoft 365 or Google account: they pick the
-account at the provider and agree, and your application reads their calendars. Tasselli
-runs the flow, seals the refresh token, renews it, reads the events and removes the token
-on disconnect. It never creates, changes or deletes anything in a calendar.
+account at the provider and agree, and your application reads their calendars, publishes
+events into a calendar that it creates there, or both. Tasselli runs the flow, seals the
+refresh token, renews it, reads and writes the events and removes the token on disconnect.
+Reading changes nothing. Publishing touches only the calendar that Tasselli created.
 
 You keep the list of connections, the screens, the routes, your copy of the events and
 the decision of who may connect or read one. Everything is opt-in: a host that calls none
@@ -17,8 +18,8 @@ you promise this to anyone.
 | Package | For |
 | --- | --- |
 | `Tasselli.Authentication.OpenIdConnect` | The providers, the flow and the renewal |
-| `Tasselli.Calendars` | Reading, and the access tokens of connected calendars |
-| `Tasselli.Calendars.Google`, `Tasselli.Calendars.MicrosoftGraph` | The reader of each provider; add the ones you use |
+| `Tasselli.Calendars` | Reading, publishing, and the access tokens of connected calendars |
+| `Tasselli.Calendars.Google`, `Tasselli.Calendars.MicrosoftGraph` | The reader and writer of each provider; add the ones you use |
 | `Tasselli.Infrastructure` | Storing consents, with EF Core |
 | `Tasselli.Authentication.EntityFrameworkCore` | The one-time intent store |
 
@@ -49,7 +50,12 @@ the client id of a sign-in provider or of a mailbox provider of the same process
    the id of your provider.
 3. Create a client secret.
 4. Add the delegated Microsoft Graph permissions `openid`, `profile`, `offline_access`,
-   `User.Read` and `Calendars.Read`.
+   `User.Read` and `Calendars.Read`. To publish, add `Calendars.ReadWrite` in place of
+   `Calendars.Read`.
+
+Microsoft has no permission for one calendar only. With `Calendars.ReadWrite` an
+administrator approves writing to every calendar of the person, and Tasselli is what keeps
+to the one it created.
 
 **Expect that an administrator of each customer has to approve.** The
 [recommended consent policy of Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/manage-app-consent-policies#microsoft-recommended-current-settings)
@@ -69,7 +75,11 @@ it does not compare the project of your sign-in: check those yourself.
 1. Enable the Google Calendar API.
 2. Configure the consent screen with the scopes `openid`, `email`,
    `https://www.googleapis.com/auth/calendar.events.readonly` and
-   `https://www.googleapis.com/auth/calendar.calendarlist.readonly`.
+   `https://www.googleapis.com/auth/calendar.calendarlist.readonly`. To publish, add
+   `https://www.googleapis.com/auth/calendar.app.created`; an application that only
+   publishes needs this one and not the two before. Google itself limits it to the
+   calendars that your application created. On 29 December 2026 the console listed it
+   among the non-sensitive scopes.
 3. Create an OAuth client of type web application with the redirect URI
    `https://app.example.com/auth/oidc/callback/google-calendar`.
 4. Publish the project and ask for verification, as for
@@ -122,7 +132,8 @@ connect calendars needs no migration.
 ```csharp
 protected override void OnModelCreating(ModelBuilder modelBuilder)
 {
-    modelBuilder.ApplyTasselliCalendarGrants(); // calendar_grants, calendar_revocations
+    // calendar_grants, calendar_revocations, calendar_publications
+    modelBuilder.ApplyTasselliCalendarGrants();
     modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
     modelBuilder.Entity<CalendarAccount>().Property(c => c.Revision).IsConcurrencyToken();
 }
@@ -159,7 +170,8 @@ public sealed class CalendarAccount
 ### The authority
 
 Your `ICalendarConnectionAuthority` decides at every call whether a connection may be
-read, and which calendars. A stored consent alone reads nothing.
+read or published to, and which calendars may be read. A stored consent alone does
+nothing.
 
 ```csharp
 public sealed class CalendarAuthority(IDbContextFactory<AppDb> databases)
@@ -187,8 +199,8 @@ public sealed class CalendarAuthority(IDbContextFactory<AppDb> databases)
 - **Never go back with the revision.** A row created again under the id of an old one
   has to start above the old revision. Until then the calls fail with `Unavailable` on
   every node that knew it.
-- The sample allows both capabilities. To keep the list of calendars for the settings
-  page, answer by `capability`.
+- The sample allows reading only. To publish, add `CalendarCapability.Publish` to what it
+  returns. To keep the list of calendars for the settings page, answer by `capability`.
 - **`AccountId` is required.** Without it, or with another account than the one of the
   consent, the call fails with `InvalidConfiguration`.
 - **Keep returning a connection whose consent ended.** The call then fails with
@@ -222,8 +234,11 @@ app.MapPost("/calendars/finish",
 ```
 
 `BeginAsync` wants a recent sign-in by your step-up policy, and refuses an impersonation
-session. The capabilities are `Read` and `ListCalendars` together. The return path is a
-local path without a query.
+session. The return path is a local path without a query.
+
+Ask for `Read | ListCalendars`, for `Publish`, or for all three. A later consent replaces
+what the one before covered, so to add publishing to a connection that reads, ask for all
+three.
 
 The page calls both routes with `fetch`, as in
 [the page of mailboxes](doc:connecting-mailboxes#the-page). The person comes back with one
@@ -239,7 +254,7 @@ The finish answers `{ "calendar": "..." }`:
 
 | Answer | Meaning | What the page does |
 | --- | --- | --- |
-| `connected` | Saved | Asks which calendars to read |
+| `connected` | Saved | Asks which calendars to read, or creates the calendar to publish into |
 | `missing-permission` | The person left out a permission | Explains it and offers to connect again |
 | `other-account` | The connection has a consent of another account | Says to use the same account, or to disconnect first |
 | `try-again` | Access to this account is being ended, or Microsoft did not answer about it | Waits up to two minutes and offers to connect again |
@@ -373,23 +388,117 @@ Guests, descriptions and links of online meetings are not returned. Titles and l
 are cleaned and cut at 1,024 characters. They come from whoever wrote the invitation:
 encode them on your page.
 
+## Publish events to a calendar of its own
+
+Your application can put events, such as bookings or shifts, into a calendar that Tasselli
+creates in the person's account. No call takes the id of a calendar, so none can reach
+another one. Register this beside the calls above, in every process that publishes:
+
+```csharp
+builder.Services.AddTasselliCalendarPublishing();
+```
+
+The consent and your authority both have to include `CalendarCapability.Publish`. Then
+`ICalendarPublisher` has four calls:
+
+```csharp
+// Once, when the person asks for the calendar.
+string calendarId = await publisher.CreateCalendarAsync(
+    account.Id, databaseIndex: null, "Example bookings", ct);
+
+// Creates the event with this key, or makes it as given here.
+await publisher.PutAsync(account.Id, databaseIndex: null,
+    new PublishedEvent($"booking-{booking.Id}", booking.Title,
+        CalendarTime.At(booking.Start), CalendarTime.At(booking.End))
+    {
+        Location = booking.Room,
+    }, ct);
+
+await publisher.RemoveAsync(account.Id, databaseIndex: null, $"booking-{booking.Id}", ct);
+
+// Deletes the calendar with all its events.
+await publisher.DeleteCalendarAsync(account.Id, databaseIndex: null, ct);
+```
+
+### Keys and repeats
+
+A key is your own name for an event, 1 to 200 characters on one line, case-sensitive. It
+is not sent to the provider. The same key is the same event.
+
+- `PutAsync` and `RemoveAsync` can be repeated without making a second event, so repeat one
+  that failed. `RemoveAsync` succeeds also when the event or the calendar is already gone.
+- Of two different puts of one key at once, the last wins. Send the current state and not
+  a change to it, from an outbox or a job rather than inside the request.
+
+### What an event holds
+
+| Field | Limits |
+| --- | --- |
+| `Title` | 1 to 1,024 characters on one line |
+| `Description` | Plain text, at most 8,192 characters |
+| `Location` | At most 1,024 characters on one line |
+| `Start`, `End` | Both moments, written in whole seconds, or both whole days; at most 366 days apart. `End` is not included: for a whole day it is at least the day after |
+| `Availability` | `Busy` by default; `Unknown` is refused |
+| `IsPrivate` | Marks the event as private at the provider |
+
+A value outside these limits throws `ArgumentException`. There are no guests, no
+reminders and no recurrence: publish each occurrence with its own key.
+
+| `Availability` | At Microsoft | At Google |
+| --- | --- | --- |
+| `Free` | Free | Free |
+| `Tentative` | Tentative | Busy |
+| `Busy` | Busy | Busy |
+| `OutOfOffice` | Out of office | Busy |
+| `WorkingElsewhere` | Working elsewhere | Free |
+
+### What the person can do
+
+- **Your application wins.** What the person changed in these fields, a removed event
+  included, is written again at the next put. A series they made of it ends.
+- At Microsoft, an event they moved to another calendar is theirs: the next put writes a
+  new one. Guests they invited stay, and a later put or remove can make Microsoft write to
+  them.
+- **They can delete the calendar.** `PutAsync` then answers `CalendarNotFound`, as it does
+  before the calendar is created. Offer to create it again, never do it unasked, and then
+  publish every event again. Google notices with a delay: for a while a put can succeed,
+  and `CreateCalendarAsync` can still return the old calendar.
+
+### Create the calendar
+
+- The name is 1 to 200 characters on one line. A call while the calendar is there returns
+  its id and leaves the name as it is.
+- At Microsoft, a name that the account already uses answers `NameTaken`.
+- `Conflict` means that another call is creating the calendar, or that a creation got no
+  answer less than two minutes ago. Wait and call again. Such a creation can leave one
+  extra empty calendar, and at Microsoft the next try can then answer `NameTaken`.
+- A host that also reads should leave this calendar out of the choice, by the returned id,
+  or it reads its own events back.
+
+Google allows 600 calls a minute for a person, and can limit writes to one calendar that
+follow each other quickly. A new event takes two calls. You get `Throttled`, with
+`RetryAfter` when it is set.
+
 ## When a call fails
 
-Both calls throw `CalendarException`. The message names the failure only.
+Reading and publishing throw `CalendarException`. The message names the failure only.
 
 | `Failure` | Meaning | What to do |
 | --- | --- | --- |
 | `Unavailable` | The provider, the network or your store did not answer, the call took over 60 seconds, or your snapshot of the connection is older than one already used | Try again later |
 | `Throttled` | The provider asks to wait, or every slot of the token cache is busy | Wait `RetryAfter` when it is set |
-| `AuthenticationRequired` | The consent is missing or ended, or `AddTasselliCalendarTokens` is not registered | Ask the person to connect again |
+| `AuthenticationRequired` | The consent is missing, ended or does not cover the call, or `AddTasselliCalendarTokens` is not registered | Ask the person to connect again |
 | `AccessDenied` | Your authority returned nothing, the calendar is not in `ReadableCalendars`, or the provider refused | Check the connection and the choice |
-| `CalendarNotFound` | The account has no such calendar, or no longer | Take it out of the choice |
-| `InvalidConfiguration` | A wrong client secret, a missing or wrong `AccountId`, or no reader registered for the provider of the connection | Fix the host |
+| `CalendarNotFound` | The account has no such calendar, or no longer. When publishing, also not created yet | Take it out of the choice; when publishing, offer to create it |
+| `InvalidConfiguration` | A wrong client secret, a missing or wrong `AccountId`, or the provider of the connection is not registered | Fix the host |
 | `Rejected` | The provider refused the request or gave an answer that cannot be read | Look at `StatusCode`; try later |
+| `NameTaken` | Microsoft: the account has a calendar with this name | Choose another name |
+| `Conflict` | Someone else is changing the same calendar or event now | Try again; a creation can need two minutes |
 
 A node keeps access tokens in memory. After an erasure, or after a consent ended on another
 node, **a token already held can work until it expires, about an hour.** Until then only
-your authority stops the reading: disable the connection or raise its revision.
+your authority stops the reading and the publishing: disable the connection or raise its
+revision.
 
 ## When a consent ends
 
@@ -438,6 +547,12 @@ await grants.DisconnectAsync(account.Id, db, cancellationToken: ct); // ICalenda
 await db.SaveChangesAsync(ct);
 ```
 
+The calendar that Tasselli created stays with the person, events included. If you promise
+otherwise, call `DeleteCalendarAsync` before `Disable` and the disconnect, while the
+consent works and your authority still allows `Publish`. After a consent ended, only the
+person can delete it. The same account finds its calendar again when it reconnects the
+same connection.
+
 A token renewal that lands in between fails the save with `DbUpdateConcurrencyException`:
 run the whole operation again. If you keep a
 [recovery history](doc:connecting-calendars#after-a-restore), write the event first.
@@ -455,7 +570,8 @@ Your copy of the events is yours: delete it here if that is what you promise.
 - **Background pass.** `AddTasselliCalendarGrants` runs it on each node, at start and every
   five minutes: due revocations, unused consents, finished rows.
 - **Workers.** A process without a web server registers the same services, without the
-  intent store and the consent flow. It needs the same database and the same keys.
+  intent store and the consent flow. It needs the same database and the same keys. One
+  that publishes calls `AddTasselliCalendarPublishing` too.
 - **Tenant databases.** Pass the router's index as `DatabaseIndex` of the request and of
   every call, open that database in your completion and your authority, and set it on the
   connection. Decide on a router before anyone connects, as for
@@ -463,12 +579,15 @@ Your copy of the events is yours: delete it here if that is what you promise.
 - **Erasure.** The participant `tasselli.calendar-grants` ends every consent the person
   gave (see [subject erasure](doc:subject-erasure)). Run the erasure again while it reports
   `Partial`. Disable their connections or raise the revision, and delete your copy of their
-  events.
+  events. It also forgets their calendars in `calendar_publications`, but the calendars
+  stay at the provider: if you promise to remove them, call `DeleteCalendarAsync` before
+  the erasure and before you make the person unknown.
 - **Metrics** are on the meter `Tasselli.Calendars`, which `AddTasselliObservability`
   subscribes. The list is in [background work](doc:background-work#calendar-meter).
 - **Your own store.** Implement `ICalendarGrantStore` instead of
   `AddTasselliCalendarGrants`, and renew and revoke with `CalendarGrants`. The background
-  pass, the erasure and the recovery step are then yours.
+  pass, the erasure and the recovery step are then yours. To publish, implement
+  `ICalendarPublicationStore` too, and delete its entry when you erase the person.
 
 ## After a restore
 
@@ -479,15 +598,22 @@ named consents, and the background pass revokes them after the hosts start. Your
 went back too: disable the disconnected ones in a step of your own at the `Product` stage.
 
 Without a history, **a calendar disconnected after the backup is connected again** and can
-be read as soon as the hosts start. Before you start them, compare your list of
+be read, and published to, as soon as the hosts start. Before you start them, compare your list of
 connections with what you know, then disable and disconnect those that should not be there.
 
 The chosen calendars are as they were at the restore point, and no event of the history says
 they changed. A consent given after the backup is lost here and still valid at the provider.
 
+What Tasselli remembers about its calendars went back too. A calendar created after the
+restore point is unknown, and one created again after it is still the old one in the
+table: publishing answers `CalendarNotFound` or goes into the old calendar. Events written
+after the restore point are still at the provider.
+
 If the keys that seal the consents are lost, follow the steps for
 [mailboxes](doc:connecting-mailboxes#when-the-keys-are-lost) with the step
-`calendar-grants` and the tables `calendar_grants` and `calendar_revocations`.
+`calendar-grants` and the tables `calendar_grants` and `calendar_revocations`. Tasselli
+empties `calendar_publications` itself when it makes the new key. The calendars stay at the
+provider, so creating one makes another, or answers `NameTaken` at Microsoft.
 
 ## What has not been tried
 
@@ -497,10 +623,12 @@ organization that owns the application. The read covered 240 days of every calen
 list, with series, whole days, private and declined events, and more than one page of
 events at Microsoft.
 
+TODO-TRIAL: publishing with real accounts.
+
 Not tried yet. Try these in your own tenant and project:
 
 - a customer that is another organization, and what an administrator sees there;
-- at Microsoft, a calendar that a colleague shared: the consent asks only for
+- at Microsoft, a calendar that a colleague shared: a consent to read asks only for
   `Calendars.Read`, so it may be listed and then refused when read;
 - a permission that the person leaves out on the page of Google;
 - a Google window with more than one page of events;

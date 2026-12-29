@@ -105,9 +105,9 @@ indicato su una rotta funziona solo con `app.UseRateLimiter()` nell'host.
 
 | Pacchetto | Livello | Che cosa fa | Che cosa lo protegge | Usa |
 | --- | --- | --- | --- | --- |
-| `Calendars` | Logica | Controlla chi può leggere quale calendario, poi lo legge. | Nessuna rotta propria. Un calendario che non hai permesso è rifiutato prima di ogni chiamata. | `Application` |
-| `Calendars.Google` | Logica | Legge Google Calendar. | Chiama solo l'indirizzo ufficiale di Google. | `Calendars` |
-| `Calendars.MicrosoftGraph` | Logica | Legge i calendari di Microsoft 365. | Chiama solo l'indirizzo ufficiale di Microsoft. | `Calendars` |
+| `Calendars` | Logica | Controlla chi può leggere o pubblicare, poi lo fa. | Nessuna rotta propria. Un calendario che non hai permesso non viene letto, e scrive solo nel calendario che ha creato. | `Application` |
+| `Calendars.Google` | Logica | Legge Google Calendar, e scrive in un calendario dedicato. | Chiama solo l'indirizzo ufficiale di Google. | `Calendars` |
+| `Calendars.MicrosoftGraph` | Logica | Legge i calendari di Microsoft 365, e scrive in uno dedicato. | Chiama solo l'indirizzo ufficiale di Microsoft. | `Calendars` |
 
 ### Agenti (MCP)
 

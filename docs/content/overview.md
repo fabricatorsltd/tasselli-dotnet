@@ -13,7 +13,7 @@ your customer directory, tenant membership, database migrations or frontend.
 - Outgoing email: [configure SMTP, Microsoft 365 or Google Workspace](doc:mail-setup).
 - Google Cloud and Microsoft Entra ID: [create the applications](doc:provider-applications).
 - A person's mailbox: [connect Microsoft 365 or Gmail by consent](doc:connecting-mailboxes).
-- A person's calendar: [connect Google or Microsoft 365 and read events](doc:connecting-calendars).
+- A person's calendar: [connect Google or Microsoft 365, read events and publish your own](doc:connecting-calendars).
 - Incoming email: [read a connected mailbox](doc:reading-mailboxes) of Microsoft 365 or over IMAP.
 - Security reviewer: [record where sign-ins come from](doc:access-context).
 - Compliance reviewer: [keep a tamper-evident audit trail](doc:audit-trail).

@@ -733,7 +733,7 @@
     {
       "id": "connecting-calendars",
       "title": "Connect and read a person's calendar",
-      "summary": "Let people connect Google or Microsoft 365 calendars by consent and read their events: registration, choice of calendars, windows, failures and recovery.",
+      "summary": "Let people connect Google or Microsoft 365 calendars by consent, read their events and publish your own: registration, choice of calendars, windows, failures and recovery.",
       "group": "Integrations",
       "kind": "guide",
       "status": "released",
