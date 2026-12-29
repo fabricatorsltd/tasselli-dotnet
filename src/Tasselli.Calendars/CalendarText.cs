@@ -14,6 +14,14 @@ internal static class CalendarText
         && value.Length <= MaximumIdLength
         && !value.Any(char.IsControl);
 
+    public static void RequireConnectionId(string connectionId)
+    {
+        if (!IsId(connectionId) || connectionId.Length > 200)
+        {
+            throw new ArgumentException("Invalid connection selector.");
+        }
+    }
+
     /// <summary>One line without control and direction characters; null when nothing is left.</summary>
     public static string? Line(string? value, int maximum)
     {

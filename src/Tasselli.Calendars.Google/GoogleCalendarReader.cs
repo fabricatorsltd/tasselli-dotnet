@@ -9,8 +9,6 @@ namespace Tasselli.Calendars.Google;
 internal sealed class GoogleCalendarReader(CalendarHttp http)
     : ICalendarProviderReader
 {
-    private const string Root = "https://www.googleapis.com/calendar/v3/";
-
     // Bounds on what a server can make one call do.
     private const int MaximumCalendarPages = 100;
     private const int MaximumEventPages = 500;
@@ -34,7 +32,7 @@ internal sealed class GoogleCalendarReader(CalendarHttp http)
     {
         List<CalendarInfo> calendars = [];
         bool whole = await PagesAsync(
-            Root
+            GoogleCalendarApi.Root
                 + "users/me/calendarList?maxResults=250&fields="
                 + Uri.EscapeDataString(CalendarFields),
             "calendar#calendarList",
@@ -59,14 +57,13 @@ internal sealed class GoogleCalendarReader(CalendarHttp http)
         CancellationToken cancellationToken
     )
     {
-        // Escaping leaves points, and these two would change the path.
-        if (request.CalendarId is "." or "..")
+        if (!GoogleCalendarApi.IsPathId(request.CalendarId))
         {
             throw new CalendarException(CalendarFailure.CalendarNotFound);
         }
         string first = string.Create(
             CultureInfo.InvariantCulture,
-            $"{Root}calendars/{Uri.EscapeDataString(request.CalendarId)}/events?singleEvents=true&timeMin={Uri.EscapeDataString(CalendarJson.Stamp(request.AskFrom, up: false))}&timeMax={Uri.EscapeDataString(CalendarJson.Stamp(request.AskTo, up: true))}&maxResults={EventPageSize}&maxAttendees=1&eventTypes=default&eventTypes=focusTime&eventTypes=fromGmail&eventTypes=outOfOffice&fields={Uri.EscapeDataString(EventFields)}"
+            $"{GoogleCalendarApi.Calendar(request.CalendarId)}/events?singleEvents=true&timeMin={Uri.EscapeDataString(CalendarJson.Stamp(request.AskFrom, up: false))}&timeMax={Uri.EscapeDataString(CalendarJson.Stamp(request.AskTo, up: true))}&maxResults={EventPageSize}&maxAttendees=1&eventTypes=default&eventTypes=focusTime&eventTypes=fromGmail&eventTypes=outOfOffice&fields={Uri.EscapeDataString(EventFields)}"
         );
         var events = new CalendarEventCollector(request);
         bool whole = await PagesAsync(
@@ -233,7 +230,7 @@ internal sealed class GoogleCalendarReader(CalendarHttp http)
                 new Uri(address),
                 token,
                 null,
-                Forbidden,
+                GoogleCalendarApi.Meaning,
                 cancellationToken
             );
             JsonElement root = answer.RootElement;
@@ -279,13 +276,4 @@ internal sealed class GoogleCalendarReader(CalendarHttp http)
         }
         return false;
     }
-
-    private static CalendarFailure? Forbidden(string reason) =>
-        reason switch
-        {
-            "rateLimitExceeded" or "userRateLimitExceeded" or "quotaExceeded" =>
-                CalendarFailure.Throttled,
-            "insufficientPermissions" => CalendarFailure.AuthenticationRequired,
-            _ => null,
-        };
 }

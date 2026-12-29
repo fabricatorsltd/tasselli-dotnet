@@ -9,16 +9,11 @@ namespace Tasselli.Calendars.MicrosoftGraph;
 internal sealed class GraphCalendarReader(CalendarHttp http)
     : ICalendarProviderReader
 {
-    private const string Root = "https://graph.microsoft.com/v1.0/";
-
     // Bounds on what a server can make one call do.
     private const int MaximumCalendarPages = 100;
     private const int MaximumEventPages = 500;
 
     private const int EventPageSize = 500;
-
-    // Ids of events that stay the same when an event moves.
-    private const string ImmutableIds = "IdType=\"ImmutableId\"";
 
     private const string EventFields =
         "id,changeKey,subject,start,end,isAllDay,isCancelled,showAs,sensitivity,"
@@ -33,10 +28,11 @@ internal sealed class GraphCalendarReader(CalendarHttp http)
     {
         List<CalendarInfo> calendars = [];
         var first = new Uri(
-            Root
+            GraphCalendarApi.Root
                 + "me/calendars?$select=id,name,canEdit,isDefaultCalendar&$top=100"
         );
-        bool whole = await PagesAsync(
+        bool whole = await GraphCalendarApi.PagesAsync(
+            http,
             first,
             token,
             null,
@@ -75,21 +71,22 @@ internal sealed class GraphCalendarReader(CalendarHttp http)
         CancellationToken cancellationToken
     )
     {
-        if (!IsPathId(request.CalendarId))
+        if (!GraphCalendarApi.IsPathId(request.CalendarId))
         {
             throw new CalendarException(CalendarFailure.CalendarNotFound);
         }
         var first = new Uri(
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"{Root}me/calendars/{Uri.EscapeDataString(request.CalendarId)}/calendarView?startDateTime={CalendarJson.Stamp(request.AskFrom, up: false)}&endDateTime={CalendarJson.Stamp(request.AskTo, up: true)}&$select={EventFields}&$top={EventPageSize}"
+                $"{GraphCalendarApi.Root}me/calendars/{Uri.EscapeDataString(request.CalendarId)}/calendarView?startDateTime={CalendarJson.Stamp(request.AskFrom, up: false)}&endDateTime={CalendarJson.Stamp(request.AskTo, up: true)}&$select={EventFields}&$top={EventPageSize}"
             )
         );
         var events = new CalendarEventCollector(request);
-        bool whole = await PagesAsync(
+        bool whole = await GraphCalendarApi.PagesAsync(
+            http,
             first,
             token,
-            ImmutableIds,
+            GraphCalendarApi.ImmutableIds,
             MaximumEventPages,
             entry =>
             {
@@ -149,15 +146,6 @@ internal sealed class GraphCalendarReader(CalendarHttp http)
         && name.All(character =>
             char.IsAsciiLetterOrDigit(character)
             || character is ' ' or '.' or '_' or '+' or '-' or '(' or ')' or '/'
-        );
-
-    // The characters of a Graph id. Points are not among them, so no id can
-    // step out of its place in a path.
-    private static bool IsPathId(string id) =>
-        id.Length is > 0 and <= CalendarText.MaximumIdLength
-        && id.All(character =>
-            char.IsAsciiLetterOrDigit(character)
-            || character is '-' or '_' or '=' or '+' or '/'
         );
 
     private static void Read(JsonElement entry, CalendarEventCollector events)
@@ -246,99 +234,5 @@ internal sealed class GraphCalendarReader(CalendarHttp http)
         return timeZone == "UTC"
             ? CalendarTime.At(new DateTimeOffset(value, TimeSpan.Zero))
             : null;
-    }
-
-    // False when a bound ended the reading before the last page.
-    private async Task<bool> PagesAsync(
-        Uri first,
-        CalendarAccessToken token,
-        string? prefer,
-        int maximumPages,
-        Func<JsonElement, bool> take,
-        CancellationToken cancellationToken
-    )
-    {
-        HashSet<string> seen = new(StringComparer.Ordinal)
-        {
-            first.AbsoluteUri,
-        };
-        Uri address = first;
-        for (int page = 0; page < maximumPages; page++)
-        {
-            using JsonDocument answer = await http.GetAsync(
-                address,
-                token,
-                prefer,
-                null,
-                cancellationToken
-            );
-            bool more = true;
-            foreach (
-                JsonElement entry in CalendarJson.Entries(
-                    answer.RootElement,
-                    "value"
-                )
-            )
-            {
-                // The page is read to its end: a later entry can cancel one.
-                more &= take(entry);
-            }
-            // Only a link that is not there ends the list.
-            if (
-                !answer.RootElement.TryGetProperty(
-                    "@odata.nextLink",
-                    out JsonElement link
-                )
-            )
-            {
-                return true;
-            }
-            address = Next(first, link);
-            if (!seen.Add(address.AbsoluteUri))
-            {
-                throw new CalendarException(CalendarFailure.Rejected);
-            }
-            if (!more)
-            {
-                return false;
-            }
-        }
-        return false;
-    }
-
-    // Only the query of a link is used, on the address of the first request,
-    // and only of a link that names that address.
-    private static Uri Next(Uri first, JsonElement link) =>
-        link.ValueKind == JsonValueKind.String
-        && Uri.TryCreate(link.GetString(), UriKind.Absolute, out Uri? next)
-        && next.Scheme == first.Scheme
-        && next.Host == first.Host
-        && next.Port == first.Port
-        && next.UserInfo.Length == 0
-        && next.Fragment.Length == 0
-        && next.Query.Length > 1
-        && Segments(next).SequenceEqual(Segments(first), StringComparer.Ordinal)
-            ? new Uri(first.GetLeftPart(UriPartial.Path) + next.Query)
-            : throw new CalendarException(CalendarFailure.Rejected);
-
-    // Graph writes calendars('id') in its links for calendars/id.
-    private static IEnumerable<string> Segments(Uri address)
-    {
-        foreach (string part in address.AbsolutePath.Split('/'))
-        {
-            string segment = Uri.UnescapeDataString(part);
-            int key = segment.IndexOf("('", StringComparison.Ordinal);
-            if (key > 0 && segment.EndsWith("')", StringComparison.Ordinal))
-            {
-                yield return segment[..key];
-                yield return segment[
-                    (key + 2)..Math.Max(key + 2, segment.Length - 2)
-                ];
-            }
-            else
-            {
-                yield return segment;
-            }
-        }
     }
 }

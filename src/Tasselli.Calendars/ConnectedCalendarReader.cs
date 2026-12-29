@@ -15,16 +15,15 @@ internal sealed class ConnectedCalendarReader(
     ICalendarTokenSource? tokens = null
 ) : ICalendarReader
 {
-    private readonly Dictionary<
-        CalendarProvider,
-        ICalendarProviderReader
-    > _readers = readers.ToDictionary(reader => reader.Provider);
-
-    private readonly ICalendarTokenSource _tokens = tokens
-        ?? new NoCalendarTokenSource();
+    private readonly CalendarCalls<ICalendarProviderReader> _calls = new(
+        authority,
+        readers,
+        clock,
+        tokens
+    );
 
     /// <summary>How long one call may take, all its pages included.</summary>
-    public TimeSpan Limit { get; init; } = TimeSpan.FromSeconds(60);
+    public TimeSpan Limit => _calls.Limit;
 
     public async Task<ImmutableArray<CalendarInfo>> ListCalendarsAsync(
         string connectionId,
@@ -32,14 +31,20 @@ internal sealed class ConnectedCalendarReader(
         CancellationToken cancellationToken = default
     )
     {
-        RequireConnectionId(connectionId);
-        return await CallAsync(
+        CalendarText.RequireConnectionId(connectionId);
+        return await _calls.RunAsync(
             connectionId,
             databaseIndex,
             CalendarCapability.ListCalendars,
             null,
-            async (reader, token, cancellation) =>
-                Calendars(await reader.ListCalendarsAsync(token, cancellation)),
+            (call, limit) =>
+                call.AskAsync(
+                    async (reader, token, cancellation) =>
+                        Calendars(
+                            await reader.ListCalendarsAsync(token, cancellation)
+                        ),
+                    limit
+                ),
             cancellationToken
         );
     }
@@ -50,7 +55,7 @@ internal sealed class ConnectedCalendarReader(
     )
     {
         ArgumentNullException.ThrowIfNull(request);
-        RequireConnectionId(request.ConnectionId);
+        CalendarText.RequireConnectionId(request.ConnectionId);
         if (
             !CalendarText.IsId(request.CalendarId)
             || request.From >= request.To
@@ -67,30 +72,29 @@ internal sealed class ConnectedCalendarReader(
             request.To,
             request.MaximumEvents
         );
-        return await CallAsync(
+        return await _calls.RunAsync(
             request.ConnectionId,
             request.DatabaseIndex,
             CalendarCapability.Read,
-            request.CalendarId,
-            async (reader, token, cancellation) =>
-            {
-                CalendarWindow window = Window(
-                    asked,
-                    await reader.ReadAsync(token, asked, cancellation)
-                );
-                CalendarTelemetry.Read(token.Provider, window.Events.Length);
-                return window;
-            },
+            connection => RequireReadable(connection, request.CalendarId),
+            (call, limit) =>
+                call.AskAsync(
+                    async (reader, token, cancellation) =>
+                    {
+                        CalendarWindow window = Window(
+                            asked,
+                            await reader.ReadAsync(token, asked, cancellation)
+                        );
+                        CalendarTelemetry.Read(
+                            token.Provider,
+                            window.Events.Length
+                        );
+                        return window;
+                    },
+                    limit
+                ),
             cancellationToken
         );
-    }
-
-    private static void RequireConnectionId(string connectionId)
-    {
-        if (!CalendarText.IsId(connectionId) || connectionId.Length > 200)
-        {
-            throw new ArgumentException("Invalid connection selector.");
-        }
     }
 
     private static ImmutableArray<CalendarInfo> Calendars(
@@ -178,110 +182,6 @@ internal sealed class ConnectedCalendarReader(
                 ? item.End.Date >= item.Start.Date
                 : item.End.Instant >= item.Start.Instant
         );
-
-    private async Task<T> CallAsync<T>(
-        string connectionId,
-        short? databaseIndex,
-        CalendarCapability capability,
-        string? calendarId,
-        Func<
-            ICalendarProviderReader,
-            CalendarAccessToken,
-            CancellationToken,
-            Task<T>
-        > call,
-        CancellationToken cancellationToken
-    )
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        CalendarProvider? provider = null;
-        using var deadline = new CancellationTokenSource(Limit, clock);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken,
-            deadline.Token
-        );
-        try
-        {
-            CalendarConnection? connection = await authority.ResolveAsync(
-                connectionId,
-                databaseIndex,
-                capability,
-                linked.Token
-            );
-            if (
-                connection is null
-                || connection.Id != connectionId
-                || connection.DatabaseIndex != databaseIndex
-                || (connection.Capabilities & capability) != capability
-            )
-            {
-                throw new CalendarException(CalendarFailure.AccessDenied);
-            }
-            provider = connection.Provider;
-            CalendarTelemetry.Called(connection.Provider);
-            if (calendarId is not null)
-            {
-                RequireReadable(connection, calendarId);
-            }
-            if (
-                !_readers.TryGetValue(
-                    connection.Provider,
-                    out ICalendarProviderReader? reader
-                )
-            )
-            {
-                // The host did not register the package of this provider.
-                throw new CalendarException(
-                    CalendarFailure.InvalidConfiguration
-                );
-            }
-            for (int attempt = 0; ; attempt++)
-            {
-                linked.Token.ThrowIfCancellationRequested();
-                CalendarAccessToken token = await _tokens.GetAsync(
-                    connection,
-                    linked.Token
-                );
-                token.RequireFor(connection, capability);
-                try
-                {
-                    return await call(reader, token, linked.Token);
-                }
-                catch (CalendarException error) when (error.StatusCode == 401)
-                {
-                    _tokens.Invalidate(token);
-                    if (attempt > 0)
-                    {
-                        throw new CalendarException(
-                            CalendarFailure.AuthenticationRequired,
-                            statusCode: 401
-                        );
-                    }
-                }
-            }
-        }
-        catch (Exception) when (cancellationToken.IsCancellationRequested)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
-        catch (Exception error)
-        {
-            // Another error can name an address or a calendar, so none of it
-            // goes on.
-            CalendarException failure =
-                error as CalendarException
-                ?? new CalendarException(CalendarFailure.Unavailable);
-            if (provider is { } known)
-            {
-                CalendarTelemetry.Failed(known, failure.Failure);
-            }
-            if (ReferenceEquals(error, failure))
-            {
-                throw;
-            }
-            throw failure;
-        }
-    }
 
     // A consent opens every calendar, so this list is the only limit.
     private static void RequireReadable(

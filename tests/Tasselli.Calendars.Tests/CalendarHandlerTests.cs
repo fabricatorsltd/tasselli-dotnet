@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
@@ -107,6 +109,67 @@ public sealed class CalendarHandlerTests
 
         Assert.Equal(CalendarFailure.InvalidConfiguration, error.Failure);
         Assert.Empty(server.Calls);
+    }
+
+    [Fact]
+    public async Task AChangeGoesOnlyToTheHostOfItsProviderAndOnlyOnce()
+    {
+        using var server = new GooglePublishingServer
+        {
+            Before = _ =>
+                Task.FromResult<HttpResponseMessage?>(
+                    new(HttpStatusCode.TemporaryRedirect)
+                    {
+                        Headers =
+                        {
+                            Location = new Uri("https://evil.example/"),
+                        },
+                    }
+                ),
+        };
+        using var http = new CalendarHttp(server, TimeProvider.System);
+        foreach (
+            (string address, CalendarFailure failure) in new[]
+            {
+                (
+                    "https://graph.microsoft.com/v1.0/me/calendars",
+                    CalendarFailure.InvalidConfiguration
+                ),
+                (
+                    "https://www.googleapis.com/calendar/v3/calendars",
+                    CalendarFailure.Rejected
+                ),
+            }
+        )
+        {
+            CalendarException error =
+                await Assert.ThrowsAsync<CalendarException>(() =>
+                    http.ApplyAsync(
+                        HttpMethod.Post,
+                        new Uri(address),
+                        new(
+                            "token",
+                            "connection",
+                            null,
+                            1,
+                            CalendarProvider.Google,
+                            CalendarCapability.Publish
+                        ),
+                        null,
+                        new JsonObject { ["summary"] = "CANARY" },
+                        null,
+                        CancellationToken.None
+                    )
+                );
+            Assert.Equal(failure, error.Failure);
+            Assert.DoesNotContain(
+                "CANARY",
+                error.ToString(),
+                StringComparison.Ordinal
+            );
+        }
+
+        Assert.Single(server.Calls);
     }
 
     private sealed class Rewrite(Uri root, HttpMessageHandler next)

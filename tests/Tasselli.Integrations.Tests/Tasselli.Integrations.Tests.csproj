@@ -86,6 +86,10 @@
       Link="Shared/SessionFixture.cs"
     />
     <Compile
+      Include="../Tasselli.Calendars.Tests/PublishingServers.cs"
+      Link="Shared/PublishingServers.cs"
+    />
+    <Compile
       Include="../Tasselli.Detection.Tests/DetectionTestDoubles.cs"
       Link="Shared/DetectionTestDoubles.cs"
     />

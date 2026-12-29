@@ -22,6 +22,7 @@ using Tasselli.Authentication.OpenIdConnect;
 using Tasselli.Calendars;
 using Tasselli.Calendars.Google;
 using Tasselli.Calendars.MicrosoftGraph;
+using Tasselli.Calendars.Tests;
 using Tasselli.Infrastructure.Calendars;
 using Tasselli.Infrastructure.Consents;
 using Tasselli.Security.DataProtection;
@@ -180,6 +181,91 @@ public sealed class CalendarConsentProductTests
         host.AssertNothingLogged();
     }
 
+    // From the consent to the event, through the stored calendar.
+    [Theory]
+    [InlineData(Google)]
+    [InlineData(Microsoft)]
+    public async Task A_consent_to_publish_writes_to_its_own_calendar(
+        string provider
+    )
+    {
+        using PublishingServer server =
+            provider == Google
+                ? new GooglePublishingServer()
+                : new GraphPublishingServer();
+        await using Product host = await Product.StartAsync(
+            provider,
+            CalendarCapability.Publish,
+            server
+        );
+        Assert.Equal("connected", await host.ConnectAsync());
+        var item = new PublishedEvent(
+            "Private-key",
+            "Private title",
+            CalendarTime.On(new(2027, 3, 2)),
+            CalendarTime.On(new(2027, 3, 3))
+        );
+
+        string id = await host.PublishAsync(
+            (publisher, connection) =>
+                publisher.CreateCalendarAsync(
+                    connection,
+                    null,
+                    "Private shifts"
+                )
+        );
+        for (int time = 0; time < 2; time++)
+        {
+            await host.PublishAsync(
+                async (publisher, connection) =>
+                {
+                    await publisher.PutAsync(connection, null, item);
+                    return true;
+                }
+            );
+            // An hour later with another token.
+            host.Clock.Advance(TimeSpan.FromHours(1));
+        }
+        Assert.Single(server.Only.Shown);
+        Assert.Equal(2, host.Provider.Renewed.Count);
+        Assert.Equal(id, Assert.Single(server.Calendars).Key);
+
+        // The calendar outlives a disconnect, and is of no use without one.
+        await host.DisconnectAsync();
+        host.Clock.Advance(ConsentRevocations.Wait);
+        await host.PassAsync();
+        // The revocation of Google ends what was agreed until now.
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal("connected", await host.ConnectAsync());
+        Assert.Equal(
+            id,
+            await host.PublishAsync(
+                (publisher, connection) =>
+                    publisher.CreateCalendarAsync(connection, null, "Another")
+            )
+        );
+        await host.PublishAsync(
+            async (publisher, connection) =>
+            {
+                await publisher.DeleteCalendarAsync(connection, null);
+                return true;
+            }
+        );
+        Assert.Empty(server.Calendars);
+        CalendarException error = await Assert.ThrowsAsync<CalendarException>(
+            () =>
+                host.PublishAsync(
+                    async (publisher, connection) =>
+                    {
+                        await publisher.PutAsync(connection, null, item);
+                        return true;
+                    }
+                )
+        );
+        Assert.Equal(CalendarFailure.CalendarNotFound, error.Failure);
+        host.AssertNothingLogged();
+    }
+
     // A worker has no web server and no signed-in person: it shares the
     // database and the keys, and has no completion.
     [Fact]
@@ -270,7 +356,8 @@ public sealed class CalendarConsentProductTests
     }
 
     private sealed class CalendarAuthority(
-        IDbContextFactory<CalendarDb> databases
+        IDbContextFactory<CalendarDb> databases,
+        CalendarCapability capabilities
     ) : ICalendarConnectionAuthority
     {
         public async Task<CalendarConnection?> ResolveAsync(
@@ -293,7 +380,7 @@ public sealed class CalendarConsentProductTests
                     calendar.Id,
                     calendar.Revision,
                     calendar.Provider,
-                    CalendarCapability.Read | CalendarCapability.ListCalendars
+                    capabilities
                 )
                 {
                     AccountId = calendar.AccountId,
@@ -420,6 +507,7 @@ public sealed class CalendarConsentProductTests
         );
         private readonly EphemeralDataProtectionProvider _keys = new();
         private readonly PlayedLog _log = new();
+        private readonly CalendarCapability _capabilities;
         private readonly CalendarHttp _http;
         private WebApplication _app = null!;
 
@@ -428,15 +516,24 @@ public sealed class CalendarConsentProductTests
         public CalendarSide Calendars { get; } = new();
         public ServiceDescriptor[] Registered { get; private set; } = [];
 
-        private Product()
+        private Product(
+            CalendarCapability capabilities,
+            HttpMessageHandler? server
+        )
         {
             Provider = new(Clock);
-            _http = new(Calendars, Clock);
+            _capabilities = capabilities;
+            _http = new(server ?? Calendars, Clock);
         }
 
-        public static async Task<Product> StartAsync(string provider)
+        public static async Task<Product> StartAsync(
+            string provider,
+            CalendarCapability capabilities =
+                CalendarCapability.Read | CalendarCapability.ListCalendars,
+            HttpMessageHandler? server = null
+        )
         {
-            var host = new Product();
+            var host = new Product(capabilities, server);
             await host.Provider.StartAsync();
             host._app = host.Build(provider);
             await using (CalendarDb db = await host.OpenAsync())
@@ -562,6 +659,18 @@ public sealed class CalendarConsentProductTests
             ).Length;
         }
 
+        public async Task<T> PublishAsync<T>(
+            Func<ICalendarPublisher, string, Task<T>> call
+        )
+        {
+            await using AsyncServiceScope scope =
+                _app.Services.CreateAsyncScope();
+            return await call(
+                scope.ServiceProvider.GetRequiredService<ICalendarPublisher>(),
+                Id
+            );
+        }
+
         public async Task<string> ReadEventAsync(string calendar)
         {
             await using AsyncServiceScope scope =
@@ -675,10 +784,14 @@ public sealed class CalendarConsentProductTests
                 ISecretProtector,
                 DataProtectionSecretProtector
             >();
-            services.AddSingleton<
-                ICalendarConnectionAuthority,
-                CalendarAuthority
-            >();
+            services.AddSingleton<ICalendarConnectionAuthority>(
+                provider => new CalendarAuthority(
+                    provider.GetRequiredService<
+                        IDbContextFactory<CalendarDb>
+                    >(),
+                    _capabilities
+                )
+            );
             services.AddTasselliCalendarProviders(
                 new OidcProvider(
                     Microsoft,
@@ -701,6 +814,7 @@ public sealed class CalendarConsentProductTests
             services.AddTasselliCalendarGrants<CalendarDb>();
             services.AddTasselliGraphCalendars();
             services.AddTasselliGoogleCalendars();
+            services.AddTasselliCalendarPublishing();
 
             services.AddSingleton(_ => new FixedRevocationTransport(_ =>
                 Provider
@@ -753,8 +867,7 @@ public sealed class CalendarConsentProductTests
                             calendar.Id,
                             null,
                             calendar.Revision,
-                            CalendarCapability.Read
-                                | CalendarCapability.ListCalendars,
+                            _capabilities,
                             "/settings/calendars"
                         )
                     );

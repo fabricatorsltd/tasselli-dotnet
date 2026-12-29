@@ -1,19 +1,24 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Tasselli.Application.Calendars;
 
 namespace Tasselli.Calendars;
 
 /// <summary>
-/// Sends the GET requests of the providers, only to the host of the provider
-/// the token is for, and reads their JSON within its limits.
+/// Sends the requests of the providers, only to the host of the provider the
+/// token is for, and reads their JSON within its limits. What is sent and what
+/// comes back is in no exception.
 /// </summary>
 internal sealed class CalendarHttp : IDisposable
 {
     public const int MaximumJsonBytes = 8 * 1024 * 1024;
 
     private const int MaximumErrorBytes = 16 * 1024;
+
+    private const string Json = "application/json";
 
     // Deeper than any answer of the fields that are asked for.
     private const int MaximumDepth = 32;
@@ -51,13 +56,86 @@ internal sealed class CalendarHttp : IDisposable
     /// <param name="address">Where to read.</param>
     /// <param name="token">The token of the call.</param>
     /// <param name="prefer">The Prefer header, if any.</param>
-    /// <param name="forbidden">What a reason in the body of a 403 means, if it says more than the status.</param>
+    /// <param name="meaning">What the status and a reason in the body mean, if they say more than the status alone.</param>
     /// <param name="cancellationToken">Ends the request and the reading.</param>
     public async Task<JsonDocument> GetAsync(
         Uri address,
         CalendarAccessToken token,
         string? prefer,
-        Func<string, CalendarFailure?>? forbidden,
+        Func<int, string, CalendarFailure?>? meaning,
+        CancellationToken cancellationToken
+    )
+    {
+        using HttpResponseMessage response = await SendAsync(
+            HttpMethod.Get,
+            address,
+            token,
+            prefer,
+            null,
+            meaning,
+            cancellationToken
+        );
+        return await ObjectAsync(response, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sends a change once and returns the object of the answer. A failure
+    /// without a status, and one of 408 or 500 and above, leaves open whether
+    /// the change was made.
+    /// </summary>
+    public async Task<JsonDocument> ChangeAsync(
+        HttpMethod method,
+        Uri address,
+        CalendarAccessToken token,
+        string? prefer,
+        JsonObject body,
+        Func<int, string, CalendarFailure?>? meaning,
+        CancellationToken cancellationToken
+    )
+    {
+        using HttpResponseMessage response = await SendAsync(
+            method,
+            address,
+            token,
+            prefer,
+            body,
+            meaning,
+            cancellationToken
+        );
+        return await ObjectAsync(response, cancellationToken);
+    }
+
+    /// <summary>As ChangeAsync, for a change whose answer nobody needs.</summary>
+    public async Task ApplyAsync(
+        HttpMethod method,
+        Uri address,
+        CalendarAccessToken token,
+        string? prefer,
+        JsonObject? body,
+        Func<int, string, CalendarFailure?>? meaning,
+        CancellationToken cancellationToken
+    )
+    {
+        using HttpResponseMessage response = await SendAsync(
+            method,
+            address,
+            token,
+            prefer,
+            body,
+            meaning,
+            cancellationToken
+        );
+    }
+
+    public void Dispose() => _http.Dispose();
+
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpMethod method,
+        Uri address,
+        CalendarAccessToken token,
+        string? prefer,
+        JsonObject? body,
+        Func<int, string, CalendarFailure?>? meaning,
         CancellationToken cancellationToken
     )
     {
@@ -78,7 +156,7 @@ internal sealed class CalendarHttp : IDisposable
         {
             throw new CalendarException(CalendarFailure.InvalidConfiguration);
         }
-        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        using var request = new HttpRequestMessage(method, address);
         request.Headers.Authorization = new AuthenticationHeaderValue(
             "Bearer",
             token.Reveal()
@@ -87,15 +165,46 @@ internal sealed class CalendarHttp : IDisposable
         {
             request.Headers.Add("Prefer", prefer);
         }
-        using HttpResponseMessage response = await _http.SendAsync(
+        if (body is not null)
+        {
+            request.Content = new StringContent(
+                body.ToJsonString(),
+                Encoding.UTF8,
+                Json
+            );
+        }
+        HttpResponseMessage response = await _http.SendAsync(
             request,
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken
         );
-        if (response.StatusCode != HttpStatusCode.OK)
+        bool reads = method == HttpMethod.Get;
+        if (
+            response.StatusCode == HttpStatusCode.OK
+            || !reads
+                && response.StatusCode
+                    is HttpStatusCode.Created
+                        or HttpStatusCode.NoContent
+        )
         {
-            throw await FailureAsync(response, forbidden, cancellationToken);
+            return response;
         }
+        using (response)
+        {
+            throw await FailureAsync(
+                response,
+                reads,
+                meaning,
+                cancellationToken
+            );
+        }
+    }
+
+    private static async Task<JsonDocument> ObjectAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken
+    )
+    {
         byte[] body = await ReadAsync(
             response.Content,
             MaximumJsonBytes,
@@ -104,8 +213,6 @@ internal sealed class CalendarHttp : IDisposable
         return Parse(body)
             ?? throw new CalendarException(CalendarFailure.Rejected);
     }
-
-    public void Dispose() => _http.Dispose();
 
     private static JsonDocument? Parse(byte[] body)
     {
@@ -155,7 +262,8 @@ internal sealed class CalendarHttp : IDisposable
 
     private async Task<CalendarException> FailureAsync(
         HttpResponseMessage response,
-        Func<string, CalendarFailure?>? forbidden,
+        bool reads,
+        Func<int, string, CalendarFailure?>? meaning,
         CancellationToken cancellationToken
     )
     {
@@ -165,14 +273,22 @@ internal sealed class CalendarHttp : IDisposable
             401 => CalendarFailure.AuthenticationRequired,
             403 => CalendarFailure.AccessDenied,
             404 => CalendarFailure.CalendarNotFound,
+            409 or 412 when !reads => CalendarFailure.Conflict,
             429 => CalendarFailure.Throttled,
             408 or >= 500 => CalendarFailure.Unavailable,
             _ => CalendarFailure.Rejected,
         };
-        if (status == 403 && forbidden is not null)
+        // A read has nothing to tell apart but a 403.
+        if (
+            meaning is not null
+            && (status == 403 || !reads && status is >= 400 and < 500)
+        )
         {
-            failure = await ReasonAsync(response, forbidden, cancellationToken)
-                ?? failure;
+            failure = await ReasonAsync(
+                response,
+                reason => meaning(status, reason),
+                cancellationToken
+            ) ?? failure;
         }
         return new(
             failure,
@@ -209,7 +325,20 @@ internal sealed class CalendarHttp : IDisposable
                         out JsonElement error
                     )
                     || error.ValueKind != JsonValueKind.Object
-                    || !error.TryGetProperty("errors", out JsonElement errors)
+                )
+                {
+                    return null;
+                }
+                // Graph has one code, a text; the code of Google is the status.
+                if (
+                    error.TryGetProperty("code", out JsonElement code)
+                    && code.ValueKind == JsonValueKind.String
+                )
+                {
+                    return meaning(code.GetString()!);
+                }
+                if (
+                    !error.TryGetProperty("errors", out JsonElement errors)
                     || errors.ValueKind != JsonValueKind.Array
                 )
                 {

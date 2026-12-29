@@ -1,0 +1,322 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Tasselli.Application.Calendars;
+
+namespace Tasselli.Calendars.MicrosoftGraph;
+
+/// <summary>
+/// Writes to one calendar of a Microsoft 365 account. The consent opens every
+/// calendar, so each address goes through the given one. The key of an event is
+/// in a property of its own that Outlook does not show.
+/// </summary>
+internal sealed class GraphCalendarWriter(CalendarHttp http)
+    : ICalendarProviderWriter
+{
+    // Another name would leave every event written before without its key.
+    private const string KeyProperty =
+        "String {7a0f7c0e-5b1e-4d53-9d0c-3f6f0a6b8e21} Name tasselli-key";
+
+    private const int MaximumPages = 100;
+
+    public CalendarProvider Provider => CalendarProvider.MicrosoftGraph;
+
+    public async Task<bool> HasCalendarAsync(
+        CalendarAccessToken token,
+        string calendarId,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            using JsonDocument _ = await http.GetAsync(
+                new Uri(Calendar(calendarId) + "/events?$select=id&$top=1"),
+                token,
+                GraphCalendarApi.ImmutableIds,
+                null,
+                cancellationToken
+            );
+            return true;
+        }
+        catch (CalendarException error) when (IsGone(error))
+        {
+            return false;
+        }
+    }
+
+    public async Task<string> CreateCalendarAsync(
+        CalendarAccessToken token,
+        string name,
+        CancellationToken cancellationToken
+    )
+    {
+        using JsonDocument made = await http.ChangeAsync(
+            HttpMethod.Post,
+            new Uri(GraphCalendarApi.Root + "me/calendars"),
+            token,
+            null,
+            new JsonObject { ["name"] = name },
+            (status, code) =>
+                (status, code) is (409, "ErrorFolderExists")
+                    ? CalendarFailure.NameTaken
+                    : null,
+            cancellationToken
+        );
+        return Id(made.RootElement);
+    }
+
+    public async Task DeleteCalendarAsync(
+        CalendarAccessToken token,
+        string calendarId,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await http.ApplyAsync(
+                HttpMethod.Delete,
+                new Uri(Calendar(calendarId)),
+                token,
+                null,
+                null,
+                null,
+                cancellationToken
+            );
+        }
+        catch (CalendarException error) when (IsGone(error))
+        {
+            // Somebody deleted it before.
+        }
+    }
+
+    public async Task PutAsync(
+        CalendarAccessToken token,
+        string calendarId,
+        PublishedEvent item,
+        CancellationToken cancellationToken
+    )
+    {
+        string events = Calendar(calendarId) + "/events";
+        for (bool again = false; ; again = true)
+        {
+            List<string> found = await FindAsync(
+                events,
+                item.Key,
+                token,
+                cancellationToken
+            );
+            // Two writers that create at once get the same event, and what the
+            // second one sent is not in it. So a new event is written too.
+            string first =
+                found.Count > 0
+                    ? found[0]
+                    : await CreateAsync(events, item, token, cancellationToken);
+            try
+            {
+                await http.ApplyAsync(
+                    HttpMethod.Patch,
+                    Event(events, first),
+                    token,
+                    GraphCalendarApi.ImmutableIds,
+                    Body(item),
+                    Meaning,
+                    cancellationToken
+                );
+            }
+            catch (CalendarException error) when (IsGone(error))
+            {
+                if (!again)
+                {
+                    // Removed since it was found.
+                    continue;
+                }
+                // 400 can also mean a request that Graph never takes.
+                throw new CalendarException(
+                    error.StatusCode == 400
+                        ? CalendarFailure.Rejected
+                        : CalendarFailure.Conflict,
+                    statusCode: error.StatusCode
+                );
+            }
+            foreach (string other in found.Skip(1))
+            {
+                await DeleteAsync(events, other, token, cancellationToken);
+            }
+            return;
+        }
+    }
+
+    public async Task RemoveAsync(
+        CalendarAccessToken token,
+        string calendarId,
+        string eventKey,
+        CancellationToken cancellationToken
+    )
+    {
+        string events = Calendar(calendarId) + "/events";
+        List<string> found;
+        try
+        {
+            found = await FindAsync(events, eventKey, token, cancellationToken);
+        }
+        catch (CalendarException error) when (IsGone(error))
+        {
+            // The whole calendar is gone, and the event with it.
+            return;
+        }
+        foreach (string id in found)
+        {
+            await DeleteAsync(events, id, token, cancellationToken);
+        }
+    }
+
+    // An event that is gone answers 400, and a calendar 404.
+    private static CalendarFailure? Meaning(int status, string code) =>
+        (status, code) is (400, "ErrorInvalidRequest")
+            ? CalendarFailure.CalendarNotFound
+            : null;
+
+    private static bool IsGone(CalendarException error) =>
+        error.Failure == CalendarFailure.CalendarNotFound;
+
+    // Every field we own: a PATCH leaves alone what it does not name.
+    private static JsonObject Body(PublishedEvent item) =>
+        new()
+        {
+            ["subject"] = item.Title,
+            ["body"] = new JsonObject
+            {
+                ["contentType"] = "text",
+                ["content"] = item.Description ?? string.Empty,
+            },
+            ["location"] = new JsonObject
+            {
+                ["displayName"] = item.Location ?? string.Empty,
+            },
+            ["start"] = Time(item.Start),
+            ["end"] = Time(item.End),
+            ["isAllDay"] = item.Start.IsDate,
+            ["showAs"] = item.Availability switch
+            {
+                CalendarAvailability.Free => "free",
+                CalendarAvailability.Tentative => "tentative",
+                CalendarAvailability.OutOfOffice => "oof",
+                CalendarAvailability.WorkingElsewhere => "workingElsewhere",
+                _ => "busy",
+            },
+            ["sensitivity"] = item.IsPrivate ? "private" : "normal",
+            ["isReminderOn"] = false,
+        };
+
+    private static JsonObject Time(CalendarTime time) =>
+        new()
+        {
+            // Graph wants the zone beside the time, and midnight for a day.
+            ["dateTime"] = time.IsDate
+                ? time.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                    + "T00:00:00"
+                : CalendarJson.Stamp(time.Instant, up: false).TrimEnd('Z'),
+            ["timeZone"] = "UTC",
+        };
+
+    private static string Calendar(string id) =>
+        GraphCalendarApi.IsPathId(id)
+            ? GraphCalendarApi.Root + "me/calendars/" + Uri.EscapeDataString(id)
+            : throw new CalendarException(CalendarFailure.InvalidConfiguration);
+
+    private static Uri Event(string events, string id) =>
+        new(events + "/" + Uri.EscapeDataString(id));
+
+    private static string Id(JsonElement made) =>
+        CalendarJson.Id(made) is { } id && GraphCalendarApi.IsPathId(id)
+            ? id
+            : throw new CalendarException(CalendarFailure.Rejected);
+
+    // In a fixed order, so that two writers keep the same one of two events.
+    private async Task<List<string>> FindAsync(
+        string events,
+        string key,
+        CalendarAccessToken token,
+        CancellationToken cancellationToken
+    )
+    {
+        List<string> found = [];
+        bool whole = await GraphCalendarApi.PagesAsync(
+            http,
+            new Uri(
+                events
+                    + "?$select=id&$top=100&$filter="
+                    + Uri.EscapeDataString(
+                        $"singleValueExtendedProperties/Any(ep: ep/id eq '{KeyProperty}' and ep/value eq '{key}')"
+                    )
+            ),
+            token,
+            GraphCalendarApi.ImmutableIds,
+            MaximumPages,
+            entry =>
+            {
+                found.Add(Id(entry));
+                return true;
+            },
+            cancellationToken
+        );
+        if (!whole)
+        {
+            throw new CalendarException(CalendarFailure.Rejected);
+        }
+        found.Sort(StringComparer.Ordinal);
+        return found;
+    }
+
+    private async Task<string> CreateAsync(
+        string events,
+        PublishedEvent item,
+        CalendarAccessToken token,
+        CancellationToken cancellationToken
+    )
+    {
+        JsonObject body = Body(item);
+        // Graph makes one event of all that carry the same one.
+        body["transactionId"] = new Guid(
+            Convert.FromHexString(item.Key).AsSpan(0, 16)
+        ).ToString();
+        body["singleValueExtendedProperties"] = new JsonArray(
+            new JsonObject { ["id"] = KeyProperty, ["value"] = item.Key }
+        );
+        using JsonDocument made = await http.ChangeAsync(
+            HttpMethod.Post,
+            new Uri(events),
+            token,
+            GraphCalendarApi.ImmutableIds,
+            body,
+            null,
+            cancellationToken
+        );
+        return Id(made.RootElement);
+    }
+
+    private async Task DeleteAsync(
+        string events,
+        string id,
+        CalendarAccessToken token,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await http.ApplyAsync(
+                HttpMethod.Delete,
+                Event(events, id),
+                token,
+                GraphCalendarApi.ImmutableIds,
+                null,
+                Meaning,
+                cancellationToken
+            );
+        }
+        catch (CalendarException error) when (IsGone(error))
+        {
+            // Somebody removed it before.
+        }
+    }
+}

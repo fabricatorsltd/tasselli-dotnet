@@ -82,10 +82,8 @@ internal sealed class NoCalendarTokenSource : ICalendarTokenSource
 /// Calls one provider. It throws CalendarException, with the status 401 when
 /// the token was refused. What it returns is checked again by the reader.
 /// </summary>
-internal interface ICalendarProviderReader
+internal interface ICalendarProviderReader : ICalendarProviderPort
 {
-    CalendarProvider Provider { get; }
-
     Task<ImmutableArray<CalendarInfo>> ListCalendarsAsync(
         CalendarAccessToken token,
         CancellationToken cancellationToken
@@ -94,6 +92,56 @@ internal interface ICalendarProviderReader
     Task<CalendarProviderWindow> ReadAsync(
         CalendarAccessToken token,
         CalendarProviderRequest request,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>
+/// Writes at one provider, only under the calendar it is given, which is always
+/// the stored one. It throws CalendarException as the reader does.
+/// CalendarNotFound means that the calendar is gone.
+/// </summary>
+internal interface ICalendarProviderWriter : ICalendarProviderPort
+{
+    Task<bool> HasCalendarAsync(
+        CalendarAccessToken token,
+        string calendarId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// The id of the new calendar. An exception with a status from 400 to 499,
+    /// except 408, says that none was made; any other leaves it open.
+    /// </summary>
+    Task<string> CreateCalendarAsync(
+        CalendarAccessToken token,
+        string name,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>A calendar that is already gone is a success.</summary>
+    Task DeleteCalendarAsync(
+        CalendarAccessToken token,
+        string calendarId,
+        CancellationToken cancellationToken
+    );
+
+    /// <param name="token">The token of the call.</param>
+    /// <param name="calendarId">The stored calendar.</param>
+    /// <param name="item">What to write. Its key is the one of CalendarEventKey, not the one of the host.</param>
+    /// <param name="cancellationToken">Ends the requests.</param>
+    Task PutAsync(
+        CalendarAccessToken token,
+        string calendarId,
+        PublishedEvent item,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>An event that is already gone is a success, also with its whole calendar.</summary>
+    Task RemoveAsync(
+        CalendarAccessToken token,
+        string calendarId,
+        string eventKey,
         CancellationToken cancellationToken
     );
 }

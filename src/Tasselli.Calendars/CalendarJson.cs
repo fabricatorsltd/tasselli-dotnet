@@ -23,6 +23,15 @@ internal static class CalendarJson
     public static bool? Flag(JsonElement parent, string name) =>
         Member(parent, name)?.GetBoolean();
 
+    /// <summary>The id of an entry; null when there is none that can be used.</summary>
+    public static string? Id(JsonElement entry)
+    {
+        string? id = null;
+        return TryRead(() => id = Text(entry, "id")) && CalendarText.IsId(id)
+            ? id
+            : null;
+    }
+
     /// <summary>False when the entry cannot be understood.</summary>
     public static bool TryRead(Action read)
     {
