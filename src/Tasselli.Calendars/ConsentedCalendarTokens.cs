@@ -191,10 +191,9 @@ internal sealed class ConsentedCalendarTokens(
             CalendarConnection known = node.Value.Connection;
             if (known.Revision > connection.Revision)
             {
-                // The caller's snapshot is out of date.
-                throw new CalendarException(
-                    CalendarFailure.InvalidConfiguration
-                );
+                // The caller's snapshot is out of date: the next call has the
+                // new one.
+                throw new CalendarException(CalendarFailure.Unavailable);
             }
             // A host can change the account and forget to raise the revision.
             if (

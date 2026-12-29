@@ -110,7 +110,7 @@ public sealed class CalendarTokenTests
         Assert.Equal(8, (await played.GetAsync(next)).Revision);
 
         // The snapshot of before the change.
-        await FailsAsync(played, CalendarFailure.InvalidConfiguration);
+        await FailsAsync(played, CalendarFailure.Unavailable);
         Assert.Equal(2, played.Renewals);
     }
 

@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Calendars;
 using Tasselli.Calendars.MicrosoftGraph;
@@ -343,18 +345,25 @@ public sealed class CalendarReaderTests
             ),
             Sample.Event("empty-at-from", At(Sample.From), At(Sample.From)),
             Sample.Event("inside", At(Sample.From), At(Sample.To)),
-            // In a zone ahead of UTC this day is still inside the window.
-            Sample.Event("first-day-east", On(3, 31), On(4, 1)),
-            // And in one behind, this one has not ended at the start of it.
-            Sample.Event("last-day-west", On(2, 28), On(3, 1)),
-            Sample.Event("long-before", On(2, 26), On(2, 27)),
-            Sample.Event("long-after", On(4, 1), On(4, 2)),
+            Sample.Event("first-day", On(3, 1), On(3, 2)),
+            Sample.Event("last-day", On(3, 30), On(3, 31)),
+            Sample.Event("across", On(2, 20), On(3, 2)),
+            Sample.Event("no-end", On(3, 1), On(3, 1)),
+            Sample.Event("day-before", On(2, 28), On(3, 1)),
+            Sample.Event("day-after", On(3, 31), On(4, 1)),
         ];
 
         CalendarWindow window = await Reader.ReadAsync(Sample.Request());
 
         Assert.Equal(
-            ["empty-at-from", "first-day-east", "inside", "last-day-west"],
+            [
+                "across",
+                "empty-at-from",
+                "first-day",
+                "inside",
+                "last-day",
+                "no-end",
+            ],
             window.Events.Select(item => item.Id).Order(StringComparer.Ordinal)
         );
         Assert.Equal(0, window.Unreadable);
@@ -407,6 +416,31 @@ public sealed class CalendarReaderTests
             ),
             new CalendarProviderRequest("CANARY", Sample.From, Sample.To, 1),
             new CalendarProviderWindow([Sample.Event("CANARY")], true, 0),
+            new CalendarWindow([Sample.Event("CANARY")], true, 0),
+            new CalendarInfo("CANARY", "CANARY", true, true),
+            new CalendarReadRequest(
+                "CANARY",
+                null,
+                "CANARY",
+                Sample.From,
+                Sample.To
+            ),
+            new CalendarConnection(
+                "CANARY",
+                1,
+                CalendarProvider.Google,
+                CalendarCapability.Read
+            )
+            {
+                AccountId = "CANARY",
+                ReadableCalendars = ["CANARY"],
+            },
+            Sample.Event("CANARY") with
+            {
+                SeriesId = "CANARY",
+                Title = "CANARY",
+                Location = "CANARY",
+            },
         ];
 
         Assert.All(values, value =>
@@ -416,6 +450,72 @@ public sealed class CalendarReaderTests
                 StringComparison.Ordinal
             )
         );
+    }
+
+    // Other tests count at the same time, so the values are not compared.
+    [Fact]
+    public async Task TheMetricsNameTheProviderAndTheFailureAlone()
+    {
+        ConcurrentQueue<(string Name, string Tag, string? Value)> seen = [];
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, listening) =>
+        {
+            if (instrument.Meter.Name == "Tasselli.Calendars")
+            {
+                listening.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (instrument, _, tags, _) =>
+            {
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    seen.Enqueue(
+                        (instrument.Name, tag.Key, tag.Value?.ToString())
+                    );
+                }
+            }
+        );
+        listener.Start();
+        _provider.Events = [Sample.Event("a")];
+
+        await Reader.ReadAsync(Sample.Request());
+        _authority.Readable = [];
+        await FailsAsync(CalendarFailure.AccessDenied);
+
+        Assert.Superset(
+            new HashSet<string>
+            {
+                "tasselli.calendars.calls",
+                "tasselli.calendars.events",
+                "tasselli.calendars.failures",
+            },
+            seen.Select(item => item.Name).ToHashSet()
+        );
+        Assert.All(seen, item =>
+            Assert.True(
+                item.Tag == "provider"
+                    && Enum.TryParse<CalendarProvider>(item.Value, out _)
+                    || item.Tag == "failure"
+                        && Enum.TryParse<CalendarFailure>(item.Value, out _)
+                    || item.Tag is "provider" or "outcome"
+                        && item.Name
+                            is not (
+                                "tasselli.calendars.calls"
+                                or "tasselli.calendars.events"
+                                or "tasselli.calendars.failures"
+                            )
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AProviderWithoutItsPackageIsAMistakeOfTheHost()
+    {
+        _authority.Provider = CalendarProvider.Google;
+
+        await FailsAsync(CalendarFailure.InvalidConfiguration);
+        Assert.Equal(0, _tokens.Asked);
     }
 
     [Fact]

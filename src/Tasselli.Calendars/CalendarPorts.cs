@@ -84,7 +84,52 @@ internal sealed record CalendarProviderRequest(
     int MaximumEvents
 )
 {
+    // The farthest zones in use, ahead of UTC and behind it.
+    private const long Ahead = 14 * TimeSpan.TicksPerHour;
+    private const long Behind = 12 * TimeSpan.TicksPerHour;
+
+    /// <summary>
+    /// The bounds for the provider, wider than the window: it places a whole
+    /// day in the zone of the calendar, and can leave out an event without
+    /// length at the start. Holds decides what is in the window.
+    /// </summary>
+    public DateTimeOffset AskFrom =>
+        new(Math.Max(From.UtcTicks - Ahead, 0), TimeSpan.Zero);
+
+    public DateTimeOffset AskTo =>
+        new(
+            Math.Min(To.UtcTicks + Behind, DateTimeOffset.MaxValue.Ticks),
+            TimeSpan.Zero
+        );
+
+    /// <summary>
+    /// Whether the event is in the window. A whole day counts from midnight to
+    /// midnight in UTC, a rule the host can apply to its copy.
+    /// </summary>
+    public bool Holds(CalendarEvent item)
+    {
+        if (item.Start.IsDate != item.End.IsDate)
+        {
+            // The reader counts it as one that cannot be understood.
+            return true;
+        }
+        long start = Ticks(item.Start);
+        long end = Ticks(item.End);
+        if (item.Start.IsDate)
+        {
+            // An end that equals the start is taken as one day.
+            end = Math.Max(end, start + TimeSpan.TicksPerDay);
+        }
+        return start < To.UtcTicks
+            && (end > From.UtcTicks || end == start && start >= From.UtcTicks);
+    }
+
     public override string ToString() => "[calendar provider request]";
+
+    private static long Ticks(CalendarTime time) =>
+        time.IsDate
+            ? time.Date.ToDateTime(TimeOnly.MinValue).Ticks
+            : time.Instant.UtcTicks;
 }
 
 /// <param name="Events">What was understood.</param>
@@ -100,7 +145,7 @@ internal sealed record CalendarProviderWindow(
 }
 
 /// <summary>Gathers the events of the pages of one reading.</summary>
-internal sealed class CalendarEventCollector(int maximum)
+internal sealed class CalendarEventCollector(CalendarProviderRequest request)
 {
     private readonly Dictionary<string, CalendarEvent> _events = new(
         StringComparer.Ordinal
@@ -108,9 +153,20 @@ internal sealed class CalendarEventCollector(int maximum)
     private int _unreadable;
 
     /// <summary>There is more than the caller takes: reading can stop.</summary>
-    public bool IsOver => _events.Count > maximum;
+    public bool IsOver => _events.Count > request.MaximumEvents;
 
-    public void Add(CalendarEvent item) => _events[item.Id] = item;
+    /// <summary>The later entry of an id counts, also when it is outside the window.</summary>
+    public void Add(CalendarEvent item)
+    {
+        if (request.Holds(item))
+        {
+            _events[item.Id] = item;
+        }
+        else
+        {
+            _events.Remove(item.Id);
+        }
+    }
 
     /// <summary>For a cancelled event, which an earlier page can still hold.</summary>
     public void Remove(string id) => _events.Remove(id);

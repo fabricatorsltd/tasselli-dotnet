@@ -78,7 +78,7 @@ public sealed class GoogleCalendarTests : IDisposable
             StringComparison.Ordinal
         );
         Assert.Contains(
-            "singleEvents=true&timeMin=2027-03-01T00%3A00%3A00Z&timeMax=2027-03-31T00%3A00%3A01Z&maxResults=500&maxAttendees=1&eventTypes=default&eventTypes=focusTime&eventTypes=fromGmail&eventTypes=outOfOffice&fields=",
+            "singleEvents=true&timeMin=2027-02-28T10%3A00%3A00Z&timeMax=2027-03-31T12%3A00%3A01Z&maxResults=500&maxAttendees=1&eventTypes=default&eventTypes=focusTime&eventTypes=fromGmail&eventTypes=outOfOffice&fields=",
             address,
             StringComparison.Ordinal
         );

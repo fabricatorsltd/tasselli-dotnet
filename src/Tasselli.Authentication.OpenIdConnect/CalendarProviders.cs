@@ -115,6 +115,14 @@ public static class CalendarProviderRegistration
     private static string? Project(string clientId)
     {
         int end = clientId.IndexOf('-', StringComparison.Ordinal);
+        if (end < 0)
+        {
+            // The first clients of a project had its number alone.
+            end = clientId.IndexOf(
+                ".apps.googleusercontent.com",
+                StringComparison.OrdinalIgnoreCase
+            );
+        }
         return end > 0 && clientId[..end].All(char.IsAsciiDigit)
             ? clientId[..end]
             : null;

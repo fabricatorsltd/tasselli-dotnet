@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Tasselli.Application.Calendars;
@@ -86,7 +87,7 @@ public sealed class GraphCalendarTests : IDisposable
         Call call = Assert.Single(_host.Server.Calls);
         Assert.StartsWith(
             View
-                + "?startDateTime=2027-03-01T00:00:00Z&endDateTime=2027-03-31T00:00:00Z&$select=id,",
+                + "?startDateTime=2027-02-28T10:00:00Z&endDateTime=2027-03-31T12:00:00Z&$select=id,",
             call.Address.AbsoluteUri,
             StringComparison.Ordinal
         );
@@ -299,6 +300,67 @@ public sealed class GraphCalendarTests : IDisposable
 
         Assert.Equal(CalendarFailure.Rejected, error.Failure);
         Assert.Equal(100, page);
+    }
+
+    // At Havana the clocks went from 00:00 to 01:00 on this day. It is in the
+    // past, so no later change of the rules moves it.
+    [Theory]
+    [InlineData("2023-03-12T05:00:00", "2023-03-12")]
+    [InlineData("2023-03-12T06:00:00", null)]
+    [InlineData("2023-03-12T04:59:59", null)]
+    public void ADayWithoutAMidnightStartsLater(string value, string? day) =>
+        Assert.Equal(
+            day,
+            GraphCalendarReader
+                .Day(
+                    DateTime.Parse(value, CultureInfo.InvariantCulture),
+                    "UTC",
+                    "America/Havana"
+                )
+                ?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+        );
+
+    // The server answers by the bounds it was given, and the wider ones do not
+    // use up the limit.
+    [Fact]
+    public async Task WhatIsAtTheEdgesOfTheWindowIsRead()
+    {
+        JsonObject empty = Event("AAMkEmpty=");
+        empty["start"] = Time("2027-03-01T00:00:00");
+        empty["end"] = Time("2027-03-01T00:00:00");
+        JsonObject before = Event("AAMkBefore=");
+        before["start"] = Time("2027-02-28T22:00:00");
+        before["end"] = Time("2027-02-28T23:00:00");
+        // March 30 in New York, given in UTC: it starts there after the end of
+        // the window.
+        JsonObject day = Event("AAMkDay=");
+        day["isAllDay"] = true;
+        day["originalStartTimeZone"] = "America/New_York";
+        day["start"] = Time("2027-03-30T04:00:00");
+        day["end"] = Time("2027-03-31T04:00:00");
+        _host.Server.Answer = call =>
+        {
+            Assert.Contains(
+                "startDateTime=2027-02-28T10:00:00Z&endDateTime=2027-03-30T13:00:00Z&",
+                call.Address.Query,
+                StringComparison.Ordinal
+            );
+            return Page(null, before, empty, day);
+        };
+
+        CalendarWindow window = await _host.Reader.ReadAsync(
+            Sample.Request() with
+            {
+                To = Sample.From.AddDays(29).AddHours(1),
+                MaximumEvents = 2,
+            }
+        );
+
+        Assert.Equal(
+            ["AAMkEmpty=", "AAMkDay="],
+            window.Events.Select(item => item.Id)
+        );
+        Assert.True(window.IsComplete);
     }
 
     [Fact]

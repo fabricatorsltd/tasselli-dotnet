@@ -82,10 +82,10 @@ internal sealed class GraphCalendarReader(CalendarHttp http)
         var first = new Uri(
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"{Root}me/calendars/{Uri.EscapeDataString(request.CalendarId)}/calendarView?startDateTime={CalendarJson.Stamp(request.From, up: false)}&endDateTime={CalendarJson.Stamp(request.To, up: true)}&$select={EventFields}&$top={EventPageSize}"
+                $"{Root}me/calendars/{Uri.EscapeDataString(request.CalendarId)}/calendarView?startDateTime={CalendarJson.Stamp(request.AskFrom, up: false)}&endDateTime={CalendarJson.Stamp(request.AskTo, up: true)}&$select={EventFields}&$top={EventPageSize}"
             )
         );
-        var events = new CalendarEventCollector(request.MaximumEvents);
+        var events = new CalendarEventCollector(request);
         bool whole = await PagesAsync(
             first,
             token,
@@ -130,13 +130,14 @@ internal sealed class GraphCalendarReader(CalendarHttp http)
         {
             return null;
         }
-        DateTime local = TimeZoneInfo.ConvertTimeFromUtc(
-            DateTime.SpecifyKind(value, DateTimeKind.Utc),
-            zone
-        );
-        return local.TimeOfDay == TimeSpan.Zero
-            ? DateOnly.FromDateTime(local)
-            : null;
+        var utc = DateTime.SpecifyKind(value, DateTimeKind.Utc);
+        DateTime local = TimeZoneInfo.ConvertTimeFromUtc(utc, zone);
+        // Where the clocks go forward at midnight, that day starts later.
+        bool starts =
+            local.TimeOfDay == TimeSpan.Zero
+            || TimeZoneInfo.ConvertTimeFromUtc(utc.AddTicks(-1), zone).Date
+                < local.Date;
+        return starts ? DateOnly.FromDateTime(local) : null;
     }
 
     // Whoever invites can name the zone, and outside Windows a name is looked

@@ -66,9 +66,9 @@ internal sealed class GoogleCalendarReader(CalendarHttp http)
         }
         string first = string.Create(
             CultureInfo.InvariantCulture,
-            $"{Root}calendars/{Uri.EscapeDataString(request.CalendarId)}/events?singleEvents=true&timeMin={Uri.EscapeDataString(CalendarJson.Stamp(request.From, up: false))}&timeMax={Uri.EscapeDataString(CalendarJson.Stamp(request.To, up: true))}&maxResults={EventPageSize}&maxAttendees=1&eventTypes=default&eventTypes=focusTime&eventTypes=fromGmail&eventTypes=outOfOffice&fields={Uri.EscapeDataString(EventFields)}"
+            $"{Root}calendars/{Uri.EscapeDataString(request.CalendarId)}/events?singleEvents=true&timeMin={Uri.EscapeDataString(CalendarJson.Stamp(request.AskFrom, up: false))}&timeMax={Uri.EscapeDataString(CalendarJson.Stamp(request.AskTo, up: true))}&maxResults={EventPageSize}&maxAttendees=1&eventTypes=default&eventTypes=focusTime&eventTypes=fromGmail&eventTypes=outOfOffice&fields={Uri.EscapeDataString(EventFields)}"
         );
-        var events = new CalendarEventCollector(request.MaximumEvents);
+        var events = new CalendarEventCollector(request);
         bool whole = await PagesAsync(
             first,
             "calendar#events",

@@ -49,7 +49,10 @@ public sealed class CalendarConsentProductTests
         await host.FailsAsync(CalendarFailure.AccessDenied);
         Assert.Equal("connected", await host.ConnectAsync());
         Assert.Equal(1, await host.ReadAsync());
-        Assert.Equal(1, await host.ReadAsync());
+        Assert.Equal("meeting", await host.ReadEventAsync("calendar"));
+        await Assert.ThrowsAsync<CalendarException>(() =>
+            host.ReadEventAsync("not-chosen")
+        );
         Assert.Equal([First, First], host.Calendars.Tokens);
         Assert.Single(host.Provider.Renewed);
 
@@ -294,7 +297,7 @@ public sealed class CalendarConsentProductTests
                 )
                 {
                     AccountId = calendar.AccountId,
-                    ReadableCalendars = [CalendarConnection.EveryCalendar],
+                    ReadableCalendars = ["calendar"],
                 }
                 : null;
         }
@@ -324,22 +327,27 @@ public sealed class CalendarConsentProductTests
                     ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
                     : new(HttpStatusCode.OK)
                     {
-                        Content = request.RequestUri!.Host.Contains("google")
-                            ? JsonContent.Create(
-                                new
-                                {
-                                    kind = "calendar#calendarList",
-                                    items = new[]
-                                    {
-                                        new
-                                        {
-                                            id = "calendar",
-                                            summary = "Private",
-                                            accessRole = "owner",
-                                        },
-                                    },
-                                }
+                        Content =
+                            request.RequestUri!.AbsolutePath.Contains(
+                                "/calendars/calendar/"
                             )
+                                ? Events(request.RequestUri)
+                            : request.RequestUri.Host.Contains("google")
+                                ? JsonContent.Create(
+                                    new
+                                    {
+                                        kind = "calendar#calendarList",
+                                        items = new[]
+                                        {
+                                            new
+                                            {
+                                                id = "calendar",
+                                                summary = "Private",
+                                                accessRole = "owner",
+                                            },
+                                        },
+                                    }
+                                )
                             : JsonContent.Create(
                                 new
                                 {
@@ -355,6 +363,49 @@ public sealed class CalendarConsentProductTests
                             ),
                     }
             );
+        }
+
+        private static JsonContent Events(Uri address)
+        {
+            const string start = "2027-03-02T09:00:00";
+            const string end = "2027-03-02T10:00:00";
+            return address.Host.Contains("google")
+                ? JsonContent.Create(
+                    new
+                    {
+                        kind = "calendar#events",
+                        items = new[]
+                        {
+                            new
+                            {
+                                id = "meeting",
+                                etag = "1",
+                                start = new { dateTime = start + "Z" },
+                                end = new { dateTime = end + "Z" },
+                            },
+                        },
+                    }
+                )
+                : JsonContent.Create(
+                    new
+                    {
+                        value = new[]
+                        {
+                            new
+                            {
+                                id = "meeting",
+                                changeKey = "1",
+                                isAllDay = false,
+                                start = new
+                                {
+                                    dateTime = start,
+                                    timeZone = "UTC",
+                                },
+                                end = new { dateTime = end, timeZone = "UTC" },
+                            },
+                        },
+                    }
+                );
         }
     }
 
@@ -509,6 +560,18 @@ public sealed class CalendarConsentProductTests
                     .ServiceProvider.GetRequiredService<ICalendarReader>()
                     .ListCalendarsAsync(Id, null)
             ).Length;
+        }
+
+        public async Task<string> ReadEventAsync(string calendar)
+        {
+            await using AsyncServiceScope scope =
+                _app.Services.CreateAsyncScope();
+            DateTimeOffset from = new(2027, 3, 1, 0, 0, 0, TimeSpan.Zero);
+            CalendarWindow window = await scope
+                .ServiceProvider.GetRequiredService<ICalendarReader>()
+                .ReadAsync(new(Id, null, calendar, from, from.AddDays(7)));
+            Assert.True(window.IsComplete);
+            return Assert.Single(window.Events).Id;
         }
 
         public async Task FailsAsync(CalendarFailure expected)

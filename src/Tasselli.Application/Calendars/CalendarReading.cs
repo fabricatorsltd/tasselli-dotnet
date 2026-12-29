@@ -9,9 +9,10 @@ namespace Tasselli.Application.Calendars;
 public interface ICalendarReader
 {
     /// <summary>
-    /// The calendars of the account, also those that others share with the
-    /// person, except the ones the person may only see as free or busy. Needs
-    /// CalendarCapability.ListCalendars.
+    /// The calendars the provider lists for the account, except the ones the
+    /// person may only see as free or busy and those that cannot be
+    /// understood. A calendar that others share can be listed and refused when
+    /// it is read. Needs CalendarCapability.ListCalendars.
     /// </summary>
     Task<ImmutableArray<CalendarInfo>> ListCalendarsAsync(
         string connectionId,
@@ -22,9 +23,10 @@ public interface ICalendarReader
     /// <summary>
     /// The events of one calendar that overlap a window of time, each
     /// occurrence of a series on its own. Needs CalendarCapability.Read and the
-    /// calendar in CalendarConnection.ReadableCalendars. Read the window again
-    /// to see what changed; an event that is missing was removed or moved out
-    /// of it only when CalendarWindow.IsComplete is true.
+    /// calendar in CalendarConnection.ReadableCalendars. A whole day counts
+    /// from midnight to midnight in UTC. Cancelled events are left out, and at
+    /// Google birthdays and working locations too. Read the window again to
+    /// see what changed.
     /// </summary>
     Task<CalendarWindow> ReadAsync(
         CalendarReadRequest request,
@@ -71,7 +73,7 @@ public sealed record CalendarReadRequest(
 }
 
 /// <param name="Events">In no fixed order, each id once.</param>
-/// <param name="IsComplete">True when every page of the window was read and every event in it understood. Remove what is missing from your copy only then.</param>
+/// <param name="IsComplete">True when every page of the window was read and every event in it understood. Remove what is missing from your copy only then, and after a second reading that agrees: a change between two pages can hide an event once.</param>
 /// <param name="Unreadable">Events of the provider that were left out because they could not be understood. Above zero IsComplete is false.</param>
 public sealed record CalendarWindow(
     ImmutableArray<CalendarEvent> Events,

@@ -89,7 +89,7 @@ public enum CalendarFailure
     /// <summary>The provider, the network or the host's store did not answer: try again later.</summary>
     Unavailable,
 
-    /// <summary>Something the operator has to correct, such as the client secret.</summary>
+    /// <summary>Something the operator has to correct, such as the client secret or a provider whose package is not registered.</summary>
     InvalidConfiguration,
 
     /// <summary>The consent is missing or ended, or does not cover the capability: the person has to connect again.</summary>

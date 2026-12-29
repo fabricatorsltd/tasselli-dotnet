@@ -15,10 +15,6 @@ internal sealed class ConnectedCalendarReader(
     ICalendarTokenSource? tokens = null
 ) : ICalendarReader
 {
-    // A whole day has no zone: these are the farthest ones in use.
-    private static readonly long EarliestZone = TimeSpan.FromHours(14).Ticks;
-    private static readonly long LatestZone = TimeSpan.FromHours(12).Ticks;
-
     private readonly Dictionary<
         CalendarProvider,
         ICalendarProviderReader
@@ -65,6 +61,12 @@ internal sealed class ConnectedCalendarReader(
         {
             throw new ArgumentException("Invalid calendar read request.");
         }
+        var asked = new CalendarProviderRequest(
+            request.CalendarId,
+            request.From,
+            request.To,
+            request.MaximumEvents
+        );
         return await CallAsync(
             request.ConnectionId,
             request.DatabaseIndex,
@@ -73,17 +75,8 @@ internal sealed class ConnectedCalendarReader(
             async (reader, token, cancellation) =>
             {
                 CalendarWindow window = Window(
-                    request,
-                    await reader.ReadAsync(
-                        token,
-                        new(
-                            request.CalendarId,
-                            request.From,
-                            request.To,
-                            request.MaximumEvents
-                        ),
-                        cancellation
-                    )
+                    asked,
+                    await reader.ReadAsync(token, asked, cancellation)
                 );
                 CalendarTelemetry.Read(token.Provider, window.Events.Length);
                 return window;
@@ -128,7 +121,7 @@ internal sealed class ConnectedCalendarReader(
     }
 
     private static CalendarWindow Window(
-        CalendarReadRequest request,
+        CalendarProviderRequest request,
         CalendarProviderWindow window
     )
     {
@@ -144,7 +137,7 @@ internal sealed class ConnectedCalendarReader(
             {
                 unreadable++;
             }
-            else if (!Overlaps(item, request.From, request.To))
+            else if (!request.Holds(item))
             {
                 // The later entry of an id counts, also when it moved away.
                 events.Remove(item.Id);
@@ -185,35 +178,6 @@ internal sealed class ConnectedCalendarReader(
                 ? item.End.Date >= item.Start.Date
                 : item.End.Instant >= item.Start.Instant
         );
-
-    private static bool Overlaps(
-        CalendarEvent item,
-        DateTimeOffset from,
-        DateTimeOffset to
-    )
-    {
-        if (item.Start.IsDate)
-        {
-            // Left out only when no zone puts it in the window. The end of a
-            // day that equals its start is taken as one day.
-            long start = Midnight(item.Start.Date);
-            long end = Math.Max(
-                Midnight(item.End.Date),
-                start + TimeSpan.TicksPerDay
-            );
-            return start - EarliestZone < to.UtcTicks
-                && end + LatestZone > from.UtcTicks;
-        }
-        DateTimeOffset begins = item.Start.Instant;
-        return begins < to
-            && (
-                item.End.Instant > from
-                || item.End.Instant == begins && begins >= from
-            );
-    }
-
-    private static long Midnight(DateOnly day) =>
-        day.ToDateTime(TimeOnly.MinValue).Ticks;
 
     private async Task<T> CallAsync<T>(
         string connectionId,
@@ -266,7 +230,10 @@ internal sealed class ConnectedCalendarReader(
                 )
             )
             {
-                throw new CalendarException(CalendarFailure.Unavailable);
+                // The host did not register the package of this provider.
+                throw new CalendarException(
+                    CalendarFailure.InvalidConfiguration
+                );
             }
             for (int attempt = 0; ; attempt++)
             {

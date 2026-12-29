@@ -144,6 +144,14 @@ public sealed class CalendarProviderTests
                             "123456789012-mail.apps.googleusercontent.com",
                     }
                 ),
+                (
+                    project,
+                    Google with
+                    {
+                        Id = "google-mail",
+                        ClientId = "123456789012.apps.googleusercontent.com",
+                    }
+                ),
             }
         )
         {
