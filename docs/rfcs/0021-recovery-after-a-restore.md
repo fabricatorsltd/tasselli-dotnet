@@ -208,11 +208,11 @@ do not change. Nothing resolves them in a host without the recovery.
 | Stage | Steps (`tasselli.` + name) | Package |
 | --- | --- | --- |
 | `Keys` | `accounts.keys`, `provider-grants.keys` | `Tasselli.Authentication.EntityFrameworkCore` |
-| `Keys` | `mail.keys`, `mailbox-grants.keys`; mail can have its own protector | `Tasselli.Infrastructure` |
+| `Keys` | `mail.keys`, `mailbox-grants.keys`, `calendar-grants.keys`; mail can have its own protector | `Tasselli.Infrastructure` |
 | `Keys` | `webhooks.keys` | `Tasselli.Webhooks.EntityFrameworkCore` |
 | `Access` | `sessions`, `challenges`, `factors`, `passwords`, `login-continuations`, `oidc-login-intents`, `external-login-intents`, `one-time-intents`, `action-confirmations`, `remembered-factors` | `Tasselli.Authentication.EntityFrameworkCore` |
 | `Access` | `refresh-sessions`, `api-keys` | `Tasselli.Infrastructure` |
-| `Outgoing` | `mail`, `notifications`, `mailbox-grants` | `Tasselli.Infrastructure` |
+| `Outgoing` | `mail`, `notifications`, `mailbox-grants`, `calendar-grants` | `Tasselli.Infrastructure` |
 | `Outgoing` | `webhooks` | `Tasselli.Webhooks.EntityFrameworkCore` |
 | `Outgoing` | `alerts`, `decoys` | `Tasselli.Detection.EntityFrameworkCore` |
 | `Outgoing` | `provider-grants` | `Tasselli.Authentication.EntityFrameworkCore` |
