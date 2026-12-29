@@ -1067,8 +1067,8 @@ calendario, un evento o un database.
 | `tasselli.calendars.consents_ended` | counter | `provider` | Consensi che un rinnovo ha trovato terminati |
 | `tasselli.calendars.revocations` | counter | `provider`, `outcome` | Tentativi di chiudere presso il provider il consenso di calendari scollegati |
 
-Gli strumenti di lettura e pubblicazione hanno in `provider` il nome di `CalendarProvider`, gli altri l'id
-del tuo provider. `AddTasselliObservability` sottoscrive il meter; un host con una propria
+Gli strumenti di lettura e pubblicazione hanno in `provider` il nome di
+`CalendarProvider`, gli altri l'id del tuo provider. `AddTasselliObservability` sottoscrive il meter; un host con una propria
 configurazione OpenTelemetry aggiunge `AddMeter("Tasselli.Calendars")`.
 
 Il passaggio in background di `AddTasselliCalendarGrants` gira su ogni nodo, all'avvio e

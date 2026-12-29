@@ -638,4 +638,4 @@ Not tried yet. Try these in your own tenant and project:
 - a permission that the person leaves out on the page of Google;
 - a Google window with more than one page of events;
 - the verification of your application at Google, and accounts outside your organization;
-- an event that the person moves, copies or adds guests to in Outlook.
+- an event that the person moves, copies or adds guests to in Outlook or Google Calendar.

@@ -83,7 +83,8 @@ public interface ICalendarPublicationStore
     /// Stores the id of the calendar that was created. False when the
     /// reservation lost its place to another one or to an erasure: delete the
     /// new calendar at the provider then. One that is only older than
-    /// ReservedFor still counts.
+    /// ReservedFor still counts. The entry goes to the person whose consent
+    /// the connection holds now, so that their erasure deletes it.
     /// </summary>
     Task<bool> TryCompleteAsync(
         CalendarPublication reservation,

@@ -372,6 +372,64 @@ public sealed class ProviderPublishingTests
     }
 
     [Fact]
+    public async Task Graph_without_a_mailbox_is_no_missing_calendar()
+    {
+        using var host = new PublishingHost(CalendarProvider.MicrosoftGraph);
+        host.Server.Before = _ =>
+            Task.FromResult<HttpResponseMessage?>(
+                GraphPublishingServer.Error(
+                    HttpStatusCode.NotFound,
+                    "MailboxNotEnabledForRESTAPI"
+                )
+            );
+
+        await PublishingHost.FailsAsync(CalendarFailure.Unavailable, () =>
+            host.CreateAsync()
+        );
+    }
+
+    // Two changes at once: Graph refuses one of them.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Graph_that_refuses_a_change_at_once_leaves_no_copy(
+        int times
+    )
+    {
+        using var host = new PublishingHost(CalendarProvider.MicrosoftGraph);
+        var server = (GraphPublishingServer)host.Server;
+        await host.CreateAsync();
+        await host.PutAsync(Full);
+        server.Copy(Assert.Single(server.Only.Events).Key);
+        int left = times;
+        server.Before = call =>
+            Task.FromResult(
+                call.Method == HttpMethod.Patch && left-- > 0
+                    ? GraphPublishingServer.Error(
+                        HttpStatusCode.PreconditionFailed,
+                        "ErrorIrresolvableConflict"
+                    )
+                    : null
+            );
+
+        if (times == 1)
+        {
+            await host.PutAsync(WholeDay);
+        }
+        else
+        {
+            await PublishingHost.FailsAsync(CalendarFailure.Conflict, () =>
+                host.PutAsync(WholeDay)
+            );
+        }
+
+        Assert.Equal(
+            times == 1 ? "Day" : Full.Title,
+            (string?)Assert.Single(server.Only.Events).Value["subject"]
+        );
+    }
+
+    [Fact]
     public async Task Graph_that_never_removes_an_event_does_not_say_it_did()
     {
         using var host = new PublishingHost(CalendarProvider.MicrosoftGraph);

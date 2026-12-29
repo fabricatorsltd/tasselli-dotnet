@@ -659,4 +659,5 @@ Non ancora provato. Prova questi casi nel tuo tenant e nel tuo progetto:
 - una finestra Google con più di una pagina di eventi;
 - la verifica della tua applicazione presso Google, e account esterni alla tua
   organizzazione;
-- un evento che la persona sposta, copia o a cui aggiunge ospiti in Outlook.
+- un evento che la persona sposta, copia o a cui aggiunge ospiti in Outlook o in Google
+  Calendar.

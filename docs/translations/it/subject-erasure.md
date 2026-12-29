@@ -79,9 +79,9 @@ durante l'esecuzione. Presso Google la revoca aspetta, quindi l'esecuzione ripor
 `AddTasselliCalendarGrants<TContext>`
 ([calendari collegati con il consenso](doc:connecting-calendars)) registra allo stesso
 modo `tasselli.calendar-grants`, con gli store `calendar_grants`,
-`calendar_revocations` e `calendar_publications`. Disabilita le connessioni della persona o alzane la revisione, e
-cancella la tua copia dei suoi eventi: Tasselli non li conserva. Cancella
-anche ciò che ricorda dei calendari che ha creato, in `calendar_publications`. I
+`calendar_revocations` e `calendar_publications`. Disabilita le connessioni della persona
+o alzane la revisione, e cancella la tua copia dei suoi eventi: Tasselli non li conserva.
+Cancella anche ciò che ricorda dei calendari che ha creato, in `calendar_publications`. I
 calendari restano presso il provider: per rimuovere anche quelli, chiama
 `ICalendarPublisher.DeleteCalendarAsync` prima della cancellazione, mentre il consenso c'è.
 

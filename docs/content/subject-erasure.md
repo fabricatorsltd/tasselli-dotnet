@@ -79,9 +79,9 @@ participants do not run; `Partial` does not stop them.
 `AddTasselliCalendarGrants<TContext>`
 ([calendars connected by consent](doc:connecting-calendars)) registers
 `tasselli.calendar-grants` in the same way, with the stores `calendar_grants`,
-`calendar_revocations` and `calendar_publications`. Disable the connections of the person or raise their revision,
-and delete your copy of their events: Tasselli does not hold them. It also deletes what
-it remembers about the calendars it created, in `calendar_publications`. The calendars
+`calendar_revocations` and `calendar_publications`. Disable the connections of the person
+or raise their revision, and delete your copy of their events: Tasselli does not hold
+them. It also deletes what it remembers about the calendars it created, in `calendar_publications`. The calendars
 stay at the provider: to remove them too, call `ICalendarPublisher.DeleteCalendarAsync`
 before the erasure, while the consent is there.
 

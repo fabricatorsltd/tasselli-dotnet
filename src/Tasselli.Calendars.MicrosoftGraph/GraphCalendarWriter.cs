@@ -61,7 +61,7 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
             (status, code) =>
                 (status, code) is (409, "ErrorFolderExists")
                     ? CalendarFailure.NameTaken
-                    : null,
+                    : Meaning(status, code),
             cancellationToken
         );
         return Id(made.RootElement);
@@ -129,27 +129,47 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
                     cancellationToken
                 );
             }
-            catch (CalendarException error) when (IsGone(error))
+            catch (CalendarException error)
+                when (IsGone(error) || error.Failure == CalendarFailure.Conflict
+                )
             {
                 if (!again)
                 {
-                    // Removed since it was found.
+                    // Removed, or changed by another writer just now.
                     continue;
                 }
-                // 400 can also mean a request that Graph never takes.
+                if (error.Failure == CalendarFailure.Conflict)
+                {
+                    // It is there, so its copies are not needed.
+                    await DeleteCopiesAsync(found);
+                    throw;
+                }
+                // Several writers can remove it twice, but the same answer can
+                // mean a request that Graph never takes.
+                List<string> left = await FindAsync(
+                    events,
+                    item.Key,
+                    token,
+                    cancellationToken
+                );
                 throw new CalendarException(
-                    error.StatusCode == 400
+                    left.Contains(found[0])
                         ? CalendarFailure.Rejected
                         : CalendarFailure.Conflict,
                     statusCode: error.StatusCode
                 );
             }
+            await DeleteCopiesAsync(found);
+            return;
+        }
+
+        async Task DeleteCopiesAsync(List<string> found)
+        {
             foreach (string other in found.Skip(1))
             {
                 // One that stays is taken away by the next call.
                 await TryDeleteAsync(events, other, token, cancellationToken);
             }
-            return;
         }
     }
 

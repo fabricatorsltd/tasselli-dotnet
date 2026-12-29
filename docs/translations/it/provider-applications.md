@@ -182,8 +182,8 @@ limita l'applicazione a quella con
 [RBAC for Applications](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications).
 `Mail.ReadWrite` serve ai messaggi con più di circa 2 MB di file; vedi
 [cosa devono fare gli altri](doc:connecting-mailboxes#register-at-microsoft).
-Per `Calendars.Read` e `Calendars.ReadWrite`, con le impostazioni consigliate da Microsoft deve approvare un
-amministratore: vedi [i calendari](doc:connecting-calendars#register-at-microsoft).
+Per `Calendars.Read` e `Calendars.ReadWrite`, con le impostazioni consigliate da Microsoft
+deve approvare un amministratore: vedi [i calendari](doc:connecting-calendars#register-at-microsoft).
 
 ### Approvarla
 
