@@ -45,12 +45,16 @@ public static class AuditChainReaderRegistration
                         ?? new MissingAuditContextFactory<TContext>()
                 ),
                 provider
+                    .GetService<ITenantDatabaseRouter>()
+                    ?.AccountDatabase.Index
+                    ?? 0,
+                provider
             )
         );
         return services;
     }
 
-    // Null in a host with one database, whose only index is 0.
+    // Null in a host with one database.
     private static ITenantDatabaseRouter? Router(IServiceProvider provider) =>
         provider.GetService<ITenantDatabaseRouter>() is { } router
         && router is not ISingleTenantDatabaseRouter
@@ -61,6 +65,7 @@ public static class AuditChainReaderRegistration
 internal sealed class EfAuditChainReader(
     ITenantDatabaseRouter? router,
     IAuditChainListSource records,
+    short recordsIndex,
     IServiceProvider services
 ) : IAuditChainReader
 {
@@ -106,7 +111,7 @@ internal sealed class EfAuditChainReader(
     {
         if (router is null)
         {
-            return index == 0 ? records : null;
+            return index == recordsIndex ? records : null;
         }
         return
             await router.ForIndexAsync(index, cancellationToken) is { } database

@@ -569,7 +569,7 @@ public sealed class AuditRetention : IDisposable
                     || !cancellationToken.IsCancellationRequested
                 )
             {
-                if (database.Index == 0)
+                if (database.Index == _router.AccountDatabase.Index)
                 {
                     account = ExceptionDispatchInfo.Capture(error);
                     continue;

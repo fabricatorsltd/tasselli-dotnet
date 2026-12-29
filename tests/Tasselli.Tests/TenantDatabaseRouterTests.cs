@@ -245,6 +245,73 @@ public sealed class TenantDatabaseRouterTests
         );
     }
 
+    [Fact]
+    public async Task A_single_database_can_have_the_index_it_has_elsewhere()
+    {
+        HostApplicationBuilder builder =
+            Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(
+                new HostApplicationBuilderSettings()
+            );
+        builder.Services.AddDbContextFactory<TenantContext>(options =>
+            options.UseInMemoryDatabase("tenancy-index")
+        );
+        builder.Services.AddTasselliSingleTenantDatabase<TenantContext>(3);
+        // A feature that registers the router itself keeps this one.
+        builder.Services.AddTasselliSingleTenantDatabase<TenantContext>();
+        using IHost host = builder.Build();
+        await host.StartAsync();
+        ITenantDatabaseRouter router =
+            host.Services.GetRequiredService<ITenantDatabaseRouter>();
+
+        Assert.Equal(3, router.AccountDatabase.Index);
+        Assert.Equal<short>(
+            [3],
+            (await ToListAsync(router.AllAsync(default))).Select(database =>
+                database.Index
+            )
+        );
+        Assert.Equal<short>(
+            [3],
+            (await router.SnapshotAsync(default)).Databases.Select(database =>
+                database.Index
+            )
+        );
+        Assert.Equal(3, (await router.ForScopeAsync("any", default))!.Index);
+        Assert.Equal(3, (await router.ForIndexAsync(3, default))!.Index);
+        Assert.Null(await router.ForIndexAsync(0, default));
+        await using DbContext context = await router.OpenAsync(
+            new(3),
+            TenantDatabaseAccess.Application,
+            default
+        );
+        Assert.Equal((short)3, await router.IndexOfAsync(context, default));
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+            await router.OpenAsync(
+                new(0),
+                TenantDatabaseAccess.Application,
+                default
+            )
+        );
+        await host.StopAsync();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void An_index_after_another_router_is_refused(short index)
+    {
+        var services = new ServiceCollection();
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            services.AddTasselliSingleTenantDatabase<TenantContext>(-1)
+        );
+        Assert.Empty(services);
+        services.AddTasselliSingleTenantDatabase<TenantContext>();
+
+        Assert.Throws<InvalidOperationException>(() =>
+            services.AddTasselliSingleTenantDatabase<TenantContext>(index)
+        );
+    }
+
     [Theory]
     [InlineData(new short[] { 0, -1 }, 0, "negative")]
     [InlineData(new short[] { 0, 3, 3 }, 0, "twice")]

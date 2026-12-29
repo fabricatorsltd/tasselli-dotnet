@@ -235,6 +235,12 @@ public sealed class AuditTenantExportTests
     [InlineData("built-in+opt-in", "default", false)]
     [InlineData("built-in+opt-in", "s0.c-x", true)]
     [InlineData("built-in+opt-in", "s1.c-x", false)]
+    [InlineData("built-in at 1", "default", true)]
+    [InlineData("built-in at 1", "s0.c-x", false)]
+    [InlineData("built-in at 1", "s1.c-x", true)]
+    [InlineData("built-in at 1+opt-in", "default", false)]
+    [InlineData("built-in at 1+opt-in", "s0.c-x", false)]
+    [InlineData("built-in at 1+opt-in", "s1.c-x", true)]
     [InlineData("host", "default", false)]
     [InlineData("host", "s0.c-x", true)]
     [InlineData("host", "s1.c-x", true)]
@@ -259,7 +265,11 @@ public sealed class AuditTenantExportTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IDbContextFactory<AuditTestContext>>(tenant);
-        if (setup.StartsWith("built-in", StringComparison.Ordinal))
+        if (setup.StartsWith("built-in at 1", StringComparison.Ordinal))
+        {
+            services.AddTasselliSingleTenantDatabase<AuditTestContext>(1);
+        }
+        else if (setup.StartsWith("built-in", StringComparison.Ordinal))
         {
             services.AddTasselliSingleTenantDatabase<AuditTestContext>();
         }
@@ -311,6 +321,54 @@ public sealed class AuditTenantExportTests
         Assert.Equal(written, accepted);
         Assert.Equal(accepted, reached);
         Assert.Equal(accepted, read);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADatabaseIsReachedUnderTheIndexItWasGiven(bool optIn)
+    {
+        await using var tenant = new AuditFixture();
+        await tenant.InitializeAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IDbContextFactory<AuditTestContext>>(tenant);
+        services.AddTasselliSingleTenantDatabase<AuditTestContext>(1);
+        services.Configure<AuditPartitionOptions>(options =>
+            options.PrefixedPartitionsOnly = optIn
+        );
+        services.AddTasselliAuditTrail<AuditTestContext>();
+        services.AddTasselliAuditExport();
+        services.AddTasselliAuditChainReader<AuditTestContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IAuditChainSources sources =
+            provider.GetRequiredService<IAuditChainSources>();
+        IAuditChainReader chains =
+            provider.GetRequiredService<IAuditChainReader>();
+
+        foreach (short index in new short[] { 0, 1 })
+        {
+            Assert.Equal(
+                index == 1,
+                await sources.ForDatabaseAsync(
+                    "Records:default",
+                    index,
+                    default
+                )
+                    is not null
+            );
+            Assert.Equal(
+                index == 1,
+                await chains.ListAsync(
+                    new AuditChainQuery(AuditStream.Records)
+                    {
+                        DatabaseIndex = index,
+                    },
+                    default
+                )
+                    is not null
+            );
+        }
     }
 
     [Fact]

@@ -27,38 +27,50 @@ public static class TenantDatabaseRegistration
             IDbContextFactory<TContext>
         >? retentionContextFactory = null
     )
+        where TContext : DbContext =>
+        AddSingle(
+            services,
+            null,
+            sealerContextFactory,
+            retentionContextFactory
+        );
+
+    /// <summary>
+    /// Registers the built-in router for a host that opens one database out
+    /// of several, under the index that database has in the others: it is
+    /// also the account database, IndexOfAsync answers this index for any
+    /// context, and only company partitions with its prefix are written.
+    /// Keep the index: stored consents and partitions carry it. Throws when a
+    /// router is already registered, so call this before the features that
+    /// use it.
+    /// </summary>
+    /// <typeparam name="TContext">The context type.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <param name="index">The index of the database; 0 or more.</param>
+    /// <param name="sealerContextFactory">The factory that connects as the sealer; null shares the one of the application.</param>
+    /// <param name="retentionContextFactory">The factory that connects as the retention principal; null for a host without retention.</param>
+    /// <returns>The service collection.</returns>
+    public static IServiceCollection AddTasselliSingleTenantDatabase<TContext>(
+        this IServiceCollection services,
+        short index,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        >? sealerContextFactory = null,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        >? retentionContextFactory = null
+    )
         where TContext : DbContext
     {
-        ArgumentNullException.ThrowIfNull(services);
-        AddStartCheck(services);
-        if (
-            services.Any(descriptor =>
-                descriptor.ServiceType == typeof(ITenantDatabaseRouter)
-            )
-        )
-        {
-            if (
-                sealerContextFactory is not null
-                || retentionContextFactory is not null
-            )
-            {
-                throw new InvalidOperationException(
-                    "A tenant database router is already registered; call AddTasselliSingleTenantDatabase with its principal factories before the features that use it."
-                );
-            }
-            return services;
-        }
-        services.AddSingleton<ITenantDatabaseRouter>(
-            provider => new SingleTenantDatabaseRouter<TContext>(
-                provider.GetRequiredService<IDbContextFactory<TContext>>(),
-                sealerContextFactory?.Invoke(provider),
-                retentionContextFactory?.Invoke(provider),
-                provider
-                    .GetRequiredService<ILoggerFactory>()
-                    .CreateLogger<ITenantDatabaseRouter>()
-            )
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        return AddSingle(
+            services,
+            index,
+            sealerContextFactory,
+            retentionContextFactory
         );
-        return services;
     }
 
     /// <summary>
@@ -79,6 +91,54 @@ public static class TenantDatabaseRegistration
         }
         AddStartCheck(services);
         services.AddSingleton(new TenantDatabaseAccessRequirement(access));
+        return services;
+    }
+
+    private static IServiceCollection AddSingle<TContext>(
+        IServiceCollection services,
+        short? index,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        >? sealerContextFactory,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        >? retentionContextFactory
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        AddStartCheck(services);
+        if (
+            services.Any(descriptor =>
+                descriptor.ServiceType == typeof(ITenantDatabaseRouter)
+            )
+        )
+        {
+            if (
+                index is not null
+                || sealerContextFactory is not null
+                || retentionContextFactory is not null
+            )
+            {
+                throw new InvalidOperationException(
+                    "A tenant database router is already registered; call AddTasselliSingleTenantDatabase with an index or principal factories before the features that use it."
+                );
+            }
+            return services;
+        }
+        services.AddSingleton<ITenantDatabaseRouter>(
+            provider => new SingleTenantDatabaseRouter<TContext>(
+                provider.GetRequiredService<IDbContextFactory<TContext>>(),
+                sealerContextFactory?.Invoke(provider),
+                retentionContextFactory?.Invoke(provider),
+                provider
+                    .GetRequiredService<ILoggerFactory>()
+                    .CreateLogger<ITenantDatabaseRouter>(),
+                index ?? 0
+            )
+        );
         return services;
     }
 

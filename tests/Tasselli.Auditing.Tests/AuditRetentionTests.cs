@@ -1020,6 +1020,30 @@ public sealed class AuditRetentionTests
         Assert.Equal<short>(catalog ? [0, 1, 2] : [1, 2], router.Runs.Order());
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task TheFailureOfTheOnlyDatabaseIsThrown(short index)
+    {
+        await using var f = new AuditRetentionFixture();
+        using AuditRetention retention = f.Retention(
+            router: new SingleTenantDatabaseRouter<RetentionContext>(
+                f,
+                null,
+                null,
+                NullLogger.Instance,
+                index
+            )
+        );
+        var logger = new WarningLogger<AuditRetentionService>();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            retention.RetireEachAsync(logger, default)
+        );
+
+        Assert.Empty(logger.Errors);
+    }
+
     [Fact]
     public async Task ARowLeftOutOfTheListFailsTheRetentionOfItsDatabase()
     {

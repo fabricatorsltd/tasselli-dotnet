@@ -59,7 +59,11 @@ internal sealed class TenantAuditChainSources(IServiceProvider services)
     : IAuditChainSources
 {
     private readonly Lazy<AuditChainSources> _registered = new(() =>
-        new AuditChainSources(services.GetServices<IAuditChainSource>())
+        new AuditChainSources(
+            services.GetServices<IAuditChainSource>(),
+            services.GetService<ITenantDatabaseRouter>()?.AccountDatabase.Index
+                ?? 0
+        )
     );
 
     public async ValueTask<IAuditChainSource?> ForChainAsync(

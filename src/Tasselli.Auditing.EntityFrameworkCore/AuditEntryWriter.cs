@@ -226,7 +226,7 @@ internal sealed class AuditEntryWriter(
                         partition,
                         out AuditCompanyPartition named
                     )
-                    || named.Index != 0
+                    || named.Index != (router?.AccountDatabase.Index ?? 0)
                 )
             )
             {

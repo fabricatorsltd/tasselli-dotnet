@@ -31,13 +31,24 @@ public interface IAuditChainSources
 
 /// <summary>
 /// The first registered source of each stream: a host with one database,
-/// whose only database index is 0. A Records chain whose company partition
+/// whose only database index is 0; the registered sources use the index given
+/// to AddTasselliSingleTenantDatabase. A Records chain whose company partition
 /// names another index has no source here.
 /// </summary>
 public sealed class AuditChainSources(IEnumerable<IAuditChainSource> sources)
     : IAuditChainSources
 {
     private readonly IAuditChainSource[] _sources = [.. sources];
+    private readonly short _databaseIndex;
+
+    internal AuditChainSources(
+        IEnumerable<IAuditChainSource> sources,
+        short databaseIndex
+    )
+        : this(sources)
+    {
+        _databaseIndex = databaseIndex;
+    }
 
     public ValueTask<IAuditChainSource?> ForChainAsync(
         string chainId,
@@ -63,7 +74,7 @@ public sealed class AuditChainSources(IEnumerable<IAuditChainSource> sources)
                 partition,
                 out AuditCompanyPartition company
             )
-            && company.Index != 0
+            && company.Index != _databaseIndex
                 ? null
                 : Stream(stream)
         );
@@ -77,7 +88,7 @@ public sealed class AuditChainSources(IEnumerable<IAuditChainSource> sources)
     {
         RequireLegacy(chainId);
         return ValueTask.FromResult(
-            databaseIndex == 0 ? Stream(AuditStream.Records) : null
+            databaseIndex == _databaseIndex ? Stream(AuditStream.Records) : null
         );
     }
 

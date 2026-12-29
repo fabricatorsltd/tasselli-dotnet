@@ -47,8 +47,10 @@ public static class AuditEntryReaderRegistration
             partition,
             out AuditCompanyPartition parsed
         );
+        ITenantDatabaseRouter? router =
+            provider.GetService<ITenantDatabaseRouter>();
         if (
-            provider.GetService<ITenantDatabaseRouter>() is { } router
+            router is not null
             && AuditEntryWriter.IsMultiDatabase(
                 router,
                 provider.GetRequiredService<IOptions<AuditPartitionOptions>>()
@@ -66,7 +68,7 @@ public static class AuditEntryReaderRegistration
                 )
                 : null;
         }
-        if (company && parsed.Index != 0)
+        if (company && parsed.Index != (router?.AccountDatabase.Index ?? 0))
         {
             return null;
         }
