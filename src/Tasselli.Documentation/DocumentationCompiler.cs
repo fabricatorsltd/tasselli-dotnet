@@ -529,7 +529,7 @@ public static partial class DocumentationCompiler
     private static partial Regex Heading();
 
     [GeneratedRegex(
-        @"\[([^\]\n]+)\]\(([^)\s]+)\)",
+        @"\[((?:[^\]\n]|\n(?![ \t\r]*\n))+)\]\(([^)\s]+)\)",
         RegexOptions.CultureInvariant
     )]
     private static partial Regex Link();

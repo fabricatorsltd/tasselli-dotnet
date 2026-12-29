@@ -50,9 +50,42 @@ public sealed class DocumentationTests
         Assert.Contains("1.2.3 (stable)", first.Assets["llms.txt"]);
     }
 
+    [Fact]
+    public void ALinkWhoseTextWrapsIsResolved()
+    {
+        using var content = new ContentFixture();
+        File.WriteAllText(
+            Path.Combine(content.Root, "start.md"),
+            "# Start\n\n[Back to\nthe start](doc:start)\n"
+        );
+        DocumentationBundle bundle = DocumentationCompiler.Compile(
+            content.Root,
+            content.Manifest,
+            []
+        );
+        Assert.DoesNotContain("](doc:", string.Concat(bundle.Assets.Values));
+    }
+
+    [Fact]
+    public void ABracketOfAnotherParagraphIsNotALink()
+    {
+        using var content = new ContentFixture();
+        File.WriteAllText(
+            Path.Combine(content.Root, "start.md"),
+            "# Start\n\nAn open [ bracket\n\nand text](doc:missing)\n"
+        );
+        DocumentationBundle bundle = DocumentationCompiler.Compile(
+            content.Root,
+            content.Manifest,
+            []
+        );
+        Assert.Contains("](doc:missing)", string.Concat(bundle.Assets.Values));
+    }
+
     [Theory]
     [InlineData("[broken](doc:missing)")]
     [InlineData("[broken](doc:start#missing)")]
+    [InlineData("[broken\nover two lines](doc:missing)")]
     [InlineData("[broken](javascript:alert)")]
     [InlineData("[broken](../private.txt)")]
     [InlineData("[broken](https://user:password@example.test)")]
