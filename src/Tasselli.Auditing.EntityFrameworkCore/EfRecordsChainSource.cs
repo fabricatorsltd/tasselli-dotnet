@@ -192,8 +192,7 @@ public sealed class EfRecordsChainSource<TContext>
             context.Set<AuditCheckpointRecord>();
         IQueryable<AuditSealRecord> seals = context.Set<AuditSealRecord>();
         // The chains of the list, each with the first seal after its last
-        // checkpoint. Distinct makes them a table of their own: SQL Server
-        // takes no aggregate over a subquery.
+        // checkpoint.
         long? uncovered = await context
             .Set<AuditChainHeadRecord>()
             .Select(head => head.ChainId)
@@ -219,7 +218,6 @@ public sealed class EfRecordsChainSource<TContext>
                         .Select(seal => (long?)seal.SealedUtcTicks)
                         .FirstOrDefault()
             )
-            .Distinct()
             .MinAsync(cancellationToken);
         return new(waiting?.Count ?? 0, waiting?.Oldest, uncovered);
     }

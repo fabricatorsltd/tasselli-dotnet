@@ -1,3 +1,4 @@
+using System.Data;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -439,6 +440,20 @@ public sealed partial class AuditChainTests
         // A default for a missing checkpoint makes SQL Server read every
         // seal of a chain in place of the first one after the checkpoint.
         Assert.DoesNotContain("COALESCE", sent.Text, StringComparison.Ordinal);
+
+        // The queue answers nothing, then the chains are sent. SQL Server
+        // takes no aggregate over a subquery, only over a table of them.
+        sent.Empty = 1;
+        await Assert.ThrowsAsync<CommandSentException>(() =>
+            source.SumChainsAsync(default)
+        );
+
+        Assert.StartsWith(
+            server == "postgres" ? "SELECT min(" : "SELECT MIN([s].[value])",
+            sent.Text,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("COALESCE", sent.Text, StringComparison.Ordinal);
     }
 
     private static async Task RecordsChainsAreListed(bool postgres)
@@ -864,6 +879,9 @@ public sealed partial class AuditChainTests
     {
         public string? Text { get; private set; }
 
+        /// <summary>How many commands get an answer without rows.</summary>
+        public int Empty { get; set; }
+
         public override ValueTask<
             InterceptionResult<DbDataReader>
         > ReaderExecutingAsync(
@@ -874,6 +892,15 @@ public sealed partial class AuditChainTests
         )
         {
             Text = command.CommandText;
+            if (Empty-- > 0)
+            {
+                using var none = new DataTable();
+                return ValueTask.FromResult(
+                    InterceptionResult<DbDataReader>.SuppressWithResult(
+                        none.CreateDataReader()
+                    )
+                );
+            }
             throw new CommandSentException();
         }
     }
