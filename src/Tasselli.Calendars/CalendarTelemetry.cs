@@ -7,7 +7,7 @@ namespace Tasselli.Calendars;
 // database.
 internal static class CalendarTelemetry
 {
-    private static readonly Meter Meter = new("Tasselli.Calendars");
+    private static readonly Meter Meter = CalendarMeter.Meter;
 
     private static readonly Counter<long> Calls = Meter.CreateCounter<long>(
         "tasselli.calendars.calls",

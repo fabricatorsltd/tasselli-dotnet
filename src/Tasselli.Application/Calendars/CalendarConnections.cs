@@ -45,6 +45,14 @@ public sealed record CalendarConnection(
     public short? DatabaseIndex { get; init; }
 
     /// <summary>
+    /// The account whose calendars these are, the Subject of
+    /// CalendarConsent.Account as the completion saved it. AddTasselliCalendarTokens
+    /// refuses with InvalidConfiguration a connection without it, or one whose
+    /// consent is of another account.
+    /// </summary>
+    public string? AccountId { get; init; }
+
+    /// <summary>
     /// The calendars CalendarCapability.Read may read, by exact id. A consent
     /// opens every calendar of the account, so this is the only limit. Empty
     /// or unset means none, EveryCalendar all.

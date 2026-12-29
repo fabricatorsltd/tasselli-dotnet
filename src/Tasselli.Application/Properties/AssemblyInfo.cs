@@ -30,3 +30,5 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Tasselli.Mailing.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Authentication.OpenIdConnect.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Workflows")]
+[assembly: InternalsVisibleTo("Tasselli.Calendars")]
+[assembly: InternalsVisibleTo("Tasselli.Calendars.Tests")]

@@ -54,3 +54,7 @@ public sealed record WebhookWithdrawn(Guid SubscriptionId) : RecoveryEvent;
 /// <summary>A connected mailbox was disconnected, or a permission was taken from it: from large to small messages, or no more reading. Only a host that connects mailboxes by consent returns it.</summary>
 /// <param name="ConnectionId">The id of the mailbox, the one of MailConnection.Id.</param>
 public sealed record MailboxDisconnected(string ConnectionId) : RecoveryEvent;
+
+/// <summary>A calendar connection was disconnected. Only a host that connects calendars by consent returns it.</summary>
+/// <param name="ConnectionId">The id of the connection, the one of CalendarConnection.Id.</param>
+public sealed record CalendarDisconnected(string ConnectionId) : RecoveryEvent;

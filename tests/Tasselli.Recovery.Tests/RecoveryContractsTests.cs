@@ -21,6 +21,7 @@ public sealed class RecoveryContractsTests
             new ApiKeyRevoked("key-id"),
             new WebhookWithdrawn(Guid.NewGuid()),
             new MailboxDisconnected("mailbox-id"),
+            new CalendarDisconnected("calendar-id"),
         ];
 
         Assert.All(events, item =>
