@@ -110,11 +110,15 @@ internal sealed record CalendarProviderRequest(
     {
         if (item.Start.IsDate != item.End.IsDate)
         {
-            // The reader counts it as one that cannot be understood.
+            // The reader counts these two as events it cannot understand.
             return true;
         }
         long start = Ticks(item.Start);
         long end = Ticks(item.End);
+        if (end < start)
+        {
+            return true;
+        }
         if (item.Start.IsDate)
         {
             // An end that equals the start is taken as one day.

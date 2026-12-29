@@ -211,6 +211,24 @@ public sealed class MailboxConsentAttackTests
         f.AssertCodeUnused();
     }
 
+    // The word of the answer is the name of a property, so a policy for the
+    // keys of dictionaries leaves it alone.
+    [Fact]
+    public async Task ThePolicyForKeysLeavesTheAnswerAlone()
+    {
+        await using MailboxConsentFixture host =
+            await MailboxConsentFixture.StartAsync(
+                MailboxConsentFixture.Google,
+                services =>
+                    services.ConfigureHttpJsonOptions(options =>
+                        options.SerializerOptions.DictionaryKeyPolicy =
+                            JsonNamingPolicy.SnakeCaseUpper
+                    )
+            );
+
+        Assert.Equal("connected", await host.ConnectAsync());
+    }
+
     [Fact]
     public async Task AFlowFinishesOnceAlsoTwiceAtOnceAndAfterAReload()
     {

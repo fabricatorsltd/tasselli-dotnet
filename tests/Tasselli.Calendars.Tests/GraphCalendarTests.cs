@@ -364,6 +364,20 @@ public sealed class GraphCalendarTests : IDisposable
     }
 
     [Fact]
+    public async Task AnEventThatEndsBeforeItStartsIsCounted()
+    {
+        JsonObject backwards = Event("AAMkBackwards=");
+        backwards["end"] = Time("2027-02-28T10:00:00");
+        _host.Server.Answer = _ => Page(null, backwards);
+
+        CalendarWindow window = await _host.Reader.ReadAsync(Sample.Request());
+
+        Assert.Empty(window.Events);
+        Assert.Equal(1, window.Unreadable);
+        Assert.False(window.IsComplete);
+    }
+
+    [Fact]
     public async Task ReadingStopsAboveTheEventLimit()
     {
         _host.Server.Answer = _ =>
