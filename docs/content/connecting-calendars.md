@@ -51,7 +51,7 @@ the client id of a sign-in provider or of a mailbox provider of the same process
 4. Add the delegated Microsoft Graph permissions `openid`, `profile`, `offline_access`,
    `User.Read` and `Calendars.Read`.
 
-**An administrator of each customer has to approve.** The
+**Expect that an administrator of each customer has to approve.** The
 [recommended consent policy of Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/manage-app-consent-policies#microsoft-recommended-current-settings)
 does not let people consent to any calendar permission by themselves. Plan this step
 before you give the button to a customer. How to send them the approval is in
@@ -184,6 +184,11 @@ public sealed class CalendarAuthority(IDbContextFactory<AppDb> databases)
 }
 ```
 
+- **Never go back with the revision.** A row created again under the id of an old one
+  has to start above the old revision. Until then the calls fail with `Unavailable` on
+  every node that knew it.
+- The sample allows both capabilities. To keep the list of calendars for the settings
+  page, answer by `capability`.
 - **`AccountId` is required.** Without it, or with another account than the one of the
   consent, the call fails with `InvalidConfiguration`.
 - **Keep returning a connection whose consent ended.** The call then fails with
@@ -439,7 +444,7 @@ run the whole operation again. If you keep a
 
 - **Google:** the background pass revokes the token after 15 minutes, only when no other
   live calendar consent of the account is in this database. `revokeAtProvider: false`
-  skips it. It ends every consent of the account in the Google project.
+  skips it. A revocation ends every consent of the account in the Google project.
 - **Microsoft:** nothing can be revoked. Say on the page that the permission stays until
   the person or an administrator removes the application at Microsoft.
 

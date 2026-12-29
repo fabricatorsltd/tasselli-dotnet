@@ -53,7 +53,7 @@ processo.
 4. Aggiungi i permessi delegati di Microsoft Graph `openid`, `profile`, `offline_access`,
    `User.Read` e `Calendars.Read`.
 
-**Un amministratore di ogni cliente deve approvare.** La
+**Metti in conto che un amministratore di ogni cliente debba approvare.** La
 [policy di consenso consigliata da Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/manage-app-consent-policies#microsoft-recommended-current-settings)
 non lascia che le persone accettino da sole alcun permesso sui calendari. Prevedi questo
 passaggio prima di dare il pulsante a un cliente. Come mandargli l'approvazione è in
@@ -186,6 +186,11 @@ public sealed class CalendarAuthority(IDbContextFactory<AppDb> databases)
 }
 ```
 
+- **Non tornare indietro con la revisione.** Una riga creata di nuovo con l'id di una
+  vecchia deve partire da una revisione più alta. Fino ad allora le chiamate falliscono con
+  `Unavailable` su ogni nodo che la conosceva.
+- L'esempio concede entrambe le capability. Per riservare l'elenco dei calendari alla
+  pagina delle impostazioni, rispondi in base a `capability`.
 - **`AccountId` è obbligatorio.** Senza, o con un account diverso da quello del consenso,
   la chiamata fallisce con `InvalidConfiguration`.
 - **Continua a restituire una connessione il cui consenso è terminato.** La chiamata allora
@@ -459,7 +464,7 @@ La tua copia degli eventi è tua: cancellala qui se è ciò che prometti.
 ## Metterlo in esercizio
 
 - **Passaggio in background.** `AddTasselliCalendarGrants` lo esegue su ogni nodo, all'avvio
-  e ogni cinque minuti: revoche in scadenza, consensi inutilizzati, righe concluse.
+  e ogni cinque minuti: revoche dovute, consensi inutilizzati, righe concluse.
 - **Worker.** Un processo senza web server registra gli stessi servizi, senza lo store degli
   intent e il flusso di consenso. Gli servono lo stesso database e le stesse chiavi.
 - **Database per tenant.** Passa l'indice del router come `DatabaseIndex` della richiesta e
