@@ -528,8 +528,22 @@ public sealed class TenantProvisioningTests
         await using ProvisioningFixture fixture =
             await ProvisioningFixture.CreateAsync();
         var block = new Block("migrate");
+        var ended = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         ProvisioningProcess process = fixture.Process(
-            databases => databases.Before = block.RunAsync,
+            databases =>
+            {
+                databases.Before = block.RunAsync;
+                databases.After = (call, _, _) =>
+                {
+                    if (call == "migrate")
+                    {
+                        ended.TrySetResult();
+                    }
+                    return Task.CompletedTask;
+                };
+            },
             times: NoRenewal
         );
         using var stop = new CancellationTokenSource();
@@ -548,6 +562,8 @@ public sealed class TenantProvisioningTests
         ProvisioningProcess next = fixture.Process();
         Assert.Equal(new("a", 3, "Busy"), await next.CreateAsync("a"));
         block.Release();
+        // It migrates now, and SQLite takes one writer at a time.
+        await ended.Task.WaitAsync(Guard);
         fixture.Catalog.Clock.Advance(AfterLease);
         Assert.Equal(new("a", 7, null), await next.CreateAsync("a"));
     }
