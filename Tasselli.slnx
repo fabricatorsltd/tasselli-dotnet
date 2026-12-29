@@ -32,6 +32,9 @@
     <Project Path="src/Tasselli.Authoring/Tasselli.Authoring.csproj" />
     <Project Path="src/Tasselli.Mcp.Contracts/Tasselli.Mcp.Contracts.csproj" />
     <Project Path="src/Tasselli.Caching.FusionCache/Tasselli.Caching.FusionCache.csproj" />
+    <Project Path="src/Tasselli.Calendars/Tasselli.Calendars.csproj" />
+    <Project Path="src/Tasselli.Calendars.Google/Tasselli.Calendars.Google.csproj" />
+    <Project Path="src/Tasselli.Calendars.MicrosoftGraph/Tasselli.Calendars.MicrosoftGraph.csproj" />
     <Project Path="src/Tasselli.Scheduling.Cronos/Tasselli.Scheduling.Cronos.csproj" />
     <Project Path="src/Tasselli.Mailing.Google/Tasselli.Mailing.Google.csproj" />
     <Project Path="src/Tasselli.Mailing.MailKit/Tasselli.Mailing.MailKit.csproj" />
@@ -62,6 +65,7 @@
     <Project Path="tests/Tasselli.Authentication.OpenIdConnect.Tests/Tasselli.Authentication.OpenIdConnect.Tests.csproj" />
     <Project Path="tests/Tasselli.Authentication.Tests/Tasselli.Authentication.Tests.csproj" />
     <Project Path="tests/Tasselli.Detection.Tests/Tasselli.Detection.Tests.csproj" />
+    <Project Path="tests/Tasselli.Calendars.Tests/Tasselli.Calendars.Tests.csproj" />
     <Project Path="tests/Tasselli.Documentation.Tests/Tasselli.Documentation.Tests.csproj" />
     <Project Path="tests/Tasselli.Integrations.Tests/Tasselli.Integrations.Tests.csproj" />
     <Project Path="tests/Tasselli.Mailing.Tests/Tasselli.Mailing.Tests.csproj" />

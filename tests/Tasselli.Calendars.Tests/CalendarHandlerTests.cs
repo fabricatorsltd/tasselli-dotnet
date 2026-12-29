@@ -1,0 +1,142 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging;
+using Tasselli.Application.Calendars;
+
+namespace Tasselli.Calendars.Tests;
+
+/// <summary>What the handler of production does on a real connection.</summary>
+public sealed class CalendarHandlerTests
+{
+    [Fact]
+    public async Task NoRedirectIsFollowedAndNoActivityNamesTheCalendar()
+    {
+        ConcurrentQueue<string> paths = new();
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        await using WebApplication app = builder.Build();
+        app.Run(context =>
+        {
+            paths.Enqueue(context.Request.Path);
+            context.Response.Redirect("/elsewhere");
+            return Task.CompletedTask;
+        });
+        await app.StartAsync();
+        var root = new Uri(app.Urls.Single());
+        ConcurrentQueue<string> traced = new();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "System.Net.Http",
+            Sample = (ref _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+                traced.Enqueue(
+                    string.Join(
+                        ' ',
+                        activity.TagObjects.Select(tag => tag.Value)
+                    )
+                ),
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        using var rewrite = new Rewrite(root, CalendarHttp.Handler);
+        using var http = new CalendarHttp(rewrite, TimeProvider.System);
+        CalendarException error = await Assert.ThrowsAsync<CalendarException>(
+            () =>
+                http.GetAsync(
+                    new Uri("https://www.googleapis.com/CALENDAR-CANARY"),
+                    new(
+                        "token",
+                        "connection",
+                        null,
+                        1,
+                        CalendarProvider.Google,
+                        CalendarCapability.Read
+                    ),
+                    null,
+                    null,
+                    CancellationToken.None
+                )
+        );
+
+        Assert.Equal(CalendarFailure.Rejected, error.Failure);
+        Assert.Equal(["/CALENDAR-CANARY"], paths);
+        Assert.DoesNotContain(traced, tags =>
+            tags.Contains("CANARY", StringComparison.Ordinal)
+        );
+
+        // The listener does see a handler that traces.
+        using var traces = new SocketsHttpHandler();
+        using var client = new HttpClient(traces);
+        using HttpResponseMessage seen = await client.GetAsync(
+            new Uri(root, "CONTROL-CANARY")
+        );
+        Assert.Contains(traced, tags =>
+            tags.Contains("CONTROL-CANARY", StringComparison.Ordinal)
+        );
+    }
+
+    [Theory]
+    [InlineData("https://graph.microsoft.com/v1.0/me/calendars")]
+    [InlineData("http://www.googleapis.com/calendar/v3/users/me/calendarList")]
+    [InlineData("https://evil.example/calendar/v3/users/me/calendarList")]
+    public async Task ATokenGoesOnlyToTheHostOfItsProvider(string address)
+    {
+        using var server = new StubHandler();
+        using var http = new CalendarHttp(server, TimeProvider.System);
+
+        CalendarException error = await Assert.ThrowsAsync<CalendarException>(
+            () =>
+                http.GetAsync(
+                    new Uri(address),
+                    new(
+                        "token",
+                        "connection",
+                        null,
+                        1,
+                        CalendarProvider.Google,
+                        CalendarCapability.Read
+                    ),
+                    null,
+                    null,
+                    CancellationToken.None
+                )
+        );
+
+        Assert.Equal(CalendarFailure.InvalidConfiguration, error.Failure);
+        Assert.Empty(server.Calls);
+    }
+
+    private sealed class Rewrite(Uri root, HttpMessageHandler next)
+        : HttpMessageHandler
+    {
+        // Disposing the invoker leaves the shared handler alone.
+        private readonly HttpMessageInvoker _next = new(
+            next,
+            disposeHandler: false
+        );
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            request.RequestUri = new Uri(
+                root,
+                request.RequestUri!.AbsolutePath
+            );
+            return await _next.SendAsync(request, cancellationToken);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _next.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

@@ -3,6 +3,8 @@ using Tasselli.Application.Mailing;
 using Tasselli.Application.Scheduling;
 using Tasselli.Infrastructure.Persistence;
 using Tasselli.Caching.FusionCache;
+using Tasselli.Calendars.Google;
+using Tasselli.Calendars.MicrosoftGraph;
 using Tasselli.Mailing;
 using Tasselli.Mailing.Google;
 using Tasselli.Infrastructure.Mailing;
@@ -140,6 +142,9 @@ if (new GraphMailOptions { MaximumRequestBytes = 4_000_001 }.IsValid())
     throw new Exception();
 _ = new ServiceCollection().AddTasselliGoogleSystemMail(_ => { });
 _ = new ServiceCollection().AddTasselliConnectedGmail();
+_ = new ServiceCollection()
+    .AddTasselliGraphCalendars()
+    .AddTasselliGoogleCalendars();
 _ = new ServiceCollection()
     .AddTasselliMailboxProviders(new OidcProvider(
         "google-mail", OidcProviderProfile.Google, "package-consumer-mail",

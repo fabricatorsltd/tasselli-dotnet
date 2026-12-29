@@ -13,6 +13,7 @@ internal static class TelemetryNames
         ObservabilityRegistration.SourceName,
         "Tasselli.Auditing",
         "Tasselli.Authentication",
+        "Tasselli.Calendars",
         "Tasselli.Detection",
         "Tasselli.Mailing",
         "Tasselli.Mcp",

@@ -538,6 +538,12 @@
           "ZiggyCreatures.FusionCache": "[2.10.0, )"
         }
       },
+      "tasselli.calendars": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.40.0, )"
+        }
+      },
       "tasselli.detection": {
         "type": "Project",
         "dependencies": {

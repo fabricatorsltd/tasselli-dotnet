@@ -36,6 +36,7 @@ internal static partial class SourceChecks
     private static readonly string[] PortFolders =
     [
         "Auditing",
+        "Calendars",
         "Localization",
         "Mailing",
         "Notifications",

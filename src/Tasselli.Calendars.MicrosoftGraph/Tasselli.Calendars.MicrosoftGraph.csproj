@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Read-only Microsoft 365 calendars through Microsoft Graph.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Tasselli.Calendars/Tasselli.Calendars.csproj" />
+  </ItemGroup>
+</Project>

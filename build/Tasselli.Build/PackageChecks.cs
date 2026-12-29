@@ -464,6 +464,8 @@ internal static class PackageChecks
                 "Tasselli.Mailing.MailKit",
                 "Tasselli.Mailing.MicrosoftGraph",
                 "Tasselli.Mailing.Google",
+                "Tasselli.Calendars.MicrosoftGraph",
+                "Tasselli.Calendars.Google",
                 "Tasselli.Observability.AspNetCore",
                 "Tasselli.Observability.EntityFrameworkCore",
                 "Tasselli.OpenApi",

@@ -1126,6 +1126,18 @@
       "project": "src/Tasselli.Scheduling.Cronos/Tasselli.Scheduling.Cronos.csproj"
     },
     {
+      "id": "Tasselli.Calendars",
+      "project": "src/Tasselli.Calendars/Tasselli.Calendars.csproj"
+    },
+    {
+      "id": "Tasselli.Calendars.MicrosoftGraph",
+      "project": "src/Tasselli.Calendars.MicrosoftGraph/Tasselli.Calendars.MicrosoftGraph.csproj"
+    },
+    {
+      "id": "Tasselli.Calendars.Google",
+      "project": "src/Tasselli.Calendars.Google/Tasselli.Calendars.Google.csproj"
+    },
+    {
       "id": "Tasselli.Mailing",
       "project": "src/Tasselli.Mailing/Tasselli.Mailing.csproj"
     },
