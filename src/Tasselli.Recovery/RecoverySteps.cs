@@ -23,8 +23,9 @@ internal sealed class RecoverySteps
 {
     public const string Erasure = "tasselli.erasure";
 
-    // Its package is not a reference of this one.
+    // Their package is not a reference of this one.
     public const string Mailboxes = "tasselli.mailbox-grants";
+    public const string Calendars = "tasselli.calendar-grants";
 
     public ImmutableArray<RecoveryStepEntry> Entries { get; }
 

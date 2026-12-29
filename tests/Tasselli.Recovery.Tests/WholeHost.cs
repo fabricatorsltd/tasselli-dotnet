@@ -15,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Calendars;
 using Tasselli.Application.Localization;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
@@ -34,6 +35,7 @@ using Tasselli.Detection;
 using Tasselli.Detection.EntityFrameworkCore;
 using Tasselli.Detection.Registry;
 using Tasselli.Detection.Signals;
+using Tasselli.Infrastructure.Calendars;
 using Tasselli.Infrastructure.Mailing;
 using Tasselli.Infrastructure.Notifications;
 using Tasselli.Infrastructure.Security;
@@ -275,6 +277,7 @@ internal sealed class WholeHost : IAsyncDisposable
         await AddCredentialsAsync(services, clock);
         await AddWorkAsync(services, clock);
         await AddMailboxesAsync(services, clock);
+        await AddCalendarsAsync(services, clock);
         await AddOneTimeStateAsync(services, clock);
     }
 
@@ -332,6 +335,7 @@ internal sealed class WholeHost : IAsyncDisposable
                 .GetRequiredService<IWebhookSubscriptions>()
                 .DeleteAsync(Scope, _withdrawn, default);
             await DisconnectAsync(services, "box-gone");
+            await DisconnectCalendarAsync(services, "calendar-gone");
             await ForgetAsync(Cam);
             await EraseAsync(services, SubjectErasureStatus.Incomplete);
             // The revocation of a mailbox waits for a quarter of an hour. A
@@ -366,6 +370,7 @@ internal sealed class WholeHost : IAsyncDisposable
             new WebhookWithdrawn(Guid.NewGuid()),
             new MailboxDisconnected("box-gone"),
             new MailboxDisconnected("box-since"),
+            new CalendarDisconnected("calendar-gone"),
             new SubjectErased(Erasure),
         ]);
 
@@ -514,6 +519,11 @@ internal sealed class WholeHost : IAsyncDisposable
                 await work.Set<MailboxGrantRecord>()
                     .AnyAsync(row => row.ConnectionId == "box-gone")
             ),
+            (
+                "disconnected calendar",
+                await work.Set<CalendarGrantRecord>()
+                    .AnyAsync(row => row.ConnectionId == "calendar-gone")
+            ),
         ];
         return [.. things.Where(thing => thing.Works).Select(x => x.Name)];
     }
@@ -590,6 +600,11 @@ internal sealed class WholeHost : IAsyncDisposable
                 "mailbox revocation",
                 await work.Set<MailboxRevocationRecord>().AnyAsync()
             ),
+            ("calendar", await work.Set<CalendarGrantRecord>().AnyAsync()),
+            (
+                "calendar revocation",
+                await work.Set<CalendarRevocationRecord>().AnyAsync()
+            ),
         ];
         return [.. tables.Where(table => table.Waits).Select(x => x.Name)];
     }
@@ -629,6 +644,13 @@ internal sealed class WholeHost : IAsyncDisposable
                 await work.Set<MailboxGrantRecord>()
                     .AnyAsync(row => row.SubjectKey == key)
                     || await work.Set<MailboxRevocationRecord>()
+                        .AnyAsync(row => row.SubjectKey == key)
+            ),
+            (
+                "calendar",
+                await work.Set<CalendarGrantRecord>()
+                    .AnyAsync(row => row.SubjectKey == key)
+                    || await work.Set<CalendarRevocationRecord>()
                         .AnyAsync(row => row.SubjectKey == key)
             ),
         ];
@@ -856,6 +878,10 @@ internal sealed class WholeHost : IAsyncDisposable
             .AddTasselliUsageStore<TContext>()
             .AddSingleton<IMailboxGrantRenewal, NoRenewal>()
             .AddTasselliMailboxGrants<TContext>(options =>
+                options.RenewIdleAfter = null
+            )
+            .AddSingleton<ICalendarGrantRenewal, NoCalendarRenewal>()
+            .AddTasselliCalendarGrants<TContext>(options =>
                 options.RenewIdleAfter = null
             )
             .AddTasselliMailErasure<TContext>()
@@ -1186,6 +1212,85 @@ internal sealed class WholeHost : IAsyncDisposable
         Assert.True(
             await services
                 .GetRequiredService<IMailboxGrantWriter>()
+                .DisconnectAsync(id, work)
+        );
+        await work.SaveChangesAsync();
+    }
+
+    // One that is disconnected after the restore point, one that stays and the
+    // one of the person who is erased.
+    private async Task AddCalendarsAsync(
+        IServiceProvider services,
+        TimeProvider clock
+    )
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        foreach (
+            (string id, AuthenticationSubject person) in new[]
+            {
+                ("calendar-gone", Bea),
+                ("calendar-kept", Bea),
+                ("calendar-cam", Cam),
+            }
+        )
+        {
+            var account = new ProviderAccountKey(
+                "google-calendar",
+                "https://accounts.google.com",
+                id
+            );
+            const CalendarCapability all =
+                CalendarCapability.Read | CalendarCapability.ListCalendars;
+            await using DbContext work = Work();
+            await services
+                .GetRequiredService<ICalendarGrantWriter>()
+                .SaveAsync(
+                    new(
+                        id,
+                        0,
+                        1,
+                        person,
+                        account,
+                        CalendarProvider.Google,
+                        id + "@example.test",
+                        all,
+                        now,
+                        new(
+                            id,
+                            0,
+                            now.UtcTicks,
+                            account.ProviderId,
+                            InboxRealtimeGroups.SubjectKey(person),
+                            all,
+                            now,
+                            null,
+                            CalendarGrantSeal.Consents.Protect(
+                                services.GetRequiredService<ISecretProtector>(),
+                                CalendarGrantSeal.Consents.Grant(id, 0),
+                                new CalendarGrantSecret(
+                                    account,
+                                    id,
+                                    ["openid"],
+                                    "refresh-" + id
+                                )
+                            )
+                        )
+                    ),
+                    work
+                );
+            await work.SaveChangesAsync();
+        }
+    }
+
+    private async Task DisconnectCalendarAsync(
+        IServiceProvider services,
+        string id
+    )
+    {
+        await using DbContext work = Work();
+        Assert.True(
+            await services
+                .GetRequiredService<ICalendarGrantWriter>()
                 .DisconnectAsync(id, work)
         );
         await work.SaveChangesAsync();

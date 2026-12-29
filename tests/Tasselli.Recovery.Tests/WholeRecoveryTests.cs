@@ -35,6 +35,7 @@ public sealed class WholeRecoveryTests
         "remembered factor",
         "cam",
         "disconnected mailbox",
+        "disconnected calendar",
     ];
 
     [Fact]
@@ -59,7 +60,7 @@ public sealed class WholeRecoveryTests
             new() { Keys = whole.Keys, Generation = null }
         );
         Assert.Equal(
-            ["account", "grant", "mail", "notification", "mailbox"],
+            ["account", "grant", "mail", "notification", "mailbox", "calendar"],
             await whole.CamAsync()
         );
         await host.StartAsync();
@@ -223,7 +224,7 @@ public sealed class WholeRecoveryTests
         clock.Waiting = null;
         // The erasure has run, and everybody is still there.
         Assert.Equal(
-            ["account", "grant", "mail", "notification", "mailbox"],
+            ["account", "grant", "mail", "notification", "mailbox", "calendar"],
             await whole.CamAsync()
         );
 
@@ -258,6 +259,7 @@ public sealed class WholeRecoveryTests
                 "provider grant",
                 "mailbox",
                 "mailbox revocation",
+                "calendar",
             ],
             await whole.WaitingAsync()
         );
@@ -295,6 +297,7 @@ public sealed class WholeRecoveryTests
             [
                 "product.forget",
                 "tasselli.accounts.keys",
+                "tasselli.calendar-grants.keys",
                 "tasselli.erasure",
                 "tasselli.mail.keys",
                 "tasselli.mailbox-grants.keys",
@@ -408,7 +411,13 @@ public sealed class WholeRecoveryTests
         // The providers are asked again to revoke what the erased person
         // granted, and nobody else heard of the recovery.
         Assert.Equal(
-            before.Append("revoked cam").Append("revoked box-cam").Order(),
+            before
+                .Concat([
+                    "revoked cam",
+                    "revoked box-cam",
+                    "revoked calendar-cam",
+                ])
+                .Order(),
             whole.World.Calls.Order()
         );
 

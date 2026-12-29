@@ -16,12 +16,14 @@ internal sealed class ErasureRecovery(
 {
     // The participants that wait for a provider, each with its store. Their
     // packages are not references of this one. The other store of the mailboxes
-    // is left out: it is unfinished only while a consent of the person is still
-    // there, and no provider is asked about that.
+    // and of the calendars is left out: it is unfinished only while a consent
+    // of the person is still there, and no provider is asked about that.
     public const string ProviderGrants = "tasselli.provider-grants";
     public const string ProviderGrantStore = "provider_grants";
     public const string MailboxGrants = "tasselli.mailbox-grants";
     public const string MailboxRevocationStore = "mailbox_revocations";
+    public const string CalendarGrants = "tasselli.calendar-grants";
+    public const string CalendarRevocationStore = "calendar_revocations";
 
     // A provider can ask for a day.
     private static readonly TimeSpan LongestWait = TimeSpan.FromHours(1);
@@ -184,6 +186,8 @@ internal sealed class ErasureRecovery(
                     (ProviderGrants, ProviderGrantStore)
                     or
                     (MailboxGrants, MailboxRevocationStore)
+                    or
+                    (CalendarGrants, CalendarRevocationStore)
         );
 
     // The ErasureId is all that the report says about a person; the other

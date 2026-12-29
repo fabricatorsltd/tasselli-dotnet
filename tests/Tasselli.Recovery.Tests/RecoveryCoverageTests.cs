@@ -19,6 +19,8 @@ public sealed partial class RecoveryCoverageTests
         "tasselli.alerts",
         "tasselli.api-keys",
         "tasselli.audit",
+        "tasselli.calendar-grants",
+        "tasselli.calendar-grants.keys",
         "tasselli.challenges",
         "tasselli.decoys",
         "tasselli.erasure",
@@ -91,6 +93,8 @@ public sealed partial class RecoveryCoverageTests
             "It stops a second mail with the same key; the RFC says that later ones are gone.",
         ["MailboxGrantRecord"] = "tasselli.mailbox-grants",
         ["MailboxRevocationRecord"] = "tasselli.mailbox-grants",
+        ["CalendarGrantRecord"] = "tasselli.calendar-grants",
+        ["CalendarRevocationRecord"] = "tasselli.calendar-grants",
         ["MailDeliveryLogRecord"] = Log,
         ["MailPreviewRecord"] =
             "What a sent mail looked like; nothing sends from it, and it expires.",
@@ -167,6 +171,7 @@ public sealed partial class RecoveryCoverageTests
         ["MailOutboxDispatcher"] = "tasselli.mail",
         ["MailOutboxTenantDispatcher"] = "tasselli.mail",
         ["MailboxGrantWorker"] = "tasselli.mailbox-grants",
+        ["CalendarGrantWorker"] = "tasselli.calendar-grants",
         ["NotificationDispatcher"] = "tasselli.notifications",
         ["WebhookDispatcher"] = "tasselli.webhooks",
         ["SecurityAlertDispatcher"] = "tasselli.alerts",
@@ -269,6 +274,7 @@ public sealed partial class RecoveryCoverageTests
         Assert.Equal(
             [
                 "tasselli.accounts.keys",
+                "tasselli.calendar-grants.keys",
                 "tasselli.erasure",
                 "tasselli.mail.keys",
                 "tasselli.mailbox-grants.keys",

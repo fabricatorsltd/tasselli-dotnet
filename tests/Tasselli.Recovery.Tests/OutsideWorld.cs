@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Claims;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection.Repositories;
+using Tasselli.Application.Calendars;
 using Tasselli.Application.Localization;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
@@ -145,6 +146,14 @@ internal sealed class NoRenewal : IMailboxGrantRenewal
 {
     public Task<MailboxRenewal> RenewAsync(
         MailboxGrant grant,
+        CancellationToken cancellationToken
+    ) => throw new NotSupportedException();
+}
+
+internal sealed class NoCalendarRenewal : ICalendarGrantRenewal
+{
+    public Task<CalendarRenewal> RenewAsync(
+        CalendarGrant grant,
         CancellationToken cancellationToken
     ) => throw new NotSupportedException();
 }

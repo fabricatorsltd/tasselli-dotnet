@@ -2,12 +2,14 @@ using System.Collections.Immutable;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Calendars;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Recovery;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Infrastructure.Calendars;
 using Tasselli.Infrastructure.Mailing;
 using Tasselli.Recovery;
 
@@ -291,6 +293,40 @@ public sealed class ErasureRecoveryTests
         Assert.Equal(0, result.Counts["erased"]);
         Assert.Equal(1, result.Counts["incomplete"]);
         Assert.Equal(1, result.Counts[down.Participant + "/" + down.Store]);
+    }
+
+    // A person with both features, and a provider that answers for neither. A
+    // consent of the calendars that is still there is another matter.
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    public async Task The_calendars_are_accepted_as_the_mailboxes_are(
+        bool accept,
+        bool stays,
+        bool done
+    )
+    {
+        SubjectErasureStoreReport calendar = Mailbox with
+        {
+            Participant = ErasureRecovery.CalendarGrants,
+            Store = stays
+                ? CalendarGrantConfiguration.Table
+                : ErasureRecovery.CalendarRevocationStore,
+        };
+        using var host = new Host
+        {
+            Answer = (request, _) => Incomplete(request, Mailbox, calendar),
+        };
+
+        RecoveryStepResult result = await host.RunAsync(
+            Accepting(accept, Person())
+        );
+
+        Assert.Equal(
+            done ? RecoveryOutcome.Done : RecoveryOutcome.Failed,
+            result.Outcome
+        );
     }
 
     [Theory]
@@ -786,6 +822,14 @@ public sealed class ErasureRecoveryTests
         Assert.Equal(
             ErasureRecovery.MailboxRevocationStore,
             MailboxRevocationConfiguration.Table
+        );
+        Assert.Equal(
+            ErasureRecovery.CalendarGrants,
+            CalendarGrantSeal.Names.Store
+        );
+        Assert.Equal(
+            ErasureRecovery.CalendarRevocationStore,
+            CalendarRevocationConfiguration.Table
         );
     }
 

@@ -33,6 +33,9 @@ internal static class RecoveryNotes
     private const string NoEvents =
         "The history has no event since the restore point. That is right only when no person was erased and no password, factor, API key, webhook subscription or mailbox was changed or removed since.";
 
+    private const string NoEventsWithCalendars =
+        "The history has no event since the restore point. That is right only when no person was erased and no password, factor, API key, webhook subscription, mailbox or calendar connection was changed or removed since.";
+
     // Longer than a quiet night, and than the interval at which the guide has
     // the host write to the log.
     private static readonly TimeSpan Gap = TimeSpan.FromDays(1);
@@ -54,6 +57,16 @@ internal static class RecoveryNotes
     private const string ErasedMailboxes =
         " The mailboxes they connected are connected again too.";
 
+    // The next three only where calendars are connected by consent.
+    private const string NoHistoryOfCalendars =
+        "Calendars disconnected after the restore point are connected again and can be read. Before you start the processes, compare the host's list of calendar connections with what you know, and disable and disconnect those that should not be there. At Microsoft the old token still works.";
+
+    private const string Calendars =
+        "The consent of calendars connected after the restore point is lost here and still valid at the provider. Without an older consent the person connects them again. Which calendars may be read is as it was at the restore point.";
+
+    private const string ErasedCalendars =
+        " The calendars they connected are connected again too.";
+
     private const string Repeated =
         "An earlier attempt had no history, and this one does its steps again. The webhook subscriptions that it disabled stay disabled: enable those that the history does not call withdrawn.";
 
@@ -63,7 +76,16 @@ internal static class RecoveryNotes
             ? "This copy can hold people who were erased after the restore point: a copy repeats no erasure."
         : LeavesErased(run, known)
             ? "People who were erased after the restore point are back in the database: without a history no erasure is repeated."
-                + (HasMailboxes(run, known) ? ErasedMailboxes : "")
+                + (
+                    Has(RecoverySteps.Mailboxes, run, known)
+                        ? ErasedMailboxes
+                        : ""
+                )
+                + (
+                    Has(RecoverySteps.Calendars, run, known)
+                        ? ErasedCalendars
+                        : ""
+                )
         : null;
 
     // Why the history can have lost its end, or null. Never a reason to stop:
@@ -97,27 +119,32 @@ internal static class RecoveryNotes
         bool without =
             run.WithoutHistory
             || run.Row.Marks().Values.Any(mark => mark.WithoutHistory != null);
-        bool mailboxes = HasMailboxes(run, known);
+        bool mailboxes = Has(RecoverySteps.Mailboxes, run, known);
+        bool calendars = Has(RecoverySteps.Calendars, run, known);
         return
         [
             .. repeats ? [Repeated] : (string[])[],
             .. without ? NoHistory : [Unnamed],
             .. history is { Events: 0 }
             && !(history.Newest > run.Request.RestorePoint)
-                ? [NoEvents]
+                ? [calendars ? NoEventsWithCalendars : NoEvents]
                 : (string[])[],
             .. without && mailboxes ? [NoHistoryOfMailboxes] : (string[])[],
+            .. without && calendars ? [NoHistoryOfCalendars] : (string[])[],
             .. Always,
             .. mailboxes ? [Mailboxes] : (string[])[],
+            .. calendars ? [Calendars] : (string[])[],
         ];
     }
 
     // In this process, or in one that ran before it.
-    private static bool HasMailboxes(RecoveryRun run, RecoverySteps known) =>
-        run.Row.Marks().ContainsKey(RecoverySteps.Mailboxes)
-        || known.Entries.Any(entry =>
-            entry.Applies && entry.Step.Name == RecoverySteps.Mailboxes
-        );
+    private static bool Has(
+        string step,
+        RecoveryRun run,
+        RecoverySteps known
+    ) =>
+        run.Row.Marks().ContainsKey(step)
+        || known.Entries.Any(entry => entry.Applies && entry.Step.Name == step);
 
     private static bool LeavesErased(RecoveryRun run, RecoverySteps known)
     {

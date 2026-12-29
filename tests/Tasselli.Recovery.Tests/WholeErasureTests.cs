@@ -9,9 +9,10 @@ namespace Tasselli.Integrations.Tests;
 // The erasures of a recovery with the participants that the packages have.
 public sealed class WholeErasureTests
 {
-    // The grant, and the token of the mailbox, stay with the person until the provider answers: the run
-    // fails and is resumed, or the operator accepts it and the product calls
-    // the eraser again after the start.
+    // The grant, and the tokens of the mailbox and of the calendars, stay with
+    // the person until the provider answers: the run fails and is resumed, or
+    // the operator accepts it and the product calls the eraser again after the
+    // start.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -41,7 +42,7 @@ public sealed class WholeErasureTests
             whole.Erasure.ErasureId,
             report.IncompleteErasures.Single()
         );
-        Assert.Equal(["grant", "mailbox"], await whole.CamAsync());
+        Assert.Equal(["grant", "mailbox", "calendar"], await whole.CamAsync());
         whole.World.ProviderIsDown = false;
         if (accept)
         {
@@ -63,7 +64,7 @@ public sealed class WholeErasureTests
         Assert.Empty(await whole.CamAsync());
         // No worker runs in the command.
         Assert.Equal(
-            ["revoked box-cam", "revoked cam"],
+            ["revoked box-cam", "revoked calendar-cam", "revoked cam"],
             whole.World.Calls.Order(StringComparer.Ordinal)
         );
     }
