@@ -108,12 +108,13 @@ Proposed until a change accepts it.
 | [0020](0020-reading-mailboxes.md) | Reading connected mailboxes | Implemented | 0.40.0 |
 | [0021](0021-recovery-after-a-restore.md) | Recovery after a restore | Implemented | 0.40.0 |
 | [0022](0022-mailboxes-connected-by-consent.md) | Mailboxes connected by consent | Implemented | 0.40.0 |
-| [0023](0023-workflows.md) | Workflows drawn at run time | Accepted | 0.40.0 |
-| [0024](0024-provider-connection-test.md) | Test the connection of a sign-in provider | Accepted | 0.40.0 |
+| [0023](0023-workflows.md) | Workflows drawn at run time | Implemented | 0.40.0 |
+| [0024](0024-provider-connection-test.md) | Test the connection of a sign-in provider | Implemented | 0.40.0 |
 | [0025](0025-signed-service-calls.md) | Signed calls between services | Implemented | 0.40.0 |
 | [0026](0026-audit-status-webhook-groups-queued-traces.md) | Audit status, webhook groups and queued traces | Implemented | 0.40.0 |
-| [0027](0027-look-at-a-registration.md) | Look at a registration before the sign-up | Accepted | 0.40.0 |
-| [0028](0028-files-through-the-bff.md) | Files through the BFF | Accepted | 0.40.0 |
-| [0029](0029-small-kit-additions.md) | Seven small Kit additions | Accepted | 0.40.0 |
-| [0031](0031-own-provider-callback.md) | An own return address for each sign-in provider | Accepted | 0.40.0 |
+| [0027](0027-look-at-a-registration.md) | Look at a registration before the sign-up | Implemented | 0.40.0 |
+| [0028](0028-files-through-the-bff.md) | Files through the BFF | Implemented | 0.40.0 |
+| [0029](0029-small-kit-additions.md) | Seven small Kit additions | Implemented | 0.40.0 |
+| [0030](0030-mail-login-link-and-audit-additions.md) | Small additions to connected mail, the login link and audit verification | Implemented | 0.40.0 |
+| [0031](0031-own-provider-callback.md) | An own return address for each sign-in provider | Implemented | 0.40.0 |
 | [0032](0032-audit-verification-in-the-background.md) | Audit verification in the background | Implemented | 0.40.0 |

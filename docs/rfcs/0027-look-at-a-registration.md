@@ -1,6 +1,6 @@
 # RFC 0027: Look at a registration before the sign-up
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.40.0
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/58

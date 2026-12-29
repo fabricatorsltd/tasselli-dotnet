@@ -1,6 +1,6 @@
 # RFC 0024: Test the connection of a sign-in provider
 
-- Status: Accepted
+- Status: Implemented
 - Target version: 0.40.0
 - Created: 2026-12-24
 - Discussion: None yet
