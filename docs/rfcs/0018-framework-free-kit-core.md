@@ -36,7 +36,7 @@ The current code is closer to a shared core than its name says. In
 | `sveltekit-bff` (about 13,600 lines) | One file imports SvelteKit code (`input.ts`). The others import its types, nearly always `RequestEvent` |
 | `sveltekit-presentation` | One type in one file (`locale.ts`) |
 | `sveltekit-seo` | `error()` in `head.ts`, and the `Seo` component |
-| `sveltekit-ui` | The components; of the TypeScript files, `context.ts`, `confirm.ts` and `props.ts` |
+| `sveltekit-ui` | The components; of the TypeScript files, `context.ts`, `confirm.ts`, `props.ts` and `workflow-form.ts` |
 | `sveltekit-tools` | The Svelte parser in `text.ts` |
 
 A prototype compiled a copy of `sveltekit-bff` against a request type written by
@@ -188,7 +188,8 @@ the core as three steps that share one explicit state:
 1. `openRequest(event)`: trace, configuration, host check, route policy and
    locale redirect. It returns a finished answer or the state.
 2. `resolvePresentation(state, locale)`: runs after the host's locale
-   middleware, because that middleware supplies the locale.
+   middleware, because that middleware supplies the locale. It can also end the
+   request, with a finished 500.
 3. `finishResponse(state, response)`: security headers, cache rules, `Vary`,
    robots and language headers.
 
@@ -196,12 +197,14 @@ The state carries the route policy, the presentation in force, including one
 adopted from the account while the route ran, and whether the answer depends on
 the visitor. The last one covers a locale middleware that answers by itself:
 that answer is `no-store` and varies on `Cookie` and `Accept-Language`, as
-today. Refusals and redirects keep their own policies.
+today. Refusals and redirects keep their own policies. A locale middleware that
+fails before the route gets a finished 500; after it, the error is thrown again.
 
 On a public route the state also supplies the request the locale middleware gets,
 without `Cookie` and `Accept-Language`, and the markup of the page sees nothing
 of the visitor. Otherwise one person's language could end up in a page that a
-shared cache stores.
+shared cache stores. That request takes over the body, so it is made only when
+there is a locale middleware.
 
 Cookies and the headers given to `setHeaders` are on the response before
 `finishResponse` runs, because a cookie forces `no-store`. SvelteKit does this
@@ -211,7 +214,8 @@ already; the web handler does the same.
 the page placeholders. The web handler runs them around its route. The honeypot
 and the realtime gate are split in the same way. In the web handler the honeypot
 runs after `openRequest` and before the route list, so its decoy paths need no
-route.
+route. It answers before the presentation is known, so its answer is `no-store`
+and varies on `Cookie` and `Accept-Language`.
 
 ### The web handler
 
