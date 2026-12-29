@@ -107,17 +107,21 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
                 token,
                 cancellationToken
             );
-            // Two writers that create at once get the same event, and what the
-            // second one sent is not in it. So a new event is written too.
-            string first =
-                found.Count > 0
-                    ? found[0]
-                    : await CreateAsync(events, item, token, cancellationToken);
+            if (found.Count == 0)
+            {
+                found = await CreateAsync(
+                    events,
+                    item,
+                    token,
+                    cancellationToken
+                );
+            }
+            // Also a new event: the one that stays can be of another writer.
             try
             {
                 await http.ApplyAsync(
                     HttpMethod.Patch,
-                    Event(events, first),
+                    Event(events, found[0]),
                     token,
                     null,
                     Change(item),
@@ -311,21 +315,24 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
         return found;
     }
 
-    private async Task<string> CreateAsync(
+    // The events of the key after one was created.
+    private async Task<List<string>> CreateAsync(
         string events,
         PublishedEvent item,
         CalendarAccessToken token,
         CancellationToken cancellationToken
     )
     {
-        // Graph makes one event of all that carry the same id and content, and
-        // refuses the id with another content.
+        // Graph refuses the id of an event that is there with another content,
+        // but not always while that one is being created. So the calendar is
+        // asked again, and of several events every writer keeps the same one.
         string transaction = new Guid(
             Convert.FromHexString(item.Key).AsSpan(0, 16)
         ).ToString();
+        string made;
         try
         {
-            return await PostAsync(
+            made = await PostAsync(
                 events,
                 item,
                 transaction,
@@ -340,16 +347,36 @@ internal sealed class GraphCalendarWriter(CalendarHttp http)
         {
             // Another writer was first, or a person moved the event to another
             // calendar, where it is theirs.
-            List<string> found = await FindAsync(
+            List<string> known = await FindAsync(
                 events,
                 item.Key,
                 token,
                 cancellationToken
             );
-            return found.Count > 0
-                ? found[0]
-                : await PostAsync(events, item, null, token, cancellationToken);
+            if (known.Count > 0)
+            {
+                return known;
+            }
+            made = await PostAsync(
+                events,
+                item,
+                null,
+                token,
+                cancellationToken
+            );
         }
+        List<string> found = await FindAsync(
+            events,
+            item.Key,
+            token,
+            cancellationToken
+        );
+        if (!found.Contains(made))
+        {
+            found.Add(made);
+            found.Sort(StringComparer.Ordinal);
+        }
+        return found;
     }
 
     private async Task<string> PostAsync(

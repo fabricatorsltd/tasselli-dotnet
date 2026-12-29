@@ -300,6 +300,12 @@ internal sealed class GraphPublishingServer : PublishingServer
     // The filter answers an empty page first, with a link to the next.
     public bool PagesEmpty { get; set; }
 
+    /// <summary>
+    /// Takes a repeated transaction id, as Graph was seen to do for events that
+    /// are created at the same time.
+    /// </summary>
+    public bool TakesRepeatedIds { get; set; }
+
     /// <summary>The key of an event, which only its property has.</summary>
     public static string Key(JsonObject item) =>
         (string)item["singleValueExtendedProperties"]![0]!["value"]!;
@@ -410,7 +416,8 @@ internal sealed class GraphPublishingServer : PublishingServer
             foreach ((string id, JsonObject known) in other.Events)
             {
                 if (
-                    transaction is null
+                    TakesRepeatedIds
+                    || transaction is null
                     || (string?)known["transactionId"] != transaction
                 )
                 {

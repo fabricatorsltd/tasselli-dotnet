@@ -267,6 +267,38 @@ public sealed class ProviderPublishingTests
         Assert.Empty(server.Only.Events);
     }
 
+    [Fact]
+    public async Task Graph_that_creates_four_events_at_once_is_left_with_one()
+    {
+        using var host = new PublishingHost(CalendarProvider.MicrosoftGraph);
+        var server = (GraphPublishingServer)host.Server;
+        await host.CreateAsync();
+        server.TakesRepeatedIds = true;
+        // None of the four finds an event.
+        server.Gather(4, call => call.Method == HttpMethod.Get);
+
+        await Task.WhenAll(
+            Enumerable
+                .Range(1, 4)
+                .Select(at =>
+                    host.PutAsync(
+                        Full with
+                        {
+                            Title = "Title " + at,
+                            Location = "Room " + at,
+                        }
+                    )
+                )
+        );
+
+        Assert.Equal(4, host.Count(call => call.Creates("events")));
+        JsonObject only = Assert.Single(server.Only.Events).Value;
+        Assert.Equal(
+            ((string)only["subject"]!)["Title ".Length..],
+            ((string)only["location"]!["displayName"]!)["Room ".Length..]
+        );
+    }
+
     // Before the write, and between the moment it is found and the change.
     [Theory]
     [InlineData(false)]
