@@ -45,6 +45,7 @@
       Link="Shared/FakeRecoveryContext.cs"
     />
     <Compile Include="../Tasselli.Testing/FakeTenantRouter.cs" Link="Shared/FakeTenantRouter.cs" />
+    <Compile Include="../Tasselli.Testing/Notebooks.cs" Link="Shared/Notebooks.cs" />
     <Compile Include="../Tasselli.Testing/PooledIsolation.cs" Link="Shared/PooledIsolation.cs" />
     <Compile
       Include="../Tasselli.Testing/PostgresFactAttribute.cs"

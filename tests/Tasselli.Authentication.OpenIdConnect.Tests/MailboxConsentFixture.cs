@@ -94,6 +94,8 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
     /// <summary>Ends the request of the next finish, as a browser that leaves.</summary>
     public CancellationTokenSource? Gone { get; set; }
 
+    public IServiceProvider Services => _product.Services;
+
     public int TokenCalls =>
         Provider.Seen.Count(seen =>
             seen.Uri.AbsolutePath.EndsWith("/token", StringComparison.Ordinal)
@@ -203,11 +205,13 @@ internal sealed class MailboxConsentFixture : IAsyncDisposable
         return fixture;
     }
 
-    public ConsentBrowser Browser()
+    public ConsentBrowser Browser() => new(this, Client());
+
+    public HttpClient Client()
     {
         HttpClient client = _product.GetTestClient();
         client.BaseAddress = Origin;
-        return new(this, client);
+        return client;
     }
 
     /// <summary>One whole flow in a new browser; the answer of the finish.</summary>
