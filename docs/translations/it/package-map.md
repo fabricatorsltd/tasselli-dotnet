@@ -100,6 +100,9 @@ indicato su una rotta funziona solo con `app.UseRateLimiter()` nell'host.
 | `Mailing.MailKit` | Logica | Invia con SMTP e legge con IMAP. | IMAP raggiunge solo indirizzi pubblici, a meno che tu non cambi la regola. Per i server SMTP scelti dai tuoi clienti [la regola la imposti tu](doc:connected-mail#smtp-servers-that-customers-name). | `Application`, `Mailing` |
 | `Mailing.Google` | Logica | Invia con Gmail. | Chiama solo gli indirizzi ufficiali di Google, o uno locale nei test. | `Mailing` |
 | `Mailing.MicrosoftGraph` | Logica | Invia e legge con Microsoft 365. | Chiama solo gli indirizzi ufficiali di Microsoft, o uno locale nei test. | `Mailing` |
+| `Calendars` | Logica | Controlla chi può leggere quale calendario, poi lo legge. | Nessuna rotta propria. Un calendario che non hai permesso è rifiutato prima di ogni chiamata. | `Application` |
+| `Calendars.Google` | Logica | Legge Google Calendar. | Chiama solo l'indirizzo ufficiale di Google. | `Calendars` |
+| `Calendars.MicrosoftGraph` | Logica | Legge i calendari di Microsoft 365. | Chiama solo l'indirizzo ufficiale di Microsoft. | `Calendars` |
 
 ### Agenti (MCP)
 

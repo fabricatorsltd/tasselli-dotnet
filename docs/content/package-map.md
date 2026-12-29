@@ -98,6 +98,9 @@ with `app.UseRateLimiter()` in the host.
 | `Mailing.MailKit` | Core | Sends with SMTP and reads with IMAP. | IMAP reaches only public addresses, unless you change its rule. For SMTP servers chosen by your customers, [set the rule yourself](doc:connected-mail#smtp-servers-that-customers-name). | `Application`, `Mailing` |
 | `Mailing.Google` | Core | Sends with Gmail. | Calls only the official addresses of Google, or a local one in tests. | `Mailing` |
 | `Mailing.MicrosoftGraph` | Core | Sends and reads with Microsoft 365. | Calls only the official addresses of Microsoft, or a local one in tests. | `Mailing` |
+| `Calendars` | Core | Checks who may read which calendar, then reads it. | No route of its own. A calendar that you did not allow is refused before any call. | `Application` |
+| `Calendars.Google` | Core | Reads Google Calendar. | Calls only the official address of Google. | `Calendars` |
+| `Calendars.MicrosoftGraph` | Core | Reads the calendars of Microsoft 365. | Calls only the official address of Microsoft. | `Calendars` |
 
 ### Agents (MCP)
 
