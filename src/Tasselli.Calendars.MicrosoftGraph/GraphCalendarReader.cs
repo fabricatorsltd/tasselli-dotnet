@@ -321,6 +321,24 @@ internal sealed class GraphCalendarReader(CalendarHttp http)
             ? new Uri(first.GetLeftPart(UriPartial.Path) + next.Query)
             : throw new CalendarException(CalendarFailure.Rejected);
 
-    private static IEnumerable<string> Segments(Uri address) =>
-        address.AbsolutePath.Split('/').Select(Uri.UnescapeDataString);
+    // Graph writes calendars('id') in its links for calendars/id.
+    private static IEnumerable<string> Segments(Uri address)
+    {
+        foreach (string part in address.AbsolutePath.Split('/'))
+        {
+            string segment = Uri.UnescapeDataString(part);
+            int key = segment.IndexOf("('", StringComparison.Ordinal);
+            if (key > 0 && segment.EndsWith("')", StringComparison.Ordinal))
+            {
+                yield return segment[..key];
+                yield return segment[
+                    (key + 2)..Math.Max(key + 2, segment.Length - 2)
+                ];
+            }
+            else
+            {
+                yield return segment;
+            }
+        }
+    }
 }

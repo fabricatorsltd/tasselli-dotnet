@@ -257,6 +257,12 @@ public sealed class GraphCalendarTests : IDisposable
     [InlineData(
         "\"https://graph.microsoft.com/v1.0/me/calendars/Other%3D/calendarView?$skip=1\""
     )]
+    [InlineData(
+        "\"https://graph.microsoft.com/v1.0/me/calendars('Other%3D')/calendarView?$skip=1\""
+    )]
+    [InlineData(
+        "\"https://graph.microsoft.com/v1.0/me/calendars('')/calendarView?$skip=1\""
+    )]
     [InlineData("\"https://graph.microsoft.com/v1.0/me/messages?$skip=1\"")]
     [InlineData(
         "\"https://graph.microsoft.com/v1.0/me/calendars/AAMkCalendar%3D/calendarView\""
@@ -272,6 +278,31 @@ public sealed class GraphCalendarTests : IDisposable
         await FailsAsync(CalendarFailure.Rejected);
 
         Assert.Single(_host.Server.Calls);
+    }
+
+    // The form Graph really sends, seen on 2026-12-29.
+    [Theory]
+    [InlineData("calendars('AAMkCalendar%3D')")]
+    [InlineData("calendars('AAMkCalendar=')")]
+    [InlineData("calendars(%27AAMkCalendar%3D%27)")]
+    public async Task ALinkWithTheCalendarInBracketsIsFollowed(string calendar)
+    {
+        _host.Server.Answer = call =>
+            call.Address.Query.Contains("$skip", StringComparison.Ordinal)
+                ? Page(null, Event("AAMkSecond="))
+                : Page(
+                    $"https://graph.microsoft.com/v1.0/me/{calendar}/calendarView?$skip=500",
+                    Event("AAMkFirst=")
+                );
+
+        CalendarWindow window = await _host.Reader.ReadAsync(Sample.Request());
+
+        Assert.Equal(2, window.Events.Length);
+        Assert.True(window.IsComplete);
+        Assert.Equal(
+            View + "?$skip=500",
+            _host.Server.Calls.Last().Address.AbsoluteUri
+        );
     }
 
     [Fact]
