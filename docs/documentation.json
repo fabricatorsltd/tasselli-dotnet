@@ -699,7 +699,7 @@
     {
       "id": "provider-applications",
       "title": "Create the applications at Google and Microsoft",
-      "summary": "Every step in Google Cloud and Microsoft Entra ID for sign-in and mailboxes: return address, scopes, secret, approval and errors.",
+      "summary": "Every step in Google Cloud and Microsoft Entra ID for sign-in, mailboxes and calendars: return address, scopes, secret, approval and errors.",
       "group": "Integrations",
       "kind": "guide",
       "status": "released",
@@ -728,6 +728,23 @@
         "Gmail",
         "mailbox",
         "refresh token"
+      ]
+    },
+    {
+      "id": "connecting-calendars",
+      "title": "Connect and read a person's calendar",
+      "summary": "Let people connect Google or Microsoft 365 calendars by consent and read their events: registration, choice of calendars, windows, failures and recovery.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/connecting-calendars.md",
+      "keywords": [
+        "OAuth",
+        "consent",
+        "Microsoft 365",
+        "Google Calendar",
+        "calendar",
+        "events"
       ]
     },
     {
