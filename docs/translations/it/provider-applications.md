@@ -75,7 +75,7 @@ Serve un account che possa creare progetti. Ripeti i passaggi per ogni progetto.
 | --- | --- | --- |
 | **Internal** | Gli account dell'organizzazione Workspace proprietaria del progetto | Nessuna verifica di Google. Ogni altro account riceve `org_internal` |
 | **External**, Testing | Fino a 100 account che elenchi come test user | Un consenso con `gmail.send` o con gli scope dei calendari finisce dopo sette giorni |
-| **External**, In production | Qualsiasi account Google | `gmail.send` e gli scope dei calendari richiedono la [verifica](doc:connecting-mailboxes#register-at-google) |
+| **External**, In production | Qualsiasi account Google | `gmail.send` e `calendar.events.readonly` richiedono la [verifica](doc:connecting-mailboxes#register-at-google) |
 
 Un'applicazione esterna parte in Testing. Apri **Audience**: in **Test users** aggiungi gli
 account che possono provarla, e premi **Publish app** quando è pronta per tutti.

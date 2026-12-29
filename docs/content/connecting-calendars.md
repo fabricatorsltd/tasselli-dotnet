@@ -491,13 +491,17 @@ If the keys that seal the consents are lost, follow the steps for
 
 ## What has not been tried
 
-Tasselli tests the flow and both readers against fake providers. **No real Google or
-Microsoft account has been used yet.** This page will be updated after the trial. Until
-then, try these in your own tenant and project:
+On 29 December 2026 one real account at each provider was connected, read and
+disconnected: a Microsoft 365 work account and a Google Workspace account, both in the
+organization that owns the application. The read covered 240 days of every calendar of the
+list, with series, whole days, private and declined events, and more than one page of
+events at Microsoft.
 
-- connecting, and what each provider shows when an administrator has to approve;
-- the calendar list, with shared calendars;
+Not tried yet. Try these in your own tenant and project:
+
+- a customer that is another organization, and what an administrator sees there;
 - at Microsoft, a calendar that a colleague shared: the consent asks only for
   `Calendars.Read`, so it may be listed and then refused when read;
-- events, series, whole days and private events against what the provider shows;
-- revoking at Google, and the verification of your application.
+- a permission that the person leaves out on the page of Google;
+- a Google window with more than one page of events;
+- the verification of your application at Google, and accounts outside your organization.

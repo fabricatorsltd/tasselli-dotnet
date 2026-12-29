@@ -504,13 +504,18 @@ le tabelle `calendar_grants` e `calendar_revocations`.
 
 ## Cosa non è stato provato
 
-Tasselli prova il flusso e i due lettori contro provider finti. **Non è ancora stato usato
-nessun account Google o Microsoft reale.** Questa pagina verrà aggiornata dopo la prova.
-Fino ad allora, prova queste cose nel tuo tenant e nel tuo progetto:
+Il 29 dicembre 2026 è stato collegato, letto e scollegato un account vero per ogni provider:
+un account di lavoro Microsoft 365 e uno Google Workspace, entrambi dell'organizzazione che
+possiede l'applicazione. La lettura ha coperto 240 giorni di ogni calendario dell'elenco,
+con serie, giorni interi, eventi privati e rifiutati, e più di una pagina di eventi con
+Microsoft.
 
-- il collegamento, e cosa mostra ogni provider quando deve approvare un amministratore;
-- l'elenco dei calendari, con i calendari condivisi;
+Non ancora provato. Prova questi casi nel tuo tenant e nel tuo progetto:
+
+- un cliente che è un'altra organizzazione, e cosa vede lì un amministratore;
 - con Microsoft, un calendario condiviso da un collega: il consenso chiede solo
-  `Calendars.Read`, quindi può comparire in elenco ed essere poi rifiutato in lettura;
-- eventi, serie, giorni interi ed eventi privati confrontati con ciò che mostra il provider;
-- la revoca presso Google, e la verifica della tua applicazione.
+  `Calendars.Read`, quindi può comparire in elenco ed essere rifiutato in lettura;
+- un permesso che la persona toglie nella pagina di Google;
+- una finestra Google con più di una pagina di eventi;
+- la verifica della tua applicazione presso Google, e account esterni alla tua
+  organizzazione.
