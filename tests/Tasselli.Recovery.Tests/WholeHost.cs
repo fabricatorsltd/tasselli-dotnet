@@ -353,7 +353,7 @@ internal sealed class WholeHost : IAsyncDisposable
                 .EnqueueAndSaveAsync(Mail("since", clock.GetUtcNow()));
         }
         clock.Now = StoppedAt.AddMinutes(-1);
-        await UntilAsync(() =>
+        await UntilAsync(clock, () =>
             World.Mail.Contains("due") && World.Mail.Contains("since")
         );
         await host.StopAsync();
@@ -685,6 +685,15 @@ internal sealed class WholeHost : IAsyncDisposable
     // A worker reaches it on its own thread; the limit is only for a failure.
     public Task UntilAsync(Func<bool> done) =>
         UntilAsync(() => Task.FromResult(done()));
+
+    // After a jump of the clock. A worker that was at work during the jump looks
+    // again a moment after it, and a clock that stands still never gets there.
+    public Task UntilAsync(TestClock clock, Func<bool> done) =>
+        UntilAsync(() =>
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(20));
+            return Task.FromResult(done());
+        });
 
     public async Task UntilAsync(Func<Task<bool>> done)
     {

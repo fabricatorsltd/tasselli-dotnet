@@ -456,7 +456,7 @@ public sealed class WholeRecoveryTests
         );
         // The digest of the next morning and the mail due after the stop.
         now.Advance(TimeSpan.FromDays(1));
-        await whole.UntilAsync(() =>
+        await whole.UntilAsync(now, () =>
             Count(whole.World.Mail, "later") == 1
             && Count(whole.World.Mail, WholeHost.Digest) == 1
         );
