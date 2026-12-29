@@ -1,7 +1,7 @@
 # Create the applications at Google and Microsoft
 
-People can sign in with Google or Microsoft, or connect their mailbox, only after you
-register an application at the provider. This page lists every step in the two consoles.
+People can sign in with Google or Microsoft, or connect their mailbox or calendars, only
+after you register an application at the provider. This page lists every step in the two consoles.
 The names of the menus are those of December 2026.
 
 ## Decide which applications you need
@@ -12,10 +12,12 @@ Each row is one application, with its own client id and secret:
 | --- | --- | --- |
 | Sign-in | One project, one web client | One app registration |
 | [Mailboxes connected by consent](doc:connecting-mailboxes) | **Another project**, with the Gmail API | **Another app registration** |
+| [Calendars connected by consent](doc:connecting-calendars) | **A third project**, with the Google Calendar API | **A third app registration** |
 
-Keep the two apart. Disconnecting a mailbox at Google ends every consent of that account
-for the whole project, the one of the sign-in included. The start also fails when a
-mailbox provider has the client id of a fixed sign-in provider.
+Keep them apart. Disconnecting a mailbox or calendars at Google ends every consent of that
+account for the whole project, the one of the sign-in included. The start also fails when a
+mailbox or calendar provider has the client id of a fixed sign-in provider, or a calendar
+provider the client id of a mailbox provider of the same process.
 
 Use other applications for your test environment, so that a test secret never opens
 production. A sender without a person, such as a `noreply` address, needs the steps of
@@ -30,12 +32,13 @@ character: scheme, host, port, upper and lower case, and the final slash.
 | --- | --- |
 | Fixed sign-in provider, `AddTasselliOidc` | `/auth/oidc/callback/{provider id}` |
 | Mailbox provider, `AddTasselliMailboxProviders` | `/auth/oidc/callback/{provider id}` |
+| Calendar provider, `AddTasselliCalendarProviders` | `/auth/oidc/callback/{provider id}` |
 | [Runtime provider](doc:runtime-external-login) with an address of its own | The one of [`CallbackPathFor`](doc:runtime-external-login#show-the-address-to-register) |
 | Runtime provider without it | `/auth/external/callback` |
 
-Every provider needs an id of its own, for example `google` for the sign-in and
-`google-mail` for the mailboxes: the start fails when a mailbox provider has the id of
-another one.
+Every provider needs an id of its own, for example `google` for the sign-in,
+`google-mail` for the mailboxes and `google-calendar` for the calendars: the start fails
+when a mailbox or calendar provider has the id of a sign-in provider.
 
 Put your public origin in front, and the public path of the BFF when there is one:
 `https://app.example.com/api/auth/oidc/callback/google`. On your own machine use
@@ -54,6 +57,9 @@ You need an account that may create projects. Repeat the steps for each project.
 2. For the project of the mailboxes only, open the
    [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) and
    press **Enable**. Check that the right project is selected at the top of the page.
+3. For the project of the calendars only, enable the
+   [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com)
+   in the same way.
 
 ### Fill in the consent screen
 
@@ -68,8 +74,8 @@ You need an account that may create projects. Repeat the steps for each project.
 | Audience | Who can use it | What to know |
 | --- | --- | --- |
 | **Internal** | Accounts of the Workspace organization that owns the project | No review by Google. Any other account gets `org_internal` |
-| **External**, Testing | Up to 100 accounts that you list as test users | A consent with `gmail.send` ends after seven days |
-| **External**, In production | Any Google account | `gmail.send` needs the [verification](doc:connecting-mailboxes#register-at-google) |
+| **External**, Testing | Up to 100 accounts that you list as test users | A consent with `gmail.send` or the calendar scopes ends after seven days |
+| **External**, In production | Any Google account | `gmail.send` and the calendar scopes need [verification](doc:connecting-mailboxes#register-at-google) |
 
 An external application starts in Testing. Open **Audience**: under **Test users** add the
 accounts that may try it, and press **Publish app** when it is ready for everyone.
@@ -87,6 +93,7 @@ scopes**, select them or paste them under **Manually add scopes**, press **Updat
 | --- | --- |
 | Sign-in | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/userinfo.profile` |
 | Mailboxes | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/gmail.send` |
+| Calendars | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/calendar.events.readonly`, `https://www.googleapis.com/auth/calendar.calendarlist.readonly` |
 
 The first two of Google's long names are what Tasselli asks for as `email` and `profile`.
 
@@ -109,6 +116,9 @@ A Workspace administrator can limit which applications reach Gmail. People then 
 Admin console. The account also needs Gmail: in an organization that has its mail
 elsewhere, the consent succeeds and every send fails with HTTP 400.
 
+The same control can limit which applications reach Calendar. Ask the administrator to
+trust the client id of your calendar provider.
+
 ## Microsoft Entra ID
 
 You need the role **Application Developer** at least when your directory does not let
@@ -126,7 +136,7 @@ people register applications. Repeat the steps for each application.
    | Single tenant | Your own organization | Your directory id |
    | Multiple Entra ID tenants | People of other organizations too | `organizations` |
 
-   Personal Microsoft accounts do not work for mailboxes. A fixed sign-in provider can
+   Personal Microsoft accounts do not work for mailboxes or calendars. A fixed sign-in provider can
    also take `common` or `consumers`, with the choices that include personal accounts;
    see [provider profiles](doc:oidc-login#provider-profiles).
 4. Press **Register**. From **Overview** copy the **Application (client) ID** and the
@@ -160,6 +170,7 @@ permissions**:
 | Mailboxes | `openid`, `profile`, `offline_access`, `User.Read`, `Mail.Send`, `Mail.ReadWrite` |
 | Mailboxes, to read them too | Also `Mail.Read` |
 | [Shared mailboxes](doc:connecting-mailboxes#connect-a-shared-mailbox) | Also `Mail.Send.Shared`, and as needed `Mail.ReadWrite.Shared` and `Mail.Read.Shared` |
+| Calendars | `openid`, `profile`, `offline_access`, `User.Read`, `Calendars.Read` |
 
 Choose **Delegated**, not **Application**: `Mail.Send` as an application permission can
 send from every mailbox of the directory. For a shared mailbox without a person, limit
@@ -167,6 +178,8 @@ the application to it with
 [RBAC for Applications](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications).
 `Mail.ReadWrite` is for messages with more than about 2 MB of files; see
 [what the others have to do](doc:connecting-mailboxes#register-at-microsoft).
+For `Calendars.Read`, an administrator has to approve with the recommended settings of
+Microsoft: see [calendars](doc:connecting-calendars#register-at-microsoft).
 
 ### Approve it
 
@@ -196,7 +209,7 @@ Invoke-AzRestMethod -Method POST -Uri "$graph/oauth2PermissionGrants" -Payload $
 
 The answer has to show `StatusCode` 201: the command reports a refusal only there. It
 works once the application is known in that directory, as it is in the one that owns it.
-For mailboxes, list the permissions of the table above in `scope`. `servicePrincipals`
+For mailboxes or calendars, list the permissions of the table above in `scope`. `servicePrincipals`
 finds the application under **Enterprise applications** of the
 directory; `00000003-0000-0000-c000-000000000000` is Microsoft Graph.
 
@@ -206,7 +219,7 @@ directory; `00000003-0000-0000-c000-000000000000` is Microsoft Graph.
 | --- | --- |
 | Client id | `OidcProvider`, or `ExternalProviderDefinition` for a runtime provider |
 | Directory id | The last argument of `OidcProvider`. For a runtime provider the issuer is `https://login.microsoftonline.com/{directory id}/v2.0`; for Google it is `https://accounts.google.com` |
-| Secret, fixed and mailbox providers | `ClientSecrets:{provider id}` in the section of `AddTasselliOidcClientSecrets` |
+| Secret, fixed, mailbox and calendar providers | `ClientSecrets:{provider id}` in the section of `AddTasselliOidcClientSecrets` |
 | Secret, runtime providers | [An entry of `AddTasselliExternalProviderSecrets`](doc:runtime-external-login#read-the-client-secrets-from-configuration) |
 
 Keep the secrets in a secret store. On your own machine use `dotnet user-secrets`: it
@@ -214,7 +227,7 @@ keeps them outside the repository, but in plain text.
 
 For a runtime provider, run the
 [connection test](doc:runtime-external-login#test-a-provider-before-you-enable-it) before
-you enable it. For the others, sign in once or connect one mailbox.
+you enable it. For the others, sign in once or connect one account.
 
 ## When the provider shows an error
 

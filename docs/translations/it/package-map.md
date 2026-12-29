@@ -31,7 +31,7 @@ indicato su una rotta funziona solo con `app.UseRateLimiter()` nell'host.
 | Pacchetto | Livello | Che cosa fa | Che cosa lo protegge | Usa |
 | --- | --- | --- | --- | --- |
 | `Authentication.AspNetCore` | Web | Accesso, sessioni, reset della password, chiavi API e conferma delle azioni. | Le rotte anonime di accesso controllano i dati che legano la richiesta al suo client, quella dei token le credenziali del client. I dati pubblici, come le chiavi e le regole delle password, sono aperti. L'accesso non parte senza il suo limitatore dei tentativi. | `Authentication`, `Kernel.AspNetCore` |
-| `Authentication.OpenIdConnect` | Web | Ritorno dai provider di accesso e caselle collegate con il consenso. | I provider aggiunti dai tuoi clienti passano dal filtro sugli indirizzi privati, a meno che tu non apra le reti private. Quelli che configuri tu no: li scegli tu. | `Application` |
+| `Authentication.OpenIdConnect` | Web | Ritorno dai provider di accesso, e caselle e calendari collegati con il consenso. | I provider aggiunti dai tuoi clienti passano dal filtro sugli indirizzi privati, a meno che tu non apra le reti private. Quelli che configuri tu no: li scegli tu. | `Application` |
 | `Authentication` | Logica | Regole di accesso, password e secondi fattori. | Nessuna rotta propria. | `Application` |
 | `Authentication.EntityFrameworkCore` | Database | Sessioni, fattori, credenziali e regole di accesso nel database. | Nessuna rotta propria. | `Auditing`, `Authentication` |
 
@@ -100,6 +100,11 @@ indicato su una rotta funziona solo con `app.UseRateLimiter()` nell'host.
 | `Mailing.MailKit` | Logica | Invia con SMTP e legge con IMAP. | IMAP raggiunge solo indirizzi pubblici, a meno che tu non cambi la regola. Per i server SMTP scelti dai tuoi clienti [la regola la imposti tu](doc:connected-mail#smtp-servers-that-customers-name). | `Application`, `Mailing` |
 | `Mailing.Google` | Logica | Invia con Gmail. | Chiama solo gli indirizzi ufficiali di Google, o uno locale nei test. | `Mailing` |
 | `Mailing.MicrosoftGraph` | Logica | Invia e legge con Microsoft 365. | Chiama solo gli indirizzi ufficiali di Microsoft, o uno locale nei test. | `Mailing` |
+
+### Calendari
+
+| Pacchetto | Livello | Che cosa fa | Che cosa lo protegge | Usa |
+| --- | --- | --- | --- | --- |
 | `Calendars` | Logica | Controlla chi può leggere quale calendario, poi lo legge. | Nessuna rotta propria. Un calendario che non hai permesso è rifiutato prima di ogni chiamata. | `Application` |
 | `Calendars.Google` | Logica | Legge Google Calendar. | Chiama solo l'indirizzo ufficiale di Google. | `Calendars` |
 | `Calendars.MicrosoftGraph` | Logica | Legge i calendari di Microsoft 365. | Chiama solo l'indirizzo ufficiale di Microsoft. | `Calendars` |

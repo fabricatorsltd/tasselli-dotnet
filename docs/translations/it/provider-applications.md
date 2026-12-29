@@ -1,7 +1,7 @@
 # Creare le applicazioni presso Google e Microsoft
 
-Le persone possono accedere con Google o Microsoft, o collegare la loro casella, solo
-dopo che hai registrato un'applicazione presso il provider. Questa pagina elenca tutti i
+Le persone possono accedere con Google o Microsoft, o collegare la casella o i calendari,
+solo dopo che hai registrato un'applicazione presso il provider. Questa pagina elenca tutti i
 passaggi nelle due console. I nomi dei menu sono quelli inglesi di dicembre 2026.
 
 ## Decidere quali applicazioni servono
@@ -12,10 +12,13 @@ Ogni riga è un'applicazione, con un client id e un segreto suoi:
 | --- | --- | --- |
 | Accesso | Un progetto, un client web | Una registrazione |
 | [Caselle collegate con il consenso](doc:connecting-mailboxes) | **Un altro progetto**, con la Gmail API | **Un'altra registrazione** |
+| [Calendari collegati con il consenso](doc:connecting-calendars) | **Un terzo progetto**, con la Google Calendar API | **Una terza registrazione** |
 
-Tienile separate. Scollegare una casella presso Google chiude ogni consenso di
-quell'account per tutto il progetto, compreso quello dell'accesso. Inoltre l'avvio
-fallisce quando un provider di caselle ha il client id di un provider di accesso fisso.
+Tienile separate. Scollegare una casella o i calendari presso Google chiude ogni consenso
+di quell'account per tutto il progetto, compreso quello dell'accesso. Inoltre l'avvio
+fallisce quando un provider di caselle o di calendari ha il client id di un provider di
+accesso fisso, o un provider di calendari il client id di un provider di caselle dello
+stesso processo.
 
 Usa altre applicazioni per l'ambiente di prova, così un segreto di prova non apre mai la
 produzione. Per un mittente senza una persona, come un indirizzo `noreply`, servono
@@ -30,11 +33,13 @@ carattere per carattere: schema, host, porta, maiuscole e minuscole, barra final
 | --- | --- |
 | Provider di accesso fisso, `AddTasselliOidc` | `/auth/oidc/callback/{id del provider}` |
 | Provider di caselle, `AddTasselliMailboxProviders` | `/auth/oidc/callback/{id del provider}` |
+| Provider di calendari, `AddTasselliCalendarProviders` | `/auth/oidc/callback/{id del provider}` |
 | [Provider a runtime](doc:runtime-external-login) con un indirizzo proprio | Quello di [`CallbackPathFor`](doc:runtime-external-login#show-the-address-to-register) |
 | Provider a runtime senza | `/auth/external/callback` |
 
-Ogni provider ha bisogno di un id suo, per esempio `google` per l'accesso e `google-mail`
-per le caselle: l'avvio fallisce quando un provider di caselle ha l'id di un altro.
+Ogni provider ha bisogno di un id suo, per esempio `google` per l'accesso, `google-mail`
+per le caselle e `google-calendar` per i calendari: l'avvio fallisce quando un provider di
+caselle o di calendari ha l'id di un provider di accesso.
 
 Metti davanti la tua origine pubblica e, se c'è, il percorso pubblico del BFF:
 `https://app.example.com/api/auth/oidc/callback/google`. Sul tuo computer usa
@@ -53,6 +58,8 @@ Serve un account che possa creare progetti. Ripeti i passaggi per ogni progetto.
 2. Solo per il progetto delle caselle, apri la
    [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) e
    premi **Enable**. Controlla in alto che sia selezionato il progetto giusto.
+3. Solo per il progetto dei calendari, abilita allo stesso modo la
+   [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com).
 
 ### Compilare la schermata di consenso
 
@@ -67,8 +74,8 @@ Serve un account che possa creare progetti. Ripeti i passaggi per ogni progetto.
 | Audience | Chi può usarla | Da sapere |
 | --- | --- | --- |
 | **Internal** | Gli account dell'organizzazione Workspace proprietaria del progetto | Nessuna verifica di Google. Ogni altro account riceve `org_internal` |
-| **External**, Testing | Fino a 100 account che elenchi come test user | Un consenso con `gmail.send` finisce dopo sette giorni |
-| **External**, In production | Qualsiasi account Google | `gmail.send` richiede la [verifica](doc:connecting-mailboxes#register-at-google) |
+| **External**, Testing | Fino a 100 account che elenchi come test user | Un consenso con `gmail.send` o con gli scope dei calendari finisce dopo sette giorni |
+| **External**, In production | Qualsiasi account Google | `gmail.send` e gli scope dei calendari richiedono la [verifica](doc:connecting-mailboxes#register-at-google) |
 
 Un'applicazione esterna parte in Testing. Apri **Audience**: in **Test users** aggiungi gli
 account che possono provarla, e premi **Publish app** quando è pronta per tutti.
@@ -86,6 +93,7 @@ scopes**, selezionali o incollali in **Manually add scopes**, premi **Update** e
 | --- | --- |
 | Accesso | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/userinfo.profile` |
 | Caselle | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/gmail.send` |
+| Calendari | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/calendar.events.readonly`, `https://www.googleapis.com/auth/calendar.calendarlist.readonly` |
 
 I primi due nomi lunghi di Google sono ciò che Tasselli chiede come `email` e `profile`.
 
@@ -110,6 +118,9 @@ attendibile il tuo client id nella console di amministrazione Google. All'accoun
 anche Gmail: in un'organizzazione che ha la posta altrove il consenso riesce e ogni invio
 fallisce con HTTP 400.
 
+Lo stesso controllo può limitare le applicazioni che arrivano a Calendar. Chiedi
+all'amministratore di rendere attendibile il client id del tuo provider di calendari.
+
 ## Microsoft Entra ID
 
 Serve almeno il ruolo **Application Developer** quando la tua directory non lascia
@@ -127,7 +138,7 @@ registrare applicazioni alle persone. Ripeti i passaggi per ogni applicazione.
    | Single tenant | La tua organizzazione | L'id della tua directory |
    | Multiple Entra ID tenants | Anche le persone di altre organizzazioni | `organizations` |
 
-   Gli account Microsoft personali non funzionano per le caselle. Un provider di accesso
+   Gli account Microsoft personali non funzionano per caselle e calendari. Un provider di accesso
    fisso può accettare anche `common` o `consumers`, con le scelte che comprendono gli
    account personali; vedi [i profili dei provider](doc:oidc-login#provider-profiles).
 4. Premi **Register**. Da **Overview** copia **Application (client) ID** e **Directory
@@ -161,6 +172,7 @@ permissions**:
 | Caselle | `openid`, `profile`, `offline_access`, `User.Read`, `Mail.Send`, `Mail.ReadWrite` |
 | Caselle, anche per leggerle | Anche `Mail.Read` |
 | [Caselle condivise](doc:connecting-mailboxes#connect-a-shared-mailbox) | Anche `Mail.Send.Shared`, e se servono `Mail.ReadWrite.Shared` e `Mail.Read.Shared` |
+| Calendari | `openid`, `profile`, `offline_access`, `User.Read`, `Calendars.Read` |
 
 Scegli **Delegated**, non **Application**: `Mail.Send` come permesso dell'applicazione può
 inviare da ogni casella della directory. Per una casella condivisa senza una persona,
@@ -168,6 +180,8 @@ limita l'applicazione a quella con
 [RBAC for Applications](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications).
 `Mail.ReadWrite` serve ai messaggi con più di circa 2 MB di file; vedi
 [cosa devono fare gli altri](doc:connecting-mailboxes#register-at-microsoft).
+Per `Calendars.Read`, con le impostazioni consigliate da Microsoft deve approvare un
+amministratore: vedi [i calendari](doc:connecting-calendars#register-at-microsoft).
 
 ### Approvarla
 
@@ -198,7 +212,7 @@ Invoke-AzRestMethod -Method POST -Uri "$graph/oauth2PermissionGrants" -Payload $
 
 La risposta deve mostrare `StatusCode` 201: il comando segnala un rifiuto solo lì. Funziona
 quando l'applicazione è già nota in quella directory, come lo è in quella proprietaria.
-Per le caselle elenca in `scope` i permessi della tabella sopra. `servicePrincipals` trova
+Per caselle o calendari elenca in `scope` i permessi della tabella sopra. `servicePrincipals` trova
 l'applicazione tra le **Enterprise applications** della directory;
 `00000003-0000-0000-c000-000000000000` è Microsoft Graph.
 
@@ -208,7 +222,7 @@ l'applicazione tra le **Enterprise applications** della directory;
 | --- | --- |
 | Client id | `OidcProvider`, o `ExternalProviderDefinition` per un provider a runtime |
 | Id della directory | L'ultimo argomento di `OidcProvider`. Per un provider a runtime l'issuer è `https://login.microsoftonline.com/{id della directory}/v2.0`; per Google è `https://accounts.google.com` |
-| Segreto, provider fissi e di caselle | `ClientSecrets:{id del provider}` nella sezione di `AddTasselliOidcClientSecrets` |
+| Segreto, provider fissi, di caselle e di calendari | `ClientSecrets:{id del provider}` nella sezione di `AddTasselliOidcClientSecrets` |
 | Segreto, provider a runtime | [Una voce di `AddTasselliExternalProviderSecrets`](doc:runtime-external-login#read-the-client-secrets-from-configuration) |
 
 Tieni i segreti in un archivio dei segreti. Sul tuo computer usa `dotnet user-secrets`: li
@@ -216,7 +230,7 @@ tiene fuori dal repository, ma in chiaro.
 
 Per un provider a runtime esegui la
 [prova di connessione](doc:runtime-external-login#test-a-provider-before-you-enable-it)
-prima di attivarlo. Per gli altri fai un accesso o collega una casella.
+prima di attivarlo. Per gli altri fai un accesso o collega un account.
 
 ## Quando il provider mostra un errore
 

@@ -29,7 +29,7 @@ with `app.UseRateLimiter()` in the host.
 | Package | Layer | What it does | What protects it | Uses |
 | --- | --- | --- | --- | --- |
 | `Authentication.AspNetCore` | Web | Sign-in, sessions, password reset, API keys and confirmation of actions. | Anonymous sign-in routes check the data that ties the request to its client, the token route the credentials of the client. Public data, such as keys and the password policy, is open. Sign-in does not start without its attempt limiter. | `Authentication`, `Kernel.AspNetCore` |
-| `Authentication.OpenIdConnect` | Web | Return from the sign-in providers, and mailboxes connected by consent. | Providers added by your customers pass the filter on private addresses, unless you open private networks. The ones you configure do not: you choose them. | `Application` |
+| `Authentication.OpenIdConnect` | Web | Return from the sign-in providers, and mailboxes and calendars connected by consent. | Providers added by your customers pass the filter on private addresses, unless you open private networks. The ones you configure do not: you choose them. | `Application` |
 | `Authentication` | Core | Rules of sign-in, passwords and second factors. | No route of its own. | `Application` |
 | `Authentication.EntityFrameworkCore` | Database | Sessions, factors, credentials and access rules in the database. | No route of its own. | `Auditing`, `Authentication` |
 
@@ -72,7 +72,7 @@ with `app.UseRateLimiter()` in the host.
 | `Presence.AspNetCore` | Web | Who is on a document, in real time. | You name a policy and a rate limit for the routes, a policy only for the hub. Only Tasselli sessions are accepted. | `Application`, `Kernel.AspNetCore`, `Realtime.SignalR` |
 | `Search.AspNetCore` | Web | Search and usage memory. | You name a policy and a rate limit when you map the routes. Only full Tasselli sessions are accepted. | `Application`, `Kernel.AspNetCore` |
 | `Realtime.SignalR` | Web | Connections in real time. | A policy is required. Connections of a Tasselli session close when the session ends. | `Application` |
-| `Infrastructure` | Database | Mail outbox, notifications, presence, search, API keys and repeated requests in the database. | No route of its own. | `Application`, `Caching.FusionCache`, `Kernel`, `Tenancy.EntityFrameworkCore` |
+| `Infrastructure` | Database | Mail outbox, notifications, presence, search, API keys, repeated requests and calendar consents in the database. | No route of its own. | `Application`, `Caching.FusionCache`, `Kernel`, `Tenancy.EntityFrameworkCore` |
 
 ### Workflows
 
@@ -98,6 +98,11 @@ with `app.UseRateLimiter()` in the host.
 | `Mailing.MailKit` | Core | Sends with SMTP and reads with IMAP. | IMAP reaches only public addresses, unless you change its rule. For SMTP servers chosen by your customers, [set the rule yourself](doc:connected-mail#smtp-servers-that-customers-name). | `Application`, `Mailing` |
 | `Mailing.Google` | Core | Sends with Gmail. | Calls only the official addresses of Google, or a local one in tests. | `Mailing` |
 | `Mailing.MicrosoftGraph` | Core | Sends and reads with Microsoft 365. | Calls only the official addresses of Microsoft, or a local one in tests. | `Mailing` |
+
+### Calendars
+
+| Package | Layer | What it does | What protects it | Uses |
+| --- | --- | --- | --- | --- |
 | `Calendars` | Core | Checks who may read which calendar, then reads it. | No route of its own. A calendar that you did not allow is refused before any call. | `Application` |
 | `Calendars.Google` | Core | Reads Google Calendar. | Calls only the official address of Google. | `Calendars` |
 | `Calendars.MicrosoftGraph` | Core | Reads the calendars of Microsoft 365. | Calls only the official address of Microsoft. | `Calendars` |

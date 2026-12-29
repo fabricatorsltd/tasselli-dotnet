@@ -119,6 +119,7 @@ The restored database cannot: the rows that said it are gone. So the log lives
 | `ApiKeyRevoked` | An API key is revoked | Revokes it again |
 | `WebhookWithdrawn` | A subscription is deleted, disabled or moved to another URL | Disables it |
 | `MailboxDisconnected` | A [connected mailbox](doc:connecting-mailboxes#after-a-restore) is disconnected, or loses a permission, from large to small messages or no more reading | Ends that consent |
+| `CalendarDisconnected` | A [calendar connection](doc:connecting-calendars#after-a-restore) is disconnected | Ends that consent |
 
 **A removed factor counts as much as a replaced one.** A stolen passkey that its
 owner removed is back after the restore, and works again unless the log names the
@@ -273,10 +274,12 @@ The price:
   after it, work again;
 - [mailboxes](doc:connecting-mailboxes#after-a-restore) disconnected after it are
   connected again, and those changed to small messages or to sending only have the
-  larger permission again. The report says what to check before you start the processes.
+  larger permission again. The report says what to check before you start the processes;
+- [calendar connections](doc:connecting-calendars#after-a-restore) disconnected after it
+  are connected again and can be read.
 
 When erased people may be back, the report says so before the steps, their
-mailboxes included. It lists what you then have to check by hand, also when a later
+mailboxes and calendars included. It lists what you then have to check by hand, also when a later
 attempt or another process has a history. Is the log back before the recovery has succeeded?
 Remove `WithoutHistory` and run the same command again: it repeats every step that
 an attempt of this run did without the history. The webhook subscriptions which
@@ -503,7 +506,7 @@ restore point is gone, and so is whatever it protected outside the database.
 | `restart` | `Restart` | To [begin again](doc:recovery-after-restore#interrupted-or-failed-runs) a run that did not finish |
 | `acceptNewerRows` | `AcceptNewerRows` | When you chose an earlier restore point on purpose, or know why rows are newer than it, such as a run that you begin again |
 | `acceptUnreadableKeys` | `AcceptUnreadableKeys` | When keys are really lost. At every attempt |
-| `acceptIncompleteErasures` | `AcceptIncompleteErasures` | When only the provider of the grants or of the connected mailboxes did not answer |
+| `acceptIncompleteErasures` | `AcceptIncompleteErasures` | When only the provider of the grants, of the connected mailboxes or of the connected calendars did not answer |
 
 The restore point and the stop instant cannot be in the future, and the system
 cannot have stopped before the restore point.
@@ -570,12 +573,15 @@ steps always say it.
 | `provider-grants` | `unbound`, `waiting for revocation`; in a copy `deleted` |
 | `mailbox-grants.keys` | `readable`, `unreadable` |
 | `mailbox-grants` | `kept` and the id of each provider, such as `kept google-mail`; `ended`: by the history; `ended before`, `unreadable`, `waiting for revocation`, `unknown`; in a copy `deleted`, `deleted revocations` |
+| `calendar-grants.keys` | `readable`, `unreadable` |
+| `calendar-grants` | The same counts as `mailbox-grants` |
 | `erasure` | `erased`, `incomplete`, and one count for each cause |
 | `audit` | `written` |
 
 `unknown` counts events about something the database does not have, because it
 was created after the restore point. That is not a failure. In a resumed run
-`mailbox-grants` also counts there what the interrupted run had already ended, and
+`mailbox-grants` or `calendar-grants` also counts there what the interrupted run had
+already ended, and
 `ended` has only what this one ended.
 
 The counts that say what will still go out, or what you have to decide:
@@ -595,10 +601,11 @@ store. A step fails when a store has rows and none can be read; some unreadable
 rows are only counted. The usual cause is a key ring that was not restored, so
 restore it. An outage of the key store fails the step too. `mailbox-grants.keys`
 counts every row as unreadable when the key that the store of the mailboxes keeps
-in its own table cannot be read. If the keys are lost,
+in its own table cannot be read, and `calendar-grants.keys` does the same for the store
+of the calendars. If the keys are lost,
 pass `acceptUnreadableKeys=true`. The ring still needs a usable key, because
 passwords and factors are written. Without the option, a key ring without keys also
-stops `mailbox-grants` before it writes. With it, the consents named by your history
+stops `mailbox-grants` and `calendar-grants` before they write. With it, the consents named by your history
 that cannot be read end without a revocation: remove their access at the provider
 by hand.
 
@@ -629,6 +636,7 @@ the participants again.
 | Security alerts | Sent again | Tell your security team |
 | Provider grants | Kept | Those waiting for revocation, and usually those `unbound`, are revoked at the provider soon after the start; that person consents again |
 | Consents of connected mailboxes | Kept; those the history names are ended | Without a history, [disconnected mailboxes are connected again](doc:connecting-mailboxes#after-a-restore) |
+| Consents of connected calendars | Kept; those the history names are ended | Without a history, [disconnected calendars are connected again](doc:connecting-calendars#after-a-restore) |
 | Decoy registry | Kept | Compare it with its export |
 | Audit chains | Continue from the restored head, with one `recovery.completed` event | A later checkpoint kept elsewhere is reported as `Truncated`, or `CheckpointMismatch` once the chain has grown past it. That is correct |
 | Audit verifications that waited | Kept | They start again or expire |
@@ -688,7 +696,7 @@ history. It needs no production keys. It:
 - ends all outgoing work, whatever its date;
 - disables every webhook subscription;
 - deletes the provider grants, and the consents and waiting revocations of
-  connected mailboxes, without calling a provider or reading a token;
+  connected mailboxes and calendars, without calling a provider or reading a token;
 - deletes the decoy registry;
 - ends sessions and links;
 - runs your `Product` steps and records itself in the audit trail;
@@ -783,12 +791,13 @@ The stage fails when an erasure is refused or stays incomplete. The other people
 are still erased. The report lists the `ErasureId`s and the causes. Pass
 `acceptIncompleteErasures=true` only when a provider does not answer: the
 unfinished stores are then `provider_grants`, `mailbox_revocations`
-([connected mailboxes](doc:connecting-mailboxes)) or both. Then call the eraser
-again later for those ids. An unfinished `mailbox_grants` is not accepted, because
-the person's consent is still there: fix the cause in the log, such as a key store
+([connected mailboxes](doc:connecting-mailboxes)) or `calendar_revocations`
+([connected calendars](doc:connecting-calendars)), one or more. Then call the eraser
+again later for those ids. An unfinished `mailbox_grants` or `calendar_grants` is not
+accepted, because the person's consent is still there: fix the cause in the log, such as a key store
 that does not answer, and run again.
 
-The revocation of an erased person's Google mailbox waits 15 minutes. The run waits
+The revocation of an erased person's Google mailbox or calendars waits 15 minutes. The run waits
 for it once, with `MaxClockSkew` about 20 minutes, and then revokes by itself.
 
 Keep the report of each attempt: a resumed run does not list the ids that an
@@ -959,8 +968,10 @@ The report repeats the first part of this list. Check what matters to you.
 - Whether the decoy registry matches its export.
 - External login providers and mailbox connections that you manage at run time
   went back too.
-- The consent of a [mailbox](doc:connecting-mailboxes#after-a-restore) connected
-  after the restore point is lost here and still valid at the provider.
+- The consent of a [mailbox](doc:connecting-mailboxes#after-a-restore) or of
+  [calendars](doc:connecting-calendars#after-a-restore) connected after the restore point
+  is lost here and still valid at the provider.
+- Which calendars may be read is as it was at the restore point.
 - Mail and events created after the restore point are gone, with their
   deduplication markers. What your product creates again has new ids.
 - What your own tables and your other systems did in the meantime.

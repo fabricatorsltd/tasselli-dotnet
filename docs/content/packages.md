@@ -56,6 +56,7 @@ only in the integration layer that actually needs it.
 | Reading IMAP mailboxes | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit` | [Read a connected mailbox](doc:reading-mailboxes) |
 | Gmail API sending, from one system mailbox or connected mailboxes | `Tasselli.Mailing.Google` | [Transactional mail](doc:transactional-mail), [connected Gmail](doc:connected-mail#gmail-mailboxes) |
 | Mailboxes connected by consent | `Tasselli.Authentication.OpenIdConnect`, `Tasselli.Mailing`, and `Tasselli.Infrastructure` to store them | [Connect a mailbox by consent](doc:connecting-mailboxes) |
+| Reading connected calendars | `Tasselli.Calendars`, and `Tasselli.Calendars.Google` or `Tasselli.Calendars.MicrosoftGraph`; `Tasselli.Authentication.OpenIdConnect` to connect them, `Tasselli.Infrastructure` to store the consents | [Connect and read a calendar](doc:connecting-calendars) |
 | Reviewed JSON-data templates | `Tasselli.Templating.Scriban` | [Mail composition](doc:connected-mail) |
 | Validators and handler decorators | `Tasselli.Validation` | [Authoring](doc:authoring) |
 | Progressive application MCP | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [MCP boundaries](doc:mcp) |
@@ -101,7 +102,7 @@ file, with or without passwords. See the
 
 Tasselli does not own your customer directory, Company/Party model, accounting,
 licenses, tenant provisioning or business recurrence. User registration, linking,
-the list of mailboxes and who may use them, outbox orchestration and effective tenant permissions
+the lists of mailboxes and calendars and who may use them, outbox orchestration and effective tenant permissions
 remain product integrations behind explicit ports.
 
 The mailbox reader does not include a polling job, a webhook or a message store.

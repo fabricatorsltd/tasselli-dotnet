@@ -1049,6 +1049,30 @@ che una revisione salvata è cambiata dopo l'accodamento. I log riportano l'id
 dell'elemento, l'indice del database, il tentativo, lo stato e i tipi di
 eccezione, mai un indirizzo, un nome di file o un riferimento.
 
+## Meter dei calendari
+
+Il meter `Tasselli.Calendars` pubblica questi strumenti dei
+[calendari collegati](doc:connecting-calendars). Nessun tag indica una connessione, un
+calendario, un evento o un database.
+
+| Strumento | Tipo | Tag | Conta |
+| --- | --- | --- | --- |
+| `tasselli.calendars.calls` | counter | `provider` | Chiamate di lettura dei calendari per una connessione nota |
+| `tasselli.calendars.events` | counter | `provider` | Eventi restituiti dalle finestre lette |
+| `tasselli.calendars.failures` | counter | `provider`, `failure` | Chiamate di lettura dei calendari fallite, per nome di `CalendarFailure` |
+| `tasselli.calendars.flows` | counter | `provider`, `outcome` | Flussi che collegano i calendari |
+| `tasselli.calendars.renewals` | counter | `provider`, `outcome` | Rinnovi dei calendari collegati |
+| `tasselli.calendars.consents_ended` | counter | `provider` | Consensi che un rinnovo ha trovato terminati |
+| `tasselli.calendars.revocations` | counter | `provider`, `outcome` | Tentativi di chiudere presso il provider il consenso di calendari scollegati |
+
+Gli strumenti di lettura hanno in `provider` il nome di `CalendarProvider`, gli altri l'id
+del tuo provider. `AddTasselliObservability` sottoscrive il meter; un host con una propria
+configurazione OpenTelemetry aggiunge `AddMeter("Tasselli.Calendars")`.
+
+Il passaggio in background di `AddTasselliCalendarGrants` gira su ogni nodo, all'avvio e
+ogni cinque minuti. Revoca i consensi dei calendari scollegati e rinnova quelli non
+rinnovati da 30 giorni.
+
 ## Eseguire il rendering di template revisionati
 
 ITemplateRenderer accetta sorgenti Scriban revisionati e dati JSON. Le

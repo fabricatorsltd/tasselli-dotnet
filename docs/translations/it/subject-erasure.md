@@ -76,6 +76,12 @@ durante l'esecuzione. Presso Google la revoca aspetta, quindi l'esecuzione ripor
 `StopProductsAfterFailure` non blocca mai questo partecipante, ma se riporta
 `Failed` i tuoi partecipanti `Product` non vengono eseguiti; `Partial` non li ferma.
 
+`AddTasselliCalendarGrants<TContext>`
+([calendari collegati con il consenso](doc:connecting-calendars)) registra allo stesso
+modo `tasselli.calendar-grants`, con gli store `calendar_grants` e
+`calendar_revocations`. Disabilita le connessioni della persona o alzane la revisione, e
+cancella la tua copia dei suoi eventi: Tasselli non li conserva.
+
 Una fase che non registri non viene eseguita né riportata. Registra una fase
 per ogni pacchetto Tasselli che conserva dati nel tuo host.
 
@@ -276,6 +282,7 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Righe di conferma delle azioni (`authentication_action_confirmations`) del soggetto | Eliminate; `Failed` con `Erasure.StoreUnreachable` quando l'`IActionConfirmationStore` registrato le tiene fuori dal contesto di identità |
 | Grant dei provider (`provider_grants`) associati al soggetto | Revocati presso il provider, poi eliminati: ogni client di ogni account. Conservati, con `Partial`, quando il provider ha rifiutato la richiesta o non è stato raggiungibile, a meno che `DeleteUnrevokedOnErasure` non li elimini come abbandonati. Un grant che non si può revocare (`Unsupported`) o il cui payload non si potrà mai leggere viene eliminato e registrato come abbandonato; finché l'archivio delle chiavi non risponde, oppure la chiave dell'hash degli account dello store non si può leggere o la sua riga manca, i grant vengono conservati con `Partial` e contati `Unreadable`. Solo con `AddTasselliProviderGrantStore`; gli eventi di audit restano |
 | Consensi delle caselle collegate (`mailbox_grants`, `mailbox_revocations`) dati dal soggetto | Il token viene revocato presso il provider e rimosso; Microsoft non permette di revocare un singolo consenso. La riga terminata resta senza token, account e soggetto, così la posta in coda aspetta che la casella venga ricollegata, con qualsiasi account, al massimo per `MailboxTokenOptions.HoldQueuedMail`, tre giorni per impostazione predefinita. Aumenta anche la revisione della casella, perché un nodo può continuare a inviare per circa un'ora con un access token in memoria. `Partial` con `RerunAfter` finché una riga del soggetto ha un token. Solo con `AddTasselliMailboxGrants` |
+| Consensi dei calendari collegati (`calendar_grants`, `calendar_revocations`) dati dal soggetto | Il token viene revocato presso il provider e rimosso; Microsoft non permette di revocare un singolo consenso. La riga terminata resta senza token, account e soggetto, e il prossimo collegamento può usare qualsiasi account. Aumenta anche la revisione della connessione, perché un nodo può continuare a leggere per circa un'ora con un access token in memoria. `Partial` con `RerunAfter` finché una riga del soggetto ha un token. Solo con `AddTasselliCalendarGrants` |
 | Righe dei fattori ricordati (`authentication_remembered_factors`) del soggetto | Eliminate; i relativi eventi di audit restano. `Failed` con `Erasure.StoreUnreachable` quando l'`IRememberedFactorStore` registrato le tiene fuori dal contesto di identità. Un host che non mappa la tabella, perché non imposta mai `RememberedFactor`, non ha nulla da cancellare e nessun `Failed` |
 | Righe del limite `access.zone-test.subject` e chiave autore dei blocchi runtime | Le righe del limite vengono eliminate. La chiave autore di un blocco scritto dal soggetto diventa null; il blocco resta. `Failed` con `Erasure.StoreUnreachable` quando le tabelle di accesso stanno fuori dal contesto di identità |
 | Limiti di tentativi con chiave su login o soggetto e rete (`*.pair`), o sulla sessione (`mfa.step-up.session`) | Conservati fino alla scadenza: la rete o la sessione non è nota |

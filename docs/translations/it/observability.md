@@ -964,6 +964,14 @@ un indice di database, un tenant, un mittente, un indirizzo, un riferimento o il
 nome di un file. Il [meter della posta](doc:background-work#mail-meter) elenca ogni
 strumento.
 
+## Strumenti dei calendari
+
+I [calendari collegati](doc:connecting-calendars) pubblicano contatori sul meter
+`Tasselli.Calendars`, come `tasselli.calendars.failures` (tag `provider` e `failure`).
+`AddTasselliObservability` lo sottoscrive; un host con una propria configurazione
+OpenTelemetry aggiunge `AddMeter("Tasselli.Calendars")`. Il
+[meter dei calendari](doc:background-work#calendar-meter) elenca ogni strumento.
+
 ## Verificare la distribuzione
 
 Controlla i log strutturati in locale, quindi verifica l'identità della risorsa

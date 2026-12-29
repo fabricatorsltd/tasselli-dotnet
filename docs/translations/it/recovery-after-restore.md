@@ -122,6 +122,7 @@ riporta indietro.
 | `ApiKeyRevoked` | Una API key viene revocata | La revoca di nuovo |
 | `WebhookWithdrawn` | Una sottoscrizione viene eliminata, disabilitata o spostata a un altro URL | La disabilita |
 | `MailboxDisconnected` | Una [casella collegata](doc:connecting-mailboxes#after-a-restore) viene scollegata, o perde un permesso, da messaggi grandi a piccoli o niente più lettura | Chiude quel consenso |
+| `CalendarDisconnected` | Una [connessione di calendari](doc:connecting-calendars#after-a-restore) viene scollegata | Chiude quel consenso |
 
 **Un fattore rimosso conta quanto uno sostituito.** Una passkey rubata che la persona
 ha rimosso torna con il ripristino, e funziona di nuovo se il log non indica la
@@ -279,10 +280,12 @@ perso. Il prezzo:
   tornano a funzionare;
 - le [caselle](doc:connecting-mailboxes#after-a-restore) scollegate dopo sono di
   nuovo collegate, e quelle passate ai messaggi piccoli o al solo invio hanno di nuovo il
-  permesso più ampio. Il report dice cosa controllare prima di avviare i processi.
+  permesso più ampio. Il report dice cosa controllare prima di avviare i processi;
+- le [connessioni di calendari](doc:connecting-calendars#after-a-restore) scollegate dopo
+  sono di nuovo collegate e possono essere lette.
 
 Quando possono essere tornate persone cancellate, il report lo dice prima dei
-passi, caselle comprese. Elenca ciò che poi devi controllare a mano, anche quando un
+passi, caselle e calendari compresi. Elenca ciò che poi devi controllare a mano, anche quando un
 tentativo successivo o un altro processo ha una history. Il log è tornato prima che il
 recupero sia riuscito? Togli `WithoutHistory` ed esegui di nuovo lo stesso comando:
 ripete ogni passo che un tentativo di questa esecuzione ha fatto senza la history.
@@ -512,7 +515,7 @@ punto di ripristino sparisce, e con lei ciò che proteggeva fuori dal database.
 | `restart` | `Restart` | Per [ricominciare](doc:recovery-after-restore#interrupted-or-failed-runs) un'esecuzione non finita |
 | `acceptNewerRows` | `AcceptNewerRows` | Quando hai scelto apposta un punto di ripristino precedente, o sai perché ci sono righe successive, come un'esecuzione che ricominci |
 | `acceptUnreadableKeys` | `AcceptUnreadableKeys` | Quando le chiavi sono davvero perse. A ogni tentativo |
-| `acceptIncompleteErasures` | `AcceptIncompleteErasures` | Quando a non rispondere è solo il provider dei grant o delle caselle collegate |
+| `acceptIncompleteErasures` | `AcceptIncompleteErasures` | Quando a non rispondere è solo il provider dei grant, delle caselle collegate o dei calendari collegati |
 
 Il punto di ripristino e l'istante di stop non possono essere nel futuro, e il
 sistema non può essersi fermato prima del punto di ripristino.
@@ -580,12 +583,15 @@ un'esecuzione ripresa e una dei passi mancanti lo dicono sempre.
 | `provider-grants` | `unbound`, `waiting for revocation`; in una copia `deleted` |
 | `mailbox-grants.keys` | `readable`, `unreadable` |
 | `mailbox-grants` | `kept` e l'id di ogni provider, per esempio `kept google-mail`: consensi conservati; `ended`: chiusi dalla history; `ended before`: già terminati; `unreadable`, `waiting for revocation`, `unknown`; in una copia `deleted`, `deleted revocations` |
+| `calendar-grants.keys` | `readable`, `unreadable` |
+| `calendar-grants` | Gli stessi conteggi di `mailbox-grants` |
 | `erasure` | `erased`, `incomplete`, e un conteggio per ogni causa |
 | `audit` | `written` |
 
 `unknown` conta gli eventi su qualcosa che il database non ha, perché è stato
 creato dopo il punto di ripristino. Non è un errore. In un'esecuzione ripresa
-`mailbox-grants` conta lì anche ciò che quella interrotta aveva già chiuso, ed
+`mailbox-grants` o `calendar-grants` contano lì anche ciò che quella interrotta aveva
+già chiuso, ed
 `ended` ha solo ciò che ha chiuso questa.
 
 I conteggi che dicono cosa uscirà ancora, o cosa devi decidere:
@@ -606,10 +612,12 @@ solo alcune non si leggono, le conta. La causa solita è un key ring non
 ripristinato, quindi ripristinalo. Anche un disservizio dello storage delle chiavi
 fa fallire il passo. `mailbox-grants.keys` conta come illeggibili tutte le righe
 quando non si legge la chiave che lo store delle caselle tiene nella propria
-tabella. Se le chiavi sono perse, passa `acceptUnreadableKeys=true`.
+tabella. `calendar-grants.keys`
+fa lo stesso per lo store dei calendari. Se le chiavi sono perse, passa
+`acceptUnreadableKeys=true`.
 Al ring serve comunque una chiave utilizzabile, perché password e fattori vengono
-scritti. Senza l'opzione, un key ring senza chiavi ferma anche `mailbox-grants` prima
-che scriva. Con l'opzione, i consensi indicati dalla tua history che non si leggono
+scritti. Senza l'opzione, un key ring senza chiavi ferma anche `mailbox-grants` e
+`calendar-grants` prima che scrivano. Con l'opzione, i consensi indicati dalla tua history che non si leggono
 terminano senza una revoca: togli a mano il loro accesso presso il provider.
 
 **Le password.** Una prova a vuoto non chiama i tuoi partecipanti della password,
@@ -639,6 +647,7 @@ password casuale ed esegue di nuovo i partecipanti.
 | Alert di sicurezza | Inviati di nuovo | Avvisa il tuo team di sicurezza |
 | Grant dei provider | Conservati | Quelli in attesa di revoca, e di solito quelli `unbound`, vengono revocati presso il provider poco dopo l'avvio; la persona dà di nuovo il consenso |
 | Consensi delle caselle collegate | Conservati; quelli indicati dalla history vengono chiusi | Senza history, [le caselle scollegate sono di nuovo collegate](doc:connecting-mailboxes#after-a-restore) |
+| Consensi dei calendari collegati | Conservati; quelli indicati dalla history vengono chiusi | Senza history, [i calendari scollegati sono di nuovo collegati](doc:connecting-calendars#after-a-restore) |
 | Registro dei decoy | Conservato | Confrontalo con il suo export |
 | Catene di audit | Proseguono dalla testa ripristinata, con un evento `recovery.completed` | Un checkpoint successivo tenuto altrove è segnalato come `Truncated`, o `CheckpointMismatch` quando la catena lo ha superato. È corretto |
 | Verifiche di audit in attesa | Conservate | Ripartono o scadono |
@@ -700,7 +709,7 @@ legge la history. Non servono le chiavi di produzione. La copia:
 - chiude tutto il lavoro in uscita, qualunque sia la data;
 - disabilita ogni sottoscrizione webhook;
 - elimina i grant dei provider, e i consensi e le revoche in attesa delle caselle
-  collegate, senza chiamare un provider né leggere un token;
+  collegate e dei calendari collegati, senza chiamare un provider né leggere un token;
 - elimina il registro dei decoy;
 - chiude sessioni e link;
 - esegue i tuoi passi `Product` e si registra nell'audit trail;
@@ -797,12 +806,13 @@ La fase fallisce quando una cancellazione è rifiutata o resta incompleta. Le al
 persone vengono cancellate comunque. Il report elenca gli `ErasureId` e le cause.
 Passa `acceptIncompleteErasures=true` solo quando un provider non risponde: gli
 store non finiti sono allora `provider_grants`, `mailbox_revocations`
-([caselle collegate](doc:connecting-mailboxes)) o entrambi. Poi richiama l'eraser
-più tardi per quegli id. Un `mailbox_grants` non finito non viene accettato, perché
-il consenso della persona è ancora lì: risolvi la causa indicata nel log, per
+([caselle collegate](doc:connecting-mailboxes)) o `calendar_revocations`
+([calendari collegati](doc:connecting-calendars)), uno o più. Poi richiama l'eraser
+più tardi per quegli id. Un `mailbox_grants` o `calendar_grants` non finito non viene
+accettato, perché il consenso della persona è ancora lì: risolvi la causa indicata nel log, per
 esempio uno storage delle chiavi che non risponde, ed esegui di nuovo.
 
-La revoca della casella Google di una persona cancellata aspetta 15 minuti.
+La revoca della casella o dei calendari Google di una persona cancellata aspetta 15 minuti.
 L'esecuzione la attende una volta, con `MaxClockSkew` circa 20 minuti, e poi revoca
 da sola.
 
@@ -980,8 +990,10 @@ Il report ripete la prima parte di questo elenco. Controlla ciò che ti riguarda
 - Se il registro dei decoy corrisponde al suo export.
 - Anche i provider di login esterni e le connessioni alle caselle che gestisci a
   runtime sono tornati indietro.
-- Il consenso di una [casella](doc:connecting-mailboxes#after-a-restore) collegata
-  dopo il punto di ripristino qui è perso, e presso il provider è ancora valido.
+- Il consenso di una [casella](doc:connecting-mailboxes#after-a-restore) o di
+  [calendari](doc:connecting-calendars#after-a-restore) collegati dopo il punto di
+  ripristino qui è perso, e presso il provider è ancora valido.
+- I calendari che si possono leggere sono quelli del punto di ripristino.
 - Posta ed eventi creati dopo il punto di ripristino sono spariti, con i loro
   marcatori di deduplicazione. Ciò che il tuo prodotto ricrea ha id nuovi.
 - Ciò che le tue tabelle e i tuoi altri sistemi hanno fatto nel frattempo.

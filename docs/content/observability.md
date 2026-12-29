@@ -897,6 +897,14 @@ subscribes the meter; a host with its own OpenTelemetry setup adds
 database index, a tenant, a sender, an address, a reference or a file name. The
 [mail meter](doc:background-work#mail-meter) lists every instrument.
 
+## Calendar instruments
+
+[Connected calendars](doc:connecting-calendars) publish counters on the meter
+`Tasselli.Calendars`, such as `tasselli.calendars.failures` (tags `provider` and
+`failure`). `AddTasselliObservability` subscribes it; a host with its own OpenTelemetry
+setup adds `AddMeter("Tasselli.Calendars")`. The
+[calendar meter](doc:background-work#calendar-meter) lists every instrument.
+
 ## Verify your deployment
 
 Check structured logs locally, then confirm resource identity and trace propagation

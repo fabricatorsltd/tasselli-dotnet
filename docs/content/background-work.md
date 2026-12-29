@@ -993,6 +993,30 @@ the mail you queue; `Mismatch` says a stored revision changed after enqueue.
 Logs carry the item id, the database index, the attempt, the state and exception
 types, never an address, a file name or a reference.
 
+## Calendar meter
+
+The meter `Tasselli.Calendars` publishes these instruments of
+[connected calendars](doc:connecting-calendars). No tag names a connection, a
+calendar, an event or a database.
+
+| Instrument | Type | Tag | Counts |
+| --- | --- | --- | --- |
+| `tasselli.calendars.calls` | counter | `provider` | Calendar reading calls for a known connection |
+| `tasselli.calendars.events` | counter | `provider` | Events returned by the windows read |
+| `tasselli.calendars.failures` | counter | `provider`, `failure` | Calendar reading calls that failed, by `CalendarFailure` name |
+| `tasselli.calendars.flows` | counter | `provider`, `outcome` | Flows that connect calendars |
+| `tasselli.calendars.renewals` | counter | `provider`, `outcome` | Renewals of connected calendars |
+| `tasselli.calendars.consents_ended` | counter | `provider` | Consents that a renewal found ended |
+| `tasselli.calendars.revocations` | counter | `provider`, `outcome` | Tries to end the consent of disconnected calendars at their provider |
+
+The reading instruments tag `provider` with the `CalendarProvider` name, the others
+with the id of your provider. `AddTasselliObservability` subscribes the meter; a host
+with its own OpenTelemetry setup adds `AddMeter("Tasselli.Calendars")`.
+
+The background pass of `AddTasselliCalendarGrants` runs on each node, at start and
+every five minutes. It revokes the consents of disconnected calendars and renews those
+not renewed for 30 days.
+
 ## Render reviewed templates
 
 ITemplateRenderer accepts reviewed Scriban text and JSON data. Unknown variables
