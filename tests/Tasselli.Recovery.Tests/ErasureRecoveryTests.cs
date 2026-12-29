@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
 using Tasselli.Application.Recovery;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
@@ -780,7 +781,7 @@ public sealed class ErasureRecoveryTests
         Assert.Equal(ErasureRecovery.ProviderGrantStore, Constant("StoreName"));
         Assert.Equal(
             ErasureRecovery.MailboxGrants,
-            MailboxGrantErasure.ParticipantName
+            MailboxGrantSeal.Names.Store
         );
         Assert.Equal(
             ErasureRecovery.MailboxRevocationStore,

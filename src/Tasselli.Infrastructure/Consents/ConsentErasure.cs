@@ -7,37 +7,41 @@ using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Tenancy;
 
-namespace Tasselli.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Consents;
 
-// Ends every consent the person gave, in every database, also for a mailbox
-// that others use. The token goes to mailbox_revocations with the wait of a
+// Ends every consent the person gave, in every database, also for a
+// connection that others use. The token goes to the revocations with the wait of a
 // disconnect, so the first run is Partial, and a repeated one revokes what is
 // due by itself: no worker has to run. An ended consent without payload,
-// account and subject stays, so that queued mail waits until somebody connects
-// the mailbox again. A provider that is down leaves the run Partial: Failed
+// account and subject stays, so that queued work waits until somebody connects
+// the account again. A provider that is down leaves the run Partial: Failed
 // would hold back other participants for an outage that is not theirs.
-internal sealed class MailboxGrantErasure(
-    MailboxGrantDatabases databases,
-    MailboxGrantPass pass,
+internal sealed class ConsentErasure<TGrant, TRevocation>(
+    ConsentStorage<TGrant, TRevocation> storage,
+    ConsentDatabases<TGrant, TRevocation> databases,
+    ConsentPass<TGrant, TRevocation> pass,
     IServiceScopeFactory scopes,
     ISecretProtector protector,
     TimeProvider clock,
-    ILogger<MailboxGrantErasure> logger
+    ILoggerFactory loggers
 ) : ISubjectErasureParticipant
+    where TGrant : ConsentGrantRecord, new()
+    where TRevocation : ConsentRevocationRecord, new()
 {
-    internal const string ParticipantName = "tasselli.mailbox-grants";
     private const int Page = 100;
     private const int MaximumTries = 5;
     private static readonly TimeSpan MinimumRerun = TimeSpan.FromMinutes(5);
 
-    public string Name => ParticipantName;
+    private readonly ILogger _logger = storage.Logger(loggers, "Erasure");
 
-    // A stage that runs again after the identity: a mailbox that the person was
+    public string Name => storage.Names.Store;
+
+    // A stage that runs again after the identity: an account that the person was
     // connecting during the first pass is found by the second.
     public SubjectErasureStage Stage => SubjectErasureStage.Notifications;
 
     public ImmutableArray<string> Stores =>
-        [MailboxGrantConfiguration.Table, MailboxRevocationConfiguration.Table];
+        [storage.Names.GrantTable, storage.Names.RevocationTable];
 
     public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
         SubjectErasureContext context,
@@ -86,39 +90,33 @@ internal sealed class MailboxGrantErasure(
                 )
             {
                 counts.Failed = true;
-                logger.LogError(
-                    "The erasure of mailbox grants in database {Index} failed with {ErrorType}; rerun the erasure with the same ErasureId.",
-                    database.Index,
-                    error.GetType().Name
-                );
+                storage.Log.ErasureFailed(_logger, database.Index, error);
             }
         }
         return Report(counts);
     }
 
-    public override string ToString() => "[mailbox grant erasure]";
+    public override string ToString() => "[consent erasure]";
 
-    private static ImmutableArray<SubjectErasureStoreReport> Report(
-        Counts counts
-    ) =>
+    private ImmutableArray<SubjectErasureStoreReport> Report(Counts counts) =>
         [
             Report(
                 counts,
-                MailboxGrantConfiguration.Table,
+                storage.Names.GrantTable,
                 counts.Ended,
                 counts.Live,
                 counts.Live == 0 ? null : MinimumRerun
             ),
             Report(
                 counts,
-                MailboxRevocationConfiguration.Table,
+                storage.Names.RevocationTable,
                 counts.Revoked,
                 counts.Waiting,
                 counts.Rerun
             ),
         ];
 
-    private static SubjectErasureStoreReport Report(
+    private SubjectErasureStoreReport Report(
         Counts counts,
         string store,
         int redacted,
@@ -126,7 +124,7 @@ internal sealed class MailboxGrantErasure(
         TimeSpan? rerun
     ) =>
         new(
-            ParticipantName,
+            storage.Names.Store,
             store,
             counts.Failed ? SubjectErasureOutcome.Failed
                 : !counts.Mapped ? SubjectErasureOutcome.Skipped
@@ -144,13 +142,13 @@ internal sealed class MailboxGrantErasure(
         };
 
     private async Task DatabaseAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         string subject,
         Counts counts,
         CancellationToken cancellationToken
     )
     {
-        if (!await database.IsMappedAsync(cancellationToken))
+        if (!await storage.IsMappedAsync(database, cancellationToken))
         {
             return;
         }
@@ -164,7 +162,7 @@ internal sealed class MailboxGrantErasure(
             )
             {
                 page = await context
-                    .Set<MailboxGrantRecord>()
+                    .Set<TGrant>()
                     .Where(row =>
                         row.SubjectKey == subject
                         && row.KeyHash.CompareTo(after) > 0
@@ -194,9 +192,9 @@ internal sealed class MailboxGrantErasure(
 
         // What is left, whatever the reason.
         await using DbContext rest = await database.Open(cancellationToken);
-        counts.Live += await rest.Set<MailboxGrantRecord>()
+        counts.Live += await rest.Set<TGrant>()
             .CountAsync(row => row.SubjectKey == subject, cancellationToken);
-        var waiting = await rest.Set<MailboxRevocationRecord>()
+        var waiting = await rest.Set<TRevocation>()
             .Where(row => row.SubjectKey == subject)
             .Select(row => new
             {
@@ -225,7 +223,7 @@ internal sealed class MailboxGrantErasure(
     // False when the consent is no longer this person's, or stays for the next
     // run: a protector that does not answer never costs a token.
     private async Task<bool> EndAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         string key,
         string subject,
         CancellationToken cancellationToken
@@ -239,8 +237,8 @@ internal sealed class MailboxGrantErasure(
                 bool ended = await database.TransactAsync(
                     async (context, again) =>
                     {
-                        MailboxGrantRecord? row = await context
-                            .Set<MailboxGrantRecord>()
+                        TGrant? row = await context
+                            .Set<TGrant>()
                             .AsTracking()
                             .SingleOrDefaultAsync(
                                 value =>
@@ -254,7 +252,8 @@ internal sealed class MailboxGrantErasure(
                         }
                         DateTimeOffset now = clock.GetUtcNow();
                         if (
-                            MailboxRevocations.Create(
+                            ConsentRevocations.Create(
+                                storage,
                                 protector,
                                 row,
                                 database.Index,
@@ -269,12 +268,13 @@ internal sealed class MailboxGrantErasure(
                         unreadable = lost ? row.ProviderId : null;
                         if (lost)
                         {
-                            await scopes.ReportAsync(
+                            await storage.ReportAsync(
+                                scopes,
                                 new(
                                     row.ConnectionId,
                                     database.Index,
                                     row.ProviderId,
-                                    MailboxGrantOutcome.RevocationAbandoned
+                                    ConsentOutcome.RevocationAbandoned
                                 ),
                                 context,
                                 cancellationToken
@@ -292,7 +292,7 @@ internal sealed class MailboxGrantErasure(
                 );
                 if (ended && unreadable is { } provider)
                 {
-                    MailboxRevocationTelemetry.Unreadable(logger, provider);
+                    storage.Log.Unreadable(_logger, provider);
                 }
                 return ended;
             }
@@ -305,10 +305,7 @@ internal sealed class MailboxGrantErasure(
                     || !cancellationToken.IsCancellationRequested
                 )
             {
-                logger.LogError(
-                    "The erasure of a mailbox grant failed with {ErrorType}; it is tried again at the next run.",
-                    error.GetType().Name
-                );
+                storage.Log.ErasureFailed(_logger, error);
                 return false;
             }
         }

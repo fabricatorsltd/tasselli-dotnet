@@ -27,6 +27,7 @@ internal static partial class SourceChecks
         "tools",
         "build",
         "src/Tasselli.Kernel/Common/Pagination",
+        "src/Tasselli.Infrastructure/Consents",
         "src/Tasselli.Infrastructure/Mailing",
         "src/Tasselli.Infrastructure/Presence",
         "src/Tasselli.Infrastructure/Search",

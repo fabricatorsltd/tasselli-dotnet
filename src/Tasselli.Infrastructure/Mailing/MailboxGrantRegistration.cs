@@ -1,15 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Mailing;
-using Tasselli.Application.Recovery;
-using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Secrets;
-using Tasselli.Tenancy;
+using Tasselli.Infrastructure.Consents;
 
 namespace Tasselli.Infrastructure.Mailing;
 
@@ -74,70 +69,19 @@ public static class MailboxGrantRegistration
                 "AddTasselliMailboxGrants needs AddTasselliMailboxProviders, an ISecretProtector and, while RenewIdleAfter is set, an IMailConnectionAuthority."
             )
             .Validate<IServiceProvider>(
-                (_, provider) => IsMapped<TContext>(provider),
+                (_, provider) =>
+                    MailboxGrantStorage.Instance.IsMappedBy<TContext>(provider),
                 "AddTasselliMailboxGrants needs an ITenantDatabaseRouter, or an IDbContextFactory of a context that applies ApplyTasselliMailboxGrants."
             )
             .ValidateOnStart();
-        services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton(provider => new MailboxGrantDatabases(
-            provider.GetService<ITenantDatabaseRouter>(),
-            async token =>
-                await provider
-                    .GetRequiredService<IDbContextFactory<TContext>>()
-                    .CreateDbContextAsync(token)
-        ));
-        services.TryAddSingleton<MailboxGrantKey>();
-        services.TryAddSingleton<MailboxGrantPass>();
+        services.AddConsentGrants<
+            TContext,
+            MailboxGrantRecord,
+            MailboxRevocationRecord,
+            MailboxGrantWorker
+        >(MailboxGrantStorage.Instance);
         services.TryAddSingleton<IMailboxGrantStore, EfMailboxGrantStore>();
         services.TryAddSingleton<IMailboxGrantWriter, EfMailboxGrantWriter>();
-        services.TryAddEnumerable(
-            ServiceDescriptor.Singleton<
-                ISubjectErasureParticipant,
-                MailboxGrantErasure
-            >()
-        );
-        services.TryAddEnumerable(
-            ServiceDescriptor.Singleton<IHostedService, MailboxGrantWorker>()
-        );
-        services.TryAddEnumerable(
-            ServiceDescriptor.Scoped<IRecoveryStep, MailboxGrantKeyRecovery>(
-                provider => new MailboxGrantKeyRecovery(
-                    provider.GetRequiredService<MailboxGrantDatabases>(),
-                    provider.GetRequiredService<ISecretProtector>
-                )
-            )
-        );
-        services.TryAddEnumerable(
-            ServiceDescriptor.Scoped<IRecoveryStep, MailboxGrantRecovery>(
-                provider => new MailboxGrantRecovery(
-                    provider.GetRequiredService<MailboxGrantDatabases>(),
-                    provider.GetRequiredService<ISecretProtector>,
-                    provider.GetRequiredService<TimeProvider>(),
-                    provider.GetService<ILogger<MailboxGrantRecovery>>()
-                        ?? (ILogger)NullLogger.Instance
-                )
-            )
-        );
         return services;
-    }
-
-    // Reads the model only; no connection is opened. The databases of a router
-    // are looked at when the pass opens them.
-    private static bool IsMapped<TContext>(IServiceProvider provider)
-        where TContext : DbContext
-    {
-        if (provider.GetService<ITenantDatabaseRouter>() is not null)
-        {
-            return true;
-        }
-        if (
-            provider.GetService<IDbContextFactory<TContext>>()
-            is not { } factory
-        )
-        {
-            return false;
-        }
-        using TContext context = factory.CreateDbContext();
-        return MailboxGrantDatabase.IsMapped(context);
     }
 }

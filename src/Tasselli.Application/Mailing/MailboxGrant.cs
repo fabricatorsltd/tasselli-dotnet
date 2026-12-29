@@ -1,3 +1,5 @@
+using Tasselli.Application.Security.OpenIdConnect;
+
 namespace Tasselli.Application.Mailing;
 
 /// <summary>
@@ -25,54 +27,27 @@ public sealed record MailboxGrant(
     DateTimeOffset RenewedAt,
     DateTimeOffset? EndedAt,
     string? ProtectedPayload
-)
+) : IConsentGrant
 {
     /// <summary>The longest ProtectedPayload, in characters.</summary>
-    public const int MaximumPayloadLength = 256 * 1024;
+    public const int MaximumPayloadLength = ConsentGrants.MaximumPayloadLength;
 
-    internal const int MaximumConnectionIdLength = 200;
+    // Explicit, so that the public members stay as they are.
+    string IConsentGrant.ConnectionId => ConnectionId;
+    short? IConsentGrant.DatabaseIndex => DatabaseIndex;
+    long IConsentGrant.Version => Version;
+    string IConsentGrant.ProviderId => ProviderId;
+    string? IConsentGrant.SubjectKey => SubjectKey;
+    DateTimeOffset IConsentGrant.RenewedAt => RenewedAt;
+    DateTimeOffset? IConsentGrant.EndedAt => EndedAt;
+    string? IConsentGrant.ProtectedPayload => ProtectedPayload;
 
     public override string ToString() => "[mailbox grant]";
 
-    // A grant without its payload or person can only be an ended one.
     internal bool IsValid() =>
-        IsConnectionId(ConnectionId)
-        && DatabaseIndex is null or >= 0
-        && Version > 0
-        && IsProviderId(ProviderId)
-        && (
-            SubjectKey is null
-                ? EndedAt is not null
-                : SubjectKey.Length == 64
-                    && SubjectKey.All(char.IsAsciiHexDigitLower)
-        )
-        && MailboxCapabilities.AreSupported(Capabilities)
-        && (
-            ProtectedPayload is null
-                ? EndedAt is not null
-                : ProtectedPayload.Length is > 0 and <= MaximumPayloadLength
-        );
+        this.IsWhole() && MailboxCapabilities.AreSupported(Capabilities);
 
-    // The seal opens with the ids of the grant, so a store that answers with
-    // the row of another mailbox is noticed only here.
-    internal bool IsFor(string connectionId, short? databaseIndex) =>
-        string.Equals(ConnectionId, connectionId, StringComparison.Ordinal)
-        && DatabaseIndex == databaseIndex;
-
-    // The bounds of MailConnection.Id and of MailOutboxItem.Sender.
-    internal static bool IsConnectionId(string? value) =>
-        !string.IsNullOrWhiteSpace(value)
-        && value.Length <= MaximumConnectionIdLength
-        && !value.Any(char.IsControl);
-
-    // The ids OidcProvider accepts.
-    internal static bool IsProviderId(string? value) =>
-        value is { Length: > 0 and <= 64 }
-        && value.All(character =>
-            char.IsAsciiLetterLower(character)
-            || char.IsAsciiDigit(character)
-            || character == '-'
-        );
+    bool IConsentGrant.IsValid() => IsValid();
 }
 
 /// <summary>

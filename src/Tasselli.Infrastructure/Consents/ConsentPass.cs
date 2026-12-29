@@ -1,40 +1,11 @@
 using System.Collections.Concurrent;
-using System.Diagnostics.Metrics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
-using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Secrets;
 
-namespace Tasselli.Infrastructure.Mailing;
-
-internal static class MailboxRevocationTelemetry
-{
-    private static readonly Counter<long> Revocations =
-        MailTelemetry.Meter.CreateCounter<long>(
-            "tasselli.mail.mailbox.revocations",
-            description: "Tries to end the consent of a disconnected mailbox at its provider, by provider and outcome."
-        );
-
-    // A token that was given up before any row for the pass.
-    public static void Unreadable(ILogger logger, string provider)
-    {
-        logger.LogWarning(
-            "The token of a mailbox consent at provider {ProviderId} cannot be read, so it was not revoked and may still be in force there.",
-            provider
-        );
-        Tried(provider, "abandoned");
-    }
-
-    public static void Tried(string provider, string outcome) =>
-        Revocations.Add(
-            1,
-            new("provider", provider),
-            new KeyValuePair<string, object?>("outcome", outcome)
-        );
-}
+namespace Tasselli.Infrastructure.Consents;
 
 // The work on one database with nobody present: the revocations that are due,
 // the consents that were not used for long, the finished rows. Any number of
@@ -49,14 +20,16 @@ internal static class MailboxRevocationTelemetry
 //      longer than a flow lasts.
 //   3. The end of a claim counts as the time of a call until the provider
 //      answered, so a completion begun before it is refused.
-internal sealed class MailboxGrantPass(
-    MailboxGrantKey keys,
+internal sealed class ConsentPass<TGrant, TRevocation>(
+    ConsentStorage<TGrant, TRevocation> storage,
+    ConsentKey<TGrant, TRevocation> keys,
     IServiceScopeFactory scopes,
-    IOptions<MailboxGrantStoreOptions> options,
     ISecretProtector protector,
     TimeProvider clock,
-    ILogger<MailboxGrantPass> logger
+    ILoggerFactory loggers
 )
+    where TGrant : ConsentGrantRecord, new()
+    where TRevocation : ConsentRevocationRecord, new()
 {
     internal const int MaximumAttempts = 12;
     internal static readonly TimeSpan Claim = TimeSpan.FromMinutes(2);
@@ -71,12 +44,14 @@ internal sealed class MailboxGrantPass(
     private static readonly TimeSpan FirstRest = TimeSpan.FromHours(1);
     private static readonly TimeSpan MaximumRest = TimeSpan.FromDays(1);
 
+    private readonly ILogger _logger = storage.Logger(loggers, "Pass");
+
     // The unused consents that this node tried to renew, by database and
     // key. Another node, or this one after a start, tries them once more.
     private readonly ConcurrentDictionary<(short?, string), Rest> _resting = [];
 
     public async Task RunAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         CancellationToken cancellationToken
     )
     {
@@ -91,11 +66,7 @@ internal sealed class MailboxGrantPass(
             )
         {
             // Nobody can connect until it is back, but nothing here needs it.
-            logger.LogError(
-                "The key of the mailbox account hashes of database {Index} is not available: {ErrorType}.",
-                database.Index,
-                error.GetType().Name
-            );
+            storage.Log.KeyMissing(_logger, database.Index, error);
         }
         await RevokeDueAsync(
             database,
@@ -118,7 +89,7 @@ internal sealed class MailboxGrantPass(
     // holds back neither the other work nor the other databases. The erasure
     // goes through all of them.
     public async Task<int> RevokeDueAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         IServiceProvider services,
         string? subjectKey,
         CancellationToken cancellationToken
@@ -137,8 +108,8 @@ internal sealed class MailboxGrantPass(
                 DbContext context = await database.Open(cancellationToken)
             )
             {
-                IQueryable<MailboxRevocationRecord> due = Free(
-                    context.Set<MailboxRevocationRecord>(),
+                IQueryable<TRevocation> due = Free(
+                    context.Set<TRevocation>(),
                     Now()
                 );
                 if (subjectKey is not null)
@@ -176,10 +147,7 @@ internal sealed class MailboxGrantPass(
                 {
                     // Nothing of the answer was written. The claim runs out
                     // and the row is tried again.
-                    logger.LogError(
-                        "The revocation of a mailbox consent failed with {ErrorType}; it is tried again.",
-                        error.GetType().Name
-                    );
+                    storage.Log.RevocationFailed(_logger, error);
                 }
             }
             if (page.Length < Page)
@@ -190,7 +158,7 @@ internal sealed class MailboxGrantPass(
         }
     }
 
-    public override string ToString() => "[mailbox grant pass]";
+    public override string ToString() => "[consent pass]";
 
     // 1 minute doubling to 6 hours, as for the provider grants: twelve tries
     // take about a day.
@@ -205,10 +173,10 @@ internal sealed class MailboxGrantPass(
 
     // Whether one part of a pass has used its time.
     private bool IsOver(long started) =>
-        Now() - started >= MailboxGrantWorker.Interval.Ticks;
+        Now() - started >= ConsentWorker<TGrant, TRevocation>.Interval.Ticks;
 
-    private static IQueryable<MailboxRevocationRecord> Free(
-        IQueryable<MailboxRevocationRecord> rows,
+    private static IQueryable<TRevocation> Free(
+        IQueryable<TRevocation> rows,
         long now
     ) =>
         rows.Where(row =>
@@ -222,7 +190,7 @@ internal sealed class MailboxGrantPass(
 
     // True when the row lost its token.
     private async Task<bool> RevokeAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         IProviderTokenRevocation revocation,
         Due due,
         bool erasing,
@@ -232,12 +200,11 @@ internal sealed class MailboxGrantPass(
         // Taken before the claim, so a slow statement shortens the time left.
         long now = Now();
         long until = now + Claim.Ticks;
-        MailboxRevocationRecord? row;
+        TRevocation? row;
         bool connected;
         await using (DbContext context = await database.Open(cancellationToken))
         {
-            DbSet<MailboxRevocationRecord> rows =
-                context.Set<MailboxRevocationRecord>();
+            DbSet<TRevocation> rows = context.Set<TRevocation>();
             // The claim of a node that died is kept as the time of a call.
             if (
                 await Free(rows, now)
@@ -279,7 +246,7 @@ internal sealed class MailboxGrantPass(
             }
             string? account = row.AccountHash;
             connected = await context
-                .Set<MailboxGrantRecord>()
+                .Set<TGrant>()
                 .AnyAsync(
                     grant =>
                         grant.AccountHash == account
@@ -292,13 +259,13 @@ internal sealed class MailboxGrantPass(
         {
             return await SkipAsync(database, row, cancellationToken);
         }
-        MailboxGrantSecret? secret;
+        ConsentSecret? secret;
         try
         {
             secret = row.ProtectedPayload is { } payload
-                ? MailboxGrantSeal.Open(
+                ? storage.Seal.Open(
                     protector,
-                    MailboxGrantSeal.Revocation(row.Id, database.Index),
+                    storage.Seal.Revocation(row.Id, database.Index),
                     payload
                 )
                 : null;
@@ -340,13 +307,13 @@ internal sealed class MailboxGrantPass(
                 : Now(),
             row.LastCallUtcTicks ?? 0
         );
-        MailboxGrantOutcome? outcome = result.Outcome switch
+        ConsentOutcome? outcome = result.Outcome switch
         {
             ProviderTokenRevocationOutcome.Revoked
             or ProviderTokenRevocationOutcome.AlreadyInvalid =>
-                MailboxGrantOutcome.Revoked,
+                ConsentOutcome.Revoked,
             ProviderTokenRevocationOutcome.Unsupported =>
-                MailboxGrantOutcome.RevocationUnsupported,
+                ConsentOutcome.RevocationUnsupported,
             _ => null,
         };
         return outcome is { } known
@@ -362,7 +329,7 @@ internal sealed class MailboxGrantPass(
 
     private async Task<ProviderTokenRevocationResult> CallAsync(
         IProviderTokenRevocation revocation,
-        MailboxGrantSecret secret,
+        ConsentSecret secret,
         CancellationToken cancellationToken
     )
     {
@@ -395,8 +362,8 @@ internal sealed class MailboxGrantPass(
     // or stays without its token when a call was made: a flow begun before
     // that call must still find it.
     private async Task<bool> SkipAsync(
-        MailboxGrantDatabase database,
-        MailboxRevocationRecord row,
+        ConsentDatabase database,
+        TRevocation row,
         CancellationToken cancellationToken
     )
     {
@@ -416,14 +383,14 @@ internal sealed class MailboxGrantPass(
         }
         if (gone)
         {
-            MailboxRevocationTelemetry.Tried(row.ProviderId, "kept");
+            storage.Log.Tried(row.ProviderId, "kept");
         }
         return gone;
     }
 
     private async Task ReleaseAsync(
-        MailboxGrantDatabase database,
-        MailboxRevocationRecord row,
+        ConsentDatabase database,
+        TRevocation row,
         CancellationToken cancellationToken
     )
     {
@@ -446,8 +413,8 @@ internal sealed class MailboxGrantPass(
 
     // The next try, or the end after the last one.
     private async Task<bool> FailedAsync(
-        MailboxGrantDatabase database,
-        MailboxRevocationRecord row,
+        ConsentDatabase database,
+        TRevocation row,
         int attempts,
         TimeSpan? retryAfter,
         long? called
@@ -455,14 +422,11 @@ internal sealed class MailboxGrantPass(
     {
         if (attempts >= MaximumAttempts)
         {
-            logger.LogWarning(
-                "A mailbox consent at provider {ProviderId} could not be revoked and may still be in force there.",
-                row.ProviderId
-            );
+            storage.Log.Abandoned(_logger, row.ProviderId);
             return await FinishAsync(
                 database,
                 row,
-                MailboxGrantOutcome.RevocationAbandoned,
+                ConsentOutcome.RevocationAbandoned,
                 attempts,
                 called
             );
@@ -501,16 +465,16 @@ internal sealed class MailboxGrantPass(
                     CancellationToken.None
                 );
         }
-        MailboxRevocationTelemetry.Tried(row.ProviderId, "retried");
+        storage.Log.Tried(row.ProviderId, "retried");
         return false;
     }
 
     // The token and the subject go with the mark, and the observer hears of it
     // in the same transaction.
     private async Task<bool> FinishAsync(
-        MailboxGrantDatabase database,
-        MailboxRevocationRecord row,
-        MailboxGrantOutcome? outcome,
+        ConsentDatabase database,
+        TRevocation row,
+        ConsentOutcome? outcome,
         int attempts,
         long? called
     )
@@ -559,7 +523,7 @@ internal sealed class MailboxGrantPass(
                 {
                     return again
                         && await context
-                            .Set<MailboxRevocationRecord>()
+                            .Set<TRevocation>()
                             .AnyAsync(
                                 value =>
                                     value.Id == row.Id
@@ -570,7 +534,8 @@ internal sealed class MailboxGrantPass(
                 }
                 if (outcome is { } known)
                 {
-                    await scopes.ReportAsync(
+                    await storage.ReportAsync(
+                        scopes,
                         new(
                             row.ConnectionId,
                             database.Index,
@@ -587,12 +552,12 @@ internal sealed class MailboxGrantPass(
         );
         if (finished && outcome is { } reported)
         {
-            MailboxRevocationTelemetry.Tried(
+            storage.Log.Tried(
                 row.ProviderId,
                 reported switch
                 {
-                    MailboxGrantOutcome.Revoked => "revoked",
-                    MailboxGrantOutcome.RevocationUnsupported => "unsupported",
+                    ConsentOutcome.Revoked => "revoked",
+                    ConsentOutcome.RevocationUnsupported => "unsupported",
                     _ => "abandoned",
                 }
             );
@@ -601,12 +566,12 @@ internal sealed class MailboxGrantPass(
     }
 
     // The row under the claim of this node.
-    private static IQueryable<MailboxRevocationRecord> Mine(
+    private static IQueryable<TRevocation> Mine(
         DbContext context,
-        MailboxRevocationRecord row
+        TRevocation row
     ) =>
         context
-            .Set<MailboxRevocationRecord>()
+            .Set<TRevocation>()
             .Where(value =>
                 value.Id == row.Id
                 && value.Version == row.Version
@@ -617,19 +582,16 @@ internal sealed class MailboxGrantPass(
     // whose renewal fails, or is not stored, is left alone for an hour, then
     // longer up to a day, and does not stop the others.
     private async Task RenewIdleAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         IServiceProvider services,
         CancellationToken cancellationToken
     )
     {
-        if (options.Value.RenewIdleAfter is not { } idle)
+        if (storage.RenewIdleAfter(services) is not { } idle)
         {
             return;
         }
-        IMailConnectionAuthority authority =
-            services.GetRequiredService<IMailConnectionAuthority>();
-        IMailboxGrantRenewal renewal =
-            services.GetRequiredService<IMailboxGrantRenewal>();
+        ConsentIdleRenewal<TGrant> renewal = storage.Renewal(services);
         long started = Now();
         long before = started - idle.Ticks;
         HashSet<string> unused = [];
@@ -672,14 +634,14 @@ internal sealed class MailboxGrantPass(
                 {
                     await RenewAsync(
                         database,
-                        authority,
                         renewal,
                         grant.Key,
                         before,
                         cancellationToken
                     );
                     // Still unused at the next pass when the renewal could not
-                    // be stored, or when the host has no such mailbox now.
+                    // be stored, or when the host has no such connection
+                    // now.
                     LeaveAlone(database.Index, grant, null);
                 }
                 catch (Exception error)
@@ -690,15 +652,7 @@ internal sealed class MailboxGrantPass(
                     LeaveAlone(
                         database.Index,
                         grant,
-                        // The consent ended, which the renewal has logged: no
-                        // later try follows.
-                        error
-                            is MailSubmissionException
-                            {
-                                Failure: MailFailure.AuthenticationRequired,
-                            }
-                            ? null
-                            : error
+                        storage.RenewalFailure(error)
                     );
                 }
             }
@@ -719,7 +673,7 @@ internal sealed class MailboxGrantPass(
     }
 
     // Only the first failure of a consent is logged.
-    private void LeaveAlone(short? index, Unused grant, Exception? error)
+    private void LeaveAlone(short? index, Unused grant, string? failure)
     {
         bool again =
             _resting.TryGetValue((index, grant.Key), out Rest last)
@@ -735,32 +689,26 @@ internal sealed class MailboxGrantPass(
         _resting[(index, grant.Key)] = new(
             grant.Version,
             tries,
-            warned || error is not null,
+            warned || failure is not null,
             Now() + delay.Ticks
         );
-        if (error is not null && !warned)
+        if (failure is not null && !warned)
         {
-            logger.LogWarning(
-                "The renewal of an unused mailbox consent failed with {Failure}; it is tried again in an hour, then less often, without another warning.",
-                error is MailSubmissionException known
-                    ? known.Failure.ToString()
-                    : error.GetType().Name
-            );
+            storage.Log.RenewalFailed(_logger, failure);
         }
     }
 
     private static async Task RenewAsync(
-        MailboxGrantDatabase database,
-        IMailConnectionAuthority authority,
-        IMailboxGrantRenewal renewal,
+        ConsentDatabase database,
+        ConsentIdleRenewal<TGrant> renewal,
         string key,
         long before,
         CancellationToken cancellationToken
     )
     {
         // Read again: the renewals before it take time, and in the meantime
-        // the mailbox can be disconnected or renewed by another node.
-        MailboxGrantRecord? row;
+        // the connection can be disconnected or renewed by another node.
+        TGrant? row;
         await using (DbContext context = await database.Open(cancellationToken))
         {
             row = await Idle(context, before)
@@ -770,43 +718,17 @@ internal sealed class MailboxGrantPass(
                     cancellationToken
                 );
         }
-        if (row is null)
+        if (row is not null)
         {
-            return;
-        }
-        foreach (
-            MailCapability capability in MailboxCapabilities.Each(
-                row.Capabilities
-            )
-        )
-        {
-            if (
-                await authority.ResolveAsync(
-                    row.ConnectionId,
-                    database.Index,
-                    capability,
-                    cancellationToken
-                )
-                is not null
-            )
-            {
-                await renewal.RenewAsync(
-                    EfMailboxGrantStore.Read(row, database.Index),
-                    cancellationToken
-                );
-                return;
-            }
+            await renewal(row, database.Index, cancellationToken);
         }
     }
 
-    private static IQueryable<MailboxGrantRecord> Idle(
-        DbContext context,
-        long before
-    ) =>
+    private static IQueryable<TGrant> Idle(DbContext context, long before) =>
         context
-            .Set<MailboxGrantRecord>()
+            .Set<TGrant>()
             .Where(row =>
-                row.KeyHash != MailboxGrantKey.RowKey
+                row.KeyHash != ConsentKeys.RowKey
                 && row.EndedUtcTicks == null
                 && row.RenewedUtcTicks <= before
             );
@@ -814,18 +736,17 @@ internal sealed class MailboxGrantPass(
     // By primary key: a filtered delete over many rows can deadlock on SQL
     // Server.
     private async Task DeleteFinishedAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         CancellationToken cancellationToken
     )
     {
-        long before = Now() - MailboxRevocations.Wait.Ticks;
+        long before = Now() - ConsentRevocations.Wait.Ticks;
         while (true)
         {
             await using DbContext context = await database.Open(
                 cancellationToken
             );
-            DbSet<MailboxRevocationRecord> rows =
-                context.Set<MailboxRevocationRecord>();
+            DbSet<TRevocation> rows = context.Set<TRevocation>();
             Guid[] page = await rows.Where(row =>
                     row.FinishedUtcTicks <= before
                     && (

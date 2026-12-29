@@ -1,33 +1,39 @@
 using Microsoft.EntityFrameworkCore;
-using Tasselli.Application.Mailing;
 using Tasselli.Application.Recovery;
 using Tasselli.Application.Security.Secrets;
 
-namespace Tasselli.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Consents;
 
 // Reads the newest sealed rows of both tables before anything changes: a key
 // ring that is too old fails on those first. It writes nothing. A row counts
 // as readable only with the key of the account hashes, as the store needs it:
-// without that key nobody can connect a mailbox. The key alone answers for a
+// without that key nobody can connect an account. The key alone answers for a
 // database without sealed rows. The protector is called directly, because
-// MailboxGrantKey would make a missing key.
-internal sealed class MailboxGrantKeyRecovery(
-    MailboxGrantDatabases databases,
+// the rest of ConsentKey would make a missing key.
+internal sealed class ConsentKeyRecovery<TGrant, TRevocation>(
+    ConsentStorage<TGrant, TRevocation> storage,
+    ConsentDatabases<TGrant, TRevocation> databases,
     Func<ISecretProtector> secrets
 ) : IRecoveryStep, IRecoveryTables
+    where TGrant : ConsentGrantRecord, new()
+    where TRevocation : ConsentRevocationRecord, new()
 {
     private const int Sample = 100;
 
-    public string Name => "tasselli.mailbox-grants.keys";
+    public string Name => storage.Names.StoreKeys;
 
     public RecoveryStage Stage => RecoveryStage.Keys;
 
     public ValueTask<bool> AppliesAsync(CancellationToken cancellationToken) =>
-        new(databases.Account.IsMappedAsync(cancellationToken));
+        new(storage.IsMappedAsync(databases.Account, cancellationToken));
 
     public ValueTask<string[]> TablesAsync(
         CancellationToken cancellationToken
-    ) => MailboxGrantRecovery.TablesAsync(databases.Account, cancellationToken);
+    ) =>
+        ConsentRecovery<TGrant, TRevocation>.TablesAsync(
+            databases.Account,
+            cancellationToken
+        );
 
     public async Task<RecoveryStepResult> RunAsync(
         RecoveryContext context,
@@ -36,40 +42,39 @@ internal sealed class MailboxGrantKeyRecovery(
     {
         await context.ContinueAsync(cancellationToken);
         ISecretProtector protector = secrets();
-        MailboxGrantDatabase database = databases.Account;
+        ConsentDatabase database = databases.Account;
         await using DbContext rows = await database.Open(cancellationToken);
-        DbSet<MailboxGrantRecord> grants = rows.Set<MailboxGrantRecord>();
-        MailboxGrantRecord? key = await grants
+        DbSet<TGrant> grants = rows.Set<TGrant>();
+        TGrant? key = await grants
             .AsNoTracking()
             .SingleOrDefaultAsync(
-                row => row.KeyHash == MailboxGrantKey.RowKey,
+                row => row.KeyHash == ConsentKeys.RowKey,
                 cancellationToken
             );
-        MailboxGrantRecord[] consents = await grants
+        TGrant[] consents = await grants
             .AsNoTracking()
             .Where(row =>
-                row.KeyHash != MailboxGrantKey.RowKey
+                row.KeyHash != ConsentKeys.RowKey
                 && row.ProtectedPayload != null
             )
             .OrderByDescending(row => row.RenewedUtcTicks)
             .ThenBy(row => row.KeyHash)
             .Take(Sample)
             .ToArrayAsync(cancellationToken);
-        MailboxRevocationRecord[] revocations =
-            await rows.Set<MailboxRevocationRecord>()
-                .AsNoTracking()
-                .Where(row => row.ProtectedPayload != null)
-                .OrderByDescending(row => row.CreatedUtcTicks)
-                .ThenBy(row => row.Id)
-                .Take(Sample)
-                .ToArrayAsync(cancellationToken);
+        TRevocation[] revocations = await rows.Set<TRevocation>()
+            .AsNoTracking()
+            .Where(row => row.ProtectedPayload != null)
+            .OrderByDescending(row => row.CreatedUtcTicks)
+            .ThenBy(row => row.Id)
+            .Take(Sample)
+            .ToArrayAsync(cancellationToken);
         (SecretProtectionScope Scope, string Payload)[] sealedRows =
         [
             .. consents
                 .Select(row =>
                     (
                         Time: row.RenewedUtcTicks,
-                        Scope: MailboxGrantSeal.Grant(
+                        Scope: storage.Seal.Grant(
                             row.ConnectionId,
                             database.Index
                         ),
@@ -80,7 +85,7 @@ internal sealed class MailboxGrantKeyRecovery(
                     revocations.Select(row =>
                         (
                             Time: row.CreatedUtcTicks,
-                            Scope: MailboxGrantSeal.Revocation(
+                            Scope: storage.Seal.Revocation(
                                 row.Id,
                                 database.Index
                             ),
@@ -94,11 +99,16 @@ internal sealed class MailboxGrantKeyRecovery(
         ];
         bool hashes =
             key is not null
-            && MailboxGrantKey.CanRead(protector, key, database.Index);
+            && ConsentKeys.CanRead(
+                storage.Seal,
+                protector,
+                key,
+                database.Index
+            );
         long all = sealedRows.Length;
         long readable = hashes
             ? sealedRows.LongCount(row =>
-                MailboxGrantSeal.Open(
+                storage.Seal.Open(
                     protector,
                     row.Scope,
                     row.Payload,

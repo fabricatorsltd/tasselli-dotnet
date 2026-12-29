@@ -52,8 +52,8 @@ public sealed record MailboxConsentRequest(
     public override string ToString() => "[mailbox consent request]";
 
     internal bool IsValid() =>
-        MailboxGrant.IsProviderId(ProviderId)
-        && MailboxGrant.IsConnectionId(ConnectionId)
+        ConsentGrants.IsProviderId(ProviderId)
+        && ConsentGrants.IsConnectionId(ConnectionId)
         && DatabaseIndex is null or >= 0
         && ConnectionRevision >= 0
         && MailboxCapabilities.AreSupported(Capabilities)
@@ -124,7 +124,7 @@ public sealed record MailboxConsent(
         && Grant.Capabilities == Capabilities
         && ConnectionRevision >= 0
         && NotificationKeys.IsSubject(Subject)
-        && MailboxGrantSecret.IsAccount(Account)
+        && ConsentSecret.IsAccount(Account)
         && string.Equals(
             Grant.ProviderId,
             Account.ProviderId,

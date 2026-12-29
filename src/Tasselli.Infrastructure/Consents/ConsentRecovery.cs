@@ -1,32 +1,34 @@
 using System.Collections.Immutable;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Tasselli.Application.Mailing;
 using Tasselli.Application.Recovery;
 using Tasselli.Application.Security.Secrets;
 
-namespace Tasselli.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Consents;
 
-// The consents of mailboxes after a restore. In Production the ones that the
+// The consents after a restore. In Production the ones that the
 // history names end as at a disconnect, each with its row for the pass, which
 // revokes it after the start. All others stay, and without a history that is
 // every one of them: nothing is written then, only counted. A copy deletes
 // both tables without a call to a provider and without opening a seal,
 // because a row that stayed would let a test host end the consents of
 // production.
-internal sealed class MailboxGrantRecovery(
-    MailboxGrantDatabases databases,
+internal sealed class ConsentRecovery<TGrant, TRevocation>(
+    ConsentStorage<TGrant, TRevocation> storage,
+    ConsentDatabases<TGrant, TRevocation> databases,
     Func<ISecretProtector> secrets,
     TimeProvider clock,
     ILogger logger
 ) : IRecoveryStep, IRecoveryTables
+    where TGrant : ConsentGrantRecord, new()
+    where TRevocation : ConsentRevocationRecord, new()
 {
-    public string Name => "tasselli.mailbox-grants";
+    public string Name => storage.Names.Store;
 
     public RecoveryStage Stage => RecoveryStage.Outgoing;
 
     public ValueTask<bool> AppliesAsync(CancellationToken cancellationToken) =>
-        new(databases.Account.IsMappedAsync(cancellationToken));
+        new(storage.IsMappedAsync(databases.Account, cancellationToken));
 
     public ValueTask<string[]> TablesAsync(
         CancellationToken cancellationToken
@@ -37,7 +39,7 @@ internal sealed class MailboxGrantRecovery(
         CancellationToken cancellationToken
     )
     {
-        MailboxGrantDatabase database = databases.Account;
+        ConsentDatabase database = databases.Account;
         await using DbContext rows = await database.Open(cancellationToken);
         return context.Request.Purpose == RecoveryPurpose.Copy
             ? await DeleteAsync(context, rows, cancellationToken)
@@ -46,18 +48,14 @@ internal sealed class MailboxGrantRecovery(
 
     // Both steps of the consents work on the two tables.
     internal static async ValueTask<string[]> TablesAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         CancellationToken cancellationToken
     )
     {
         await using DbContext context = await database.Open(cancellationToken);
         return
         [
-            .. new[]
-            {
-                typeof(MailboxGrantRecord),
-                typeof(MailboxRevocationRecord),
-            }
+            .. new[] { typeof(TGrant), typeof(TRevocation) }
                 .Select(type =>
                     context
                         .Model.FindEntityType(type)
@@ -69,7 +67,7 @@ internal sealed class MailboxGrantRecovery(
 
     private async Task<RecoveryStepResult> EndAsync(
         RecoveryContext context,
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         DbContext rows,
         CancellationToken cancellationToken
     )
@@ -93,7 +91,7 @@ internal sealed class MailboxGrantRecovery(
         long ended = 0;
         foreach (string[] keys in named.Chunk(RecoveryWork.PageSize))
         {
-            IQueryable<MailboxGrantRecord> left = rows.Set<MailboxGrantRecord>()
+            IQueryable<TGrant> left = rows.Set<TGrant>()
                 .Where(row => keys.Contains(row.KeyHash));
             ended += await RecoveryWork.PagesAsync(
                 context,
@@ -117,7 +115,7 @@ internal sealed class MailboxGrantRecovery(
     // counted in the report, not to the observer: what a product writes here
     // is for the steps of the recovery that come after.
     private async Task EndAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         ISecretProtector protector,
         bool keysLost,
         string[] keys,
@@ -130,15 +128,16 @@ internal sealed class MailboxGrantRecovery(
             {
                 DateTimeOffset now = clock.GetUtcNow();
                 foreach (
-                    MailboxGrantRecord row in await context
-                        .Set<MailboxGrantRecord>()
+                    TGrant row in await context
+                        .Set<TGrant>()
                         .AsTracking()
                         .Where(row => keys.Contains(row.KeyHash))
                         .ToArrayAsync(cancellationToken)
                 )
                 {
                     if (
-                        MailboxRevocations.Create(
+                        ConsentRevocations.Create(
+                            storage,
                             protector,
                             row,
                             database.Index,
@@ -163,12 +162,12 @@ internal sealed class MailboxGrantRecovery(
         );
         foreach (string provider in unreadable.Values)
         {
-            MailboxRevocationTelemetry.Unreadable(logger, provider);
+            storage.Log.Unreadable(logger, provider);
         }
     }
 
     // The keys of the consents that the history names. An event can come twice.
-    private static async Task<HashSet<string>> NamedAsync(
+    private async Task<HashSet<string>> NamedAsync(
         RecoveryContext context,
         CancellationToken cancellationToken
     )
@@ -179,11 +178,9 @@ internal sealed class MailboxGrantRecovery(
             RecoveryEvent item in context.HistoryAsync(cancellationToken)
         )
         {
-            if (item is MailboxDisconnected disconnected)
+            if (storage.Disconnected(item) is { } connection)
             {
-                keys.Add(
-                    MailboxGrantKey.OfConnection(disconnected.ConnectionId)
-                );
+                keys.Add(ConsentKeys.OfConnection(connection));
             }
         }
         return keys;
@@ -191,9 +188,7 @@ internal sealed class MailboxGrantRecovery(
 
     // Opens every consent that stays or has to end. A protector that does not
     // answer throws, which fails the step before it wrote anything.
-    private static async Task<
-        ImmutableArray<(string Name, long Count)>
-    > CountAsync(
+    private async Task<ImmutableArray<(string Name, long Count)>> CountAsync(
         RecoveryContext context,
         DbContext rows,
         short? index,
@@ -207,26 +202,26 @@ internal sealed class MailboxGrantRecovery(
         long before = 0;
         long unreadable = 0;
         long found = 0;
-        long waiting = await rows.Set<MailboxRevocationRecord>()
+        long waiting = await rows.Set<TRevocation>()
             .LongCountAsync(
                 row => row.FinishedUtcTicks == null,
                 cancellationToken
             );
         string after = "";
-        MailboxGrantRecord[] page;
+        TGrant[] page;
         do
         {
             await context.ContinueAsync(cancellationToken);
-            page = await rows.Set<MailboxGrantRecord>()
+            page = await rows.Set<TGrant>()
                 .AsNoTracking()
                 .Where(row =>
-                    row.KeyHash != MailboxGrantKey.RowKey
+                    row.KeyHash != ConsentKeys.RowKey
                     && row.KeyHash.CompareTo(after) > 0
                 )
                 .OrderBy(row => row.KeyHash)
                 .Take(RecoveryWork.PageSize)
                 .ToArrayAsync(cancellationToken);
-            foreach (MailboxGrantRecord row in page)
+            foreach (TGrant row in page)
             {
                 after = row.KeyHash;
                 bool ends = named.Contains(row.KeyHash);
@@ -237,9 +232,9 @@ internal sealed class MailboxGrantRecovery(
                 }
                 bool opens =
                     row.ProtectedPayload is { } payload
-                    && MailboxGrantSeal.Open(
+                    && storage.Seal.Open(
                         protector,
-                        MailboxGrantSeal.Grant(row.ConnectionId, index),
+                        storage.Seal.Grant(row.ConnectionId, index),
                         payload,
                         keysLost
                     )
@@ -278,8 +273,7 @@ internal sealed class MailboxGrantRecovery(
         CancellationToken cancellationToken
     )
     {
-        DbSet<MailboxRevocationRecord> waiting =
-            rows.Set<MailboxRevocationRecord>();
+        DbSet<TRevocation> waiting = rows.Set<TRevocation>();
         long revocations = await RecoveryWork.PagesAsync(
             context,
             token => waiting.LongCountAsync(token),
@@ -295,15 +289,15 @@ internal sealed class MailboxGrantRecovery(
                     .ExecuteDeleteAsync(token),
             cancellationToken
         );
-        DbSet<MailboxGrantRecord> grants = rows.Set<MailboxGrantRecord>();
+        DbSet<TGrant> grants = rows.Set<TGrant>();
         long deleted = await DeleteAsync(
             context,
-            grants.Where(row => row.KeyHash != MailboxGrantKey.RowKey),
+            grants.Where(row => row.KeyHash != ConsentKeys.RowKey),
             cancellationToken
         );
         await DeleteAsync(
             context,
-            grants.Where(row => row.KeyHash == MailboxGrantKey.RowKey),
+            grants.Where(row => row.KeyHash == ConsentKeys.RowKey),
             cancellationToken
         );
         return RecoveryWork.Result(
@@ -315,7 +309,7 @@ internal sealed class MailboxGrantRecovery(
 
     private static Task<long> DeleteAsync(
         RecoveryContext context,
-        IQueryable<MailboxGrantRecord> rows,
+        IQueryable<TGrant> rows,
         CancellationToken cancellationToken
     ) =>
         RecoveryWork.PagesAsync(

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.OpenIdConnect;
 
 namespace Tasselli.Mailing;
 

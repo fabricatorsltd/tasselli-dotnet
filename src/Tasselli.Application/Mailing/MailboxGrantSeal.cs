@@ -1,6 +1,4 @@
 using System.Collections.Immutable;
-using System.Globalization;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Tasselli.Application.Security.OpenIdConnect;
@@ -8,21 +6,9 @@ using Tasselli.Application.Security.Secrets;
 
 namespace Tasselli.Application.Mailing;
 
-// What a sealed grant holds: the refresh token, the client it was issued to,
-// the scopes asked for, the account and a shared mailbox. The bounds are those
-// of a ProviderTokenRevocationRequest, so every one that was sealed can be
-// revoked.
-internal sealed class MailboxGrantSecret
+// A sealed consent of a mailbox: that of every feature, and a shared mailbox.
+internal sealed class MailboxGrantSecret : ConsentSecret
 {
-    private const int MaximumTokenLength = 16_384;
-    private const int MaximumScopes = 64;
-    private readonly string _refreshToken;
-
-    // Google's issuer in its https spelling; Microsoft's oid as the subject.
-    public ProviderAccountKey Account { get; }
-    public string ClientId { get; }
-    public ImmutableArray<string> Scopes { get; }
-
     // The address of a shared mailbox; null for the one of the account, as in
     // every grant stored before there were others.
     public string? SharedMailbox { get; }
@@ -34,37 +20,17 @@ internal sealed class MailboxGrantSecret
         string refreshToken,
         string? sharedMailbox = null
     )
+        : base(account, clientId, scopes, refreshToken)
     {
         if (
-            !IsAccount(account)
-            || !Text(clientId, 256)
-            || scopes.IsDefaultOrEmpty
-            || scopes.Length > MaximumScopes
-            || scopes.Any(scope => !Text(scope, 256) || scope.Contains(' '))
-            || !Text(refreshToken, MaximumTokenLength)
-            || sharedMailbox is not null
-                && !MailboxConsentRequest.IsSharedMailbox(sharedMailbox)
+            sharedMailbox is not null
+            && !MailboxConsentRequest.IsSharedMailbox(sharedMailbox)
         )
         {
             throw new ArgumentException("Invalid mailbox grant.");
         }
-        Account = account;
-        ClientId = clientId;
-        Scopes = scopes;
         SharedMailbox = sharedMailbox;
-        _refreshToken = refreshToken;
     }
-
-    public string RevealRefreshToken() => _refreshToken;
-
-    // The provider id is left out: two clients can share one account.
-    public bool IsSameAccount(ProviderAccountKey other) =>
-        string.Equals(Account.Issuer, other.Issuer, StringComparison.Ordinal)
-        && string.Equals(
-            Account.Subject,
-            other.Subject,
-            StringComparison.Ordinal
-        );
 
     public bool IsSameMailbox(string? sharedMailbox) =>
         string.Equals(
@@ -73,52 +39,54 @@ internal sealed class MailboxGrantSecret
             StringComparison.OrdinalIgnoreCase
         );
 
-    public MailboxGrantSecret WithRefreshToken(string refreshToken) =>
+    // Own and shared, or two shared ones, are not the same.
+    public override bool IsSameTarget(ConsentSecret other) =>
+        other is MailboxGrantSecret mailbox
+        && IsSameMailbox(mailbox.SharedMailbox);
+
+    public override MailboxGrantSecret WithRefreshToken(string refreshToken) =>
         new(Account, ClientId, Scopes, refreshToken, SharedMailbox);
 
     public override string ToString() => "[mailbox grant secret]";
-
-    internal static bool IsAccount(ProviderAccountKey? account) =>
-        account is not null
-        && account.ExternalAccount is null
-        && MailboxGrant.IsProviderId(account.ProviderId)
-        && Text(account.Issuer, 512)
-        && Text(account.Subject, 256);
-
-    private static bool Text(string? value, int maximum) =>
-        !string.IsNullOrWhiteSpace(value)
-        && value.Length <= maximum
-        && !value.Any(char.IsControl);
 }
 
-// Seals the secret for one row, so that a copied row opens nowhere else: a
-// grant for its database and connection, a revocation for its database and id.
+// The seal of the mailboxes and their stored text, which keeps its names and
+// their order.
 internal static class MailboxGrantSeal
 {
-    private const string Authority = "mailbox-grants";
-    private const int Format = 1;
+    public static ConsentNames Names { get; } = new("mailbox");
+    public static ConsentSeal Consents { get; } = new Text();
 
     public static SecretProtectionScope Grant(
         string connectionId,
         short? databaseIndex
-    ) => new(Authority, ["grant", "v1", Database(databaseIndex), connectionId]);
+    ) => Consents.Grant(connectionId, databaseIndex);
 
     public static SecretProtectionScope Revocation(
         Guid id,
         short? databaseIndex
-    ) =>
-        new(
-            Authority,
-            ["revocation", "v1", Database(databaseIndex), id.ToString("D")]
-        );
+    ) => Consents.Revocation(id, databaseIndex);
 
     public static string Protect(
         ISecretProtector protector,
         SecretProtectionScope scope,
         MailboxGrantSecret secret
+    ) => Consents.Protect(protector, scope, secret);
+
+    public static MailboxGrantSecret? Open(
+        ISecretProtector protector,
+        SecretProtectionScope scope,
+        string protectedPayload,
+        bool keysLost = false
     ) =>
-        protector.Protect(
-            scope,
+        (MailboxGrantSecret?)
+            Consents.Open(protector, scope, protectedPayload, keysLost);
+
+    private sealed class Text() : ConsentSeal(Names)
+    {
+        private const int Format = 1;
+
+        protected override string Write(ConsentSecret secret) =>
             JsonSerializer.Serialize(
                 new Payload(
                     Format,
@@ -128,40 +96,14 @@ internal static class MailboxGrantSeal
                     secret.ClientId,
                     secret.Scopes,
                     secret.RevealRefreshToken(),
-                    secret.SharedMailbox
+                    ((MailboxGrantSecret)secret).SharedMailbox
                 )
-            )
-        );
+            );
 
-    // Null when the value can never be read: a lost key, another row, damage.
-    // Any other failure passes, such as a key store that does not answer,
-    // because callers delete or give up what cannot be read. keysLost is for a
-    // recovery whose operator can say that the keys are gone.
-    public static MailboxGrantSecret? Open(
-        ISecretProtector protector,
-        SecretProtectionScope scope,
-        string protectedPayload,
-        bool keysLost = false
-    )
-    {
-        if (protectedPayload.Length == 0)
-        {
-            return null;
-        }
-        string value;
-        try
-        {
-            value = protector.Unprotect(scope, protectedPayload);
-        }
-        catch (Exception error) when (CannotRead(error, keysLost))
-        {
-            return null;
-        }
-        try
-        {
-            Payload? payload = JsonSerializer.Deserialize<Payload>(value);
-            return payload is { Version: Format }
-                ? new(
+        protected override ConsentSecret? Read(string value) =>
+            JsonSerializer.Deserialize<Payload>(value)
+                is { Version: Format } payload
+                ? new MailboxGrantSecret(
                     new(payload.ProviderId, payload.Issuer, payload.Subject),
                     payload.ClientId,
                     payload.Scopes,
@@ -169,43 +111,7 @@ internal static class MailboxGrantSeal
                     payload.SharedMailbox
                 )
                 : null;
-        }
-        catch (Exception error)
-            when (error is JsonException or ArgumentException)
-        {
-            return null;
-        }
     }
-
-    // Data Protection reports every failure as cryptographic, with the cause
-    // inside. Only a cause that says nothing else is certain: an
-    // InvalidOperationException can be a key ring without keys, but also a
-    // connection pool that is full or a missing registration. With keysLost it
-    // counts too, but never a service that was disposed.
-    internal static bool CannotRead(Exception error, bool keysLost)
-    {
-        for (Exception? cause = error; cause is not null; )
-        {
-            if (
-                cause is not (CryptographicException or FormatException)
-                && !(
-                    keysLost
-                    && cause
-                        is ArgumentException
-                            or InvalidOperationException
-                            and not ObjectDisposedException
-                )
-            )
-            {
-                return false;
-            }
-            cause = cause.InnerException;
-        }
-        return true;
-    }
-
-    private static string Database(short? index) =>
-        index?.ToString(CultureInfo.InvariantCulture) ?? "none";
 
     private sealed record Payload(
         int Version,

@@ -3,31 +3,37 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Tasselli.Tenancy;
 
-namespace Tasselli.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Consents;
 
 // Runs the pass every five minutes: on the one database of the host, or on
 // every database of the router. A suspended tenant is not left out: somebody
-// asked for that access to end.
-internal sealed class MailboxGrantWorker : BackgroundService
+// asked for that access to end. Each feature derives its worker, which gives it a
+// name of its own among the background services of the host.
+internal abstract class ConsentWorker<TGrant, TRevocation> : BackgroundService
+    where TGrant : ConsentGrantRecord, new()
+    where TRevocation : ConsentRevocationRecord, new()
 {
     internal static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
 
     private readonly ConcurrentDictionary<short, bool> _unmapped = [];
-    private readonly MailboxGrantDatabases _databases;
-    private readonly MailboxGrantPass _pass;
+    private readonly ConsentStorage<TGrant, TRevocation> _storage;
+    private readonly ConsentDatabases<TGrant, TRevocation> _databases;
+    private readonly ConsentPass<TGrant, TRevocation> _pass;
     private readonly TimeProvider _clock;
-    private readonly ILogger<MailboxGrantWorker> _logger;
+    private readonly ILogger _logger;
 
     // Null on a host without a router.
     internal TenantDatabasePasses? Passes { get; }
 
-    public MailboxGrantWorker(
-        MailboxGrantDatabases databases,
-        MailboxGrantPass pass,
+    protected ConsentWorker(
+        ConsentStorage<TGrant, TRevocation> storage,
+        ConsentDatabases<TGrant, TRevocation> databases,
+        ConsentPass<TGrant, TRevocation> pass,
         TimeProvider clock,
-        ILogger<MailboxGrantWorker> logger
+        ILogger logger
     )
     {
+        _storage = storage;
         _databases = databases;
         _pass = pass;
         _clock = clock;
@@ -57,17 +63,14 @@ internal sealed class MailboxGrantWorker : BackgroundService
         CancellationToken cancellationToken
     )
     {
-        MailboxGrantDatabase target = _databases.Of(database);
-        if (await target.IsMappedAsync(cancellationToken))
+        ConsentDatabase target = _databases.Of(database);
+        if (await _storage.IsMappedAsync(target, cancellationToken))
         {
             await _pass.RunAsync(target, cancellationToken);
         }
         else if (_unmapped.TryAdd(database.Index, true))
         {
-            _logger.LogWarning(
-                "Database {Index} does not map the mailbox grants; it is skipped.",
-                database.Index
-            );
+            _storage.Log.NotMapped(_logger, database.Index);
         }
         return false;
     }
@@ -88,10 +91,7 @@ internal sealed class MailboxGrantWorker : BackgroundService
                         || !stoppingToken.IsCancellationRequested
                     )
                 {
-                    _logger.LogError(
-                        "The pass over the mailbox grants failed with {ErrorType}.",
-                        error.GetType().Name
-                    );
+                    _storage.Log.PassFailed(_logger, error);
                 }
             } while (await timer.WaitForNextTickAsync(stoppingToken));
         }

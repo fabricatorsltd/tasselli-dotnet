@@ -1,24 +1,25 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
-using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Secrets;
 
-namespace Tasselli.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Consents;
 
 // The key of the account hashes of one database: random, wrapped with the
-// host's ISecretProtector, in a row of mailbox_grants. It is never replaced:
+// host's ISecretProtector, in a row of the grants. It is never replaced:
 // under another key a completion would no longer find the revocations of its
 // account.
-internal sealed class MailboxGrantKey(ISecretProtector protector)
+internal sealed class ConsentKey<TGrant, TRevocation>(
+    ConsentStorage<TGrant, TRevocation> storage,
+    ISecretProtector protector
+)
+    where TGrant : ConsentGrantRecord, new()
+    where TRevocation : ConsentRevocationRecord, new()
 {
-    // No hexadecimal text, so no connection has it.
-    internal const string RowKey = "account-hash-key";
     private const string RowProvider = "tasselli";
-    private const int KeyBytes = 32;
+    private const int KeyBytes = ConsentKeys.Bytes;
 
     // By database index; -1 on a host without tenant databases.
     private readonly ConcurrentDictionary<int, byte[]> _keys = [];
@@ -44,7 +45,7 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
     // In a context of its own, or a rollback of the host would take the key
     // away and a lost race would break its transaction.
     public async Task<byte[]> CreateAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         CancellationToken cancellationToken
     )
     {
@@ -55,11 +56,9 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
         // counts too: a completion finds it by its hash.
         bool used =
             await context
-                .Set<MailboxGrantRecord>()
+                .Set<TGrant>()
                 .AnyAsync(row => row.AccountHash != null, cancellationToken)
-            || await context
-                .Set<MailboxRevocationRecord>()
-                .AnyAsync(cancellationToken);
+            || await context.Set<TRevocation>().AnyAsync(cancellationToken);
         if (
             await FindAsync(context, database.Index, cancellationToken) is
             { } found
@@ -70,14 +69,14 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
         if (used)
         {
             throw new InvalidOperationException(
-                "The key of the mailbox account hashes is missing while consents are left; restore its row in mailbox_grants from a backup."
+                $"The key of the {storage.Names.Word} account hashes is missing while consents are left; restore its row in {storage.Names.GrantTable} from a backup."
             );
         }
         byte[] fresh = RandomNumberGenerator.GetBytes(KeyBytes);
         context.Add(
-            new MailboxGrantRecord
+            new TGrant
             {
-                KeyHash = RowKey,
+                KeyHash = ConsentKeys.RowKey,
                 Version = 1,
                 ProviderId = RowProvider,
                 EndedUtcTicks = 0,
@@ -108,7 +107,7 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
     // rotation of the host's keys as the consents do at each renewal. Only the
     // pass does it: a completion may hold the write lock of its database.
     public async Task WrapAgainAsync(
-        MailboxGrantDatabase database,
+        ConsentDatabase database,
         CancellationToken cancellationToken
     )
     {
@@ -124,9 +123,10 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
         }
         string payload = Wrap(key, database.Index);
         await context
-            .Set<MailboxGrantRecord>()
+            .Set<TGrant>()
             .Where(value =>
-                value.KeyHash == RowKey && value.Version == row.Version
+                value.KeyHash == ConsentKeys.RowKey
+                && value.Version == row.Version
             )
             .ExecuteUpdateAsync(
                 update =>
@@ -140,6 +140,53 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
             );
         _wrapped[database.Index ?? -1] = true;
     }
+
+    private static Task<TGrant?> RowAsync(
+        DbContext context,
+        CancellationToken cancellationToken
+    ) =>
+        context
+            .Set<TGrant>()
+            .AsNoTracking()
+            .SingleOrDefaultAsync(
+                row => row.KeyHash == ConsentKeys.RowKey,
+                cancellationToken
+            );
+
+    private string Wrap(byte[] key, short? index) =>
+        protector.Protect(storage.Seal.Key(index), Convert.ToBase64String(key));
+
+    private byte[] Unwrap(TGrant row, short? index)
+    {
+        try
+        {
+            byte[] key = Convert.FromBase64String(
+                protector.Unprotect(
+                    storage.Seal.Key(index),
+                    row.ProtectedPayload ?? ""
+                )
+            );
+            if (key.Length == KeyBytes)
+            {
+                return key;
+            }
+        }
+        catch (Exception error)
+            when (error is CryptographicException or FormatException)
+        {
+            // Told below, without the text of the protector.
+        }
+        throw new InvalidOperationException(
+            $"The key of the {storage.Names.Word} account hashes cannot be read; check the data protection key ring."
+        );
+    }
+}
+
+internal static class ConsentKeys
+{
+    // Not that of a connection.
+    internal const string RowKey = ConsentSeal.AccountKey;
+    internal const int Bytes = 32;
 
     // The primary key of a consent.
     internal static string OfConnection(string connectionId) =>
@@ -162,8 +209,9 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
     // For the recovery, whose operator can accept lost keys: false also for a
     // key ring without keys. Another outage of the protector passes.
     internal static bool CanRead(
+        ConsentSeal seal,
         ISecretProtector protector,
-        MailboxGrantRecord row,
+        ConsentGrantRecord row,
         short? index
     )
     {
@@ -172,62 +220,15 @@ internal sealed class MailboxGrantKey(ISecretProtector protector)
             return Convert
                     .FromBase64String(
                         protector.Unprotect(
-                            Scope(index),
+                            seal.Key(index),
                             row.ProtectedPayload ?? ""
                         )
                     )
-                    .Length == KeyBytes;
+                    .Length == Bytes;
         }
-        catch (Exception error) when (MailboxGrantSeal.CannotRead(error, true))
+        catch (Exception error) when (ConsentSeal.CannotRead(error, true))
         {
             return false;
         }
-    }
-
-    private static Task<MailboxGrantRecord?> RowAsync(
-        DbContext context,
-        CancellationToken cancellationToken
-    ) =>
-        context
-            .Set<MailboxGrantRecord>()
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                row => row.KeyHash == RowKey,
-                cancellationToken
-            );
-
-    private static SecretProtectionScope Scope(short? index) =>
-        new(
-            "mailbox-grants",
-            [
-                RowKey,
-                "v1",
-                index?.ToString(CultureInfo.InvariantCulture) ?? "none",
-            ]
-        );
-
-    private string Wrap(byte[] key, short? index) =>
-        protector.Protect(Scope(index), Convert.ToBase64String(key));
-
-    private byte[] Unwrap(MailboxGrantRecord row, short? index)
-    {
-        try
-        {
-            byte[] key = Convert.FromBase64String(
-                protector.Unprotect(Scope(index), row.ProtectedPayload ?? "")
-            );
-            if (key.Length == KeyBytes)
-            {
-                return key;
-            }
-        }
-        catch (Exception error)
-            when (error is CryptographicException or FormatException)
-        {
-            // Told below, without the text of the protector.
-        }
-        throw new InvalidOperationException(
-            "The key of the mailbox account hashes cannot be read; check the data protection key ring."
-        );
     }
 }
