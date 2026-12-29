@@ -21,6 +21,12 @@ public enum CalendarCapability
     /// that configures the connection, not to the job that reads events.
     /// </summary>
     ListCalendars = 2,
+
+    /// <summary>
+    /// Writes to the one calendar that Tasselli created for the connection, and
+    /// to no other; see ICalendarPublisher.
+    /// </summary>
+    Publish = 4,
 }
 
 /// <summary>
@@ -106,6 +112,12 @@ public enum CalendarFailure
 
     /// <summary>The provider refused the request or gave an answer that cannot be read.</summary>
     Rejected,
+
+    /// <summary>The account already has a calendar with this name: choose another one.</summary>
+    NameTaken,
+
+    /// <summary>Somebody else is changing the same thing now: try again.</summary>
+    Conflict,
 }
 
 /// <summary>What a call on a connected calendar throws. The message names the failure alone, never an account, a calendar or an event.</summary>

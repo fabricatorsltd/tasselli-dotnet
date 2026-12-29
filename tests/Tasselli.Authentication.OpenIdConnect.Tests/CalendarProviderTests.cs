@@ -229,7 +229,7 @@ public sealed class CalendarProviderTests
     }
 
     [Fact]
-    public void The_scopes_read_and_nothing_else()
+    public void The_scopes_follow_the_capabilities()
     {
         const CalendarCapability both =
             CalendarCapability.Read | CalendarCapability.ListCalendars;
@@ -241,13 +241,47 @@ public sealed class CalendarProviderTests
             "openid profile offline_access User.Read Calendars.Read",
             string.Join(' ', CalendarScopes.For(Microsoft.Profile, both))
         );
+        const string created =
+            "https://www.googleapis.com/auth/calendar.app.created";
+        Assert.Equal(
+            "openid email " + created,
+            string.Join(
+                ' ',
+                CalendarScopes.For(Google.Profile, CalendarCapability.Publish)
+            )
+        );
+        Assert.Equal(
+            [.. CalendarScopes.For(Google.Profile, both), created],
+            (string[])
+                [
+                    .. CalendarScopes.For(
+                        Google.Profile,
+                        both | CalendarCapability.Publish
+                    ),
+                ]
+        );
+        foreach (
+            CalendarCapability writes in new[]
+            {
+                CalendarCapability.Publish,
+                both | CalendarCapability.Publish,
+            }
+        )
+        {
+            Assert.Equal(
+                "openid profile offline_access User.Read Calendars.ReadWrite",
+                string.Join(' ', CalendarScopes.For(Microsoft.Profile, writes))
+            );
+        }
         foreach (
             CalendarCapability other in new[]
             {
                 CalendarCapability.None,
                 CalendarCapability.Read,
                 CalendarCapability.ListCalendars,
-                both | (CalendarCapability)4,
+                CalendarCapability.Read | CalendarCapability.Publish,
+                CalendarCapability.ListCalendars | CalendarCapability.Publish,
+                both | (CalendarCapability)8,
             }
         )
         {

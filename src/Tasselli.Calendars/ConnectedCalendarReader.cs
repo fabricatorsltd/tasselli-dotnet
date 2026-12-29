@@ -242,7 +242,7 @@ internal sealed class ConnectedCalendarReader(
                     connection,
                     linked.Token
                 );
-                RequireToken(token, connection, capability);
+                token.RequireFor(connection, capability);
                 try
                 {
                     return await call(reader, token, linked.Token);
@@ -303,27 +303,6 @@ internal sealed class ConnectedCalendarReader(
         )
         {
             throw new CalendarException(CalendarFailure.AccessDenied);
-        }
-    }
-
-    private static void RequireToken(
-        CalendarAccessToken token,
-        CalendarConnection connection,
-        CalendarCapability capability
-    )
-    {
-        if (
-            token.ConnectionId != connection.Id
-            || token.DatabaseIndex != connection.DatabaseIndex
-            || token.Revision != connection.Revision
-            || token.Provider != connection.Provider
-        )
-        {
-            throw new CalendarException(CalendarFailure.InvalidConfiguration);
-        }
-        if ((token.Covers & capability) != capability)
-        {
-            throw new CalendarException(CalendarFailure.AuthenticationRequired);
         }
     }
 }

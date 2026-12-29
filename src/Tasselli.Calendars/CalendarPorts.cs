@@ -41,6 +41,27 @@ internal sealed class CalendarAccessToken(
 
     public string Reveal() => value;
 
+    /// <summary>Throws unless the token is of this connection and its consent covers the capability.</summary>
+    public void RequireFor(
+        CalendarConnection connection,
+        CalendarCapability capability
+    )
+    {
+        if (
+            ConnectionId != connection.Id
+            || DatabaseIndex != connection.DatabaseIndex
+            || Revision != connection.Revision
+            || Provider != connection.Provider
+        )
+        {
+            throw new CalendarException(CalendarFailure.InvalidConfiguration);
+        }
+        if ((Covers & capability) != capability)
+        {
+            throw new CalendarException(CalendarFailure.AuthenticationRequired);
+        }
+    }
+
     public override string ToString() => "[calendar access token]";
 }
 

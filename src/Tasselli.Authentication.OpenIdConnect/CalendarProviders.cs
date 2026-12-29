@@ -129,10 +129,13 @@ public static class CalendarProviderRegistration
     }
 }
 
-// What a consent asks for: to read the events and the names of the calendars,
-// and nothing that writes.
+// What a consent asks for. Google limits what publishes to the calendars that
+// the client created. Microsoft has no such permission: Calendars.ReadWrite
+// opens every calendar, and only Tasselli keeps to its own.
 internal static class CalendarScopes
 {
+    private const string Google = "https://www.googleapis.com/auth/calendar.";
+
     internal static ImmutableArray<string> For(
         OidcProviderProfile profile,
         CalendarCapability capabilities
@@ -141,10 +144,11 @@ internal static class CalendarScopes
         if (!CalendarCapabilities.AreSupported(capabilities))
         {
             throw new ArgumentException(
-                "A consent covers CalendarCapability.Read and ListCalendars together.",
+                "A consent covers CalendarCapability.Read and ListCalendars together, Publish, or all three.",
                 nameof(capabilities)
             );
         }
+        bool publishes = capabilities.HasFlag(CalendarCapability.Publish);
         return profile switch
         {
             OidcProviderProfile.Microsoft =>
@@ -153,14 +157,20 @@ internal static class CalendarScopes
                 "profile",
                 "offline_access",
                 "User.Read",
-                "Calendars.Read",
+                publishes ? "Calendars.ReadWrite" : "Calendars.Read",
             ],
             OidcProviderProfile.Google =>
             [
                 "openid",
                 "email",
-                "https://www.googleapis.com/auth/calendar.events.readonly",
-                "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+                .. capabilities.HasFlag(CalendarCapabilities.Reading)
+                    ?
+                    [
+                        Google + "events.readonly",
+                        Google + "calendarlist.readonly",
+                    ]
+                    : (string[])[],
+                .. publishes ? [Google + "app.created"] : (string[])[],
             ],
             _ => throw new ArgumentException(
                 "Not a provider of calendars.",

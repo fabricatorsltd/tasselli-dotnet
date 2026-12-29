@@ -37,7 +37,7 @@ public interface ICalendarReader
 /// <param name="Id">For CalendarReadRequest.CalendarId and CalendarConnection.ReadableCalendars; case-sensitive.</param>
 /// <param name="Name">What the person sees, cleaned and at most 256 characters. Text of the person: encode it on the page.</param>
 /// <param name="IsPrimary">The main calendar of the account.</param>
-/// <param name="CanWrite">Whether the person may change it at the provider. Tasselli only reads.</param>
+/// <param name="CanWrite">Whether the person may change it at the provider. Tasselli never writes to a calendar it did not create.</param>
 public sealed record CalendarInfo(
     string Id,
     string Name,

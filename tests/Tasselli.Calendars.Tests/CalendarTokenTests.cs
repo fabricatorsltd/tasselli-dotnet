@@ -188,6 +188,52 @@ public sealed class CalendarTokenTests
         Assert.Same(second, await played.GetAsync());
     }
 
+    // A token of Microsoft can do more than the consent that is stored.
+    [Theory]
+    [InlineData(All, false)]
+    [InlineData(CalendarCapability.Publish, true)]
+    [InlineData(All | CalendarCapability.Publish, true)]
+    public async Task Only_a_consent_to_publish_gives_a_token_for_it(
+        CalendarCapability consented,
+        bool publishes
+    )
+    {
+        var played = new Played
+        {
+            Find = _ => Played.Grant with { Capabilities = consented },
+        };
+        CalendarAccessToken token = await played.GetAsync();
+        Assert.Equal(consented, token.Covers);
+        AssertCovers(CalendarCapability.Publish, publishes);
+        AssertCovers(
+            CalendarCapability.Read,
+            consented.HasFlag(CalendarCapability.Read)
+        );
+        CalendarException other = Assert.Throws<CalendarException>(() =>
+            token.RequireFor(
+                Played.Connection with
+                {
+                    Revision = 8,
+                },
+                CalendarCapability.Publish
+            )
+        );
+        Assert.Equal(CalendarFailure.InvalidConfiguration, other.Failure);
+
+        void AssertCovers(CalendarCapability capability, bool covered)
+        {
+            if (covered)
+            {
+                token.RequireFor(Played.Connection, capability);
+                return;
+            }
+            CalendarException error = Assert.Throws<CalendarException>(() =>
+                token.RequireFor(Played.Connection, capability)
+            );
+            Assert.Equal(CalendarFailure.AuthenticationRequired, error.Failure);
+        }
+    }
+
     [Theory]
     [InlineData("none")]
     [InlineData("ended")]

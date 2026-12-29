@@ -6,10 +6,11 @@ namespace Tasselli.Application.Calendars;
 
 /// <summary>
 /// The calendars a signed-in person is about to connect: those of their own
-/// account, to read only. Build it on the server, after the host has checked
-/// that the person may connect this connection. ReturnPath is a path of this
-/// site without a query. Capabilities is CalendarCapability.Read and
-/// ListCalendars together; nothing else is accepted.
+/// account. Build it on the server, after the host has checked that the person
+/// may connect this connection. ReturnPath is a path of this site without a
+/// query. Capabilities is CalendarCapability.Read and ListCalendars together,
+/// Publish, or all three; nothing else is accepted. A later consent of the
+/// connection replaces what this one covers.
 /// </summary>
 /// <param name="ProviderId">The id of a provider of AddTasselliCalendarProviders.</param>
 /// <param name="ConnectionId">The id of the host's connection, the one of CalendarConnection.Id; at most 200 characters.</param>

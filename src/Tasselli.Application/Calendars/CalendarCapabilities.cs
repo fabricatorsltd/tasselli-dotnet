@@ -4,14 +4,17 @@ namespace Tasselli.Application.Calendars;
 // grant and what is asked of it later.
 internal static class CalendarCapabilities
 {
-    internal const CalendarCapability Consented =
+    // A person chooses calendars from their names, so both go together.
+    internal const CalendarCapability Reading =
         CalendarCapability.Read | CalendarCapability.ListCalendars;
 
-    // A person chooses calendars from their names, so both go together.
     internal static bool AreSupported(CalendarCapability capabilities) =>
-        capabilities == Consented;
+        capabilities
+            is Reading
+                or CalendarCapability.Publish
+                or (Reading | CalendarCapability.Publish);
 
-    // To ask an authority about calendars that nobody reads at the moment. One
+    // To ask an authority about calendars that nobody uses at the moment. One
     // that looks at the capability returns nothing for one that the host has
     // turned off.
     internal static IEnumerable<CalendarCapability> Each(
@@ -21,5 +24,6 @@ internal static class CalendarCapabilities
         {
             CalendarCapability.Read,
             CalendarCapability.ListCalendars,
+            CalendarCapability.Publish,
         }.Where(capability => consented.HasFlag(capability));
 }

@@ -29,6 +29,9 @@ public sealed class CalendarConsentTests
         "https://www.googleapis.com/auth/calendar.events.readonly";
     private const string List =
         "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
+    private const string Created =
+        "https://www.googleapis.com/auth/calendar.app.created";
+    private const CalendarCapability Publish = CalendarCapability.Publish;
     private const CalendarCapability Both =
         CalendarCapability.Read | CalendarCapability.ListCalendars;
 
@@ -168,6 +171,116 @@ public sealed class CalendarConsentTests
         Assert.Empty(host.Grants.All);
     }
 
+    [Theory]
+    [InlineData(Calendars.Google, Publish, $"openid email {Created}")]
+    [InlineData(
+        Calendars.Google,
+        Both | Publish,
+        $"openid email {Events} {List} {Created}"
+    )]
+    [InlineData(
+        Calendars.Microsoft,
+        Publish,
+        "openid profile offline_access User.Read Calendars.ReadWrite"
+    )]
+    [InlineData(
+        Calendars.Microsoft,
+        Both | Publish,
+        "openid profile offline_access User.Read Calendars.ReadWrite"
+    )]
+    public async Task A_consent_to_publish_is_asked_for_and_stored(
+        string provider,
+        CalendarCapability asked,
+        string scopes
+    )
+    {
+        await using Calendars host = await Calendars.StartAsync(provider);
+        host.Request = host.Request with { Capabilities = asked };
+        Browser browser = host.Browser();
+        Uri authorization = await browser.BeginAsync();
+        Assert.Equal(
+            scopes,
+            MailboxConsentFixture.Query(authorization)["scope"]
+        );
+        Assert.Equal("finish", await browser.ReturnAsync(authorization));
+        Assert.Equal("connected", await browser.FinishAsync());
+        CalendarConsent consent = Assert.Single(host.Completion.Consents);
+        Assert.Equal(asked, consent.Capabilities);
+        Assert.Equal(asked, host.Grants.All.Single().Capabilities);
+        Assert.Equal(
+            scopes.Split(' ').Order(StringComparer.Ordinal),
+            host.Open(consent.Grant)!.Scopes.Order(StringComparer.Ordinal)
+        );
+        AssertNothingPrivate(host, consent, consent.Grant);
+    }
+
+    // Microsoft can answer with the permission to read alone.
+    [Theory]
+    [InlineData(Calendars.Google, Publish, Created, "")]
+    [InlineData(Calendars.Google, Both | Publish, Created, "")]
+    [InlineData(Calendars.Google, Both | Publish, Events, "")]
+    [InlineData(
+        Calendars.Microsoft,
+        Publish,
+        "Calendars.ReadWrite",
+        "Calendars.Read"
+    )]
+    public async Task A_missing_permission_to_publish_connects_nothing(
+        string provider,
+        CalendarCapability asked,
+        string missing,
+        string instead
+    )
+    {
+        await using Calendars host = await Calendars.StartAsync(provider);
+        host.Request = host.Request with { Capabilities = asked };
+        host.Mail.Tokens = answer =>
+            answer["scope"] = ((string)answer["scope"]!).Replace(
+                missing,
+                instead
+            );
+        Assert.Equal("missing-permission", await host.ConnectAsync());
+        Assert.Empty(host.Completion.Consents);
+        Assert.Empty(host.Grants.All);
+    }
+
+    // The provider still knows of the wider consent, and may say so.
+    [Theory]
+    [InlineData(Calendars.Google, " " + Created)]
+    [InlineData(Calendars.Microsoft, " Calendars.ReadWrite")]
+    public async Task Each_consent_covers_what_it_asked_for_and_no_more(
+        string provider,
+        string more
+    )
+    {
+        await using Calendars host = await Calendars.StartAsync(provider);
+        long version = 0;
+        foreach (
+            CalendarCapability asked in new[] { Both, Both | Publish, Both }
+        )
+        {
+            host.Request = host.Request with
+            {
+                Capabilities = asked,
+                Revision = host.Request.Revision + 1,
+            };
+            if (version > 0 && asked == Both)
+            {
+                host.Mail.Tokens = answer =>
+                    answer["scope"] = (string)answer["scope"]! + more;
+            }
+            Assert.Equal("connected", await host.ConnectAsync());
+            CalendarGrant grant = host.Grants.All.Single();
+            Assert.Equal(asked, grant.Capabilities);
+            Assert.True(grant.Version > version);
+            Assert.Equal(
+                asked != Both,
+                host.Open(grant)!.Scopes.Contains(more.Trim())
+            );
+            version = grant.Version;
+        }
+    }
+
     // Also when the consent has ended.
     [Theory]
     [InlineData(false)]
@@ -199,7 +312,9 @@ public sealed class CalendarConsentTests
     [InlineData(CalendarCapability.None)]
     [InlineData(CalendarCapability.Read)]
     [InlineData(CalendarCapability.ListCalendars)]
-    [InlineData(Both | (CalendarCapability)4)]
+    [InlineData(CalendarCapability.Read | Publish)]
+    [InlineData(CalendarCapability.ListCalendars | Publish)]
+    [InlineData(Both | (CalendarCapability)8)]
     public async Task Other_capabilities_are_refused(CalendarCapability asked)
     {
         await using Calendars host = await Calendars.StartAsync();

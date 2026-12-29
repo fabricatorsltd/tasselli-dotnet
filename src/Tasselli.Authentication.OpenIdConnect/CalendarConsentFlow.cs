@@ -5,10 +5,11 @@ using Tasselli.Application.Calendars;
 namespace Tasselli.Authentication.OpenIdConnect;
 
 /// <summary>
-/// Connects the calendars of a signed-in person by consent, to read them. The
-/// host maps two POST routes, one that calls BeginAsync and one that calls
-/// FinishAsync, and decides in the first who may connect which connection.
-/// AddTasselliCalendarConsent registers it, one per scope.
+/// Connects the calendars of a signed-in person by consent, to read them, to
+/// publish into a calendar of its own, or both. The host maps two POST routes,
+/// one that calls BeginAsync and one that calls FinishAsync, and decides in the
+/// first who may connect which connection. AddTasselliCalendarConsent registers
+/// it, one per scope.
 /// </summary>
 public sealed class CalendarConsentFlow
 {
@@ -34,7 +35,7 @@ public sealed class CalendarConsentFlow
     /// StrongAuthenticationException when nobody is signed in, the sign-in is
     /// too old or too weak, or the session is an impersonation;
     /// ArgumentException for a request that is not valid, also one for other
-    /// capabilities than Read and ListCalendars together; and
+    /// capabilities than Read and ListCalendars together, Publish, or all three; and
     /// InvalidOperationException for a request that does not come from the site
     /// of the provider. The person comes back to ReturnPath with
     /// ?calendar=finish, denied or failed.
