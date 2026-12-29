@@ -274,7 +274,7 @@ public sealed class ConnectCalendar(
   allora `try-again`.
 - `SaveAsync` lancia `InvalidOperationException` quando la connessione ha un consenso di un
   altro account che non è stato scollegato.
-- **Rifiuta qui una persona che si sta cancellando.**
+- **Rifiuta qui una persona in corso di cancellazione.**
 - `consent.Address` è un'etichetta, non una prova di chi sia la persona. Non usarlo per
   trovare un account, per ammettere qualcuno in un'azienda o per confermare un dominio.
 - Su SQLite chiama `SaveAsync` prima della prima scrittura della tua transazione.
@@ -294,9 +294,11 @@ app.MapPut("/calendars/{id}/readable", async (string id, string[] chosen,
         .Select(calendar => calendar.Id)
         .ToHashSet(StringComparer.Ordinal);
     if (!chosen.All(known.Contains)) return Results.BadRequest();
-    await accounts.SaveReadableAsync(account, chosen, ct); // your write
+    await accounts.SaveReadableAsync(account, chosen, ct); // your write, raises Revision
     return Results.NoContent();
-}).RequireAuthorization();
+}).RequireAuthorization(policy => policy
+    .AddAuthenticationSchemes(InteractiveSessionDefaults.Scheme)
+    .RequireAuthenticatedUser());
 ```
 
 `ListCalendarsAsync` dà id, nome, `IsPrimary` e `CanWrite` di ogni calendario. Il nome è un
@@ -378,12 +380,12 @@ errore.
 
 | `Failure` | Significato | Cosa fare |
 | --- | --- | --- |
-| `Unavailable` | Il provider, la rete o il tuo store non hanno risposto, o la chiamata ha superato 60 secondi | Riprova più tardi |
+| `Unavailable` | Il provider, la rete o il tuo store non hanno risposto, la chiamata ha superato 60 secondi, o il tuo snapshot della connessione è più vecchio di uno già usato | Riprova più tardi |
 | `Throttled` | Il provider chiede di aspettare, o tutti i posti della cache dei token sono occupati | Aspetta `RetryAfter` quando c'è |
 | `AuthenticationRequired` | Il consenso manca o è terminato, o `AddTasselliCalendarTokens` non è registrato | Chiedi alla persona di ricollegare |
 | `AccessDenied` | La tua authority non ha restituito nulla, il calendario non è in `ReadableCalendars`, o il provider ha rifiutato | Controlla connessione e scelta |
 | `CalendarNotFound` | L'account non ha quel calendario, o non più | Toglilo dalla scelta |
-| `InvalidConfiguration` | Client secret sbagliato, `AccountId` mancante o sbagliato, uno snapshot più vecchio di uno già usato, o nessun lettore registrato per il provider della connessione | Correggi l'host |
+| `InvalidConfiguration` | Client secret sbagliato, `AccountId` mancante o sbagliato, o nessun lettore registrato per il provider della connessione | Correggi l'host |
 | `Rejected` | Il provider ha rifiutato la richiesta o ha dato una risposta illeggibile | Guarda `StatusCode`; riprova più tardi |
 
 Un nodo tiene gli access token in memoria. Dopo una cancellazione, o dopo che un consenso è

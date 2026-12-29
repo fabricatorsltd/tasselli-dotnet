@@ -38,7 +38,7 @@ character: scheme, host, port, upper and lower case, and the final slash.
 
 Every provider needs an id of its own, for example `google` for the sign-in,
 `google-mail` for the mailboxes and `google-calendar` for the calendars: the start fails
-when a mailbox or calendar provider has the id of a sign-in provider.
+when a mailbox or calendar provider has the id of another one.
 
 Put your public origin in front, and the public path of the BFF when there is one:
 `https://app.example.com/api/auth/oidc/callback/google`. On your own machine use

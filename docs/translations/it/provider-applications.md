@@ -39,7 +39,7 @@ carattere per carattere: schema, host, porta, maiuscole e minuscole, barra final
 
 Ogni provider ha bisogno di un id suo, per esempio `google` per l'accesso, `google-mail`
 per le caselle e `google-calendar` per i calendari: l'avvio fallisce quando un provider di
-caselle o di calendari ha l'id di un provider di accesso.
+caselle o di calendari ha l'id di un altro.
 
 Metti davanti la tua origine pubblica e, se c'è, il percorso pubblico del BFF:
 `https://app.example.com/api/auth/oidc/callback/google`. Sul tuo computer usa

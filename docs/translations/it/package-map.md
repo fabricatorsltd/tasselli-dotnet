@@ -74,7 +74,7 @@ indicato su una rotta funziona solo con `app.UseRateLimiter()` nell'host.
 | `Presence.AspNetCore` | Web | Chi è su un documento, in tempo reale. | Indichi policy e limite di richieste per le rotte, solo la policy per l'hub. Accetta solo sessioni Tasselli. | `Application`, `Kernel.AspNetCore`, `Realtime.SignalR` |
 | `Search.AspNetCore` | Web | Ricerca e memoria d'uso. | Indichi policy e limite di richieste quando monti le rotte. Accetta solo sessioni Tasselli complete. | `Application`, `Kernel.AspNetCore` |
 | `Realtime.SignalR` | Web | Connessioni in tempo reale. | La policy è obbligatoria. Le connessioni di una sessione Tasselli si chiudono quando la sessione finisce. | `Application` |
-| `Infrastructure` | Database | Coda della posta, notifiche, presenza, ricerca, chiavi API e richieste ripetute nel database. | Nessuna rotta propria. | `Application`, `Caching.FusionCache`, `Kernel`, `Tenancy.EntityFrameworkCore` |
+| `Infrastructure` | Database | Coda della posta, notifiche, presenza, ricerca, chiavi API, richieste ripetute e consensi di caselle e calendari nel database. | Nessuna rotta propria. | `Application`, `Caching.FusionCache`, `Kernel`, `Tenancy.EntityFrameworkCore` |
 
 ### Workflow
 

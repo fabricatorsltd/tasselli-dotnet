@@ -290,9 +290,11 @@ app.MapPut("/calendars/{id}/readable", async (string id, string[] chosen,
         .Select(calendar => calendar.Id)
         .ToHashSet(StringComparer.Ordinal);
     if (!chosen.All(known.Contains)) return Results.BadRequest();
-    await accounts.SaveReadableAsync(account, chosen, ct); // your write
+    await accounts.SaveReadableAsync(account, chosen, ct); // your write, raises Revision
     return Results.NoContent();
-}).RequireAuthorization();
+}).RequireAuthorization(policy => policy
+    .AddAuthenticationSchemes(InteractiveSessionDefaults.Scheme)
+    .RequireAuthenticatedUser());
 ```
 
 `ListCalendarsAsync` gives the id, the name, `IsPrimary` and `CanWrite` of each calendar.
@@ -372,12 +374,12 @@ Both calls throw `CalendarException`. The message names the failure only.
 
 | `Failure` | Meaning | What to do |
 | --- | --- | --- |
-| `Unavailable` | The provider, the network or your store did not answer, or the call took over 60 seconds | Try again later |
+| `Unavailable` | The provider, the network or your store did not answer, the call took over 60 seconds, or your snapshot of the connection is older than one already used | Try again later |
 | `Throttled` | The provider asks to wait, or every slot of the token cache is busy | Wait `RetryAfter` when it is set |
 | `AuthenticationRequired` | The consent is missing or ended, or `AddTasselliCalendarTokens` is not registered | Ask the person to connect again |
 | `AccessDenied` | Your authority returned nothing, the calendar is not in `ReadableCalendars`, or the provider refused | Check the connection and the choice |
 | `CalendarNotFound` | The account has no such calendar, or no longer | Take it out of the choice |
-| `InvalidConfiguration` | A wrong client secret, a missing or wrong `AccountId`, a snapshot older than one already used, or no reader registered for the provider of the connection | Fix the host |
+| `InvalidConfiguration` | A wrong client secret, a missing or wrong `AccountId`, or no reader registered for the provider of the connection | Fix the host |
 | `Rejected` | The provider refused the request or gave an answer that cannot be read | Look at `StatusCode`; try later |
 
 A node keeps access tokens in memory. After an erasure, or after a consent ended on another

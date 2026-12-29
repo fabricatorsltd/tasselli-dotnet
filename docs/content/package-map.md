@@ -72,7 +72,7 @@ with `app.UseRateLimiter()` in the host.
 | `Presence.AspNetCore` | Web | Who is on a document, in real time. | You name a policy and a rate limit for the routes, a policy only for the hub. Only Tasselli sessions are accepted. | `Application`, `Kernel.AspNetCore`, `Realtime.SignalR` |
 | `Search.AspNetCore` | Web | Search and usage memory. | You name a policy and a rate limit when you map the routes. Only full Tasselli sessions are accepted. | `Application`, `Kernel.AspNetCore` |
 | `Realtime.SignalR` | Web | Connections in real time. | A policy is required. Connections of a Tasselli session close when the session ends. | `Application` |
-| `Infrastructure` | Database | Mail outbox, notifications, presence, search, API keys, repeated requests and calendar consents in the database. | No route of its own. | `Application`, `Caching.FusionCache`, `Kernel`, `Tenancy.EntityFrameworkCore` |
+| `Infrastructure` | Database | Mail outbox, notifications, presence, search, API keys, repeated requests and consents of mailboxes and calendars in the database. | No route of its own. | `Application`, `Caching.FusionCache`, `Kernel`, `Tenancy.EntityFrameworkCore` |
 
 ### Workflows
 
