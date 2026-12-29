@@ -530,8 +530,8 @@ one. Session assurance does not matter; the signature is the factor.
   whose approver binding is this session's. It sets Opened and the approver
   binding. Any other case answers 400 `Authentication.InvalidProof`, the
   same answer as an unknown id, so a code of another account teaches
-  nothing. `location` is `{country, region, city, radiusKilometers}` or
-  null; `requestedAt` is the begin time.
+  nothing. `location` is `{country, region, city, radiusKilometers,
+  latitude, longitude}` or null; `requestedAt` is the begin time.
 - **begin** requires the approver binding, a key of this client
   (`Authentication.MethodUnavailable` otherwise, with the RFC 0006 foreign
   key signal), and compares `number` in constant time. A mismatch spends a
@@ -599,7 +599,11 @@ public sealed record ApproximateLocation(
     string Country,        // ISO 3166-1 alpha-2
     string? Region,        // display name, 1 to 64, AuthenticationRules.Text
     string? City,          // display name, 1 to 64
-    int RadiusKilometers); // 1 to 20000, from the database's accuracy field
+    int RadiusKilometers)  // 1 to 20000, from the database's accuracy field
+{
+    public double? Latitude { get; init; }   // the center of the area, for a map;
+    public double? Longitude { get; init; }  // both or neither
+}
 ```
 
 - Called once, at begin, with `GetClientIp()` of the browser request. Not
@@ -617,6 +621,13 @@ public sealed record ApproximateLocation(
 - Coarsened before it is stored: the city is dropped above 100 km of
   radius, the region above 500 km. The app shows "near City, Region,
   Country (within N km)", or "Location unavailable".
+- The center is optional, for an app that draws the area on a map. It is
+  rounded to one decimal degree, about 11 km, and a location with a center
+  has a radius of at least 11 km, so the circle never claims more than the
+  center holds. Above 100 km of radius the center is dropped with the city,
+  which it would give back; the app then shows words only.
+- A value out of its bounds, or half a center, is a failed resolution: the
+  whole answer is discarded.
 - A browser-reported position (`ClientReportedLocation`) is never used: the
   requester controls it.
 
@@ -636,13 +647,16 @@ person, and about whoever else used their password. Tasselli:
 
 - stores no IP address for an approval, only the coarsened location, inside
   the protected payload of the challenge row;
-- removes it from the payload at every terminal state, never returns it
-  after expiry, and the standalone challenge purge deletes expired rows
-  about an hour after expiry;
+- removes it from the payload at every terminal state, and already when the
+  app approves, since nothing shows it after that; never returns it after
+  expiry, and the standalone challenge purge deletes expired rows, and those
+  that a newer security version ended, about an hour after expiry;
 - shows it only to an approver session of the same subject, never to the
   browser;
 - never writes it to the audit, logs, traces or metrics. The `notMe` signal
-  carries the country code only, as RFC 0002 country signals do;
+  carries the country code only, as RFC 0002 country signals do, in its
+  detail: in the placement key it would merge the reports of several people
+  into one alert;
 - lets the host choose the database, its licence and its updates. The
   lawful basis and the notice are the host's; the guide names the
   legitimate-interest case for account security and the attribution most
@@ -721,7 +735,7 @@ guide tells products to prompt a password change. Counters:
 `tasselli.device_key_approval.outcomes{purpose,outcome}` with outcome
 `approved`, `redeemed`, `refused`, `reported`, `mismatch`, `expired`, and
 `tasselli.device_key_approval.location{outcome}` with `resolved`, `none`,
-`failed`. No subject, key, approval id or location in tags or logs.
+`failed`, counted only with a resolver. No subject, key, approval id or location in tags or logs.
 
 ### Limits
 
