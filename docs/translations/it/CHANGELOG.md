@@ -18,7 +18,17 @@
 - L'avvio rifiuta un provider di calendari con il client id di un provider di caselle, o
   dello stesso progetto Google Cloud, nello stesso processo.
 
-Un host che non registra nulla di questo non vede cambiamenti.
+- `AddTasselliSingleTenantDatabase` ha un overload con l'indice del database, per un
+  processo che apre un solo database tra diversi. L'audit trail accetta allora solo le
+  partizioni di azienda di quell'indice. Lancia un'eccezione se un router è già
+  registrato.
+- `AuditChainView` ha `CheckpointKeyId`, l'id della chiave che ha firmato l'ultimo
+  checkpoint, e `IAuditChainReader.TotalAsync` dà le voci in attesa, la più vecchia e il
+  sigillo più vecchio senza checkpoint di un database.
+- Breaking: un host che implementa `IAuditChainReader`, per esempio nei suoi test,
+  deve aggiungere `TotalAsync`.
+
+Un host che non usa nulla di questo non vede cambiamenti.
 
 ## 0.40.0 (2026-12-29)
 

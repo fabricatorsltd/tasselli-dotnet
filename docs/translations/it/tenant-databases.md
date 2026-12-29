@@ -40,8 +40,27 @@ ruolo di accesso con la propria factory:
 Le funzionalità registrano da sole questo router quando non ne è registrato
 nessuno, quindi un host che passa le factory dei principal chiama
 `AddTasselliSingleTenantDatabase` prima delle funzionalità. Una chiamata con le
-factory dei principal dopo che un router è già registrato lancia
+factory dei principal o con un indice dopo che un router è già registrato lancia
 `InvalidOperationException`.
+
+### Un database tra diversi
+
+Un processo che apre uno solo di più database gli dà l'indice che ha negli altri:
+
+```csharp
+services.AddTasselliSingleTenantDatabase<AppDbContext>(1);
+```
+
+Le factory seguono l'indice come prima. L'unico database è l'indice 1 ed è il
+database degli account di questo processo, `IndexOfAsync` risponde 1, e l'audit trail
+accetta le partizioni di azienda di quell'indice (`s1.c-acme`) e rifiuta quelle di
+ogni altro. Le partizioni senza prefisso continuano come con l'indice 0, a meno che
+sia impostato `AuditPartitionOptions.PrefixedPartitionsOnly`. Chiamalo prima delle
+funzionalità, che altrimenti registrano da sole l'indice 0.
+
+Ogni processo che apre il database usa lo stesso indice, che in seguito non cambia: lo
+portano le partizioni dell'audit trail e i sigilli delle caselle e dei calendari
+collegati.
 
 ## Un database per tenant
 

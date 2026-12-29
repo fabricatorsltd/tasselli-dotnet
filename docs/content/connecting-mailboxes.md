@@ -670,7 +670,7 @@ the flow. In a route that has authorized the tenant:
 
 - pass the router's index as `DatabaseIndex` of the request and to `FindAsync`.
   With any router, also `AddTasselliSingleTenantDatabase`, the index is never
-  null; with that one it is `0`;
+  null; with that one it is `0`, or the index you gave it;
 - in the completion, open the database of `consent.DatabaseIndex` and check the
   membership again. `SaveAsync` refuses the context of another database;
 - in the authority, look in the named database only (see
@@ -679,7 +679,8 @@ the flow. In a route that has authorized the tenant:
 **Decide on a router before anyone connects.** The index is part of the seal. When
 a host without a router adds one later, also `AddTasselliSingleTenantDatabase`, the
 index goes from null to a number: no stored consent can be read any more, and
-nobody can connect.
+nobody can connect. A change of the index given to
+`AddTasselliSingleTenantDatabase` does the same.
 
 The background pass and the erasure visit every database of the router. A Google
 revocation compares only consents of one database, so it also ends the access of

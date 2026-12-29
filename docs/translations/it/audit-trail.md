@@ -506,7 +506,8 @@ Un host senza un `ITenantDatabaseRouter` registrato, oppure con
 bisogno del prefisso, mantiene le sue partizioni senza prefisso e non esegue la
 protezione del database, con due eccezioni che falliscono con
 `Audit.InvalidPartition`. Una partizione della grammatica delle aziende che
-nomina un indice diverso da 0 (`s1.c-acme`) fallisce, così un host con un
+nomina un indice diverso da quello del database (0, o l'indice dato a
+`AddTasselliSingleTenantDatabase`), come `s1.c-acme`, fallisce, così un host con un
 database per tenant che ha dimenticato di registrare il suo catalogo fallisce
 alla prima scrittura. Fallisce anche una partizione che inizia con il prefisso
 ma non rispetta la grammatica delle aziende (`s1.archive`, `s0.legacy`): nomina
@@ -1511,7 +1512,7 @@ AuditChainPage? page = await chains.ListAsync(query, cancellationToken);
 | --- | --- |
 | `SealedSequence` | L'ultima sequenza sigillata; 0 prima del primo sigillo, null senza una testa: nessun sealer ha ancora preso la chain, o la testa è andata persa |
 | `Waiting` | Le voci in attesa del sigillo, quelle che il sealer prenderà |
-| `CheckpointSequence`, `CheckpointAt` | L'ultimo checkpoint e quando è stato firmato; null se non ce n'è uno |
+| `CheckpointSequence`, `CheckpointAt`, `CheckpointKeyId` | L'ultimo checkpoint, quando è stato firmato e l'id della chiave che lo ha firmato; null se non ce n'è uno |
 | `UncoveredSince` | Quando è stata sigillata la prima voce dopo quel checkpoint; null quando il checkpoint copre ogni sigillo |
 
 Quando `Waiting` è 0 e `UncoveredSince` è null, niente aspetta nella coda della
@@ -1521,6 +1522,26 @@ circa un'ora è normale. In una chain chiusa `Waiting` non scende mai: nessun se
 la prende più. L'elenco trova una chain dalla sua testa o dalla sua coda: una che ha
 perso la testa e non ha niente in attesa non compare. La verifica di quella chain
 scopre la perdita.
+
+`TotalAsync` dà lo stato di un intero database senza le pagine:
+
+```csharp
+AuditChainTotals? totals = await chains.TotalAsync(
+    AuditStream.Records,
+    databaseIndex: 0,
+    cancellationToken
+);
+```
+
+| Valore | Significato |
+| --- | --- |
+| `Waiting` | Le voci in attesa del sigillo, in ogni chain dell'elenco |
+| `WaitingSince` | Quando è stata registrata la più vecchia; null quando niente aspetta |
+| `UncoveredSince` | Il primo `UncoveredSince` delle chain; null quando i checkpoint coprono ogni sigillo |
+
+Una voce in attesa in una chain chiusa conta per sempre, anche in `WaitingSince`:
+trova la sua chain nell'elenco. La coda viene letta prima dei sigilli, quindi una voce
+sigillata nel frattempo può contare in tutti e due, mai in nessuno dei due.
 
 - **Mostralo solo agli operatori.** Gli id nominano le partizioni di ogni tenant.
   Tasselli non mappa nessuna route per l'elenco e non controlla permessi, e
@@ -1536,8 +1557,9 @@ scopre la perdita.
   per uno senza tabelle di audit e per uno stream `Access` che nessuna sorgente
   registrata di Tasselli contiene.
 - **Costo.** Una pagina legge una volta tutta la coda, con la voce e il sigillo di
-  ogni riga, come fa ogni passata del sealer. Chiedila una volta al minuto, non a
-  ogni richiesta.
+  ogni riga, come fa ogni passata del sealer. I totali la leggono due volte, e per
+  ogni chain cercano l'ultimo checkpoint e il primo sigillo successivo. Chiedili una
+  volta al minuto, non a ogni richiesta.
 - **Row-level security.** L'elenco viene letto come applicazione. Con una policy per
   un solo tenant è quindi corto o vuoto, e nessun errore lo segnala. Passa una
   `contextFactory` che si connette con il ruolo `audit_status` dello script in

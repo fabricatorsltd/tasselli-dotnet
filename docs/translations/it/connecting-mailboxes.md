@@ -696,7 +696,7 @@ del flusso. In una route che ha autorizzato il tenant:
 
 - passa l'indice del router come `DatabaseIndex` della richiesta e a
   `FindAsync`. Con qualsiasi router, anche `AddTasselliSingleTenantDatabase`,
-  l'indice non è mai null; con quest'ultimo è `0`;
+  l'indice non è mai null; con quest'ultimo è `0`, o l'indice che gli hai dato;
 - nel completamento, apri il database di `consent.DatabaseIndex` e ricontrolla
   l'appartenenza. `SaveAsync` rifiuta il context di un altro database;
 - nell'authority, cerca solo nel database indicato (vedi
@@ -705,7 +705,8 @@ del flusso. In una route che ha autorizzato il tenant:
 **Decidi se usare un router prima che qualcuno si colleghi.** L'indice fa parte del
 sigillo. Se un host senza router ne aggiunge uno in seguito, anche
 `AddTasselliSingleTenantDatabase`, l'indice passa da null a un numero: nessun
-consenso salvato si legge più e nessuno può collegare una casella.
+consenso salvato si legge più e nessuno può collegare una casella. Succede lo stesso
+se cambia l'indice dato a `AddTasselliSingleTenantDatabase`.
 
 Il passaggio in background e la cancellazione visitano tutti i database del
 router. Una revoca Google confronta solo i consensi di un database, quindi chiude

@@ -17,8 +17,17 @@
   them needs a migration.
 - Start refuses a calendar provider with the client id of a mailbox provider, or of the
   same Google Cloud project as one, in the same process.
+- `AddTasselliSingleTenantDatabase` has an overload with the index of the database,
+  for a process that opens one database out of several. The audit trail then accepts
+  the company partitions of that index only. It throws when a router is already
+  registered.
+- `AuditChainView` has `CheckpointKeyId`, the id of the key that signed the last
+  checkpoint, and `IAuditChainReader.TotalAsync` answers the entries that wait, the
+  oldest of them and the oldest seal without a checkpoint in one database.
+- Breaking: a host that implements `IAuditChainReader`, such as in its tests, must add
+  `TotalAsync`.
 
-A host that registers none of this sees no change.
+A host that uses none of this sees no change.
 
 ## 0.40.0 (2026-12-29)
 

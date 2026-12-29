@@ -39,8 +39,28 @@ its own factory:
 
 Features register this router themselves when none is registered, so a host that
 passes principal factories calls `AddTasselliSingleTenantDatabase` before the
-features. A call with principal factories after a router is already registered
-throws `InvalidOperationException`.
+features. A call with principal factories or an index after a router is already
+registered throws `InvalidOperationException`.
+
+### One database out of several
+
+A process that opens only one of several databases gives it the index it has in
+the others:
+
+```csharp
+services.AddTasselliSingleTenantDatabase<AppDbContext>(1);
+```
+
+The factories follow the index as before. The one database is index 1 and the
+account database of this process, `IndexOfAsync` answers 1, and the audit trail
+accepts the company partitions of that index (`s1.c-acme`) and refuses the ones of
+any other. Unprefixed partitions go on as with index 0, unless
+`AuditPartitionOptions.PrefixedPartitionsOnly` is set. Call it before the
+features, which otherwise register index 0 themselves.
+
+Every process that opens the database uses the same index, and it does not change
+later: the partitions of the audit trail and the seals of connected mailboxes and
+calendars carry it.
 
 ## A database per tenant
 

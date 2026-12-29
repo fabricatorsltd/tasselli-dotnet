@@ -466,7 +466,8 @@ A host without a registered `ITenantDatabaseRouter`, or with
 `AddTasselliSingleTenantDatabase`, is a single-database host: it needs no
 prefix, keeps its unprefixed partitions and runs no database guard, with two
 exceptions that fail with `Audit.InvalidPartition`. A partition of the company
-grammar naming an index other than 0 (`s1.c-acme`) fails, so a host with a
+grammar naming another index than the one of the database (0, or the index given to
+`AddTasselliSingleTenantDatabase`), such as `s1.c-acme`, fails, so a host with a
 database per tenant that forgot to register its catalog fails on its first
 write. A partition that starts with the prefix but breaks the company grammar
 (`s1.archive`, `s0.legacy`) fails too: it names a database without naming a
@@ -1426,7 +1427,7 @@ AuditChainPage? page = await chains.ListAsync(query, cancellationToken);
 | --- | --- |
 | `SealedSequence` | The last sealed sequence; 0 before the first seal, null without a head: no sealer has taken the chain yet, or its head was lost |
 | `Waiting` | The entries that wait for their seal, the ones the sealer takes next |
-| `CheckpointSequence`, `CheckpointAt` | The last checkpoint and when it was signed; null without one |
+| `CheckpointSequence`, `CheckpointAt`, `CheckpointKeyId` | The last checkpoint, when it was signed and the id of the key that signed it; null without one |
 | `UncoveredSince` | When the first entry after that checkpoint was sealed; null when the checkpoint covers every seal |
 
 When `Waiting` is 0 and `UncoveredSince` is null, nothing waits in the queue of
@@ -1435,6 +1436,26 @@ hour or 10,000 entries by default, so an `UncoveredSince` of up to about an hour
 is normal. In a closed chain `Waiting` never goes down: no sealer takes it again.
 The list finds a chain by its head or its queue: one that lost its head and has
 nothing waiting is missing from it. The verification of that chain finds the loss.
+
+`TotalAsync` answers the state of a whole database without its pages:
+
+```csharp
+AuditChainTotals? totals = await chains.TotalAsync(
+    AuditStream.Records,
+    databaseIndex: 0,
+    cancellationToken
+);
+```
+
+| Value | Meaning |
+| --- | --- |
+| `Waiting` | The entries that wait for their seal, in every chain of the list |
+| `WaitingSince` | When the oldest of them was recorded; null when nothing waits |
+| `UncoveredSince` | The earliest `UncoveredSince` of the chains; null when the checkpoints cover every seal |
+
+An entry that waits in a closed chain counts for ever, also in `WaitingSince`: find
+its chain in the list. The queue is read before the seals, so an entry sealed in
+between can count in both, never in neither.
 
 - **Show it to operators only.** The ids name the partitions of every tenant.
   Tasselli maps no route for the list and checks no permission, and
@@ -1450,7 +1471,9 @@ nothing waiting is missing from it. The verification of that chain finds the los
   one without audit tables, and an `Access` stream that no registered source of
   Tasselli holds.
 - **Cost.** A page reads the whole queue once, with the entry and the seal of each
-  row, as each pass of the sealer does. Ask once a minute, not on every request.
+  row, as each pass of the sealer does. The totals read it twice, and look up the last
+  checkpoint and the first seal after it for every chain. Ask once a minute, not on
+  every request.
 - **Row-level security.** The list is read as the application. With a policy for
   one tenant it is then short or empty, and no error says so. Pass a
   `contextFactory` that connects as the role `audit_status` of the script under
