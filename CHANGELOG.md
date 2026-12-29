@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- A signed-in person can connect their Google or Microsoft 365 calendars by consent, and
+  the application reads them: `AddTasselliCalendarProviders`,
+  `AddTasselliCalendarConsent<TCompletion>`, `ICalendarReader` and an
+  `ICalendarConnectionAuthority` of the host, which also limits the calendars that may be
+  read. No calendar is ever changed. The guide is `connecting-calendars`.
+- Add the packages `Tasselli.Calendars`, `Tasselli.Calendars.Google` and
+  `Tasselli.Calendars.MicrosoftGraph`.
+- `AddTasselliCalendarGrants<TContext>` with `ApplyTasselliCalendarGrants` adds the
+  tables `calendar_grants` and `calendar_revocations`, with erasure and recovery after a
+  restore (`CalendarDisconnected`). Only a host that uses them needs a migration.
+- Start refuses a calendar provider with the client id of a mailbox provider, or of the
+  same Google Cloud project as one, in the same process.
+
+A host that registers none of this sees no change.
+
 ## 0.40.0 (2026-12-29)
 
 - With `AddTasselliTenantDatabases`, `AddTasselliDatabases` takes the list of
