@@ -42,6 +42,7 @@ public sealed class WholeErasureTests
             whole.Erasure.ErasureId,
             report.IncompleteErasures.Single()
         );
+        // The calendar that was created for them waits for nobody.
         Assert.Equal(["grant", "mailbox", "calendar"], await whole.CamAsync());
         whole.World.ProviderIsDown = false;
         if (accept)

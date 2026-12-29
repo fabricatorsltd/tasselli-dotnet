@@ -81,14 +81,20 @@ internal sealed class EfCalendarGrantWriter(
                 nameof(consent)
             );
         }
+        CalendarGrantRecord saved = null!;
         await writer.SaveAsync(
             consent.Grant,
             consent.Account,
             consent.StartedAt,
-            row => row.Capabilities = consent.Grant.Capabilities,
+            row =>
+            {
+                row.Capabilities = consent.Grant.Capabilities;
+                saved = row;
+            },
             context,
             cancellationToken
         );
+        await FollowPersonAsync(saved, context, cancellationToken);
     }
 
     public Task<bool> DisconnectAsync(
@@ -106,4 +112,33 @@ internal sealed class EfCalendarGrantWriter(
         );
 
     public override string ToString() => "[calendar grant writer]";
+
+    // Another person can connect the same account. The calendar goes on with
+    // them, and the erasure of the one before must not take it. The version
+    // stays, or a creation in progress would lose its place.
+    private static async Task FollowPersonAsync(
+        CalendarGrantRecord grant,
+        DbContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            await context
+                .Set<CalendarPublicationRecord>()
+                .AsTracking()
+                .SingleOrDefaultAsync(
+                    row => row.KeyHash == grant.KeyHash,
+                    cancellationToken
+                )
+                is { } row
+            && row.AccountHash == grant.AccountHash
+            && row.SubjectKey != grant.SubjectKey
+        )
+        {
+            row.SubjectKey = grant.SubjectKey!;
+            // By hand for a host that turned the detection of changes off.
+            context.Entry(row).Property(value => value.SubjectKey).IsModified =
+                true;
+        }
+    }
 }

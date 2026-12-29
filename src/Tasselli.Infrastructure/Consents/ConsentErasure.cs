@@ -41,7 +41,11 @@ internal sealed class ConsentErasure<TGrant, TRevocation>(
     public SubjectErasureStage Stage => SubjectErasureStage.Notifications;
 
     public ImmutableArray<string> Stores =>
-        [storage.Names.GrantTable, storage.Names.RevocationTable];
+        [
+            storage.Names.GrantTable,
+            storage.Names.RevocationTable,
+            .. storage.MoreTable is { } more ? [more] : (string[])[],
+        ];
 
     public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
         SubjectErasureContext context,
@@ -114,6 +118,9 @@ internal sealed class ConsentErasure<TGrant, TRevocation>(
                 counts.Waiting,
                 counts.Rerun
             ),
+            .. storage.MoreTable is { } more
+                ? [Report(counts, more, 0, 0, null, counts.Deleted)]
+                : (SubjectErasureStoreReport[])[],
         ];
 
     private SubjectErasureStoreReport Report(
@@ -121,7 +128,8 @@ internal sealed class ConsentErasure<TGrant, TRevocation>(
         string store,
         int redacted,
         int pending,
-        TimeSpan? rerun
+        TimeSpan? rerun,
+        int deleted = 0
     ) =>
         new(
             storage.Names.Store,
@@ -132,8 +140,9 @@ internal sealed class ConsentErasure<TGrant, TRevocation>(
                 : SubjectErasureOutcome.Done
         )
         {
+            Deleted = deleted,
             Redacted = redacted,
-            MatchedBySubjectKey = redacted,
+            MatchedBySubjectKey = redacted + deleted,
             Pending = pending,
             RerunAfter = rerun,
             ErrorCode = counts.Failed
@@ -181,6 +190,15 @@ internal sealed class ConsentErasure<TGrant, TRevocation>(
                 after = key;
             }
         } while (page.Length == Page);
+        // Also of a consent that was disconnected before.
+        await using (DbContext context = await database.Open(cancellationToken))
+        {
+            counts.Deleted += await storage.EraseMoreAsync(
+                context,
+                subject,
+                cancellationToken
+            );
+        }
 
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         counts.Revoked += await pass.RevokeDueAsync(
@@ -317,6 +335,7 @@ internal sealed class ConsentErasure<TGrant, TRevocation>(
         public bool Mapped { get; set; }
         public bool Failed { get; set; }
         public int Ended { get; set; }
+        public int Deleted { get; set; }
         public int Live { get; set; }
         public int Revoked { get; set; }
         public int Waiting { get; set; }

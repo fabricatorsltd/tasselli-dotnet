@@ -9,8 +9,8 @@ namespace Tasselli.Infrastructure.Calendars;
 public static class CalendarGrantModelBuilderExtensions
 {
     /// <summary>
-    /// Maps calendar_grants and calendar_revocations for
-    /// AddTasselliCalendarGrants. No filter, check constraint, SQL default or
+    /// Maps calendar_grants, calendar_revocations and calendar_publications
+    /// for AddTasselliCalendarGrants. No filter, check constraint, SQL default or
     /// foreign key; generate the migration with EF tooling. With a database
     /// for each tenant, map them in the context of every database that holds
     /// calendar connections.
@@ -26,7 +26,8 @@ public static class CalendarGrantModelBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         return builder
             .ApplyConfiguration(new CalendarGrantConfiguration(schema))
-            .ApplyConfiguration(new CalendarRevocationConfiguration(schema));
+            .ApplyConfiguration(new CalendarRevocationConfiguration(schema))
+            .ApplyConfiguration(new CalendarPublicationConfiguration(schema));
     }
 }
 

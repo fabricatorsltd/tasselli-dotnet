@@ -85,7 +85,7 @@ internal sealed class ConsentKey<TGrant, TRevocation>(
         );
         try
         {
-            await context.SaveChangesAsync(cancellationToken);
+            await storage.SaveKeyAsync(context, cancellationToken);
         }
         catch (DbUpdateException)
         {

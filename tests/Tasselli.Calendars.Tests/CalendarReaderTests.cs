@@ -441,6 +441,17 @@ public sealed class CalendarReaderTests
                 Title = "CANARY",
                 Location = "CANARY",
             },
+            new PublishedEvent(
+                "CANARY",
+                "CANARY",
+                CalendarTime.At(Sample.From),
+                CalendarTime.At(Sample.To)
+            )
+            {
+                Description = "CANARY",
+                Location = "CANARY",
+            },
+            new CalendarPublication("CANARY", null, Guid.Empty, "CANARY"),
         ];
 
         Assert.All(values, value =>

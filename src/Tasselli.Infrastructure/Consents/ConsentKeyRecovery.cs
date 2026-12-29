@@ -32,6 +32,7 @@ internal sealed class ConsentKeyRecovery<TGrant, TRevocation>(
     ) =>
         ConsentRecovery<TGrant, TRevocation>.TablesAsync(
             databases.Account,
+            [],
             cancellationToken
         );
 

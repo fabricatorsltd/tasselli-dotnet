@@ -1,4 +1,6 @@
+using System.Collections.Immutable;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -21,6 +23,70 @@ internal sealed class CalendarGrantStorage()
     )
 {
     public static CalendarGrantStorage Instance { get; } = new();
+
+    // The calendars that Tasselli created.
+    public override ImmutableArray<Type> MoreRecords =>
+        [typeof(CalendarPublicationRecord)];
+
+    public override string MoreTable => CalendarPublicationConfiguration.Table;
+
+    public override Task<int> EraseMoreAsync(
+        DbContext context,
+        string subject,
+        CancellationToken cancellationToken
+    ) =>
+        context
+            .Set<CalendarPublicationRecord>()
+            .Where(row => row.SubjectKey == subject)
+            .ExecuteDeleteAsync(cancellationToken);
+
+    public override Task<long> DeleteMoreAsync(
+        RecoveryContext recovery,
+        DbContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        DbSet<CalendarPublicationRecord> rows =
+            context.Set<CalendarPublicationRecord>();
+        return RecoveryWork.PagesAsync(
+            recovery,
+            token => rows.LongCountAsync(token),
+            (size, token) =>
+                rows.OrderBy(row => row.KeyHash)
+                    .Select(row => row.KeyHash)
+                    .Take(size)
+                    .ToArrayAsync(token),
+            (keys, token) =>
+                rows.Where(row => keys.Contains(row.KeyHash))
+                    .ExecuteDeleteAsync(token),
+            cancellationToken
+        );
+    }
+
+    // Nothing matches the account hashes of another key, and a row is written
+    // only under a key that is stored: what is there now is of a lost one. The
+    // key goes first, so a node that comes second deletes nothing.
+    public override Task SaveKeyAsync(
+        DbContext context,
+        CancellationToken cancellationToken
+    ) =>
+        context
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(async () =>
+            {
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(
+                        cancellationToken
+                    );
+                await context.SaveChangesAsync(
+                    acceptAllChangesOnSuccess: false,
+                    cancellationToken
+                );
+                await context
+                    .Set<CalendarPublicationRecord>()
+                    .ExecuteDeleteAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            });
 
     public override TimeSpan? RenewIdleAfter(IServiceProvider services) =>
         services

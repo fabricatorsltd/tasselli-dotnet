@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
 using Microsoft.EntityFrameworkCore;
@@ -53,6 +54,12 @@ internal abstract class ConsentStorage<TGrant, TRevocation>(
     public ConsentSeal Seal { get; } = seal;
     public ConsentRevocationLog Log { get; } = new(names.Word, revocations);
 
+    // What a feature keeps beside its consents: nothing, unless it says so.
+    // Everything it keeps is in the databases of the consents, by the person
+    // who gave one.
+    public virtual ImmutableArray<Type> MoreRecords => [];
+    public virtual string? MoreTable => null;
+
     // How long a consent goes unused before the pass renews it; null for never.
     public abstract TimeSpan? RenewIdleAfter(IServiceProvider services);
 
@@ -70,6 +77,28 @@ internal abstract class ConsentStorage<TGrant, TRevocation>(
 
     // The connection of an event that tells of a disconnect of this feature.
     public abstract string? Disconnected(RecoveryEvent item);
+
+    // Deletes what is kept of the person, after their consents ended.
+    public virtual Task<int> EraseMoreAsync(
+        DbContext context,
+        string subject,
+        CancellationToken cancellationToken
+    ) => Task.FromResult(0);
+
+    // Deletes all of it from a copy; the count for the report.
+    public virtual Task<long> DeleteMoreAsync(
+        RecoveryContext recovery,
+        DbContext context,
+        CancellationToken cancellationToken
+    ) => Task.FromResult(0L);
+
+    // Saves the first key of the account hashes that context tracks. What an
+    // earlier, lost key left can go in the same transaction. A DbUpdateException
+    // says that another node was first.
+    public virtual Task SaveKeyAsync(
+        DbContext context,
+        CancellationToken cancellationToken
+    ) => context.SaveChangesAsync(cancellationToken);
 
     // In a scope of its own, so that a try of the execution strategy meets no
     // state of the one before it.
@@ -94,7 +123,10 @@ internal abstract class ConsentStorage<TGrant, TRevocation>(
 
     public bool IsMapped(DbContext context) =>
         context.Model.FindEntityType(typeof(TGrant)) is not null
-        && context.Model.FindEntityType(typeof(TRevocation)) is not null;
+        && context.Model.FindEntityType(typeof(TRevocation)) is not null
+        && MoreRecords.All(type =>
+            context.Model.FindEntityType(type) is not null
+        );
 
     // Reads the model only; no connection is opened. The databases of a router
     // are looked at when the pass opens them.

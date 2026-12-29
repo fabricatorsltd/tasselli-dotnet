@@ -88,7 +88,11 @@ public sealed class CalendarGrantStoreTests
         await using (DbContext context = calendars.CreateDbContext())
         {
             Assert.Equal(
-                ["calendar_grants", "calendar_revocations"],
+                [
+                    "calendar_grants",
+                    "calendar_publications",
+                    "calendar_revocations",
+                ],
                 Tables(context.Model)
             );
         }
@@ -227,7 +231,7 @@ public sealed class CalendarGrantStoreTests
             ),
         ];
         Assert.Contains(
-            "tasselli.calendar-grants calendar_grants calendar_revocations",
+            "tasselli.calendar-grants calendar_grants calendar_revocations calendar_publications",
             names
         );
         Assert.Equal(mail ? 2 : 1, names.Length);

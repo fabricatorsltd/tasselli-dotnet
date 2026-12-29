@@ -9,8 +9,9 @@ namespace Tasselli.Infrastructure.Consents;
 // The consents after a restore. In Production the ones that the
 // history names end as at a disconnect, each with its row for the pass, which
 // revokes it after the start. All others stay, and without a history that is
-// every one of them: nothing is written then, only counted. A copy deletes
-// both tables without a call to a provider and without opening a seal,
+// every one of them: nothing is written then, only counted. What a feature
+// keeps beside its consents stays too, as at a disconnect. A copy deletes all
+// the tables without a call to a provider and without opening a seal,
 // because a row that stayed would let a test host end the consents of
 // production.
 internal sealed class ConsentRecovery<TGrant, TRevocation>(
@@ -32,7 +33,7 @@ internal sealed class ConsentRecovery<TGrant, TRevocation>(
 
     public ValueTask<string[]> TablesAsync(
         CancellationToken cancellationToken
-    ) => TablesAsync(databases.Account, cancellationToken);
+    ) => TablesAsync(databases.Account, storage.MoreRecords, cancellationToken);
 
     public async Task<RecoveryStepResult> RunAsync(
         RecoveryContext context,
@@ -46,16 +47,19 @@ internal sealed class ConsentRecovery<TGrant, TRevocation>(
             : await EndAsync(context, database, rows, cancellationToken);
     }
 
-    // Both steps of the consents work on the two tables.
+    // Both steps of the consents work on the two tables, and this one on what
+    // the feature keeps beside them.
     internal static async ValueTask<string[]> TablesAsync(
         ConsentDatabase database,
+        ImmutableArray<Type> more,
         CancellationToken cancellationToken
     )
     {
         await using DbContext context = await database.Open(cancellationToken);
         return
         [
-            .. new[] { typeof(TGrant), typeof(TRevocation) }
+            .. more.Prepend(typeof(TRevocation))
+                .Prepend(typeof(TGrant))
                 .Select(type =>
                     context
                         .Model.FindEntityType(type)
@@ -267,12 +271,17 @@ internal sealed class ConsentRecovery<TGrant, TRevocation>(
     }
 
     // The key of the account hashes goes last, so that no row stays without it.
-    private static async Task<RecoveryStepResult> DeleteAsync(
+    private async Task<RecoveryStepResult> DeleteAsync(
         RecoveryContext context,
         DbContext rows,
         CancellationToken cancellationToken
     )
     {
+        long more = await storage.DeleteMoreAsync(
+            context,
+            rows,
+            cancellationToken
+        );
         DbSet<TRevocation> waiting = rows.Set<TRevocation>();
         long revocations = await RecoveryWork.PagesAsync(
             context,
@@ -302,8 +311,13 @@ internal sealed class ConsentRecovery<TGrant, TRevocation>(
         );
         return RecoveryWork.Result(
             context,
-            ("deleted", deleted),
-            ("deleted revocations", revocations)
+            [
+                ("deleted", deleted),
+                ("deleted revocations", revocations),
+                .. storage.MoreRecords.IsEmpty
+                    ? ((string, long)[])[]
+                    : [("deleted " + storage.MoreTable, more)],
+            ]
         );
     }
 

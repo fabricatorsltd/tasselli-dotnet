@@ -605,6 +605,10 @@ internal sealed class WholeHost : IAsyncDisposable
                 "calendar revocation",
                 await work.Set<CalendarRevocationRecord>().AnyAsync()
             ),
+            (
+                "calendar publication",
+                await work.Set<CalendarPublicationRecord>().AnyAsync()
+            ),
         ];
         return [.. tables.Where(table => table.Waits).Select(x => x.Name)];
     }
@@ -652,6 +656,11 @@ internal sealed class WholeHost : IAsyncDisposable
                     .AnyAsync(row => row.SubjectKey == key)
                     || await work.Set<CalendarRevocationRecord>()
                         .AnyAsync(row => row.SubjectKey == key)
+            ),
+            (
+                "calendar publication",
+                await work.Set<CalendarPublicationRecord>()
+                    .AnyAsync(row => row.SubjectKey == key)
             ),
         ];
         return [.. rows.Where(row => row.Exists).Select(row => row.Name)];
@@ -1240,7 +1249,9 @@ internal sealed class WholeHost : IAsyncDisposable
                 id
             );
             const CalendarCapability all =
-                CalendarCapability.Read | CalendarCapability.ListCalendars;
+                CalendarCapability.Read
+                | CalendarCapability.ListCalendars
+                | CalendarCapability.Publish;
             await using DbContext work = Work();
             await services
                 .GetRequiredService<ICalendarGrantWriter>()
@@ -1279,6 +1290,15 @@ internal sealed class WholeHost : IAsyncDisposable
                     work
                 );
             await work.SaveChangesAsync();
+            ICalendarPublicationStore created =
+                services.GetRequiredService<ICalendarPublicationStore>();
+            Assert.True(
+                await created.TryCompleteAsync(
+                    (await created.TryReserveAsync(id, 0, id, null, default))!,
+                    "created-" + id,
+                    default
+                )
+            );
         }
     }
 

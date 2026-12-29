@@ -29,7 +29,9 @@ public interface ICalendarGrantWriter
     /// pass revokes it: Google then ends the access of the whole project to
     /// that account, unless another calendar connection of this database still
     /// uses it. Microsoft cannot revoke one consent, so there it stays in force
-    /// until the person or an administrator removes it. A token that can never
+    /// until the person or an administrator removes it. The calendar that
+    /// Tasselli created stays with the person, and the same account finds it
+    /// again when it connects. A token that can never
     /// be read is not revoked, and ICalendarGrantObserver receives
     /// RevocationAbandoned with this context.
     /// </summary>

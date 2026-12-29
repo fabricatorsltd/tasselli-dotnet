@@ -166,6 +166,7 @@ public sealed class RecoveryTablesTests
                 "tasselli.calendar-grants.keys/calendar_grants",
                 "tasselli.calendar-grants.keys/calendar_revocations",
                 "tasselli.calendar-grants/calendar_grants",
+                "tasselli.calendar-grants/calendar_publications",
                 "tasselli.calendar-grants/calendar_revocations",
                 "tasselli.challenges/authentication_challenges",
                 "tasselli.decoys/security_decoy_registry",

@@ -60,7 +60,15 @@ public sealed class WholeRecoveryTests
             new() { Keys = whole.Keys, Generation = null }
         );
         Assert.Equal(
-            ["account", "grant", "mail", "notification", "mailbox", "calendar"],
+            [
+                "account",
+                "grant",
+                "mail",
+                "notification",
+                "mailbox",
+                "calendar",
+                "calendar publication",
+            ],
             await whole.CamAsync()
         );
         await host.StartAsync();
@@ -224,7 +232,15 @@ public sealed class WholeRecoveryTests
         clock.Waiting = null;
         // The erasure has run, and everybody is still there.
         Assert.Equal(
-            ["account", "grant", "mail", "notification", "mailbox", "calendar"],
+            [
+                "account",
+                "grant",
+                "mail",
+                "notification",
+                "mailbox",
+                "calendar",
+                "calendar publication",
+            ],
             await whole.CamAsync()
         );
 
@@ -260,6 +276,7 @@ public sealed class WholeRecoveryTests
                 "mailbox",
                 "mailbox revocation",
                 "calendar",
+                "calendar publication",
             ],
             await whole.WaitingAsync()
         );

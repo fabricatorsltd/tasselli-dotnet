@@ -27,10 +27,10 @@ public static class CalendarGrantRegistration
 {
     /// <summary>
     /// Stores the consents of connected calendars with EF Core: registers
-    /// ICalendarGrantStore, ICalendarGrantWriter, a hosted pass that every five
-    /// minutes revokes the consents of disconnected calendars and renews those
-    /// nobody uses, and a subject erasure participant named
-    /// tasselli.calendar-grants. Apply ApplyTasselliCalendarGrants to TContext
+    /// ICalendarGrantStore, ICalendarGrantWriter, ICalendarPublicationStore,
+    /// a hosted pass that every five minutes revokes the consents of
+    /// disconnected calendars and renews those nobody uses, and a subject
+    /// erasure participant named tasselli.calendar-grants. Apply ApplyTasselliCalendarGrants to TContext
     /// and generate your migration. With an ITenantDatabaseRouter it works on
     /// every database of the router, and each connection has to name its index.
     /// Start fails without AddTasselliCalendarProviders, an ISecretProtector,
@@ -84,6 +84,10 @@ public static class CalendarGrantRegistration
         >(CalendarGrantStorage.Instance);
         services.TryAddSingleton<ICalendarGrantStore, EfCalendarGrantStore>();
         services.TryAddSingleton<ICalendarGrantWriter, EfCalendarGrantWriter>();
+        services.TryAddSingleton<
+            ICalendarPublicationStore,
+            EfCalendarPublicationStore
+        >();
         return services;
     }
 }

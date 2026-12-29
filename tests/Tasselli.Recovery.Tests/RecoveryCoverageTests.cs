@@ -95,6 +95,7 @@ public sealed partial class RecoveryCoverageTests
         ["MailboxRevocationRecord"] = "tasselli.mailbox-grants",
         ["CalendarGrantRecord"] = "tasselli.calendar-grants",
         ["CalendarRevocationRecord"] = "tasselli.calendar-grants",
+        ["CalendarPublicationRecord"] = "tasselli.calendar-grants",
         ["MailDeliveryLogRecord"] = Log,
         ["MailPreviewRecord"] =
             "What a sent mail looked like; nothing sends from it, and it expires.",
