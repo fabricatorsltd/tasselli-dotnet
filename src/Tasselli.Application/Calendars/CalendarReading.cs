@@ -9,10 +9,10 @@ namespace Tasselli.Application.Calendars;
 public interface ICalendarReader
 {
     /// <summary>
-    /// The calendars the provider lists for the account, except the ones the
-    /// person may only see as free or busy and those that cannot be
-    /// understood. A calendar that others share can be listed and refused when
-    /// it is read. Needs CalendarCapability.ListCalendars.
+    /// The calendars the provider lists for the account, except those that
+    /// cannot be understood and, at Google, those the person may only see as
+    /// free or busy. A calendar that others share can be listed and refused
+    /// when it is read. Needs CalendarCapability.ListCalendars.
     /// </summary>
     Task<ImmutableArray<CalendarInfo>> ListCalendarsAsync(
         string connectionId,

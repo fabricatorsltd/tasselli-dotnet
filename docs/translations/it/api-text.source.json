@@ -4770,7 +4770,7 @@
   "The authority of the host or the provider refused.",
   "The calendars CalendarCapability.Read may read, by exact id. A consent opens every calendar of the account, so this is the only limit. Empty or unset means none, EveryCalendar all.",
   "The calendars a signed-in person is about to connect: those of their own account, to read only. Build it on the server, after the host has checked that the person may connect this connection. ReturnPath is a path of this site without a query. Capabilities is CalendarCapability.Read and ListCalendars together; nothing else is accepted.",
-  "The calendars the provider lists for the account, except the ones the person may only see as free or busy and those that cannot be understood. A calendar that others share can be listed and refused when it is read. Needs CalendarCapability.ListCalendars.",
+  "The calendars the provider lists for the account, except those that cannot be understood and, at Google, those the person may only see as free or busy. A calendar that others share can be listed and refused when it is read. Needs CalendarCapability.ListCalendars.",
   "The connected account of a person, as the host's authority resolved it: a snapshot of the server, not proof supplied by an API caller.",
   "The connection of the request.",
   "The connection to read.",
