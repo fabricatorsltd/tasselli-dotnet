@@ -1,7 +1,7 @@
 # RFC 0028: Files through the BFF
 
 - Status: Accepted
-- Target version: Not scheduled
+- Target version: 0.40.0
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/57
 - Tracking issue: [#63](https://github.com/fabricatorsltd/tasselli-dotnet/issues/63)

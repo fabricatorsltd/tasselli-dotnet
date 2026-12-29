@@ -1,0 +1,5 @@
+{
+  "title": "Applicare le stesse regole a ogni app",
+  "summary": "Usa convenzioni per i sorgenti, analizzatori e verifiche con consumer dei pacchetti.",
+  "group": "Estensibilità"
+}

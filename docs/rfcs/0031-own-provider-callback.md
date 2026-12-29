@@ -1,7 +1,7 @@
 # RFC 0031: An own return address for each sign-in provider
 
 - Status: Accepted
-- Target version: Not scheduled
+- Target version: 0.40.0
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/60
 - Tracking issue: [#65](https://github.com/fabricatorsltd/tasselli-dotnet/issues/65)

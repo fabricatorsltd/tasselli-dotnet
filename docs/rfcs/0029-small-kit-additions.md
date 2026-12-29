@@ -1,7 +1,7 @@
 # RFC 0029: Seven small Kit additions
 
 - Status: Accepted
-- Target version: Not scheduled
+- Target version: 0.40.0
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/59
 - Tracking issue: [#64](https://github.com/fabricatorsltd/tasselli-dotnet/issues/64)

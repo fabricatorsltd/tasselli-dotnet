@@ -1,0 +1,5 @@
+{
+  "title": "Firmare le chiamate tra i tuoi servizi",
+  "summary": "Permetti a un servizio interno di controllare chi lo chiama, per quale persona e quale account, con file di chiavi che cambiano senza riavvio.",
+  "group": "Sicurezza"
+}

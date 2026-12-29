@@ -1,7 +1,7 @@
 # RFC 0032: Audit verification in the background
 
-- Status: Accepted
-- Target version: Not scheduled
+- Status: Implemented
+- Target version: 0.40.0
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/66
 - Tracking issue: [#67](https://github.com/fabricatorsltd/tasselli-dotnet/issues/67)

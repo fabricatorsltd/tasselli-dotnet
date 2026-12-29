@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "tasselli-dotnet",
   "title": "Tasselli",
-  "version": "0.39.2",
+  "version": "0.40.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -683,7 +683,7 @@
     {
       "id": "reading-mailboxes",
       "title": "Read a connected mailbox",
-      "summary": "Read the folders of an IMAP mailbox without changing them and import its messages into your database, with restarts, failures and limits.",
+      "summary": "Read the folders of a Microsoft 365 or IMAP mailbox without changing them and import its messages into your database, with restarts, failures and limits.",
       "group": "Integrations",
       "kind": "guide",
       "status": "released",

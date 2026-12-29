@@ -1,0 +1,5 @@
+{
+  "title": "Tenere separati i dati di ogni tenant",
+  "summary": "Scegli tra un database con una colonna del tenant e un database per tenant, e determina correttamente il tenant di una richiesta, di un job e di un messaggio.",
+  "group": "Contratti applicativi"
+}

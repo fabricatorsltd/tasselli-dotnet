@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.40.0 (non rilasciata)
+## 0.40.0 (2026-12-29)
 
 - Con `AddTasselliTenantDatabases`, `AddTasselliDatabases` prende l'elenco dei
   tenant dall'ultima lettura del catalogo, è Degraded finché il catalogo non si
@@ -278,17 +278,17 @@
   mostrarlo al posto giusto. Senza, la risposta resta com'è (RFC 0029).
 - Aggiunge `ExternalProviderDefinition.UseOwnCallback`, opt-in: un provider di
   `AddTasselliExternalProviders` risponde su un indirizzo di ritorno proprio, che
-  `ExternalLoginBridge.CallbackPathFor` restituisce, e una risposta che arriva su un altro
-  indirizzo è rifiutata prima di usare il suo codice. Usala per ogni definizione nuova,
-  soprattutto per quelle fornite da altri. Per un provider in uso, registra l'indirizzo
-  proprio, attiva l'opzione e poi rimuovi l'indirizzo condiviso presso il provider: finché
-  non lo fai, la protezione non c'è. Un sito sul Kit SvelteKit richiede la versione del Kit
-  che ha `oidcOwnCallback`, montato prima di attivare l'opzione, e un altro BFF deve
-  inoltrare il nuovo percorso. Una definizione che non imposta l'opzione mantiene il suo
-  indirizzo e il suo fingerprint. Per ogni host che chiama
-  `UseTasselliExternalLoginCallbacks`, una richiesta a `/auth/external/return/` seguito da
-  64 caratteri esadecimali minuscoli ora riceve il rifiuto della callback, mentre prima
-  rispondeva l'host, di solito con 404 (RFC 0031).
+  `ExternalLoginBridge.CallbackPathFor` restituisce, e una risposta che arriva su un
+  altro indirizzo è rifiutata prima di usare il suo codice. Usala per ogni definizione
+  nuova, soprattutto per quelle fornite da altri. Per un provider in uso, registra
+  l'indirizzo proprio, attiva l'opzione e poi rimuovi l'indirizzo condiviso presso il
+  provider: finché non lo fai, la protezione non c'è. Un sito sul Kit SvelteKit richiede
+  il Kit 0.10.0, con `oidcOwnCallback` montato prima di attivare l'opzione, e un altro
+  BFF deve inoltrare il nuovo percorso. Una definizione che non imposta l'opzione
+  mantiene il suo indirizzo e il suo fingerprint. Per ogni host che chiama
+  `UseTasselliExternalLoginCallbacks`, una richiesta a `/auth/external/return/` seguito
+  da 64 caratteri esadecimali minuscoli ora riceve il rifiuto della callback, mentre
+  prima rispondeva l'host, di solito con 404 (RFC 0031).
 - Corretto il `redirect_uri` di un provider OAuth 2 dietro `UseTasselliOidcBff` con un
   `PublicPathBase`, in un host che non chiama `UseAuthentication` dopo. All'indirizzo
   mancava il path base, quindi non era quello che la guida dice di registrare. Se hai
@@ -865,6 +865,9 @@
 - Le iscrizioni webhook create nello stesso momento in uno scope aspettano un momento prima
   di essere ritentate: `Webhooks.Conflict` è più raro, anche per le chiamate che ripetono la
   stessa chiave di richiesta.
+- `Tasselli.Documentation` risolve e controlla un link il cui testo continua sulla riga
+  successiva; prima la pagina conservava `doc:` come indirizzo. Note di aggiornamento: un
+  bundle con un link sbagliato di questo tipo ora viene rifiutato.
 
 ## 0.39.2 (2026-12-24)
 

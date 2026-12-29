@@ -1,0 +1,5 @@
+{
+  "title": "Lasciare che gli amministratori disegnino i workflow",
+  "summary": "Disegna a runtime stati e transizioni di ticket e attività: chi può spostare, condizioni, testi, effetti, trigger, bozze, route, audit e aggiornamento.",
+  "group": "Contratti applicativi"
+}

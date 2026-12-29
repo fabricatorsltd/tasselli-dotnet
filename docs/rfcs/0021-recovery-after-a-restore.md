@@ -1,7 +1,7 @@
 # RFC 0021: Recovery after a restore
 
-- Status: Accepted
-- Target version: Not scheduled
+- Status: Implemented
+- Target version: 0.40.0
 - Created: 2026-12-23
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/53
 - Tracking issue: [#69](https://github.com/fabricatorsltd/tasselli-dotnet/issues/69)

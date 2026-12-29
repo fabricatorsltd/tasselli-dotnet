@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.40.0 (unreleased)
+## 0.40.0 (2026-12-29)
 
 - With `AddTasselliTenantDatabases`, `AddTasselliDatabases` takes the list of
   tenants from the last read of the catalog, is Degraded while the catalog cannot
@@ -260,8 +260,8 @@
   address is refused before its code is used. Use it for every new definition, above all
   for those that somebody else supplies. For a provider in use, register the own address,
   turn the option on and then remove the shared address at the provider: until you do, the
-  protection is not there. A site on the SvelteKit Kit needs the Kit release that has
-  `oidcOwnCallback`, mounted before the option is turned on, and another BFF has to forward
+  protection is not there. A site on the SvelteKit Kit needs Kit 0.10.0, with
+  `oidcOwnCallback` mounted before the option is turned on, and another BFF has to forward
   the new path. A definition that does not set the option keeps its address and its
   fingerprint. For every host that calls `UseTasselliExternalLoginCallbacks`, a request to
   `/auth/external/return/` and 64 lowercase hexadecimal characters now gets the refusal of
@@ -779,6 +779,9 @@
 - Webhook subscriptions created at the same moment in one scope wait a moment before they
   are tried again, so `Webhooks.Conflict` is rarer, also for calls that repeat one request
   key.
+- `Tasselli.Documentation` resolves and checks a link whose text goes on to the next line;
+  before, the page kept `doc:` as its address. Upgrade notes: a bundle with a wrong link of
+  this kind is now refused.
 
 ## 0.39.2 (2026-12-24)
 

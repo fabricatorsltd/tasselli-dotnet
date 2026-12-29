@@ -511,27 +511,27 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.39.2, )"
+          "Tasselli.Kernel": "[0.40.0, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.2, )"
+          "Tasselli.Application": "[0.40.0, )"
         }
       },
       "tasselli.auditing.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Auditing": "[0.39.2, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )"
+          "Tasselli.Auditing": "[0.40.0, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.40.0, )"
         }
       },
       "tasselli.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.2, )",
+          "Tasselli.Application": "[0.40.0, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )"
         }
       },
@@ -539,10 +539,10 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
-          "Tasselli.Application": "[0.39.2, )",
-          "Tasselli.Caching.FusionCache": "[0.39.2, )",
-          "Tasselli.Kernel": "[0.39.2, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )",
+          "Tasselli.Application": "[0.40.0, )",
+          "Tasselli.Caching.FusionCache": "[0.40.0, )",
+          "Tasselli.Kernel": "[0.40.0, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.40.0, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )",
           "libsodium": "[1.0.22, )"
         }
@@ -553,23 +553,23 @@
       "tasselli.security.dataprotection": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.39.2, )"
+          "Tasselli.Application": "[0.40.0, )"
         }
       },
       "tasselli.tenancy.catalog.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Application": "[0.39.2, )",
-          "Tasselli.Auditing.EntityFrameworkCore": "[0.39.2, )",
-          "Tasselli.Tenancy.EntityFrameworkCore": "[0.39.2, )"
+          "Tasselli.Application": "[0.40.0, )",
+          "Tasselli.Auditing.EntityFrameworkCore": "[0.40.0, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.40.0, )"
         }
       },
       "tasselli.tenancy.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
-          "Tasselli.Application": "[0.39.2, )"
+          "Tasselli.Application": "[0.40.0, )"
         }
       },
       "tasselli.testing": {

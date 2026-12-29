@@ -1,7 +1,7 @@
 # RFC 0020: Reading connected mailboxes
 
-- Status: Accepted
-- Target version: Not scheduled
+- Status: Implemented
+- Target version: 0.40.0
 - Created: 2026-12-22
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/51
 - Tracking issue: [#68](https://github.com/fabricatorsltd/tasselli-dotnet/issues/68)

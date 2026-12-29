@@ -1,7 +1,7 @@
 # RFC 0025: Signed calls between services
 
-- Status: Accepted
-- Target version: Not scheduled
+- Status: Implemented
+- Target version: 0.40.0
 - Created: 2026-12-25
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/54
 - Tracking issue: [#73](https://github.com/fabricatorsltd/tasselli-dotnet/issues/73)
@@ -221,7 +221,7 @@ must read it before a caller relies on it.
 
 ## Reference-level explanation
 
-Implemented, but not released. Line references are to `main` at `0e540dbc`.
+Implemented in 0.40.0. Line references are to `main` at `0e540dbc`.
 
 ### The signature
 

@@ -1,7 +1,7 @@
 # RFC 0024: Test the connection of a sign-in provider
 
 - Status: Accepted
-- Target version: Not scheduled
+- Target version: 0.40.0
 - Created: 2026-12-24
 - Discussion: None yet
 - Tracking issue: [#55](https://github.com/fabricatorsltd/tasselli-dotnet/issues/55)

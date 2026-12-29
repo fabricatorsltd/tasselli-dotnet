@@ -1,7 +1,7 @@
 # RFC 0022: Mailboxes connected by consent
 
-- Status: Accepted
-- Target version: Not scheduled
+- Status: Implemented
+- Target version: 0.40.0
 - Created: 2026-12-24
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/70
 - Tracking issue: [#71](https://github.com/fabricatorsltd/tasselli-dotnet/issues/71)

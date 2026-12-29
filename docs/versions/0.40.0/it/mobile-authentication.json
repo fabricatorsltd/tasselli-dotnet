@@ -1,0 +1,5 @@
+{
+  "title": "Autenticazione per browser e Capacitor",
+  "summary": "Configura accesso, richieste protette, rinnovo atomico, revoca e associazioni native.",
+  "group": "Sicurezza"
+}

@@ -102,18 +102,18 @@ Proposed until a change accepts it.
 | [0014](0014-inbound-webhook-verification.md) | Inbound webhook verification | Implemented | 0.37.0 |
 | [0015](0015-webhook-delivery-control.md) | Webhook delivery control | Implemented | 0.38.0 |
 | [0016](0016-argon2id-libsodium.md) | Argon2id through libsodium | Implemented | 0.38.0 |
-| [0017](0017-tenant-isolation.md) | Tenant isolation | Accepted | Not scheduled |
+| [0017](0017-tenant-isolation.md) | Tenant isolation | Implemented | 0.40.0 |
 | [0018](0018-framework-free-kit-core.md) | A framework-free core for the Kit | Proposed | Not scheduled |
 | [0019](0019-mail-for-many-mailboxes.md) | Mail for many mailboxes | Implemented | 0.39.0 |
-| [0020](0020-reading-mailboxes.md) | Reading connected mailboxes | Accepted | Not scheduled |
-| [0021](0021-recovery-after-a-restore.md) | Recovery after a restore | Accepted | Not scheduled |
-| [0022](0022-mailboxes-connected-by-consent.md) | Mailboxes connected by consent | Accepted | Not scheduled |
-| [0023](0023-workflows.md) | Workflows drawn at run time | Accepted | Not scheduled |
-| [0024](0024-provider-connection-test.md) | Test the connection of a sign-in provider | Accepted | Not scheduled |
-| [0025](0025-signed-service-calls.md) | Signed calls between services | Accepted | Not scheduled |
-| [0026](0026-audit-status-webhook-groups-queued-traces.md) | Audit status, webhook groups and queued traces | Accepted | Not scheduled |
-| [0027](0027-look-at-a-registration.md) | Look at a registration before the sign-up | Accepted | Not scheduled |
-| [0028](0028-files-through-the-bff.md) | Files through the BFF | Accepted | Not scheduled |
-| [0029](0029-small-kit-additions.md) | Seven small Kit additions | Accepted | Not scheduled |
-| [0031](0031-own-provider-callback.md) | An own return address for each sign-in provider | Accepted | Not scheduled |
-| [0032](0032-audit-verification-in-the-background.md) | Audit verification in the background | Accepted | Not scheduled |
+| [0020](0020-reading-mailboxes.md) | Reading connected mailboxes | Implemented | 0.40.0 |
+| [0021](0021-recovery-after-a-restore.md) | Recovery after a restore | Implemented | 0.40.0 |
+| [0022](0022-mailboxes-connected-by-consent.md) | Mailboxes connected by consent | Implemented | 0.40.0 |
+| [0023](0023-workflows.md) | Workflows drawn at run time | Accepted | 0.40.0 |
+| [0024](0024-provider-connection-test.md) | Test the connection of a sign-in provider | Accepted | 0.40.0 |
+| [0025](0025-signed-service-calls.md) | Signed calls between services | Implemented | 0.40.0 |
+| [0026](0026-audit-status-webhook-groups-queued-traces.md) | Audit status, webhook groups and queued traces | Implemented | 0.40.0 |
+| [0027](0027-look-at-a-registration.md) | Look at a registration before the sign-up | Accepted | 0.40.0 |
+| [0028](0028-files-through-the-bff.md) | Files through the BFF | Accepted | 0.40.0 |
+| [0029](0029-small-kit-additions.md) | Seven small Kit additions | Accepted | 0.40.0 |
+| [0031](0031-own-provider-callback.md) | An own return address for each sign-in provider | Accepted | 0.40.0 |
+| [0032](0032-audit-verification-in-the-background.md) | Audit verification in the background | Implemented | 0.40.0 |

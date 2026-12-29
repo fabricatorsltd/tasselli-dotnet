@@ -1,7 +1,7 @@
 # RFC 0023: Workflows drawn at run time
 
 - Status: Accepted
-- Target version: Not scheduled
+- Target version: 0.40.0
 - Created: 2026-12-24
 - Discussion: None yet
 - Tracking issue: [#72](https://github.com/fabricatorsltd/tasselli-dotnet/issues/72)
