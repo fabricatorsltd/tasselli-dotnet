@@ -1,8 +1,10 @@
+using System.Diagnostics.Metrics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Logging;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Secrets;
@@ -107,6 +109,72 @@ public sealed class MailboxStoredFormTests
                 )
                 .Length
         );
+    }
+
+    // Hosts filter and count by these.
+    [Fact]
+    public void The_log_and_the_counter_keep_their_names()
+    {
+        using var loggers = new Loggers();
+        MailboxGrantStorage storage = MailboxGrantStorage.Instance;
+        List<string> counted = [];
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, listening) =>
+        {
+            if (instrument.Name == "tasselli.mail.mailbox.revocations")
+            {
+                listening.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, _, tags, _) =>
+            {
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    lock (counted)
+                    {
+                        counted.Add($"{tag.Key}={tag.Value}");
+                    }
+                }
+            }
+        );
+        listener.Start();
+        var error = new TimeoutException();
+        ILogger logger = storage.Logger(loggers, "Pass");
+
+        storage.Log.Unreadable(logger, "stored-form");
+        storage.Log.Abandoned(logger, "stored-form");
+        storage.Log.RevocationFailed(logger, error);
+        storage.Log.KeyMissing(logger, 3, error);
+        storage.Log.RenewalFailed(logger, "Throttled");
+        storage.Log.ErasureFailed(logger, 3, error);
+        storage.Log.ErasureFailed(logger, error);
+        storage.Log.NotMapped(logger, 3);
+        storage.Log.PassFailed(logger, error);
+
+        Assert.Equal(
+            ["Tasselli.Infrastructure.Mailing.MailboxGrantPass"],
+            loggers.Categories
+        );
+        Assert.Equal(
+            [
+                "The token of a mailbox consent at provider stored-form cannot be read, so it was not revoked and may still be in force there.",
+                "A mailbox consent at provider stored-form could not be revoked and may still be in force there.",
+                "The revocation of a mailbox consent failed with TimeoutException; it is tried again.",
+                "The key of the mailbox account hashes of database 3 is not available: TimeoutException.",
+                "The renewal of an unused mailbox consent failed with Throttled; it is tried again in an hour, then less often, without another warning.",
+                "The erasure of mailbox grants in database 3 failed with TimeoutException; rerun the erasure with the same ErasureId.",
+                "The erasure of a mailbox grant failed with TimeoutException; it is tried again at the next run.",
+                "Database 3 does not map the mailbox grants; it is skipped.",
+                "The pass over the mailbox grants failed with TimeoutException.",
+            ],
+            loggers.Lines
+        );
+        lock (counted)
+        {
+            Assert.Contains("provider=stored-form", counted);
+            Assert.Contains("outcome=abandoned", counted);
+        }
     }
 
     [Theory]
@@ -306,5 +374,34 @@ public sealed class MailboxStoredFormTests
         public long? FinishedUtcTicks { get; set; }
         public long Version { get; set; }
         public string? ProtectedPayload { get; set; }
+    }
+
+    private sealed class Loggers : ILoggerFactory, ILogger
+    {
+        public List<string> Categories { get; } = [];
+        public List<string> Lines { get; } = [];
+
+        public ILogger CreateLogger(string categoryName)
+        {
+            Categories.Add(categoryName);
+            return this;
+        }
+
+        public void AddProvider(ILoggerProvider provider) { }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        ) => Lines.Add(formatter(state, exception));
+
+        public void Dispose() { }
     }
 }

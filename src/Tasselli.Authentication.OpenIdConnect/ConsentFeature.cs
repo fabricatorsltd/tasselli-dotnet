@@ -22,6 +22,10 @@ internal abstract class ConsentFeature(
     // The public flow, which names the log category.
     public abstract Type Flow { get; }
 
+    // What the finish answers. A property, not a key: hosts name the two by
+    // different JSON policies.
+    public abstract object Answer(string outcome);
+
     public abstract void LogFailed(
         ILogger logger,
         string providerId,

@@ -64,6 +64,8 @@ internal sealed partial class MailboxConsentFeature()
 
     public override Type Flow => typeof(MailboxConsentFlow);
 
+    public override object Answer(string outcome) => new { mailbox = outcome };
+
     public override ImmutableArray<string> Scopes(
         OidcProvider provider,
         MailboxConsentState state

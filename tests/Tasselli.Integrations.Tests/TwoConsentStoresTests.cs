@@ -105,6 +105,15 @@ public sealed class TwoConsentStoresTests
             )
         );
 
+        // The two payloads differ in shape too, so the scopes are compared.
+        Assert.Equal(
+            ("mailbox-grants", "notebook-grants"),
+            (
+                MailboxGrantSeal.Grant(Id, null).Authority,
+                Notebooks.Seal.Grant(Id, null).Authority
+            )
+        );
+
         await using (TwoContext context = host.CreateDbContext())
         {
             Assert.True(

@@ -125,7 +125,8 @@ internal static class ConsentProviderRegistration
     }
 
     // The scheme, the callback, the client secret and the revocation all go by
-    // the id.
+    // the id. A client or a project that two features may not share is for the
+    // feature to refuse: at some providers a revocation ends the consents of both.
     private static bool AreApartFromOthers(
         ConsentNames names,
         ConsentProviders consents,

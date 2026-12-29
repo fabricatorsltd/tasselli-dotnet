@@ -47,6 +47,8 @@ internal sealed partial class CalendarConsentFeature()
 
     public override Type Flow => typeof(CalendarConsentFlow);
 
+    public override object Answer(string outcome) => new { calendar = outcome };
+
     public override ImmutableArray<string> Scopes(
         OidcProvider provider,
         CalendarConsentState state

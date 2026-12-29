@@ -142,8 +142,7 @@ public sealed class TwoConsentFlowsTests
         );
     }
 
-    // First as the browser sends it, then under the name of the other, which
-    // the purpose of its protector refuses.
+    // First as the browser sends it, then under the name of the other.
     [Theory]
     [InlineData("mailbox", "notebook")]
     [InlineData("notebook", "mailbox")]
@@ -555,6 +554,9 @@ public sealed class TwoConsentFlowsTests
         public static NotebookFeature Instance { get; } = new();
 
         public override Type Flow => typeof(NotebookFeature);
+
+        public override object Answer(string outcome) =>
+            new { notebook = outcome };
 
         public override ImmutableArray<string> Scopes(
             OidcProvider provider,

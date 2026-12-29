@@ -153,7 +153,7 @@ internal sealed class ConsentFlow<TState, TGrant>
         }
         _feature.Metrics.Flow(provider, outcome);
         await http.Response.WriteAsJsonAsync(
-            new Dictionary<string, string> { [_names.Word] = outcome },
+            _feature.Answer(outcome),
             CancellationToken.None
         );
     }
