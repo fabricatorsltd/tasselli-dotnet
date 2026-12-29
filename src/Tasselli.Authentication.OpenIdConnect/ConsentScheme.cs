@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
@@ -7,57 +8,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
-using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.OpenIdConnect;
-using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Authentication.OpenIdConnect;
-
-// One flow, as it travels in the state of the handler and then in the cookie
-// of the finish. Both are encrypted; nothing of it is read from a query.
-internal sealed record MailboxConsentState(
-    Guid Id,
-    string Secret,
-    string ProviderId,
-    string Origin,
-    string ConnectionId,
-    short? DatabaseIndex,
-    long ConnectionRevision,
-    MailCapability Capabilities,
-    bool LargeMessages,
-    string Authority,
-    Guid UserId,
-    string Session,
-    string Nonce,
-    string ReturnPath,
-    DateTimeOffset StartedAt
-)
-{
-    private const string Property = "tasselli.mailbox";
-
-    // Null for the mailbox of the account.
-    public string? SharedMailbox { get; init; }
-
-    public override string ToString() => "[mailbox consent state]";
-
-    internal AuthenticationSubject Subject() => new(Authority, UserId);
-
-    internal void Write(AuthenticationProperties properties) =>
-        properties.Items[Property] = JsonSerializer.Serialize(this);
-
-    internal static MailboxConsentState? Read(
-        AuthenticationProperties properties
-    ) =>
-        properties.Items.TryGetValue(Property, out string? value)
-        && value is not null
-            ? JsonSerializer.Deserialize<MailboxConsentState>(value)
-            : null;
-}
 
 // The handler of ASP.NET for the redirect, PKCE, the state and its cookie. It
 // logs nothing: its messages carry the query of the callback and the text of a
 // provider's error, which can hold a code or an address.
-internal sealed class MailboxConsentHandler(
+internal sealed class ConsentHandler(
     IOptionsMonitor<OpenIdConnectOptions> options,
     HtmlEncoder html,
     UrlEncoder url
@@ -65,10 +23,11 @@ internal sealed class MailboxConsentHandler(
 {
     private static readonly object StateKey = new();
 
-    // The flow of this browser: null until the cookie of the state was found,
-    // also when the state itself was genuine.
-    internal static MailboxConsentState? Bound(HttpContext http) =>
-        http.Items[StateKey] as MailboxConsentState;
+    // What the flow of this browser wrote, for the feature of the scheme to
+    // read: null until the cookie of the state was found, also when the state
+    // itself was genuine.
+    internal static AuthenticationProperties? Bound(HttpContext http) =>
+        http.Items[StateKey] as AuthenticationProperties;
 
     protected override bool ValidateCorrelationId(
         AuthenticationProperties properties
@@ -78,35 +37,31 @@ internal sealed class MailboxConsentHandler(
         {
             return false;
         }
-        Context.Items[StateKey] = MailboxConsentState.Read(properties);
+        Context.Items[StateKey] = properties;
         return true;
     }
 }
 
-internal static class MailboxConsentScheme
+// The scheme of one provider of a feature: what it reads and writes has the
+// names of the feature.
+internal sealed class ConsentScheme<TState, TGrant>(
+    ConsentFeature<TState, TGrant> feature,
+    OidcProvider provider
+)
+    where TState : ConsentState
+    where TGrant : class, IConsentGrant
 {
-    internal const string LoginHint = "login_hint";
-
-    // The longest a person can stay at the provider. The handler only lets
-    // its cookie expire, so the callback compares the time as well.
-    internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
-
-    private const string MicrosoftIssuer = "https://login.microsoftonline.com/";
-    private const string MicrosoftVersion = "/v2.0";
+    private readonly ConsentNames _names = feature.Names;
 
     // The rules of a sign-in, for the tokens too, except what redeems the
     // code: the callback stops before it.
-    internal static void Configure(
-        OpenIdConnectOptions options,
-        OidcProvider provider
-    )
+    internal void Configure(OpenIdConnectOptions options)
     {
         OidcRegistration.Configure(options, provider);
-        options.SignInScheme = MailboxConsentRegistration.BlockedScheme;
-        options.SignOutScheme = MailboxConsentRegistration.BlockedScheme;
-        options.RemoteAuthenticationTimeout = Lifetime;
-        // No other site under the same domain can set this cookie.
-        options.CorrelationCookie.Name = "__Host-tasselli.mailbox.";
+        options.SignInScheme = _names.BlockedScheme;
+        options.SignOutScheme = _names.BlockedScheme;
+        options.RemoteAuthenticationTimeout = ConsentRules.Lifetime;
+        options.CorrelationCookie.Name = _names.StateCookie;
         options.CorrelationCookie.SecurePolicy = CookieSecurePolicy.Always;
         // The nonce is in the state, so the handler writes no cookie for it.
         options.ProtocolValidator.RequireNonce = false;
@@ -115,17 +70,17 @@ internal static class MailboxConsentScheme
         {
             OnRedirectToIdentityProvider = context =>
             {
-                Redirect(context, provider);
+                Redirect(context);
                 return Task.CompletedTask;
             },
             OnMessageReceived = context =>
             {
-                Receive(context, provider);
+                Receive(context);
                 return Task.CompletedTask;
             },
             OnAuthorizationCodeReceived = context =>
             {
-                Keep(context, provider);
+                Keep(context);
                 return Task.CompletedTask;
             },
             OnAccessDenied = context =>
@@ -136,59 +91,34 @@ internal static class MailboxConsentScheme
                 string? issuer = context.HttpContext.Request.Query["iss"];
                 return ReturnAsync(
                     context.HttpContext,
-                    provider,
-                    issuer is null || IsIssuer(provider, issuer)
-                        ? MailboxConsentOutcomes.Denied
-                        : MailboxConsentOutcomes.Failed
+                    issuer is null || ConsentRules.IsIssuer(provider, issuer)
+                        ? ConsentOutcomes.Denied
+                        : ConsentOutcomes.Failed
                 );
             },
             OnRemoteFailure = context =>
             {
                 context.HandleResponse();
-                return ReturnAsync(
-                    context.HttpContext,
-                    provider,
-                    MailboxConsentOutcomes.Failed
-                );
+                return ReturnAsync(context.HttpContext, ConsentOutcomes.Failed);
             },
         };
     }
 
-    internal static string Callback(
-        MailboxConsentState state,
-        OidcProvider provider
-    ) =>
-        new Uri(
-            new Uri(state.Origin),
-            provider.PublicPathBase + provider.CallbackPath
-        ).AbsoluteUri;
-
-    internal static InvalidOperationException Rejected() =>
-        new("Authentication.ExternalRejected");
-
-    private static void Redirect(RedirectContext context, OidcProvider provider)
+    private void Redirect(RedirectContext context)
     {
-        MailboxConsentState state = MailboxConsentState.Read(context.Properties)
-            ?? throw Rejected();
+        TState state = ConsentRules.Read<TState>(_names, context.Properties)
+            ?? throw ConsentRules.Rejected();
         OpenIdConnectMessage message = context.ProtocolMessage;
-        message.RedirectUri = Callback(state, provider);
+        message.RedirectUri = ConsentRules.Callback(state, provider);
         message.Nonce = state.Nonce;
-        message.Scope = string.Join(
-            ' ',
-            MailboxScopes.For(
-                provider.Profile,
-                state.Capabilities,
-                state.LargeMessages,
-                state.SharedMailbox is not null
-            )
-        );
+        message.Scope = string.Join(' ', feature.Scopes(provider, state));
         // The person always chooses the account.
         message.Prompt = "select_account";
         // Microsoft does not accept a hint beside the account chooser.
         if (provider.Profile == OidcProviderProfile.Google)
         {
             message.LoginHint = context.Properties.GetParameter<string>(
-                LoginHint
+                ConsentRules.LoginHint
             );
             // Google gives a refresh token only for offline access, and to a
             // person who agreed before only when asked to.
@@ -197,10 +127,7 @@ internal static class MailboxConsentScheme
         }
     }
 
-    private static void Receive(
-        MessageReceivedContext context,
-        OidcProvider provider
-    )
+    private void Receive(MessageReceivedContext context)
     {
         OidcLoginBridge.ValidateCallback(context.HttpContext, provider);
         IQueryCollection query = context.HttpContext.Request.Query;
@@ -216,16 +143,13 @@ internal static class MailboxConsentScheme
             || context.ProtocolMessage.AccessToken is not null
         )
         {
-            throw Rejected();
+            throw ConsentRules.Rejected();
         }
     }
 
     // The code is not used here: ASP.NET runs the callback before it sets the
     // user of the request, so the finish decides who may use it.
-    private static void Keep(
-        AuthorizationCodeReceivedContext context,
-        OidcProvider provider
-    )
+    private void Keep(AuthorizationCodeReceivedContext context)
     {
         HttpContext http = context.HttpContext;
         IServiceProvider services = http.RequestServices;
@@ -233,47 +157,38 @@ internal static class MailboxConsentScheme
             .GetRequiredService<TimeProvider>()
             .GetUtcNow();
         if (
-            MailboxConsentHandler.Bound(http) is not { } state
+            Bound(http) is not { } state
             || state.ProviderId != provider.Id
             || state.Origin
                 != OidcLoginBridge.PublicOrigin(http, provider).AbsoluteUri
-            || now - state.StartedAt >= Lifetime
-            || !IsIssuer(provider, http.Request.Query["iss"])
+            || now - state.StartedAt >= ConsentRules.Lifetime
+            || !ConsentRules.IsIssuer(provider, http.Request.Query["iss"])
             || context.ProtocolMessage.Code is not { Length: > 0 } code
             || context.TokenEndpointRequest?.GetParameter("code_verifier")
                 is not { Length: > 0 } verifier
         )
         {
-            throw Rejected();
+            throw ConsentRules.Rejected();
         }
         services
-            .GetRequiredService<MailboxConsentCookie>()
+            .GetRequiredService<ConsentCookie<TState>>()
             .Write(http, new(state, code, verifier, now));
         context.HandleResponse();
-        http.Response.Redirect(Location(state, MailboxConsentOutcomes.Finish));
+        http.Response.Redirect(Location(state, ConsentOutcomes.Finish));
     }
 
-    private static Task ReturnAsync(
-        HttpContext http,
-        OidcProvider provider,
-        string outcome
-    )
+    private Task ReturnAsync(HttpContext http, string outcome)
     {
-        if (MailboxConsentHandler.Bound(http) is not { } state)
+        if (Bound(http) is not { } state)
         {
             // Not the browser that began: nothing of the flow is shown.
-            MailboxConsentTelemetry.Count(
-                provider.Id,
-                MailboxConsentOutcomes.Rejected
-            );
+            feature.Metrics.Flow(provider.Id, ConsentOutcomes.Rejected);
             return OidcLoginBridge.FailAsync(http);
         }
-        MailboxConsentTelemetry.Count(provider.Id, outcome);
-        if (outcome == MailboxConsentOutcomes.Failed)
+        feature.Metrics.Flow(provider.Id, outcome);
+        if (outcome == ConsentOutcomes.Failed)
         {
-            MailboxConsentTelemetry.Failed(
-                http.RequestServices,
-                provider.Id,
+            new ConsentStep(feature, http.RequestServices, provider.Id).Failed(
                 "callback",
                 Rfc7009Client.ErrorCode(http.Request.Query["error"])
                     ?? "invalid"
@@ -283,9 +198,76 @@ internal static class MailboxConsentScheme
         return Task.CompletedTask;
     }
 
+    // The return path has no query of its own.
+    private string Location(TState state, string outcome) =>
+        OidcReturnPaths.ToLocation(state.ReturnPath)
+        + "?"
+        + _names.Word
+        + "="
+        + outcome;
+
+    private TState? Bound(HttpContext http) =>
+        ConsentHandler.Bound(http) is { } properties
+            ? ConsentRules.Read<TState>(_names, properties)
+            : null;
+}
+
+// The rules that need no feature.
+internal static class ConsentRules
+{
+    internal const string LoginHint = "login_hint";
+
+    // The longest a person can stay at the provider. The handler only lets
+    // its cookie expire, so the callback compares the time as well.
+    internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
+
+    private const string MicrosoftIssuer = "https://login.microsoftonline.com/";
+    private const string MicrosoftVersion = "/v2.0";
+
+    internal static void Write<TState>(
+        ConsentNames names,
+        AuthenticationProperties properties,
+        TState state
+    )
+        where TState : ConsentState =>
+        properties.Items[names.StateProperty] = JsonSerializer.Serialize(state);
+
+    internal static TState? Read<TState>(
+        ConsentNames names,
+        AuthenticationProperties properties
+    )
+        where TState : ConsentState =>
+        properties.Items.TryGetValue(names.StateProperty, out string? value)
+        && value is not null
+            ? JsonSerializer.Deserialize<TState>(value)
+            : null;
+
+    internal static string Callback(
+        ConsentState state,
+        OidcProvider provider
+    ) =>
+        new Uri(
+            new Uri(state.Origin),
+            provider.PublicPathBase + provider.CallbackPath
+        ).AbsoluteUri;
+
+    internal static InvalidOperationException Rejected() =>
+        new("Authentication.ExternalRejected");
+
+    internal static string? Claim(ClaimsPrincipal principal, string type)
+    {
+        Claim[] claims = [.. principal.FindAll(type)];
+        return claims.Length switch
+        {
+            0 => null,
+            1 => claims[0].Value,
+            _ => throw Rejected(),
+        };
+    }
+
     // RFC 9207. Google names the issuer in every answer with a code; Microsoft
     // does not, and one it sends has to be right all the same.
-    private static bool IsIssuer(OidcProvider provider, string? issuer) =>
+    internal static bool IsIssuer(OidcProvider provider, string? issuer) =>
         provider.Profile == OidcProviderProfile.Google
             ? issuer == OidcIssuers.Google
             : issuer is null
@@ -304,8 +286,4 @@ internal static class MailboxConsentScheme
                     && MailboxTokenEndpoint.IsDirectory(
                         issuer[MicrosoftIssuer.Length..^MicrosoftVersion.Length]
                     );
-
-    // The return path has no query of its own.
-    private static string Location(MailboxConsentState state, string outcome) =>
-        OidcReturnPaths.ToLocation(state.ReturnPath) + "?mailbox=" + outcome;
 }

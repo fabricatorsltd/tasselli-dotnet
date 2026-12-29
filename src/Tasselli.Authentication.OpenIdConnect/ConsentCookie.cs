@@ -3,30 +3,32 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Tasselli.Application.Security.OpenIdConnect;
 
 namespace Tasselli.Authentication.OpenIdConnect;
 
 // A code nobody has used yet, with what the finish needs to use it.
-internal sealed record MailboxConsentReturn(
-    MailboxConsentState State,
+internal sealed record ConsentReturn<TState>(
+    TState State,
     string Code,
     string Verifier,
     DateTimeOffset ReturnedAt
 )
+    where TState : ConsentState
 {
-    public override string ToString() => "[mailbox consent return]";
+    public override string ToString() => "[consent return]";
 }
 
 // Keeps the code between the callback and the finish, in several cookies when
-// it is too large for one. One flow for each browser: a second tab that comes
-// back replaces the first.
-internal sealed class MailboxConsentCookie(
+// it is too large for one. One flow for each browser and feature: a
+// second tab that comes back replaces the first.
+internal sealed class ConsentCookie<TState>(
+    ConsentNames names,
     IDataProtectionProvider protection,
     TimeProvider clock
 )
+    where TState : ConsentState
 {
-    internal const string Name = "__Host-tasselli.mailbox-finish";
-
     private const int MaximumLength = 24 * 1024;
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
@@ -36,25 +38,25 @@ internal sealed class MailboxConsentCookie(
         ThrowForPartialCookies = false,
     };
     private readonly IDataProtector _protector = protection.CreateProtector(
-        "Tasselli.MailboxConsent.Finish",
+        names.FinishPurpose,
         "v1"
     );
 
-    internal void Write(HttpContext http, MailboxConsentReturn value) =>
+    internal void Write(HttpContext http, ConsentReturn<TState> value) =>
         _cookies.AppendResponseCookie(
             http,
-            Name,
+            names.FinishCookie,
             _protector.Protect(JsonSerializer.Serialize(value)),
             Options(value.ReturnedAt + Lifetime)
         );
 
-    internal static bool IsPresent(HttpContext http) =>
-        http.Request.Cookies.ContainsKey(Name);
+    internal bool IsPresent(HttpContext http) =>
+        http.Request.Cookies.ContainsKey(names.FinishCookie);
 
     // Null when it is damaged, incomplete or too old.
-    internal MailboxConsentReturn? Read(HttpContext http)
+    internal ConsentReturn<TState>? Read(HttpContext http)
     {
-        string? value = _cookies.GetRequestCookie(http, Name);
+        string? value = _cookies.GetRequestCookie(http, names.FinishCookie);
         if (value is null || value.Length > MaximumLength)
         {
             return null;
@@ -62,7 +64,7 @@ internal sealed class MailboxConsentCookie(
         try
         {
             return
-                JsonSerializer.Deserialize<MailboxConsentReturn>(
+                JsonSerializer.Deserialize<ConsentReturn<TState>>(
                     _protector.Unprotect(value)
                 )
                     is { } returned
@@ -82,7 +84,7 @@ internal sealed class MailboxConsentCookie(
     }
 
     internal void Delete(HttpContext http) =>
-        _cookies.DeleteCookie(http, Name, Options(null));
+        _cookies.DeleteCookie(http, names.FinishCookie, Options(null));
 
     // As the continuation cookie of a sign-in: the callback is a navigation
     // that began at the provider.

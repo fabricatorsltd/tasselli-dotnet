@@ -11,7 +11,8 @@ namespace Tasselli.Authentication.OpenIdConnect;
 
 // The fixed providers AddTasselliOidc registered, for the revocation.
 internal sealed record FixedRevocationProviders(
-    ImmutableArray<OidcProvider> Providers
+    ImmutableArray<OidcProvider> Providers,
+    ConsentNames? Consent = null
 );
 
 // Once per provider and hour, per process: the signal for a provider that

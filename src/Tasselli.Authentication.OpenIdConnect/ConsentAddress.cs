@@ -1,11 +1,15 @@
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.OpenIdConnect;
 
 namespace Tasselli.Authentication.OpenIdConnect;
 
-// The address of a Microsoft mailbox. The email claim of the ID token is
+// The address of the account at its provider: a label, not proof. Google puts it
+// in the ID token. For Microsoft the email claim of the ID token is
 // changeable and not guaranteed, so Graph is asked once, for this alone.
-internal static class MailboxProfile
+internal static class ConsentAddress
 {
     internal static readonly Uri Endpoint = new(
         "https://graph.microsoft.com/v1.0/me?$select=id,mail"
@@ -13,11 +17,51 @@ internal static class MailboxProfile
 
     private const int MaximumBody = 16 * 1024;
 
+    // The status is 200 for Google, and null when Microsoft did not answer.
+    internal static async Task<(
+        int? Status,
+        string? Address
+    )> FindAsync<TState>(
+        ConsentAgreement<TState> agreement,
+        CancellationToken cancellationToken
+    )
+        where TState : ConsentState
+    {
+        if (agreement.Provider.Profile == OidcProviderProfile.Google)
+        {
+            return (200, Verified(agreement.Principal));
+        }
+        try
+        {
+            return await MicrosoftAsync(
+                agreement.Services.GetRequiredService<FixedRevocationTransport>(),
+                agreement.RevealAccessToken(),
+                agreement.Account.Subject,
+                cancellationToken
+            );
+        }
+        catch (Exception error)
+            when (error is HttpRequestException or OperationCanceledException
+                && !cancellationToken.IsCancellationRequested
+            )
+        {
+            return (null, null);
+        }
+    }
+
+    private static string? Verified(ClaimsPrincipal principal) =>
+        bool.TryParse(
+            ConsentRules.Claim(principal, "email_verified"),
+            out bool verified
+        ) && verified
+            ? ConsentRules.Claim(principal, "email")
+            : null;
+
     // The status of the answer and its address. The address is null when the
     // answer is not about objectId, empty when it names none: whoever connects
     // a shared mailbox may have none. The client is pinned to the endpoint and
     // follows no redirect.
-    internal static async Task<(int Status, string? Address)> AddressAsync(
+    private static async Task<(int Status, string? Address)> MicrosoftAsync(
         FixedRevocationTransport transport,
         string accessToken,
         string objectId,
