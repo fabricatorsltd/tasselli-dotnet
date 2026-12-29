@@ -444,7 +444,7 @@ minuscole distinte. Non viene inviata al provider. La stessa chiave è lo stesso
 | Campo | Limiti |
 | --- | --- |
 | `Title` | Da 1 a 1.024 caratteri su una riga |
-| `Description` | Testo semplice, al massimo 8.192 caratteri |
+| `Description` | Testo semplice, al massimo 8.192 caratteri. Google conta `&` come cinque e `<` o `>` come quattro, e taglia ciò che supera |
 | `Location` | Al massimo 1.024 caratteri su una riga |
 | `Start`, `End` | Due istanti, scritti a secondi interi, o due giorni interi; a non più di 366 giorni fra loro. `End` è escluso: per un giorno intero è almeno il giorno dopo |
 | `Availability` | `Busy` di default; `Unknown` è rifiutato |
@@ -485,9 +485,10 @@ né ricorrenze: pubblica ogni occorrenza con la sua chiave.
 - Un host che legge anche deve lasciare questo calendario fuori dalla scelta, in base
   all'id restituito, o rilegge i propri eventi.
 
-Google consente 600 chiamate al minuto per persona, e può limitare scritture ravvicinate
-sullo stesso calendario. Un evento nuovo costa due chiamate. Ricevi `Throttled`, con
-`RetryAfter` quando c'è.
+Google consente 600 chiamate al minuto per persona, e limita le scritture ravvicinate
+sullo stesso calendario: nella nostra prova circa 45 in 20 secondi erano troppe, e poi è
+stata rifiutata anche la cancellazione del calendario. Un evento nuovo costa due chiamate
+con Google e quattro con Microsoft. Ricevi `Throttled`, con `RetryAfter` quando c'è.
 
 ## Quando una chiamata fallisce
 
@@ -644,7 +645,10 @@ possiede l'applicazione. La lettura ha coperto 240 giorni di ogni calendario del
 con serie, giorni interi, eventi privati e rifiutati, e più di una pagina di eventi con
 Microsoft.
 
-TODO-TRIAL: la pubblicazione con account veri.
+La pubblicazione è stata provata con gli stessi due account: un calendario è stato creato e
+cancellato, e gli eventi sono stati scritti, cambiati, trasformati in giorni interi, rimossi
+e riscritti. Quattro put della stessa chiave nello stesso momento hanno sempre lasciato un
+solo evento. Con Microsoft alcune di queste put hanno risposto `Conflict`.
 
 Non ancora provato. Prova questi casi nel tuo tenant e nel tuo progetto:
 
@@ -654,4 +658,5 @@ Non ancora provato. Prova questi casi nel tuo tenant e nel tuo progetto:
 - un permesso che la persona toglie nella pagina di Google;
 - una finestra Google con più di una pagina di eventi;
 - la verifica della tua applicazione presso Google, e account esterni alla tua
-  organizzazione.
+  organizzazione;
+- un evento che la persona sposta, copia o a cui aggiunge ospiti in Outlook.

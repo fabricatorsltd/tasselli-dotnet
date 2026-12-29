@@ -435,7 +435,7 @@ is not sent to the provider. The same key is the same event.
 | Field | Limits |
 | --- | --- |
 | `Title` | 1 to 1,024 characters on one line |
-| `Description` | Plain text, at most 8,192 characters |
+| `Description` | Plain text, at most 8,192 characters. Google counts `&` as five and `<` or `>` as four, and cuts what goes beyond |
 | `Location` | At most 1,024 characters on one line |
 | `Start`, `End` | Both moments, written in whole seconds, or both whole days; at most 366 days apart. `End` is not included: for a whole day it is at least the day after |
 | `Availability` | `Busy` by default; `Unknown` is refused |
@@ -475,9 +475,10 @@ reminders and no recurrence: publish each occurrence with its own key.
 - A host that also reads should leave this calendar out of the choice, by the returned id,
   or it reads its own events back.
 
-Google allows 600 calls a minute for a person, and can limit writes to one calendar that
-follow each other quickly. A new event takes two calls. You get `Throttled`, with
-`RetryAfter` when it is set.
+Google allows 600 calls a minute for a person, and limits writes to one calendar that
+follow each other quickly: about 45 in 20 seconds were too many in our trial, and then the
+deletion of the calendar was refused too. A new event takes two calls at Google and four
+at Microsoft. You get `Throttled`, with `RetryAfter` when it is set.
 
 ## When a call fails
 
@@ -624,7 +625,10 @@ organization that owns the application. The read covered 240 days of every calen
 list, with series, whole days, private and declined events, and more than one page of
 events at Microsoft.
 
-TODO-TRIAL: publishing with real accounts.
+Publishing was tried with the same two accounts: a calendar was created and deleted, and
+events were written, changed, turned into whole days, removed and written again. Four puts
+of one key at the same time always left one event. At Microsoft some of those puts answered
+`Conflict`.
 
 Not tried yet. Try these in your own tenant and project:
 
@@ -633,4 +637,5 @@ Not tried yet. Try these in your own tenant and project:
   `Calendars.Read`, so it may be listed and then refused when read;
 - a permission that the person leaves out on the page of Google;
 - a Google window with more than one page of events;
-- the verification of your application at Google, and accounts outside your organization.
+- the verification of your application at Google, and accounts outside your organization;
+- an event that the person moves, copies or adds guests to in Outlook.
