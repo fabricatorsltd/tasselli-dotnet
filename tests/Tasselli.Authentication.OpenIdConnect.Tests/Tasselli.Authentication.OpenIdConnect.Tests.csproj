@@ -19,6 +19,7 @@
   </ItemGroup>
   <!-- Helpers that need no Tasselli project, shared as source. -->
   <ItemGroup>
+    <Compile Include="../Tasselli.Testing/MemoryCalendarGrants.cs" Link="Shared/MemoryCalendarGrants.cs" />
     <Compile Include="../Tasselli.Testing/MemoryMailboxGrants.cs" Link="Shared/MemoryMailboxGrants.cs" />
     <Compile Include="../Tasselli.Testing/Notebooks.cs" Link="Shared/Notebooks.cs" />
     <Compile Include="../Tasselli.Testing/PostgresFactAttribute.cs" Link="Shared/PostgresFactAttribute.cs" />
