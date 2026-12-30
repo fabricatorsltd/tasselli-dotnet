@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -15,6 +16,9 @@ namespace Tasselli.Authentication;
 // write at the version it was judged at, and a lost write is judged again.
 public sealed partial class StrongAuthenticationService
 {
+    // The approvals of one account the app finds without a scan.
+    private const int MaximumPending = 3;
+
     // The browser's step-up begin. actionChallengeId names an RFC 0001 action
     // of this subject and session, accountChange an RFC 0010 account change;
     // not both. The new approval is the browser's only current one. requester
@@ -94,10 +98,9 @@ public sealed partial class StrongAuthenticationService
                 requester,
                 cancellationToken
             );
-        await RefuseReplacedApprovalAsync(
-            await PointAsync(approval, cancellationToken),
-            cancellationToken
-        );
+        string? replaced = await PointAsync(approval, cancellationToken);
+        await RefuseReplacedApprovalAsync(replaced, cancellationToken);
+        await ListApprovalAsync(approval, replaced, cancellationToken);
         DeviceKeyApprovalTelemetry.Requested(purpose);
         return started;
     }
@@ -141,8 +144,9 @@ public sealed partial class StrongAuthenticationService
     // The login flow's begin for a continuation of a verified primary. The
     // approval is current only once the caller has reserved the continuation's
     // attempt with its id (LoginContinuation.ChallengeId); it then hands the
-    // id that reservation replaced to RefuseReplacedApprovalAsync. notAfter is
-    // the continuation's expiry, requester as at a step-up.
+    // id that reservation replaced to RefuseReplacedApprovalAsync and the row
+    // to ListApprovalAsync. notAfter is the continuation's expiry, requester
+    // as at a step-up.
     internal async Task<DeviceKeyApprovalStarted> BeginDeviceKeyApprovalLoginAsync(
         Guid continuationId,
         DateTimeOffset notAfter,
@@ -271,6 +275,78 @@ public sealed partial class StrongAuthenticationService
 #pragma warning restore CA1031
     }
 
+    // Puts a current approval among those the app of its subject finds without
+    // a scan, and takes out the one it replaced. False when that failed: the
+    // approval is still good, and its QR code opens it.
+    internal async Task<bool> ListApprovalAsync(
+        AuthenticationChallenge approval,
+        string? replaced,
+        CancellationToken cancellationToken
+    )
+    {
+#pragma warning disable CA1031 // Best effort; the QR code needs no list.
+        try
+        {
+            await AddPendingAsync(approval, replaced, cancellationToken);
+            return true;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+#pragma warning restore CA1031
+    }
+
+    // The approvals the app's session could open now, newest first. It claims
+    // and changes nothing.
+    internal async Task<
+        ImmutableArray<DeviceKeyApprovalRequest>
+    > PendingDeviceKeyApprovalsAsync(CancellationToken cancellationToken)
+    {
+        Approver approver = await ApproverAsync(cancellationToken);
+        AuthenticationAccount account = await AccountAsync(
+            approver.Subject,
+            cancellationToken
+        );
+        RequireListedKey(account, approver);
+        AuthenticationChallenge? list = await store.ReadChallengeAsync(
+            PendingId(
+                _options.Authority,
+                approver.ApplicationId,
+                approver.Subject
+            ),
+            cancellationToken
+        );
+        ImmutableArray<DeviceKeyApprovalRequest>.Builder requests =
+            ImmutableArray.CreateBuilder<DeviceKeyApprovalRequest>();
+        foreach (string id in PendingIds(list))
+        {
+            if (
+                await ReadApprovalAsync(id, cancellationToken)
+                    is ({ } challenge, { } state)
+                && await AnswerableAsync(
+                    approver,
+                    challenge,
+                    state,
+                    () => Task.FromResult(account),
+                    cancellationToken
+                )
+                    is not null
+            )
+            {
+                requests.Add(
+                    new(
+                        challenge.Id,
+                        state.Purpose,
+                        challenge.CreatedAt,
+                        challenge.ExpiresAt
+                    )
+                );
+            }
+        }
+        return requests.ToImmutable();
+    }
+
     // The app opens a scanned approval of its own subject: the first session
     // to open it is the only one that can answer it, and may open it again.
     // Anything else is Authentication.InvalidProof, as an unknown id is.
@@ -280,15 +356,10 @@ public sealed partial class StrongAuthenticationService
     )
     {
         Approver approver = await ApproverAsync(cancellationToken);
-        if (
-            !ListedKeyOn(
-                await AccountAsync(approver.Subject, cancellationToken),
-                approver.Client
-            )
-        )
-        {
-            throw Error("Authentication.MethodUnavailable");
-        }
+        RequireListedKey(
+            await AccountAsync(approver.Subject, cancellationToken),
+            approver
+        );
         (AuthenticationChallenge challenge, DeviceKeyApprovalState state) =
             await AnswerAsync(
                 approver,
@@ -500,6 +571,18 @@ public sealed partial class StrongAuthenticationService
             ? (support, approvals)
             : throw Error("Authentication.MethodUnavailable");
 
+    // The app answers with a key of its own client.
+    private void RequireListedKey(
+        AuthenticationAccount account,
+        Approver approver
+    )
+    {
+        if (!ListedKeyOn(account, approver.Client))
+        {
+            throw Error("Authentication.MethodUnavailable");
+        }
+    }
+
     // Only a browser asks for an approval.
     private static void RequireBrowser(AuthenticationActor actor)
     {
@@ -594,6 +677,9 @@ public sealed partial class StrongAuthenticationService
                 challenge.ExpiresAt,
                 options.RetryAfterSeconds
             )
+            {
+                Row = challenge,
+            }
         );
     }
 
@@ -652,6 +738,88 @@ public sealed partial class StrongAuthenticationService
                 + approval.ApplicationId
                 + "\0"
                 + approval.SessionBinding
+        );
+
+    // The newest approvals of the account, newest first, in one row that ends
+    // with the last of them. As for the pointer, a lost write is made again.
+    private async Task AddPendingAsync(
+        AuthenticationChallenge approval,
+        string? replaced,
+        CancellationToken token
+    )
+    {
+        string id = PendingId(
+            approval.Authority,
+            approval.ApplicationId,
+            approval.Subject!
+        );
+        long started = clock.GetTimestamp();
+        for (int attempt = 1; ; attempt++)
+        {
+            DateTimeOffset now = clock.GetUtcNow();
+            AuthenticationChallenge? stored = await store.ReadChallengeAsync(
+                id,
+                token
+            );
+            AuthenticationChallenge? live =
+                stored?.ExpiresAt > now ? stored : null;
+            string[] ids =
+            [
+                .. PendingIds(live)
+                    .Where(item => item != replaced)
+                    .Prepend(approval.Id)
+                    .Distinct()
+                    .Take(MaximumPending),
+            ];
+            if (
+                await store.UpdateChallengeAsync(
+                    approval with
+                    {
+                        Id = id,
+                        Method = StrongAuthenticationMethods.None,
+                        VerifierState = JsonSerializer.Serialize(ids),
+                        AccountChange = false,
+                        CreatedAt = live?.CreatedAt ?? now,
+                        ExpiresAt =
+                            live?.ExpiresAt > approval.ExpiresAt
+                                ? live.ExpiresAt
+                                : approval.ExpiresAt,
+                    },
+                    live?.Version ?? -1,
+                    now,
+                    null,
+                    token
+                )
+            )
+            {
+                return;
+            }
+            await BackoffAsync(attempt, started, token);
+        }
+    }
+
+    private static string[] PendingIds(AuthenticationChallenge? list) =>
+        list
+            is {
+                Purpose: AuthenticationPurpose.DeviceKeyApproval,
+                Method: StrongAuthenticationMethods.None
+            }
+            ? JsonSerializer.Deserialize<string[]>(list.VerifierState) ?? []
+            : [];
+
+    // 64 hex digits, as the pointer's.
+    private static string PendingId(
+        string authority,
+        string applicationId,
+        AuthenticationSubject subject
+    ) =>
+        AuthenticationRules.Hash(
+            "device-key-approval-pending:"
+                + authority
+                + "\0"
+                + applicationId
+                + "\0"
+                + AuthenticationRules.SubjectKey(subject)
         );
 
     // Whether the approval is still the one its continuation or browser names,
@@ -828,31 +996,14 @@ public sealed partial class StrongAuthenticationService
                 throw Error("Authentication.InvalidProof");
             }
             if (
-                challenge.ApplicationId != approver.ApplicationId
-                || challenge.ExpiresAt <= clock.GetUtcNow()
-                || state.Status
-                    is not (
-                        DeviceKeyApprovalStatus.Pending
-                        or DeviceKeyApprovalStatus.Opened
-                    )
-                || state.ApproverBindingHash is { } opener
-                    && opener != approver.BindingHash
-            )
-            {
-                throw Error("Authentication.InvalidProof");
-            }
-            AuthenticationAccount account = await AccountAsync(
-                approver.Subject,
-                token
-            );
-            if (
-                !await CurrentAsync(
-                    approver.Approvals,
+                await AnswerableAsync(
+                    approver,
                     challenge,
                     state,
-                    account,
+                    () => AccountAsync(approver.Subject, token),
                     token
                 )
+                is not { } account
             )
             {
                 throw Error("Authentication.InvalidProof");
@@ -888,6 +1039,43 @@ public sealed partial class StrongAuthenticationService
             }
             await BackoffAsync(attempt, started, token);
         }
+    }
+
+    // The account of an approval this session may open or answer now, or null.
+    // read is not called for one that fails on its row alone.
+    private async Task<AuthenticationAccount?> AnswerableAsync(
+        Approver approver,
+        AuthenticationChallenge challenge,
+        DeviceKeyApprovalState state,
+        Func<Task<AuthenticationAccount>> read,
+        CancellationToken token
+    )
+    {
+        if (
+            challenge.Subject != approver.Subject
+            || challenge.ApplicationId != approver.ApplicationId
+            || challenge.ExpiresAt <= clock.GetUtcNow()
+            || state.Status
+                is not (
+                    DeviceKeyApprovalStatus.Pending
+                    or DeviceKeyApprovalStatus.Opened
+                )
+            || state.ApproverBindingHash is { } opener
+                && opener != approver.BindingHash
+        )
+        {
+            return null;
+        }
+        AuthenticationAccount account = await read();
+        return await CurrentAsync(
+            approver.Approvals,
+            challenge,
+            state,
+            account,
+            token
+        )
+            ? account
+            : null;
     }
 
     // Counts and signals an answer once its write is stored, so a lost write

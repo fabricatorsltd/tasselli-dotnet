@@ -427,6 +427,36 @@ public sealed class DeviceKeyApprovalLoginTests
     }
 
     [Fact]
+    public async Task TheAppFindsTheNewestCodeOfEachWaitingSignIn()
+    {
+        await using Fixture f = await Fixture.StartAsync();
+        Login login = await f.LoginAsync();
+        await f.BeginAsync(login);
+        JsonElement started = await f.BeginAsync(login);
+        JsonElement other = await f.BeginAsync(await f.LoginAsync());
+
+        ImmutableArray<DeviceKeyApprovalRequest> listed = [];
+        await f.PhoneAsync(async service =>
+            listed = await service.PendingDeviceKeyApprovalsAsync(default)
+        );
+
+        Assert.Equal(
+            [Id(other), Id(started)],
+            listed.Select(request => request.ApprovalId)
+        );
+        Assert.All(listed, request =>
+            Assert.Equal(DeviceKeyApprovalPurpose.SignIn, request.Purpose)
+        );
+        await f.ApproveAsync(started);
+        Assert.Equal(
+            "signedIn",
+            (await f.PolledAsync(login, started))
+                .GetProperty("status")
+                .GetString()
+        );
+    }
+
+    [Fact]
     public async Task ANewCodeReplacesTheOneBeforeIt()
     {
         await using Fixture f = await Fixture.StartAsync();

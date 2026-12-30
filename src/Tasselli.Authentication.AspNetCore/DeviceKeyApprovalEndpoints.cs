@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -111,6 +112,41 @@ public static partial class IdentityEndpoints
     // so the one that gives it is a full one.
     private static void MapDeviceKeyApprovalApp(RouteGroupBuilder group)
     {
+        group
+            .MapPost(
+                "/device-key-approvals/pending",
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, feature) =>
+                        {
+                            RequireDeviceKeyClient(http, feature);
+                            await SessionEndpoints.ReadAsync<ApprovalPendingInput>(
+                                http,
+                                DeviceKeyBodyBytes
+                            );
+                            ImmutableArray<DeviceKeyApprovalRequest> requests =
+                                await service.PendingDeviceKeyApprovalsAsync(
+                                    http.RequestAborted
+                                );
+                            return Ok(
+                                new
+                                {
+                                    requests = requests.Select(request => new
+                                    {
+                                        request.ApprovalId,
+                                        purpose = DeviceKeyApprovalMessage.Name(
+                                            request.Purpose
+                                        ),
+                                        request.RequestedAt,
+                                        request.ExpiresAt,
+                                    }),
+                                }
+                            );
+                        })
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.StepUp);
         group
             .MapPost(
                 "/device-key-approvals/open",
@@ -388,6 +424,8 @@ public static partial class IdentityEndpoints
         string? ActionChallengeId = null,
         string? Purpose = null
     );
+
+    private sealed record ApprovalPendingInput;
 
     private sealed record ApprovalInput(string ApprovalId)
     {

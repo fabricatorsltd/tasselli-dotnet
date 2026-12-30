@@ -26,7 +26,22 @@ internal sealed record DeviceKeyApprovalStarted(
     int RetryAfterSeconds
 )
 {
+    // The stored approval, for the steps after it became current.
+    public required AuthenticationChallenge Row { get; init; }
+
     public override string ToString() => "[device key approval]";
+}
+
+// What the app lists of an approval it has not opened: never the number, nor
+// what only an open shows.
+internal sealed record DeviceKeyApprovalRequest(
+    string ApprovalId,
+    DeviceKeyApprovalPurpose Purpose,
+    DateTimeOffset RequestedAt,
+    DateTimeOffset ExpiresAt
+)
+{
+    public override string ToString() => "[device key approval request]";
 }
 
 // What the app shows for an approval it opened: never the number.

@@ -31,6 +31,7 @@ public sealed partial class SessionHttpTests
             Approvals + "/open",
             Approvals + "/begin",
             Approvals + "/complete",
+            Approvals + "/pending",
             Approvals + "/refuse",
         ];
 
@@ -545,6 +546,36 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task TheAppFindsAWaitingApprovalWithoutACode()
+    {
+        await using ApprovalHttp f = await ApprovalHttp.StartAsync();
+        async Task<string> PendingAsync()
+        {
+            using HttpResponseMessage response = await f.AppAsync(
+                "pending",
+                new { }
+            );
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            return (await ValueAsync(response)).GetRawText();
+        }
+        Assert.Equal("""{"requests":[]}""", await PendingAsync());
+        JsonElement started = await f.BeginAsync(
+            new { purpose = AccountChangePurpose }
+        );
+
+        string listed = await PendingAsync();
+
+        Assert.Equal(
+            $$"""{"requests":[{"approvalId":"{{Id(started)}}","purpose":"account-change","requestedAt":{{JsonSerializer.Serialize(f.Now)}},"expiresAt":{{started.GetProperty("expiresAt").GetRawText()}}}]}""",
+            listed
+        );
+        await f.WaitsAsync(started, "pending");
+        await f.ApproveAsync(started);
+        Assert.Equal("""{"requests":[]}""", await PendingAsync());
+    }
+
+    [Fact]
     public async Task AWrongNumberIsAMismatchAndTheLastOneRefusesTheApproval()
     {
         await using ApprovalHttp f = await ApprovalHttp.StartAsync();
@@ -823,6 +854,7 @@ public sealed partial class SessionHttpTests
                 ApprovalStepUp + "/complete",
                 $$"""{"approvalId":"{{id}}"}"""
             ),
+            (f.Phone, Approvals + "/pending", "{}"),
             (f.Phone, Approvals + "/open", $$"""{"approvalId":"{{id}}"}"""),
             (
                 f.Phone,
@@ -870,6 +902,13 @@ public sealed partial class SessionHttpTests
                 StringComparison.Ordinal
             );
         }
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            await EnvelopeAsync(
+                await f.AppAsync("pending", new { extra = 1 }),
+                HttpStatusCode.BadRequest
+            )
+        );
         Assert.Equal(
             "Authentication.InvalidInput",
             await EnvelopeAsync(
@@ -996,6 +1035,7 @@ public sealed partial class SessionHttpTests
                 "POST /auth/identity/device-key-approvals/begin",
                 "POST /auth/identity/device-key-approvals/complete",
                 "POST /auth/identity/device-key-approvals/open",
+                "POST /auth/identity/device-key-approvals/pending",
                 "POST /auth/identity/device-key-approvals/refuse",
                 "POST /auth/identity/step-up/device-key-approval",
                 "POST /auth/identity/step-up/device-key-approval/complete",
