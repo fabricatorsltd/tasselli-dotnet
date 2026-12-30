@@ -71,7 +71,7 @@ public sealed partial class StrongAuthenticationService
         );
         await AdmitAsync(
             support,
-            "device-key.enroll.subject",
+            DeviceKeyOptions.EnrollmentKey,
             support.Options.EnrollmentLimit,
             account.Subject,
             cancellationToken

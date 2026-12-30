@@ -5,6 +5,8 @@ namespace Tasselli.Authentication;
 /// <summary>Browser requests approved from the native app with its device key, registered with AddTasselliDeviceKeyApprovals.</summary>
 public sealed class DeviceKeyApprovalOptions
 {
+    internal const string BeginKey = "device-key-approval.begin.subject";
+
     /// <summary>The https page the host serves and associates with its app, without user info, query or fragment. The QR code is this link with the approval id in the fragment.</summary>
     public string Link { get; set; } = "";
 

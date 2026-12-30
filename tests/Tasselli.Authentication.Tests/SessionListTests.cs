@@ -37,6 +37,14 @@ public sealed class SessionListTests
         ImpersonationAsync(true);
 
     [Fact]
+    public Task OnlyLiveSessionsOfTheSubjectAreFoundOnSqlite() =>
+        FindAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task OnlyLiveSessionsOfTheSubjectAreFoundOnPostgres() =>
+        FindAsync(true);
+
+    [Fact]
     public async Task ARestrictedSessionCannotListSessions()
     {
         await using var f = new SessionFixture();
@@ -274,6 +282,92 @@ public sealed class SessionListTests
                 )
             ).Select(entry => entry.Id)
         );
+    }
+
+    private static async Task FindAsync(bool postgres)
+    {
+        await using var f = new SessionFixture(postgres);
+        await f.InitializeAsync();
+        SessionGrant idle = await f.LoginAsync(SessionProfile.Native);
+        SessionGrant capped = await f.LoginAsync(SessionProfile.Native);
+        SessionGrant live = await f.LoginAsync(SessionProfile.Native);
+        SessionGrant revoked = await f.LoginAsync(SessionProfile.Native);
+        SessionGrant stranger = await LoginAsync(f, Other);
+        SessionGrant impersonation = await ImpersonateAsync(f, Other);
+        f.Principals.Restriction = new(
+            SessionRestrictionKind.EnrollmentOnly,
+            TimeSpan.FromMinutes(10)
+        );
+        SessionGrant restricted = await f.LoginAsync(SessionProfile.Native);
+        f.Principals.Restriction = null;
+        await f.Sessions.RevokeAsync(
+            live.AccessToken,
+            f.Client(live),
+            revoked.Session.Id
+        );
+        Guid[] asked =
+        [
+            .. new[]
+            {
+                idle,
+                capped,
+                live,
+                revoked,
+                stranger,
+                impersonation,
+                restricted,
+            }.Select(grant => grant.Session.Id),
+            Guid.NewGuid(),
+        ];
+        Assert.Equal(
+            new[] { idle, capped, live }
+                .Select(grant => grant.Session.Id)
+                .Order(),
+            await FoundAsync()
+        );
+
+        await SetAsync(f, capped.Session.Id, row =>
+            row.SetProperty(
+                value => value.AbsoluteExpiresUtcTicks,
+                f.Base.Clock.GetUtcNow().UtcTicks
+            )
+        );
+        await SetAsync(f, idle.Session.Id, row =>
+            row.SetProperty(
+                value => value.RefreshExpiresUtcTicks,
+                f.Base.Clock.GetUtcNow().UtcTicks
+            )
+        );
+        Assert.Equal([live.Session.Id], await FoundAsync());
+
+        // An epoch move ends a session without touching its row.
+        await f.Sessions.InvalidateSubjectAsync(f.Base.Subject, Guid.NewGuid());
+        await SetAsync(f, live.Session.Id, row =>
+            row.SetProperty(value => value.RevokedUtcTicks, (long?)null)
+        );
+        Assert.Empty(await FoundAsync());
+
+        foreach (Guid[] ids in new[] { [], new Guid[101] })
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                f.Base.Store.FindLiveSessionsAsync(
+                    f.Base.Subject,
+                    ids,
+                    f.Base.Clock.GetUtcNow(),
+                    default
+                )
+            );
+        }
+
+        async Task<IEnumerable<Guid>> FoundAsync() =>
+            (
+                await f.Base.Store.FindLiveSessionsAsync(
+                    f.Base.Subject,
+                    asked,
+                    f.Base.Clock.GetUtcNow(),
+                    default
+                )
+            ).Order();
     }
 
     private static async Task ExpiryAsync(bool postgres)

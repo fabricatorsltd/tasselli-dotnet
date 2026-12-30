@@ -1722,6 +1722,73 @@ public sealed partial class SubjectErasureTests
         );
     }
 
+    // The limits of device keys, their approvals and their wake-ups.
+    [Fact]
+    public async Task TheDeviceKeyLimitRowsGoUnderTheConfiguredWindows()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        var window = TimeSpan.FromMinutes(7);
+        ActionLimitKey[] keys =
+        [
+            new("device-key.enroll.subject", h.KeyA, window, 4),
+            new("device-key-approval.begin.subject", h.KeyA, window, 4),
+            new("device-key-approval.wake.subject", h.KeyA, window, 4),
+            // Of the other subject: it stays.
+            new("device-key-approval.wake.subject", h.KeyB, window, 4),
+        ];
+        await using (ErasureContext context = h.F.CreateDbContext())
+        {
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync();
+            Assert.True(
+                (
+                    await new EfActionLimiter<ErasureContext>(
+                        context,
+                        h.Limits
+                    ).TryAcquireAsync(keys, h.F.Clock.GetUtcNow())
+                ).IsSuccess
+            );
+            await transaction.CommitAsync();
+        }
+        await using ServiceProvider services = new ServiceCollection()
+            .AddSingleton(
+                Options.Create(
+                    new DeviceKeyOptions { EnrollmentLimit = new(window, 4) }
+                )
+            )
+            .AddSingleton(
+                Options.Create(
+                    new DeviceKeyApprovalOptions { BeginLimit = new(window, 4) }
+                )
+            )
+            .AddSingleton(
+                Options.Create(
+                    new ApprovalPushOptions { WakeLimit = new(window, 4) }
+                )
+            )
+            .BuildServiceProvider();
+
+        SubjectErasureReport report = await h.Eraser(services: services)
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        await using ErasureContext after = h.F.CreateDbContext();
+        Assert.Equal(
+            [
+                ActionLimitDigest.KeyHash(
+                    [.. h.Limits.PartitionKey],
+                    keys[3].Name,
+                    window.Ticks,
+                    h.KeyB
+                ),
+            ],
+            await after
+                .Set<ActionLimitRecord>()
+                .Select(row => row.KeyHash)
+                .ToListAsync()
+        );
+    }
+
     [Fact]
     public void RegistrationRequiresTheIdentityStageAndRefusesTheReservedStage()
     {

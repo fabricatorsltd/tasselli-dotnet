@@ -471,6 +471,12 @@ public sealed class DeviceKeyApprovalLoginTests
         ApprovalWakeQueue queue =
             f.Host.App.Services.GetRequiredService<ApprovalWakeQueue>();
         string handle = AuthenticationRules.Token();
+        // The session that stored the handle.
+        Login earlier = await f.LoginAsync();
+        JsonElement approved = await f.BeginAsync(earlier);
+        await f.ApproveAsync(approved);
+        await f.PolledAsync(earlier, approved);
+        Guid session = await f.SessionIdAsync();
         await f.ChangeAsync(account =>
             account with
             {
@@ -480,6 +486,7 @@ public sealed class DeviceKeyApprovalLoginTests
                         key with
                         {
                             PushHandle = handle,
+                            PushSessionId = session,
                         }
                     ),
                 ],
@@ -1377,6 +1384,15 @@ public sealed class DeviceKeyApprovalLoginTests
             return await context
                 .Set<InteractiveSessionRecord>()
                 .CountAsync(row => !live || row.RevokedUtcTicks == null);
+        }
+
+        public async Task<Guid> SessionIdAsync()
+        {
+            await using PasswordContext context =
+                Host.F.Factory.CreateDbContext();
+            return (
+                await context.Set<InteractiveSessionRecord>().SingleAsync()
+            ).Id;
         }
 
         public async Task<LoginContinuationRecord> ContinuationAsync()

@@ -21,6 +21,7 @@ internal static class DeviceKeyApprovalTelemetry
     internal const string Forgotten = "forgotten";
     internal const string Asleep = "asleep";
     internal const string Limited = "limited";
+    internal const string Withdrawn = "withdrawn";
     internal const string Dropped = "dropped";
 
     private static readonly Meter Telemetry = new("Tasselli.Authentication");
@@ -45,7 +46,7 @@ internal static class DeviceKeyApprovalTelemetry
 
     private static readonly Counter<long> Wakes = Telemetry.CreateCounter<long>(
         "tasselli.device_key_approval.wakes",
-        description: "Wake-ups of phones for device key approvals on a host with AddTasselliApprovalPush, one per phone, by outcome: sent, forgotten (the handle was no longer valid), asleep (the phone cannot be reached), limited, failed (twice), expired (too little time left) or dropped (the queue was full)."
+        description: "Wake-ups of phones for device key approvals on a host with AddTasselliApprovalPush, one per phone, by outcome: sent, forgotten (the handle was no longer valid), asleep (the phone cannot be reached), limited, failed (twice), expired (too little time left), withdrawn (the handle was taken away or the person paused the wake-ups while it waited) or dropped (the queue was full)."
     );
 
     internal static void Woken(string outcome) =>

@@ -216,6 +216,10 @@ public sealed record DeviceKeyCredential(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PushHandle { get; init; }
 
+    /// <summary>The session that stored PushHandle: the handle wakes the phone only while that session is live.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? PushSessionId { get; init; }
+
     public override string ToString() => "[device key credential]";
 }
 

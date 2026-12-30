@@ -627,6 +627,65 @@ public sealed partial class SessionHttpTests
         Assert.Equal(0, waker.Waiting);
     }
 
+    // The phone rings only while the session that stored its handle is live.
+    [Theory]
+    [InlineData("logout")]
+    [InlineData("one")]
+    [InlineData("others")]
+    [InlineData("all")]
+    [InlineData("expired")]
+    public async Task AnEndedSessionIsNotWoken(string how)
+    {
+        var waker = new PhoneWaker();
+        await using ApprovalHttp f = await ApprovalHttp.StartAsync(
+            more: waker.Register
+        );
+        string handle = AuthenticationRules.Token();
+        await f.PushAsync(handle);
+        // A refresh goes on with the session.
+        await f.Phone.RefreshAsync();
+        Assert.True(await NotifiedAsync());
+        Assert.Equal(handle, await waker.NextAsync());
+
+        const string route = "/auth/session/browser/revoke";
+        if (how == "logout")
+        {
+            await EndedAsync(f.Phone.LogoutAsync());
+        }
+        else if (how == "one")
+        {
+            string id = f
+                .Phone.Login.GetProperty("session")
+                .GetProperty("id")
+                .GetString()!;
+            await EndedAsync(f.Browser.SendAsync(route + "/" + id, new { }));
+        }
+        else if (how == "expired")
+        {
+            f.Host.State.Base.Clock.Advance(TimeSpan.FromDays(15));
+        }
+        else
+        {
+            await EndedAsync(f.Browser.SendAsync(route + "-" + how, new { }));
+        }
+        if (how is "all" or "expired")
+        {
+            f.Browser = await Caller.LoginAsync(f.Host, SessionProfile.Browser);
+        }
+
+        Assert.False(await NotifiedAsync());
+        Assert.Equal(0, waker.Waiting);
+
+        async Task<bool> NotifiedAsync() =>
+            (await f.BeginAsync()).GetProperty("notified").GetBoolean();
+
+        static async Task EndedAsync(Task<HttpResponseMessage> request)
+        {
+            using HttpResponseMessage response = await request;
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+    }
+
     [Fact]
     public async Task AHandleTheWakerDoesNotKnowIsForgotten()
     {

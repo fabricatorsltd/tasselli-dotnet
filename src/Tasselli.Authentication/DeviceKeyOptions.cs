@@ -19,6 +19,8 @@ public enum DeviceKeyAttestationMode
 /// <summary>The device key factor of native clients, registered with AddTasselliDeviceKeys.</summary>
 public sealed class DeviceKeyOptions
 {
+    internal const string EnrollmentKey = "device-key.enroll.subject";
+
     /// <summary>The native client ids whose sessions may enroll and use a device key, 1 to 20; each must be listed in the session HTTP native clients.</summary>
     public ImmutableArray<string> Clients { get; set; } = [];
 

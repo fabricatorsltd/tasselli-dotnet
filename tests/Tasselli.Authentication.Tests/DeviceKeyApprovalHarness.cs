@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -32,6 +33,9 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
     public AuthenticationSubject Stranger { get; } =
         new("cloud", TestUserIds.Of("user-2"));
     public Guid SessionId { get; } = Guid.NewGuid();
+
+    // The sessions a push finds live.
+    public HashSet<Guid> LiveSessions { get; } = [];
     public ApprovalStoreProbe Store { get; }
     public ApprovalContinuations Continuations { get; } = new();
     public RecordingLimiter Limiter { get; } = new();
@@ -85,6 +89,7 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
     )
     {
         var h = new DeviceKeyApprovalHarness(backend);
+        h.LiveSessions.Add(h.SessionId);
         await h._f.InitializeAsync();
         await h.SeedAsync(
             h.Subject,
@@ -178,6 +183,34 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
                 .SingleAsync()
         );
     }
+
+    // The identity stage of a subject erasure; what it did to the challenges.
+    public async Task<SubjectErasureStoreReport> EraseChallengesAsync()
+    {
+        var scope = new SubjectErasureScope(
+            Guid.NewGuid(),
+            Subject.Authority,
+            Subject.UserId.ToString(),
+            AuthenticationRules.SubjectKey(Subject),
+            Clock.GetUtcNow()
+        );
+        SubjectErasureIdentityResult result = await _f.Store.EraseIdentityAsync(
+            scope,
+            "staff-1",
+            await _f.Store.ErasurePreflightAsync(scope, default),
+            [],
+            default
+        );
+        return result.Stores.Single(store =>
+            store.Store == "authentication_challenges"
+        );
+    }
+
+    public static string PendingId(AuthenticationSubject subject) =>
+        AuthenticationRules.Hash(
+            "device-key-approval-pending:cloud\0test-product\0"
+                + AuthenticationRules.SubjectKey(subject)
+        );
 
     // The row as the session pruner leaves it: gone.
     public async Task PruneAsync(string id)
@@ -464,6 +497,9 @@ internal sealed class ApprovalStoreProbe(IStrongAuthenticationStore inner)
     public Func<Task>? BeforeUpdate { get; set; }
     public Func<Task>? BeforeReserve { get; set; }
 
+    // Runs once, after the next stored update.
+    public Func<Task>? AfterUpdate { get; set; }
+
     // Runs once, before the next commit of the account.
     public Func<Task>? BeforeCommit { get; set; }
 
@@ -511,6 +547,11 @@ internal sealed class ApprovalStoreProbe(IStrongAuthenticationStore inner)
             eventCode,
             cancellationToken
         );
+        if (stored && AfterUpdate is { } next)
+        {
+            AfterUpdate = null;
+            await next();
+        }
         if (stored && LoseNextUpdateAnswer)
         {
             LoseNextUpdateAnswer = false;

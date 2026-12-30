@@ -580,6 +580,22 @@ public interface IInteractiveSessionStore
             "The store must implement session listing."
         );
 
+    /// <summary>
+    /// Those of the named sessions (1 to 100) that belong to the subject and
+    /// are live, by the rule of ListSessionsAsync, with neither a restriction
+    /// nor an impersonation; in no fixed order. AddTasselliApprovalPush wakes
+    /// a phone only while the session of its handle is one of them.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> FindLiveSessionsAsync(
+        AuthenticationSubject subject,
+        IReadOnlyCollection<Guid> sessionIds,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement the search of live sessions."
+        );
+
     /// <summary>Trusted transition that removes a persisted restriction without extending the session lifetime. False when none was stored.</summary>
     Task<bool> LiftSessionRestrictionAsync(
         SessionState session,

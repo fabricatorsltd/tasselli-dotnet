@@ -4,6 +4,7 @@ using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Kernel.Net;
@@ -153,6 +154,86 @@ public sealed class ApprovalWakeServiceTests
         Assert.True(made.First().Disposed);
     }
 
+    // Between the begin and the wake-up.
+    [Fact]
+    public async Task AHandleTakenAwayOrPausedMeanwhileIsNotWoken()
+    {
+        var waker = new FakeWaker(
+            (_, _) => ValueTask.FromResult(WakeOutcome.Sent)
+        );
+        var clock = new StrongAuthenticationTests.TestClock();
+        await using Host host = await Host.StartAsync(waker, clock);
+        foreach (
+            Func<
+                AuthenticationAccount,
+                AuthenticationAccount?
+            > change in new Func<
+                AuthenticationAccount,
+                AuthenticationAccount?
+            >[]
+            {
+                _ => null,
+                account => account with { DeviceKeys = [] },
+                account =>
+                    account with
+                    {
+                        PushPausedUntil = clock.GetUtcNow().AddMinutes(1),
+                    },
+            }
+        )
+        {
+            host.Add(TimeSpan.FromMinutes(1), change: change);
+        }
+        await host.CountedAsync(
+            "wakes withdrawn",
+            "wakes withdrawn",
+            "wakes withdrawn"
+        );
+
+        // A pause that is over.
+        host.Add(TimeSpan.FromMinutes(1), change: account =>
+            account with
+            {
+                PushPausedUntil = clock.GetUtcNow(),
+            }
+        );
+        await host.CountedAsync(counted => counted.Contains("wakes sent"));
+
+        Assert.Single(waker.Asked);
+    }
+
+    // A database driver may report a cancelled call as an error of its own.
+    [Fact]
+    public async Task AStopIsNoFailure()
+    {
+        var reading = new TaskCompletionSource();
+        var waker = new FakeWaker(
+            (_, _) => ValueTask.FromResult(WakeOutcome.Forget)
+        );
+        var forgetting = new TaskCompletionSource();
+        await using Host host = await Host.StartAsync(services =>
+            services
+                .AddSingleton<IApprovalWaker>(waker)
+                .AddScoped<StrongAuthenticationService>(_ =>
+                {
+                    forgetting.SetResult();
+                    reading.Task.Wait(Guard);
+                    throw new InvalidOperationException("driver");
+                })
+        );
+        host.Add(TimeSpan.FromMinutes(1));
+        await forgetting.Task.WaitAsync(Guard);
+
+        Task stopping = host.StopAsync();
+        reading.SetResult();
+        await stopping;
+
+        Assert.True(host.Completed);
+        Assert.DoesNotContain(host.Sink.Texts, text =>
+            text.Contains("InvalidOperationException")
+        );
+    }
+
     [Theory]
     [InlineData(202, "{}", WakeOutcome.Sent)]
     [InlineData(404, """{"code":"Relay.UnknownHandle"}""", WakeOutcome.Forget)]
@@ -247,9 +328,6 @@ public sealed class ApprovalWakeServiceTests
         Assert.Equal(TimeSpan.FromSeconds(3), guard.Timeout);
     }
 
-    private static ApprovalWake Wake(DateTimeOffset expiresAt, string handle) =>
-        new(new("cloud", Guid.NewGuid()), handle, expiresAt);
-
     // The registration of a host, less the identity it wakes for.
     private sealed class Host : IAsyncDisposable
     {
@@ -258,6 +336,7 @@ public sealed class ApprovalWakeServiceTests
         private readonly TimeProvider _clock;
 
         public TelemetrySink Sink { get; } = new();
+        public WakeStore Store { get; } = new();
 
         private Host(Action<IServiceCollection> waker, TimeProvider clock)
         {
@@ -267,6 +346,7 @@ public sealed class ApprovalWakeServiceTests
             services.AddLogging(logging =>
                 logging.SetMinimumLevel(LogLevel.Trace).AddProvider(Sink)
             );
+            services.AddSingleton<IStrongAuthenticationStore>(Store);
             services.AddTasselliApprovalPush(options => options.Relay = Relay);
             waker(services);
             _provider = services.BuildServiceProvider();
@@ -298,12 +378,41 @@ public sealed class ApprovalWakeServiceTests
             return host;
         }
 
-        public void Add(TimeSpan left, string? handle = null) =>
+        // Queued for a person whose phone has the handle, or changed so.
+        public void Add(
+            TimeSpan left,
+            string? handle = null,
+            Func<AuthenticationAccount, AuthenticationAccount?>? change = null
+        )
+        {
+            var subject = new AuthenticationSubject("cloud", Guid.NewGuid());
+            AuthenticationAccount account = AuthenticationRules.Empty(
+                subject
+            ) with
+            {
+                DeviceKeys =
+                [
+                    new("id", "n", "k", "a", "ios", default)
+                    {
+                        PushHandle = handle ?? Handle,
+                    },
+                ],
+            };
+            Store.Accounts[subject] = change is null
+                ? account
+                : change(account);
             Assert.True(
                 _provider
                     .GetRequiredService<ApprovalWakeQueue>()
-                    .TryAdd(Wake(_clock.GetUtcNow() + left, handle ?? Handle))
+                    .TryAdd(
+                        new(
+                            subject,
+                            handle ?? Handle,
+                            _clock.GetUtcNow() + left
+                        )
+                    )
             );
+        }
 
         public Task CountedAsync(params string[] expected) =>
             CountedAsync(counted => counted.SequenceEqual(expected));
@@ -321,6 +430,8 @@ public sealed class ApprovalWakeServiceTests
             }
         }
 
+        public bool Completed => _service.ExecuteTask!.IsCompletedSuccessfully;
+
         public Task StopAsync() => _service.StopAsync(default);
 
         public async ValueTask DisposeAsync()
@@ -329,6 +440,55 @@ public sealed class ApprovalWakeServiceTests
             await _provider.DisposeAsync();
             Sink.Dispose();
         }
+    }
+
+    // Reads of the account and nothing else.
+    private sealed class WakeStore : IStrongAuthenticationStore
+    {
+        public ConcurrentDictionary<
+            AuthenticationSubject,
+            AuthenticationAccount?
+        > Accounts { get; } = new();
+
+        public Task<AuthenticationAccount?> ReadAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(Accounts[subject]);
+
+        public Task<AuthenticationAccount?> FindByPasskeyAsync(
+            string authority,
+            string credentialId,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task CreateChallengeAsync(
+            AuthenticationChallenge challenge,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<AuthenticationChallenge?> ReadChallengeAsync(
+            string challengeId,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<AuthenticationChallenge?> TryReserveAttemptAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> TryCommitAsync(
+            AuthenticationCommit commit,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task RegisterFailureAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
     }
 
     private sealed class FakeWaker(

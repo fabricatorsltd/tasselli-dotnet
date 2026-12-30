@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Authentication.AspNetCore;
 
@@ -37,8 +38,9 @@ internal sealed partial class ApprovalWakeService(
                 );
             }
         }
-        catch (OperationCanceledException)
-            when (stopping.IsCancellationRequested)
+#pragma warning disable CA1031 // Whatever a stopped call throws, a driver's own error too.
+        catch (Exception) when (stopping.IsCancellationRequested)
+#pragma warning restore CA1031
         {
             // Normal host shutdown.
         }
@@ -58,7 +60,7 @@ internal sealed partial class ApprovalWakeService(
             {
                 return DeviceKeyApprovalTelemetry.Expired;
             }
-            switch (await AskAsync(wake.Handle, left, stopping))
+            switch (await AskAsync(wake, left, stopping))
             {
                 case WakeOutcome.Sent:
                     return DeviceKeyApprovalTelemetry.Sent;
@@ -69,6 +71,8 @@ internal sealed partial class ApprovalWakeService(
                 case WakeOutcome.Forget:
                     await ForgetAsync(wake, stopping);
                     return DeviceKeyApprovalTelemetry.Forgotten;
+                case null:
+                    return DeviceKeyApprovalTelemetry.Withdrawn;
                 default:
                     if (attempt == 2)
                     {
@@ -82,24 +86,23 @@ internal sealed partial class ApprovalWakeService(
 
     // On the pool and never awaited past the timeout, since a waker may block
     // or ignore its token. Its scope lasts as long as it does.
-    private async Task<WakeOutcome> AskAsync(
-        string handle,
+    private async Task<WakeOutcome?> AskAsync(
+        ApprovalWake wake,
         TimeSpan left,
         CancellationToken stopping
     )
     {
         var stop = new CancellationTokenSource();
         CancellationToken stopped = stop.Token;
-        Task<WakeOutcome> asked = Task.Run(
-            () => RunAsync(handle, left, stopped),
+        Task<WakeOutcome?> asked = Task.Run(
+            () => RunAsync(wake, left, stopped),
             CancellationToken.None
         );
         try
         {
             return await asked.WaitAsync(Timeout, clock, stopping);
         }
-        catch (OperationCanceledException)
-            when (stopping.IsCancellationRequested)
+        catch (Exception) when (stopping.IsCancellationRequested)
         {
             throw;
         }
@@ -121,18 +124,30 @@ internal sealed partial class ApprovalWakeService(
         }
     }
 
-    // The waker of the host or, without one, the relay.
-    private async Task<WakeOutcome> RunAsync(
-        string handle,
+    // The waker of the host or, without one, the relay. Null when the handle
+    // was taken away or the person paused the wake-ups since it was queued.
+    private async Task<WakeOutcome?> RunAsync(
+        ApprovalWake wake,
         TimeSpan left,
         CancellationToken stopped
     )
     {
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         IServiceProvider services = scope.ServiceProvider;
+        AuthenticationAccount? account = await services
+            .GetRequiredService<IStrongAuthenticationStore>()
+            .ReadAsync(wake.Subject, stopped);
+        if (
+            account is null
+            || account.PushPausedUntil > clock.GetUtcNow()
+            || !account.DeviceKeys.Any(key => key.PushHandle == wake.Handle)
+        )
+        {
+            return null;
+        }
         IApprovalWaker waker = services.GetService<IApprovalWaker>()
             ?? services.GetRequiredService<RelayApprovalWaker>();
-        return await waker.WakeAsync(handle, left, stopped);
+        return await waker.WakeAsync(wake.Handle, left, stopped);
     }
 
     private async Task ForgetAsync(

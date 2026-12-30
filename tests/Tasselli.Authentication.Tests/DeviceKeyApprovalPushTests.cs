@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 
@@ -314,6 +315,126 @@ public sealed class DeviceKeyApprovalPushTests
         Assert.Equal([Other, None], await HandlesAsync(h));
     }
 
+    // A phone that signed out, and one whose session is live.
+    [Fact]
+    public async Task AnEndedSessionIsNotWokenAndDoesNotCount()
+    {
+        await using DeviceKeyApprovalHarness h = await CreateAsync();
+        await SeedAsync(h, Handle, null);
+        h.LiveSessions.Clear();
+
+        Assert.False((await h.BeginAsync()).Notified);
+        Assert.DoesNotContain(h.Limiter.Acquired, key =>
+            key.Name == "device-key-approval.wake.subject"
+        );
+
+        // Signed in again, the app sends the same handle.
+        AuthenticationActor again = h.Actor("again", "ios") with
+        {
+            SessionId = Guid.NewGuid(),
+        };
+        h.LiveSessions.Add(again.SessionId!.Value);
+        await h.PhoneOf(actor: again)
+            .SetPushHandleAsync(h.KeyId, Handle, default);
+        Assert.True((await h.BeginAsync()).Notified);
+        Assert.Equal([Handle], Queued(h).Select(wake => wake.Handle));
+
+        h.Push = h.Push! with { FindLive = null };
+        Assert.False((await h.BeginAsync()).Notified);
+    }
+
+    [Fact]
+    public async Task ASessionWithoutAnIdSetsNoHandle()
+    {
+        await using DeviceKeyApprovalHarness h = await CreateAsync();
+        await SetAsync(h, Handle);
+        StrongAuthenticationService phone = h.PhoneOf(
+            actor: h.Actor(DeviceKeyApprovalHarness.PhoneBinding, "ios") with
+            {
+                SessionId = null,
+            }
+        );
+
+        Assert.Equal(
+            Unavailable,
+            await CodeAsync(() =>
+                phone.SetPushHandleAsync(h.KeyId, Other, default)
+            )
+        );
+        await phone.SetPushHandleAsync(h.KeyId, null, default);
+        Assert.Equal([None, None], await HandlesAsync(h));
+    }
+
+    // The account went between the refusal and the pause.
+    [Fact]
+    public async Task APauseMakesNoAccountAgain()
+    {
+        await using DeviceKeyApprovalHarness h = await CreateAsync(
+            ApprovalBackend.Sqlite
+        );
+        DeviceKeyApprovalStarted started = await h.BeginAsync();
+        h.Store.AfterUpdate = h.EraseChallengesAsync;
+
+        await h.Phone.RefuseDeviceKeyApprovalAsync(
+            started.ApprovalId,
+            true,
+            default
+        );
+
+        Assert.Null(h.Store.AfterUpdate);
+        Assert.Null(await h.Store.ReadAsync(h.Subject, default));
+    }
+
+    [Theory]
+    [InlineData(ApprovalBackend.Sqlite)]
+    public async Task AnErasureTakesTheListOfThePerson(ApprovalBackend backend)
+    {
+        await using DeviceKeyApprovalHarness h = await CreateAsync(backend);
+        DeviceKeyApprovalStarted started = await h.BeginAsync();
+        string list = DeviceKeyApprovalHarness.PendingId(h.Subject);
+        Assert.NotNull(await h.RowAsync(list));
+
+        SubjectErasureStoreReport report = await h.EraseChallengesAsync();
+
+        Assert.Null(await h.RowAsync(list));
+        Assert.Null(await h.RowAsync(started.ApprovalId));
+        // The approval, its pointer and the list.
+        Assert.Equal(3, report.Deleted);
+    }
+
+    [Fact]
+    public async Task AHandleGoesWithItsKey()
+    {
+        await using DeviceKeyApprovalHarness h = await CreateAsync();
+        await SeedAsync(h, Handle, Other);
+        DeviceKeyApprovalStarted proof = await h.BeginAsync(
+            accountChange: true,
+            wake: false
+        );
+        await h.AdvanceAsync(proof, ApprovalStep.Approved);
+        var scope = new AuthenticationActorScope();
+        scope.SetAccountChange(
+            await h.Browser.RedeemAccountChangeAsync(
+                (await h.PollAsync(proof.ApprovalId)).Ticket!.Token,
+                h.Subject,
+                default
+            )
+        );
+        await h.BrowserOf(
+                actor: h.Actor(
+                    DeviceKeyApprovalHarness.BrowserBinding,
+                    null
+                ) with
+                {
+                    Assurance = AuthenticationAssurance.MultiFactor,
+                },
+                scope: scope
+            )
+            .RemoveFactorAsync(h.KeyId);
+
+        Assert.Equal([Other], await HandlesAsync(h));
+    }
+
     [Fact]
     public void NothingShowsAHandle()
     {
@@ -342,6 +463,10 @@ public sealed class DeviceKeyApprovalPushTests
         ABeginWakesEveryPhoneOfTheListedClients(ApprovalBackend.Server);
 
     [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAnErasureTakesTheListOfThePerson() =>
+        AnErasureTakesTheListOfThePerson(ApprovalBackend.Server);
+
+    [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresAReportStopsTheWakesForAWhile() =>
         AReportStopsTheWakesForAWhile(ApprovalBackend.Server);
 
@@ -356,7 +481,13 @@ public sealed class DeviceKeyApprovalPushTests
         DeviceKeyApprovalHarness h = await DeviceKeyApprovalHarness.CreateAsync(
             backend
         );
-        h.Push = new(new(), new());
+        h.Push = new(new(), new())
+        {
+            FindLive = (_, ids, _, _) =>
+                Task.FromResult<IReadOnlyList<Guid>>([
+                    .. ids.Where(h.LiveSessions.Contains),
+                ]),
+        };
         return h;
     }
 
@@ -371,10 +502,12 @@ public sealed class DeviceKeyApprovalPushTests
             h.Credential(h.Key, "ios") with
             {
                 PushHandle = ios,
+                PushSessionId = h.SessionId,
             },
             h.Credential(h.AndroidKey, "android") with
             {
                 PushHandle = android,
+                PushSessionId = h.SessionId,
             }
         );
 

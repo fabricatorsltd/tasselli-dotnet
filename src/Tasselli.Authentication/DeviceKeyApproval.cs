@@ -625,7 +625,7 @@ public sealed partial class StrongAuthenticationService
         DeviceKeyApprovalOptions options = approvals.Options;
         await AdmitAsync(
             support,
-            "device-key-approval.begin.subject",
+            DeviceKeyApprovalOptions.BeginKey,
             options.BeginLimit,
             account.Subject,
             token

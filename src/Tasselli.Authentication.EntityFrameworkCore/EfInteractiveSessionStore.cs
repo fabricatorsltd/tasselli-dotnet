@@ -951,6 +951,49 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         return entries;
     }
 
+    public async Task<IReadOnlyList<Guid>> FindLiveSessionsAsync(
+        AuthenticationSubject subject,
+        IReadOnlyCollection<Guid> sessionIds,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        if (sessionIds.Count is < 1 or > 100)
+        {
+            throw new ArgumentOutOfRangeException(nameof(sessionIds));
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        string key = AuthenticationRules.SubjectKey(subject);
+        long ticks = now.UtcTicks;
+        Guid[] ids = [.. sessionIds];
+        // The liveness rule of ListSessionsAsync, less the impersonations.
+        List<InteractiveSessionRecord> rows = await (
+            from family in context.Set<InteractiveSessionRecord>()
+            join account in context.Set<AuthenticationAccountRecord>()
+                on family.AccountKey equals account.Key
+            where
+                ids.Contains(family.Id)
+                && family.AccountKey == key
+                && family.RevokedUtcTicks == null
+                && family.CreatedUtcTicks <= ticks
+                && family.AbsoluteExpiresUtcTicks > ticks
+                && family.RefreshExpiresUtcTicks > ticks
+                && family.SecurityVersion == account.SecurityVersion
+                && family.SessionVersion == account.SessionVersion
+                && family.ActorAccountKey == null
+            select family
+        )
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        return
+        [
+            .. rows.Where(row => DecodeSession(row, null).Restriction is null)
+                .Select(row => row.Id),
+        ];
+    }
+
     public async Task<int> PruneSessionsAsync(
         DateTimeOffset now,
         int batchSize,

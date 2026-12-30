@@ -887,7 +887,10 @@ internal static class ActionLimitDigest
         PasswordCredentialOptions passwords,
         TasselliIdentityOptions identity,
         TasselliEmailConfirmationOptions confirmation,
-        AccessLimitOptions? access = null
+        AccessLimitOptions? access = null,
+        DeviceKeyOptions? deviceKeys = null,
+        DeviceKeyApprovalOptions? approvals = null,
+        ApprovalPushOptions? push = null
     )
     {
         byte[] key = [.. partitionKey];
@@ -929,6 +932,26 @@ internal static class ActionLimitDigest
                 accountKey,
                 [access.ZoneTestLimit]
             );
+        }
+        if (deviceKeys is not null)
+        {
+            Add(
+                DeviceKeyOptions.EnrollmentKey,
+                accountKey,
+                [deviceKeys.EnrollmentLimit]
+            );
+        }
+        if (approvals is not null)
+        {
+            Add(
+                DeviceKeyApprovalOptions.BeginKey,
+                accountKey,
+                [approvals.BeginLimit]
+            );
+        }
+        if (push is not null)
+        {
+            Add(ApprovalPushOptions.WakeKey, accountKey, [push.WakeLimit]);
         }
         Add(
             "email-confirmation.account",
@@ -1022,6 +1045,12 @@ internal sealed class EfIdentityErasure<TContext>(
                     ?.Value
                     ?? new(),
                 services.GetService<IOptions<AccessLimitOptions>>()?.Value
+                    ?? new(),
+                services.GetService<IOptions<DeviceKeyOptions>>()?.Value
+                    ?? new(),
+                services.GetService<IOptions<DeviceKeyApprovalOptions>>()?.Value
+                    ?? new(),
+                services.GetService<IOptions<ApprovalPushOptions>>()?.Value
                     ?? new()
             );
         }

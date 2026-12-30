@@ -49,6 +49,8 @@ public interface IApprovalWaker
 /// <summary>The wake-up of the app when a device key approval waits for it, registered with AddTasselliApprovalPush.</summary>
 public sealed class ApprovalPushOptions
 {
+    internal const string WakeKey = "device-key-approval.wake.subject";
+
     /// <summary>The https origin of the relay that wakes the phones, such as https://relay.example.com. There is no default. Not used, and not needed, with an IApprovalWaker of the host.</summary>
     public string? Relay { get; set; }
 
@@ -117,6 +119,16 @@ internal sealed record ApprovalPushSupport(
     ApprovalWakeQueue Queue
 )
 {
+    // IInteractiveSessionStore.FindLiveSessionsAsync of the host; without a
+    // session store no session is live and nobody is woken.
+    internal Func<
+        AuthenticationSubject,
+        IReadOnlyCollection<Guid>,
+        DateTimeOffset,
+        CancellationToken,
+        Task<IReadOnlyList<Guid>>
+    >? FindLive { get; init; }
+
     internal static ApprovalPushSupport? From(IServiceProvider services) =>
         services.GetService<ApprovalWakeQueue>() is { } queue
             ? new(
@@ -125,5 +137,11 @@ internal sealed record ApprovalPushSupport(
                     .Value,
                 queue
             )
+            {
+                FindLive = services.GetService<IInteractiveSessionStore>()
+                    is { } sessions
+                    ? sessions.FindLiveSessionsAsync
+                    : null,
+            }
             : null;
 }

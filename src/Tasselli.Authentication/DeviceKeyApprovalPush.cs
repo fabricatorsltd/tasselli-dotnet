@@ -59,6 +59,12 @@ public sealed partial class StrongAuthenticationService
         {
             throw Error("Authentication.InvalidInput");
         }
+        // Its end ends the wake-ups, so the host's authority has to name it.
+        if (handle is not null && approver.Actor.SessionId is null)
+        {
+            throw Error("Authentication.MethodUnavailable");
+        }
+        Guid? session = handle is null ? null : approver.Actor.SessionId;
         AuthenticationAccount account = await AccountAsync(
             approver.Subject,
             cancellationToken
@@ -77,9 +83,13 @@ public sealed partial class StrongAuthenticationService
             );
             throw Error("Authentication.MethodUnavailable");
         }
+        DeviceKeyCredential current = account.DeviceKeys.First(key =>
+            key.Id == keyId
+        );
+        // The same handle from a new sign-in goes on with that session.
         if (
-            account.DeviceKeys.First(key => key.Id == keyId).PushHandle
-            == handle
+            current.PushHandle == handle
+            && (handle is null || current.PushSessionId == session)
         )
         {
             return;
@@ -99,12 +109,14 @@ public sealed partial class StrongAuthenticationService
                                     ? key with
                                     {
                                         PushHandle = handle,
+                                        PushSessionId = session,
                                     }
                                 // The key that this phone had before.
                                 : handle is not null && key.PushHandle == handle
                                     ? key with
                                     {
                                         PushHandle = null,
+                                        PushSessionId = null,
                                     }
                                 : key
                             ),
@@ -145,6 +157,7 @@ public sealed partial class StrongAuthenticationService
                                 ? key with
                                 {
                                     PushHandle = null,
+                                    PushSessionId = null,
                                 }
                                 : key
                         ),
@@ -171,10 +184,17 @@ public sealed partial class StrongAuthenticationService
         await BestEffortAsync(
             async () =>
             {
-                AuthenticationAccount account = await AccountAsync(
-                    approver.Subject,
-                    CancellationToken.None
-                );
+                // An account that was erased meanwhile is not made again.
+                if (
+                    await store.ReadAsync(
+                        approver.Subject,
+                        CancellationToken.None
+                    )
+                    is not { } account
+                )
+                {
+                    return false;
+                }
                 DateTimeOffset until = clock.GetUtcNow() + pause;
                 await CommitRetryingAsync(
                     account,
@@ -190,8 +210,8 @@ public sealed partial class StrongAuthenticationService
         );
     }
 
-    // False when nobody is to be woken: no phone with a handle, a pause, a
-    // full limit or a full queue. Only an approval that would wake a phone
+    // False when nobody is to be woken: no phone with a handle and a live
+    // session, a pause, a full limit or a full queue. Only an approval that would wake a phone
     // counts for the limit.
     private async Task<bool> QueueWakesAsync(
         ApprovalPushSupport push,
@@ -206,17 +226,30 @@ public sealed partial class StrongAuthenticationService
         {
             return false;
         }
+        DeviceKeyCredential[] keys =
+        [
+            .. account.DeviceKeys.Where(key =>
+                key is { PushHandle: not null, PushSessionId: not null }
+                && support.Options.Clients.Contains(
+                    key.ClientId,
+                    StringComparer.Ordinal
+                )
+            ),
+        ];
+        if (keys.Length == 0 || push.FindLive is not { } findLive)
+        {
+            return false;
+        }
+        IReadOnlyList<Guid> live = await findLive(
+            subject,
+            [.. keys.Select(key => key.PushSessionId!.Value).Distinct()],
+            clock.GetUtcNow(),
+            token
+        );
         string[] handles =
         [
-            .. account
-                .DeviceKeys.Where(key =>
-                    support.Options.Clients.Contains(
-                        key.ClientId,
-                        StringComparer.Ordinal
-                    )
-                )
-                .Select(key => key.PushHandle)
-                .OfType<string>(),
+            .. keys.Where(key => live.Contains(key.PushSessionId!.Value))
+                .Select(key => key.PushHandle!),
         ];
         if (handles.Length == 0)
         {
@@ -224,7 +257,7 @@ public sealed partial class StrongAuthenticationService
         }
         await AdmitAsync(
             support,
-            "device-key-approval.wake.subject",
+            ApprovalPushOptions.WakeKey,
             push.Options.WakeLimit,
             subject,
             token
