@@ -1129,6 +1129,8 @@ public sealed class PasswordCredentialTests
     [Fact]
     public async Task EveryLoginOfAnAccountSharesItsLimitAndTheAnswerStaysThatOfAWrongPassword()
     {
+        // Only this test's logins are counted, whatever else runs at once.
+        var mine = new AsyncLocal<bool> { Value = true };
         long limited = 0;
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meters) =>
@@ -1142,7 +1144,13 @@ public sealed class PasswordCredentialTests
             }
         };
         listener.SetMeasurementEventCallback<long>(
-            (_, value, _, _) => Interlocked.Add(ref limited, value)
+            (_, value, _, _) =>
+            {
+                if (mine.Value)
+                {
+                    Interlocked.Add(ref limited, value);
+                }
+            }
         );
         listener.Start();
         await using var f = new PasswordFixture(configure: options =>
@@ -1218,6 +1226,8 @@ public sealed class PasswordCredentialTests
     [Fact]
     public async Task AFailedReleaseKeepsTheVerifiedOutcomeAndIsCounted()
     {
+        // Only this test's logins are counted, whatever else runs at once.
+        var mine = new AsyncLocal<bool> { Value = true };
         long failures = 0;
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meters) =>
@@ -1231,7 +1241,13 @@ public sealed class PasswordCredentialTests
             }
         };
         listener.SetMeasurementEventCallback<long>(
-            (_, value, _, _) => Interlocked.Add(ref failures, value)
+            (_, value, _, _) =>
+            {
+                if (mine.Value)
+                {
+                    Interlocked.Add(ref failures, value);
+                }
+            }
         );
         listener.Start();
         var limiter = new ThrowingReleaseLimiter();
