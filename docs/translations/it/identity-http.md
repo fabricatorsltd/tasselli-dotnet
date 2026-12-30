@@ -536,9 +536,9 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 | POST `/step-up/totp/complete` | sessione | come sopra | `{proof, assurance, expiresAt}`; 429 `Authentication.AttemptsExceeded` oltre i [limiti della verifica rafforzata](doc:strong-authentication#limit-the-totp-codes-of-a-step-up) |
 | POST `/step-up/passkey` | sessione | come sopra | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | sessione | come sopra | `{proof, assurance, expiresAt}` |
-| POST `/step-up/device-key-approval` | sessione browser, solo con `AddTasselliDeviceKeyApprovals` | come sopra | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/step-up/device-key-approval` | sessione browser, solo con `AddTasselliDeviceKeyApprovals` | come sopra | `{approvalId, link, number, expiresAt, retryAfterSeconds, notified?}` |
 | POST `/step-up/device-key-approval/complete` | come sopra | come sopra | 202 `{status, retryAfterSeconds}`, oppure `{proof, assurance, expiresAt}` |
-| POST `/device-key-approvals/open`, `/begin`, `/complete`, `/refuse` | sessione nativa di un client elencato, come sopra | impersonificazione e sessioni con restrizione rifiutate | vedi [le route di approvazione](doc:identity-http#device-key-approval-routes) |
+| POST `/device-key-approvals/pending`, `/open`, `/begin`, `/complete`, `/refuse`, `/push` | sessione nativa di un client elencato, come sopra | impersonificazione e sessioni con restrizione rifiutate | vedi [le route di approvazione](doc:identity-http#device-key-approval-routes) |
 | POST `/step-up/device-key` | sessione nativa di un client elencato, solo con `AddTasselliDeviceKeys` | come sopra | `{challengeId, message, expiresAt}` |
 | POST `/step-up/device-key/complete` | come sopra | come sopra | `{proof, assurance, expiresAt}` |
 | POST `/action-confirmations/verify` | sessione, solo con `AddTasselliActionConfirmation` | nessuna sessione limitata, di impersonificazione o Recovery | `{ticket, expiresAt}`; vedi [conferma un'azione sensibile](doc:action-confirmation#verify-the-challenge) |
@@ -778,21 +778,26 @@ Il messaggio e le codifiche sono nella
 ### Route dell'approvazione con la chiave del dispositivo
 
 Con `AddTasselliDeviceKeyApprovals`, `MapTasselliIdentity` mappa due route di verifica
-rafforzata del browser e quattro route dell'app, e `MapTasselliLogin` mappa due route
+rafforzata del browser e cinque route dell'app, e `MapTasselliLogin` mappa due route
 di login del browser. Il browser chiede e interroga; l'app nativa dello stesso soggetto
 risponde. Vedi
 [approva una richiesta del browser con una chiave del dispositivo](doc:strong-authentication#approve-a-browser-request-with-a-device-key).
+`/device-key-approvals/push` e `notified` ci sono solo con
+[il push](doc:strong-authentication#wake-the-app-for-an-approval); `push: false` nel corpo
+di un avvio non chiede nessun risveglio ed è accettato su ogni host.
 
 | Metodo e percorso | Corpo | Risposta |
 | --- | --- | --- |
-| POST `/step-up/device-key-approval` | `{actionChallengeId?, purpose?}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/step-up/device-key-approval` | `{actionChallengeId?, purpose?, push?}` | `{approvalId, link, number, expiresAt, retryAfterSeconds, notified?}` |
 | POST `/step-up/device-key-approval/complete` | `{approvalId}` | 202, oppure `{proof, assurance, expiresAt}` |
-| POST `/login/browser/second-factor/device-key-approval` | `{continuation}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/login/browser/second-factor/device-key-approval` | `{continuation, push?}` | `{approvalId, link, number, expiresAt, retryAfterSeconds, notified?}` |
 | POST `/login/browser/second-factor/device-key-approval/complete` | `{continuation, approvalId, requestId, loginInformation?}` | 202, oppure la risposta del login |
+| POST `/device-key-approvals/pending` | `{}` | `{requests: [{approvalId, purpose, requestedAt, expiresAt}]}` |
 | POST `/device-key-approvals/open` | `{approvalId}` | `{approvalId, purpose, origin, action, requestedAt, expiresAt, location}` |
 | POST `/device-key-approvals/begin` | `{approvalId, keyId, number}` | `{message, expiresAt}` |
 | POST `/device-key-approvals/complete` | `{approvalId, signature}` | 204 |
 | POST `/device-key-approvals/refuse` | `{approvalId, reason}` | 204 |
+| POST `/device-key-approvals/push` | `{keyId, handle}` | 204 |
 
 Finché l'app non ha approvato, una route di completamento risponde 202. `status` è
 `pending`, oppure `opened` dopo che l'app ha scansionato il codice. Il polling che
@@ -802,7 +807,7 @@ trova la richiesta approvata la riscatta e risponde 200.
 { "isSuccess": true, "value": { "status": "pending", "retryAfterSeconds": 2 } }
 ```
 
-Le quattro route dell'app sono descritte nella
+Le route dell'app sono descritte nella
 [guida all'app nativa](doc:native-app#approve-a-browser-request-from-the-app). Le route
 di verifica rafforzata richiedono una sessione browser (una nativa è rifiutata prima di
 leggere il corpo) e rifiutano l'impersonificazione. `actionChallengeId` lega la prova a
@@ -822,7 +827,9 @@ browser, seguono le altre route del secondo fattore e non accettano `rememberFac
 | `BeginLimit`, oppure i limiti del secondo fattore all'accesso | `Authentication.AttemptsExceeded` | 429 con `Retry-After` |
 
 Al browser non viene mai detto perché una richiesta è stata rifiutata, né nulla sul
-telefono.
+telefono. Con il push, `notified` dice se un risveglio è in coda, quindi può mostrare che
+la persona ha un telefono da svegliare, e che i risvegli si sono fermati dopo un "Non
+sono stato io".
 
 **Interroga così.**
 
@@ -915,7 +922,7 @@ chiama), un `IAuthenticationAttemptLimiter` e, per il login con password, un
 | POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?, rememberFactor?}` | accesso effettuato |
 | POST `/login/native/second-factor/device-key` | `{continuation, keyId}` | `{challengeId, message, expiresAt}`; solo nativo |
 | POST `/login/native/second-factor/device-key/complete` | `{continuation, challengeId, signature, requestId, loginInformation?}` | accesso effettuato; `rememberFactor` è `InvalidInput` |
-| POST `/login/browser/second-factor/device-key-approval` | `{continuation}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}`; solo browser |
+| POST `/login/browser/second-factor/device-key-approval` | `{continuation, push?}` | `{approvalId, link, number, expiresAt, retryAfterSeconds, notified?}`; solo browser |
 | POST `/login/browser/second-factor/device-key-approval/complete` | `{continuation, approvalId, requestId, loginInformation?}` | 202 `{status, retryAfterSeconds}`, oppure accesso effettuato |
 | POST `/login/{profile}/email-link` | `{login}` | 202 `{}` |
 | POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | accesso effettuato, oppure secondo fattore richiesto |

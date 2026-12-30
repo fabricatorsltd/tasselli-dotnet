@@ -37,10 +37,20 @@
   yours. `location` in the answer of `/device-key-approvals/open` is then `{country,
   region, city, radiusKilometers, latitude, longitude}`, approximate and coarsened, and
   stays null without one. `DeviceKeyApprovalOptions.LocationTimeout` limits the wait.
+- `POST /device-key-approvals/pending` lists the requests that wait for the person, so the
+  app needs no QR code. Every host with `AddTasselliDeviceKeyApprovals` has the route,
+  and each begin of an approval writes one more row to `authentication_challenges`.
+- `AddTasselliApprovalPush` wakes the phone when a browser begins a device key approval,
+  through an `IApprovalWaker` of yours or a relay at `ApprovalPushOptions.Relay`. No
+  official relay runs yet, so there is no default address and start fails without one of
+  the two. The app stores its handle with `POST /device-key-approvals/push`, the begin
+  answers gain `notified`, and "This wasn't me" stops the wake-ups for an hour. Without
+  the call nothing of this is there, except that a begin accepts `push: false`.
 - Breaking: a host that implements `IAuditChainReader`, such as in its tests, must add
   `TotalAsync`.
 
-A host that uses none of this sees no change.
+A host that uses none of this sees no change, except for the route
+`/device-key-approvals/pending` and its row on a host with device key approvals.
 
 ## 0.40.0 (2026-12-29)
 

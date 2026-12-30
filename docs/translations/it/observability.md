@@ -717,13 +717,14 @@ log.
 ### Contatori dell'approvazione con la chiave del dispositivo
 
 Le [approvazioni](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
-aggiungono tre contatori al meter `Tasselli.Authentication`.
+aggiungono questi contatori al meter `Tasselli.Authentication`.
 
 | Strumento | Tag e valori |
 | --- | --- |
 | `tasselli.device_key_approval.requests` | `purpose`: `sign-in`, `step-up`, `action`, `account-change` |
 | `tasselli.device_key_approval.outcomes` | `purpose` come sopra; `outcome`: `approved`, `redeemed`, `refused`, `reported`, `mismatch`, `expired` |
 | `tasselli.device_key_approval.location` | `outcome`: `resolved`, `none`, `failed` |
+| `tasselli.device_key_approval.wakes` | `outcome`: `sent`, `forgotten`, `asleep`, `limited`, `failed`, `expired`, `dropped` |
 
 `requests` conta i codici avviati da un browser. `refused` è un rifiuto `cancelled`
 nell'app, `reported` uno `notMe` e `mismatch` l'ultimo numero errato. `expired` è
@@ -731,12 +732,21 @@ contato quando un browser interroga un codice dopo la scadenza, una volta per
 approvazione per processo. Un'approvazione conta `approved` e poi anche `redeemed`,
 oppure `expired` quando non è mai stata riscattata. Un codice sostituito da uno più
 recente, o mai interrogato dopo la scadenza, non ha un esito, quindi la somma degli
-esiti non corrisponde alle richieste. Nessun id, numero, id della chiave, soggetto o
-posizione è mai un tag o compare in una riga di log.
+esiti non corrisponde alle richieste. Nessun id, numero, id della chiave, soggetto,
+posizione o handle del push è mai un tag o compare in una riga di log.
 
 `location` conta solo su un host con un `IApproximateLocationResolver`, una volta per
 approvazione avviata. `none` è un browser senza un indirizzo pubblico, o un indirizzo
 senza posizione; `failed` è un'eccezione, un timeout o un valore non valido.
+
+`wakes` conta solo su un host con
+[il push](doc:strong-authentication#wake-the-app-for-an-approval), una volta per
+telefono. `sent` è stato consegnato, il che non dice che sia arrivato. `forgotten` è un
+handle non più valido, `asleep` un telefono che non si può raggiungere, `limited` un
+rifiuto perché erano troppi, `failed` un risveglio fallito due volte, `expired` uno con
+meno di 10 secondi rimasti e `dropped` uno per cui la coda non aveva posto. Un'approvazione
+che non sveglia nessuno, per il limite o la pausa della persona, non è contata. Un errore
+scrive anche un avviso nel log con il tipo dell'errore e lo stato HTTP.
 
 All'accesso ogni polling è uno span `tasselli.authentication.login` con
 `tasselli.login.step` `second_factor` e `tasselli.login.factor` `DeviceKeyApproval`; un

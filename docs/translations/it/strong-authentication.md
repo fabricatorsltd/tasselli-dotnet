@@ -761,6 +761,12 @@ internal sealed class GeoIpResolver(IGeoDatabase database) : IApproximateLocatio
   metriche e il messaggio firmato non la portano mai. Il segnale `reported` nomina il
   paese. L'informativa alle persone è tua.
 
+**Senza scansione.** L'app può anche [elencare le richieste in
+attesa](doc:native-app#find-a-request-without-a-scan) della sua persona, al massimo le 3
+più recenti dell'account, quindi chi apre l'app non ha bisogno del codice QR. Non serve
+nessuna opzione. Per chiamare la persona nell'app, vedi
+[sveglia l'app per un'approvazione](doc:strong-authentication#wake-the-app-for-an-approval).
+
 **Che cosa non impedisce.** Un proxy di phishing in tempo reale può mostrare alla
 persona il codice e il numero veri, come può inoltrare un codice TOTP. Il numero
 obbliga la persona a guardare lo schermo che ha chiesto l'approvazione; non prova che
@@ -771,7 +777,10 @@ non soddisfa mai.
 
 **Dopo un "Non sono stato io".** La persona ha rifiutato una richiesta che non è sua.
 Tasselli scrive `Authentication.DeviceKeyApprovalReported` e alza il segnale High
-`tasselli.device-key-approval.reported`, ma non cambia nulla sull'account. Né la riga
+`tasselli.device-key-approval.reported`, ma non cambia nessun metodo di
+accesso e non chiude nessuna sessione. Con il push
+[ferma anche i risvegli](doc:strong-authentication#wake-the-app-for-an-approval) per un
+po'. Né la riga
 di audit né il segnale dicono per che cosa fosse la richiesta (l'app lo vede, e solo il
 tag `purpose` del contatore degli esiti lo registra). Agisci per entrambi i casi: fai
 cambiare alla persona la password o metti al sicuro il login primario, perché una
@@ -786,6 +795,69 @@ implementa prima di registrare le approvazioni. Una
 `IStrongAuthenticationAuthority` personalizzata che costruisce le proprie policy
 include `DeviceKeyApproval` nei metodi di login e di verifica rafforzata del browser,
 altrimenti l'approvazione risponde `Authentication.MethodUnavailable`.
+
+### Sveglia l'app per un'approvazione
+
+`AddTasselliApprovalPush` sveglia il telefono quando un browser avvia un'approvazione,
+così la persona tocca una notifica invece di scansionare un codice. È disattivato finché
+non lo registri e non richiede né tabelle né migrazioni.
+
+> Nessun relay ufficiale è ancora attivo, e non c'è un indirizzo predefinito. Registra un
+> tuo `IApprovalWaker`, oppure imposta `Relay` su un relay che gestisci tu. L'avvio
+> fallisce senza uno dei due.
+
+```csharp
+builder.Services.AddTasselliApprovalPush(options =>
+    options.Relay = "https://relay.example.com");
+
+// Oppure, per un'app con un proprio servizio push, senza Relay:
+builder.Services.AddTasselliApprovalPush(_ => { });
+builder.Services.AddScoped<IApprovalWaker, ProductPush>();
+
+internal sealed class ProductPush(IPushSender sender) : IApprovalWaker
+{
+    public async ValueTask<WakeOutcome> WakeAsync(
+        string handle, TimeSpan expiresIn, CancellationToken cancellationToken) =>
+        await sender.SendAsync(handle, "Una richiesta è in attesa", expiresIn, cancellationToken)
+            ? WakeOutcome.Sent
+            : WakeOutcome.Forget; // il telefono dietro questo handle non c'è più
+}
+```
+
+| Opzione | Predefinito | Limiti |
+| --- | --- | --- |
+| `Relay` | nessuno | Un'origine https senza percorso; serve se non c'è un `IApprovalWaker` |
+| `WakeLimit` | 5 all'ora | Approvazioni per soggetto che svegliano un telefono, chiave `device-key-approval.wake.subject` |
+| `PauseAfterReport` | 1 ora | Da 0 a 24 ore senza risvegli dopo un "Non sono stato io"; 0 per nessuna pausa |
+
+- L'app [salva un handle](doc:native-app#wake-the-phone) sulla sua chiave del dispositivo.
+  Un avvio sveglia ogni telefono della persona che ne ha uno, sui client di
+  `DeviceKeyOptions.Clients`. All'accesso questo avviene dopo la password: una password
+  errata non sveglia mai un telefono.
+- La risposta delle due route di avvio acquisisce `notified`. True significa che un
+  risveglio è in coda, non che è arrivato. Quando è true mostra "Apri l'app sul
+  telefono", e offri sempre il codice QR. `push: false` nel corpo di un avvio non chiede
+  nessun risveglio; l'app elenca comunque la richiesta.
+- `notified` è false, e l'approvazione vale come sempre, quando nessun telefono ha un
+  handle, oltre `WakeLimit`, durante la pausa e quando in questo processo attendono già
+  1.000 risvegli.
+- **Il numero ora conta di più.** Chi ha la password può far suonare il telefono. Il
+  numero lo mostra la pagina, e né il risveglio né l'elenco lo contengono, quindi chi non
+  ha avviato la richiesta non ha nulla da scrivere. Tienilo nella pagina che ha chiesto
+  l'approvazione.
+- I risvegli partono dopo la risposta, 4 alla volta, dalla memoria del processo: uno perso
+  in un riavvio costa alla persona un tocco. Un waker ha 3 secondi. Un errore è ritentato
+  una volta dopo un secondo, e non parte nulla con meno di 10 secondi rimasti.
+- `Forget` rimuove l'handle dalla chiave, a meno che l'app ne abbia già inviato un altro.
+  `Asleep` lo mantiene. `Limited` non è ritentato.
+- La chiamata al relay va solo a un indirizzo pubblico, non segue redirect e non porta
+  dati di tracciamento. Contiene l'handle e i secondi rimasti: nessuna persona, prodotto,
+  scopo o numero. Il relay vede comunque l'indirizzo del tuo server e quando ogni handle
+  viene svegliato, quindi nominalo nella tua informativa sulla privacy.
+- Un handle è un segreto nell'account protetto: chi lo possiede può svegliare il telefono
+  e nient'altro. Sparisce con la sua chiave del dispositivo.
+- Un ambiente di test che usa una copia di account reali sveglierebbe i telefoni di
+  persone reali. Non registrare lì il push.
 
 ### Righe di audit
 
@@ -804,6 +876,9 @@ Ogni riga contiene solo il codice: nessun id di chiave, client o firma.
 | `Authentication.DeviceKeyApproved` | La firma dell'app approva una richiesta del browser, dopo `Authentication.DeviceKeyVerified`; il riscatto da parte del browser scrive `Authentication.Verified` |
 | `Authentication.DeviceKeyApprovalRefused` | L'app rifiuta con `cancelled`, o viene inviato l'ultimo numero errato |
 | `Authentication.DeviceKeyApprovalReported` | L'app rifiuta con `notMe` |
+| `Authentication.PushHandleChanged` | L'app salva, sostituisce o rimuove l'handle che sveglia il suo telefono |
+| `Authentication.PushHandleForgotten` | L'host rimuove un handle che non sveglia più nessuno |
+| `Authentication.PushPaused` | Un rifiuto `notMe` ferma i risvegli per `PauseAfterReport`, dopo la propria riga; solo con il push |
 | `Authentication.AccountChangeProofDeviceKeyApproval` | Una modifica di password o di fattori consuma la prova di modifica dell'account di un'approvazione |
 
 `Authentication.DeviceKeyVerified` permette a chi controlla di distinguere un uso di

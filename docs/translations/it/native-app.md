@@ -1994,12 +1994,13 @@ https://app.example.com/approve#Q2hhbGxlbmdlLWlkLWV4YW1wbGUtMDEyMzQ1Njc4OTA
 
 ### Rispondi
 
-Le quattro chiamate richiedono una sessione di un client in `DeviceKeyOptions.Clients`
+Queste chiamate richiedono una sessione di un client in `DeviceKeyOptions.Clients`
 e l'header di binding. Le sessioni con restrizione e di impersonificazione sono
 rifiutate. La garanzia propria della sessione non conta: il fattore è la firma.
 
 | Chiamata | Corpo | Risposta |
 | --- | --- | --- |
+| `POST /auth/identity/device-key-approvals/pending` | `{}` | `{requests: [{approvalId, purpose, requestedAt, expiresAt}]}`; vedi [trova una richiesta senza scansione](doc:native-app#find-a-request-without-a-scan) |
 | `POST /auth/identity/device-key-approvals/open` | `{approvalId}` | `{approvalId, purpose, origin, action, requestedAt, expiresAt, location}` |
 | `POST /auth/identity/device-key-approvals/begin` | `{approvalId, keyId, number}` | `{message, expiresAt}` |
 | `POST /auth/identity/device-key-approvals/complete` | `{approvalId, signature}` | 204 |
@@ -2031,8 +2032,49 @@ rifiutate. La garanzia propria della sessione non conta: il fattore è la firma.
    menu. Chiama refuse con `notMe`, che funziona prima o dopo il numero. "Annulla" lo
    chiama con `cancelled`.
 
-Il browser scrive la richiesta come `purpose: "accountChange"`; il messaggio e la
-risposta di open la chiamano `account-change`.
+Il browser scrive la richiesta come `purpose: "accountChange"`; il messaggio, l'elenco
+e la risposta di open la chiamano `account-change`.
+
+### Trova una richiesta senza scansione
+
+`pending` elenca le richieste della persona che questa sessione potrebbe aprire adesso,
+dalla più recente e al massimo 3. Funziona su ogni host con le approvazioni, anche senza
+push. Non apre e non cambia nulla, e non risponde mai il numero, l'origine, l'azione o
+la posizione.
+
+- Chiamala ogni volta che l'app torna in primo piano, e ogni 5 secondi finché l'elenco è
+  sullo schermo. Un elenco vuoto è `{"requests": []}`.
+- Chiama `open` solo quando la persona tocca una richiesta: la prima sessione che la apre
+  è l'unica che può rispondere. Non aprirne mai una da solo, nemmeno se è l'unica.
+- Una richiesta finita tra le due chiamate risponde 400 `Authentication.InvalidProof`: di'
+  che è terminata.
+- Chiedi il numero come dopo una scansione. È ciò che impedisce a una persona di
+  approvare una richiesta avviata da qualcun altro, quindi dille di scrivere solo un
+  numero che vede sul proprio schermo.
+
+### Sveglia il telefono
+
+Su un host con [il push](doc:strong-authentication#wake-the-app-for-an-approval) l'app
+consegna all'host un handle, e da quel momento una richiesta sveglia il telefono:
+
+| Chiamata | Corpo | Risposta |
+| --- | --- | --- |
+| `POST /auth/identity/device-key-approvals/push` | `{keyId, handle}` | 204; `handle: null` ferma i risvegli |
+
+- `handle` sono 43 caratteri base64url che indicano questo telefono al relay, o al
+  servizio che il tuo prodotto usa al suo posto. È un segreto, e non è mai il token di
+  Apple o Google. Creane uno per ogni account.
+- `keyId` è una chiave di questo client. Invia l'handle dopo la registrazione della
+  chiave, di nuovo quando cambia, e `null` quando la persona disattiva le notifiche. Lo
+  stesso handle inviato di nuovo non cambia nulla. L'host rimuove un handle che non è più
+  valido, quindi invialo di nuovo a ogni avvio dell'app.
+- 400 `Authentication.InvalidInput` è un handle di un'altra forma, 403
+  `Authentication.MethodUnavailable` una chiave di un altro client. Un host senza push non
+  ha questa route: 404.
+- Il risveglio non dice nulla della richiesta. Mostra un testo fisso, per esempio "Una
+  richiesta è in attesa", e chiama `pending` quando la persona lo apre.
+- Può arrivare in ritardo o mai. Il codice QR funziona sempre, quindi tieni la scansione
+  nell'app.
 
 ### Mostra la posizione
 

@@ -661,13 +661,14 @@ key id, subject or client id is ever a tag or in a log line.
 ### Device key approval counters
 
 [Approvals](doc:strong-authentication#approve-a-browser-request-with-a-device-key)
-add three counters to the meter `Tasselli.Authentication`.
+add these counters to the meter `Tasselli.Authentication`.
 
 | Instrument | Tags and values |
 | --- | --- |
 | `tasselli.device_key_approval.requests` | `purpose`: `sign-in`, `step-up`, `action`, `account-change` |
 | `tasselli.device_key_approval.outcomes` | `purpose` as above; `outcome`: `approved`, `redeemed`, `refused`, `reported`, `mismatch`, `expired` |
 | `tasselli.device_key_approval.location` | `outcome`: `resolved`, `none`, `failed` |
+| `tasselli.device_key_approval.wakes` | `outcome`: `sent`, `forgotten`, `asleep`, `limited`, `failed`, `expired`, `dropped` |
 
 `requests` counts the codes a browser began. `refused` is a `cancelled` refusal in
 the app, `reported` a `notMe` one and `mismatch` the last wrong number. `expired`
@@ -675,11 +676,20 @@ is counted when a browser polls a code after its expiry, once per approval per
 process. An approval counts `approved` and later also `redeemed`, or `expired`
 when it was never redeemed. A code replaced by a newer one, or never polled after
 it expired, has no outcome, so the outcomes do not add up to the requests. No id,
-number, key id, subject or location is ever a tag or in a log line.
+number, key id, subject, location or push handle is ever a tag or in a log line.
 
 `location` counts only on a host with an `IApproximateLocationResolver`, once for each
 approval begun. `none` is a browser without a public address, or an address without a
 location; `failed` is an exception, a timeout or an invalid value.
+
+`wakes` counts only on a host with
+[the push](doc:strong-authentication#wake-the-app-for-an-approval), once for each phone.
+`sent` was handed over, which does not say that it arrived. `forgotten` is a handle that
+was no longer valid, `asleep` a phone that cannot be reached, `limited` a refusal for too
+many, `failed` a wake-up that failed twice, `expired` one with less than 10 seconds left,
+and `dropped` one for which the queue had no place. An approval that wakes nobody, for the
+limit or the pause of the person, is not counted. A failure also logs a warning with the
+type of the error and the HTTP status.
 
 At sign-in every poll is a `tasselli.authentication.login` span with
 `tasselli.login.step` `second_factor` and `tasselli.login.factor`

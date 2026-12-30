@@ -511,9 +511,9 @@ same check for code that holds a `SessionIdentity`.
 | POST `/step-up/totp/complete` | session | as above | `{proof, assurance, expiresAt}`; 429 `Authentication.AttemptsExceeded` past the [step-up limits](doc:strong-authentication#limit-the-totp-codes-of-a-step-up) |
 | POST `/step-up/passkey` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | session | as above | `{proof, assurance, expiresAt}` |
-| POST `/step-up/device-key-approval` | browser session, only with `AddTasselliDeviceKeyApprovals` | as above | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/step-up/device-key-approval` | browser session, only with `AddTasselliDeviceKeyApprovals` | as above | `{approvalId, link, number, expiresAt, retryAfterSeconds, notified?}` |
 | POST `/step-up/device-key-approval/complete` | as above | as above | 202 `{status, retryAfterSeconds}`, or `{proof, assurance, expiresAt}` |
-| POST `/device-key-approvals/open`, `/begin`, `/complete`, `/refuse` | native session of a listed client, as above | impersonation and restricted sessions refused | see [the approval routes](doc:identity-http#device-key-approval-routes) |
+| POST `/device-key-approvals/pending`, `/open`, `/begin`, `/complete`, `/refuse`, `/push` | native session of a listed client, as above | impersonation and restricted sessions refused | see [the approval routes](doc:identity-http#device-key-approval-routes) |
 | POST `/step-up/device-key` | native session of a listed client, only with `AddTasselliDeviceKeys` | as above | `{challengeId, message, expiresAt}` |
 | POST `/step-up/device-key/complete` | as above | as above | `{proof, assurance, expiresAt}` |
 | POST `/action-confirmations/verify` | session, only with `AddTasselliActionConfirmation` | no restricted, impersonation or Recovery session | `{ticket, expiresAt}`; see [confirm a sensitive action](doc:action-confirmation#verify-the-challenge) |
@@ -732,20 +732,25 @@ and `Authentication.StepUpRequired`, 429 `Authentication.AttemptsExceeded`, 409
 ### Device key approval routes
 
 With `AddTasselliDeviceKeyApprovals`, `MapTasselliIdentity` maps two browser
-step-up routes and four app routes, and `MapTasselliLogin` maps two browser login
+step-up routes and five app routes, and `MapTasselliLogin` maps two browser login
 routes. A browser asks and polls; the native app of the same subject answers. See
 [approve a browser request with a device key](doc:strong-authentication#approve-a-browser-request-with-a-device-key).
+`/device-key-approvals/push` and `notified` are there only with
+[the push](doc:strong-authentication#wake-the-app-for-an-approval); `push: false` in the
+body of a begin asks for no wake-up and is accepted on every host.
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
-| POST `/step-up/device-key-approval` | `{actionChallengeId?, purpose?}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/step-up/device-key-approval` | `{actionChallengeId?, purpose?, push?}` | `{approvalId, link, number, expiresAt, retryAfterSeconds, notified?}` |
 | POST `/step-up/device-key-approval/complete` | `{approvalId}` | 202, or `{proof, assurance, expiresAt}` |
-| POST `/login/browser/second-factor/device-key-approval` | `{continuation}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}` |
+| POST `/login/browser/second-factor/device-key-approval` | `{continuation, push?}` | `{approvalId, link, number, expiresAt, retryAfterSeconds, notified?}` |
 | POST `/login/browser/second-factor/device-key-approval/complete` | `{continuation, approvalId, requestId, loginInformation?}` | 202, or the login answer |
+| POST `/device-key-approvals/pending` | `{}` | `{requests: [{approvalId, purpose, requestedAt, expiresAt}]}` |
 | POST `/device-key-approvals/open` | `{approvalId}` | `{approvalId, purpose, origin, action, requestedAt, expiresAt, location}` |
 | POST `/device-key-approvals/begin` | `{approvalId, keyId, number}` | `{message, expiresAt}` |
 | POST `/device-key-approvals/complete` | `{approvalId, signature}` | 204 |
 | POST `/device-key-approvals/refuse` | `{approvalId, reason}` | 204 |
+| POST `/device-key-approvals/push` | `{keyId, handle}` | 204 |
 
 While the app has not approved, a completion route answers 202. `status` is
 `pending`, or `opened` once the app has scanned the code. The poll that finds the
@@ -755,7 +760,7 @@ request approved redeems it and answers 200.
 { "isSuccess": true, "value": { "status": "pending", "retryAfterSeconds": 2 } }
 ```
 
-The four app routes are described in
+The app routes are described in
 [the native app guide](doc:native-app#approve-a-browser-request-from-the-app).
 The step-up routes need a browser session (a native one is refused before the body
 is read) and refuse impersonation. `actionChallengeId` binds the proof to an open
@@ -774,7 +779,9 @@ second factor routes, and take no `rememberFactor`.
 | Action challenge unknown, foreign, expired or already verified | `Authentication.ActionChallengeExpired` | 409 |
 | `BeginLimit`, or the second factor limits at sign-in | `Authentication.AttemptsExceeded` | 429 with `Retry-After` |
 
-The browser is never told why a request was refused, or anything about the phone.
+The browser is never told why a request was refused, or anything about the phone. With
+the push, `notified` says whether a wake-up was queued, so it can show that the person
+has a phone to wake, and that the wake-ups stopped after a "This wasn't me".
 
 **Poll like this.**
 
@@ -863,7 +870,7 @@ calls), an `IAuthenticationAttemptLimiter` and, for password login, an
 | POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?, rememberFactor?}` | signed in |
 | POST `/login/native/second-factor/device-key` | `{continuation, keyId}` | `{challengeId, message, expiresAt}`; native only |
 | POST `/login/native/second-factor/device-key/complete` | `{continuation, challengeId, signature, requestId, loginInformation?}` | signed in; `rememberFactor` is `InvalidInput` |
-| POST `/login/browser/second-factor/device-key-approval` | `{continuation}` | `{approvalId, link, number, expiresAt, retryAfterSeconds}`; browser only |
+| POST `/login/browser/second-factor/device-key-approval` | `{continuation, push?}` | `{approvalId, link, number, expiresAt, retryAfterSeconds, notified?}`; browser only |
 | POST `/login/browser/second-factor/device-key-approval/complete` | `{continuation, approvalId, requestId, loginInformation?}` | 202 `{status, retryAfterSeconds}`, or signed in |
 | POST `/login/{profile}/email-link` | `{login}` | 202 `{}` |
 | POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?, useRememberedFactor?}` | signed in, or second factor required |

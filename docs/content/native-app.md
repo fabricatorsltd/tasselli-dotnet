@@ -1943,12 +1943,13 @@ https://app.example.com/approve#Q2hhbGxlbmdlLWlkLWV4YW1wbGUtMDEyMzQ1Njc4OTA
 
 ### Answer it
 
-The four calls need a session of a client in `DeviceKeyOptions.Clients` and the
+These calls need a session of a client in `DeviceKeyOptions.Clients` and the
 binding header. A restricted session and an impersonation session are refused.
 The session's own assurance does not matter: the signature is the factor.
 
 | Call | Body | Answer |
 | --- | --- | --- |
+| `POST /auth/identity/device-key-approvals/pending` | `{}` | `{requests: [{approvalId, purpose, requestedAt, expiresAt}]}`; see [find a request without a scan](doc:native-app#find-a-request-without-a-scan) |
 | `POST /auth/identity/device-key-approvals/open` | `{approvalId}` | `{approvalId, purpose, origin, action, requestedAt, expiresAt, location}` |
 | `POST /auth/identity/device-key-approvals/begin` | `{approvalId, keyId, number}` | `{message, expiresAt}` |
 | `POST /auth/identity/device-key-approvals/complete` | `{approvalId, signature}` | 204 |
@@ -1980,8 +1981,48 @@ The session's own assurance does not matter: the signature is the factor.
    item. It calls refuse with `notMe`, which works before or after the number.
    "Cancel" calls it with `cancelled`.
 
-The browser writes the request as `purpose: "accountChange"`; the message and
-the open answer name it `account-change`.
+The browser writes the request as `purpose: "accountChange"`; the message, the
+list and the open answer name it `account-change`.
+
+### Find a request without a scan
+
+`pending` lists the requests of the person that this session could open now, the
+newest first and at most 3. It works on every host with approvals, also without a
+push. It opens and changes nothing, and never answers the number, the origin, the
+action or the location.
+
+- Call it each time the app comes to the front, and every 5 seconds while the list is
+  on screen. An empty list is `{"requests": []}`.
+- Call `open` only when the person taps a request: the first session that opens it is
+  the only one that can answer it. Never open one by yourself, even when it is alone.
+- A request that ended between the two calls answers 400 `Authentication.InvalidProof`:
+  say that it has ended.
+- Ask for the number as after a scan. It is what stops a person from approving a
+  request that somebody else began, so tell them to type only a number that they see
+  on their own screen.
+
+### Wake the phone
+
+On a host with [the push](doc:strong-authentication#wake-the-app-for-an-approval) the
+app gives the host a handle, and a request then wakes the phone:
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `POST /auth/identity/device-key-approvals/push` | `{keyId, handle}` | 204; `handle: null` stops the wake-ups |
+
+- `handle` is 43 base64url characters that mean this phone to the relay, or to the
+  service your product uses in its place. It is a secret, and never the token of Apple or
+  Google. Make one for each account.
+- `keyId` is a key of this client. Send the handle after the enrollment, again when it
+  changes, and `null` when the person turns the notifications off. The same handle
+  again changes nothing. A handle that is not valid any more is removed by the host, so
+  send it again at each start of the app.
+- 400 `Authentication.InvalidInput` is a handle of another form, 403
+  `Authentication.MethodUnavailable` a key of another client. A host without the push
+  has no such route: 404.
+- The wake-up says nothing about the request. Show a fixed text, such as "A request is
+  waiting", and call `pending` when the person opens it.
+- It can arrive late or never. The QR code always works, so keep the scan in the app.
 
 ### Show the location
 

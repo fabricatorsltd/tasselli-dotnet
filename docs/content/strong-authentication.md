@@ -691,6 +691,12 @@ internal sealed class GeoIpResolver(IGeoDatabase database) : IApproximateLocatio
   the browser, the audit, the logs, the traces, the metrics and the signed message
   never carry it. The `reported` signal names the country. The notice to people is yours.
 
+**Without a scan.** The app also [lists the waiting
+requests](doc:native-app#find-a-request-without-a-scan) of its person, at most the 3
+newest of the account, so a person who opens the app needs no QR code. This needs no
+option. To call the person to the app, see
+[wake the app for an approval](doc:strong-authentication#wake-the-app-for-an-approval).
+
 **What it does not prevent.** A real-time phishing proxy can show the real code
 and number to the person, as it can relay a TOTP code. The number makes the
 person look at the screen that asked; it does not prove that the screen is the
@@ -700,8 +706,10 @@ sensitive operations with PhishingResistant
 
 **After a "This wasn't me".** The person refused a request that is not theirs.
 Tasselli writes `Authentication.DeviceKeyApprovalReported` and raises the High
-signal `tasselli.device-key-approval.reported`, but changes nothing on the
-account. Neither the audit row nor the signal says what the request was for (the
+signal `tasselli.device-key-approval.reported`, but changes no sign-in
+method and ends no session. With the push it also
+[stops the wake-ups](doc:strong-authentication#wake-the-app-for-an-approval) for a while.
+Neither the audit row nor the signal says what the request was for (the
 app sees it, and only the `purpose` tag of the outcome counter records it). Act
 for both cases: have the person change the password or secure the primary login,
 since a sign-in request means that someone very likely has it, and end the other
@@ -714,6 +722,68 @@ EF store implements it, and a host store implements it before it registers
 approvals. A custom `IStrongAuthenticationAuthority` that builds its own policies
 includes `DeviceKeyApproval` in the browser's login and step-up methods, or the
 approval answers `Authentication.MethodUnavailable`.
+
+### Wake the app for an approval
+
+`AddTasselliApprovalPush` wakes the phone when a browser begins an approval, so that the
+person taps a notification instead of scanning a code. It is off unless you register it,
+and it needs no table and no migration.
+
+> No official relay runs yet, and there is no default address. Register your own
+> `IApprovalWaker`, or set `Relay` to a relay that you run. Start fails without one of
+> the two.
+
+```csharp
+builder.Services.AddTasselliApprovalPush(options =>
+    options.Relay = "https://relay.example.com");
+
+// Or, for an app with a push service of its own, without a Relay:
+builder.Services.AddTasselliApprovalPush(_ => { });
+builder.Services.AddScoped<IApprovalWaker, ProductPush>();
+
+internal sealed class ProductPush(IPushSender sender) : IApprovalWaker
+{
+    public async ValueTask<WakeOutcome> WakeAsync(
+        string handle, TimeSpan expiresIn, CancellationToken cancellationToken) =>
+        await sender.SendAsync(handle, "A request is waiting", expiresIn, cancellationToken)
+            ? WakeOutcome.Sent
+            : WakeOutcome.Forget; // the phone behind this handle is gone
+}
+```
+
+| Option | Default | Bounds |
+| --- | --- | --- |
+| `Relay` | none | An https origin without a path; needed without an `IApprovalWaker` |
+| `WakeLimit` | 5 an hour | Approvals per subject that wake a phone, key `device-key-approval.wake.subject` |
+| `PauseAfterReport` | 1 hour | 0 to 24 hours without wake-ups after a "This wasn't me"; 0 for no pause |
+
+- The app [stores a handle](doc:native-app#wake-the-phone) on its device key. A begin
+  wakes every phone of the person that has one, on the clients of
+  `DeviceKeyOptions.Clients`. At sign-in that is after the password: a wrong password
+  never wakes a phone.
+- The answer of the two begin routes gains `notified`. True means that a wake-up was
+  queued, not that it arrived. Show "Open the app on your phone" when it is true, and
+  always offer the QR code. `push: false` in the body of a begin asks for no wake-up; the
+  app still lists the request.
+- `notified` is false, and the approval as good as ever, when no phone has a handle, past
+  `WakeLimit`, during the pause and when 1,000 wake-ups already wait in this process.
+- **The number matters more now.** Someone with the password can make the phone ring.
+  The page shows the number and neither the wake-up nor the list carries it, so the
+  person who did not begin the request has nothing to type. Keep it on the page that
+  asked.
+- The wake-ups leave after the answer, 4 at a time, from the memory of the process: one
+  that a restart loses costs the person a tap. A waker has 3 seconds. A failure is tried
+  once more after a second, and nothing is sent with less than 10 seconds left.
+- `Forget` removes the handle from the key, unless the app has already sent another.
+  `Asleep` keeps it. `Limited` is not tried again.
+- The call to the relay goes to a public address only, follows no redirect and carries no
+  trace. It has the handle and the seconds left: no person, product, purpose or number.
+  The relay still sees the address of your server and when each handle is woken, so name
+  it in your privacy notice.
+- A handle is a secret in the protected account: whoever has it can wake the phone, and
+  do nothing else. It goes with its device key.
+- A test environment that runs on a copy of real accounts would wake the phones of real
+  people. Do not register the push there.
 
 ### Audit rows
 
@@ -732,6 +802,9 @@ Each row is code-only: no key id, client or signature.
 | `Authentication.DeviceKeyApproved` | The app's signature approves a browser request, after `Authentication.DeviceKeyVerified`; the browser's redemption writes `Authentication.Verified` |
 | `Authentication.DeviceKeyApprovalRefused` | The app refuses with `cancelled`, or the last wrong number is sent |
 | `Authentication.DeviceKeyApprovalReported` | The app refuses with `notMe` |
+| `Authentication.PushHandleChanged` | The app stores, replaces or removes the handle that wakes its phone |
+| `Authentication.PushHandleForgotten` | The host removes a handle that wakes nobody any more |
+| `Authentication.PushPaused` | A `notMe` refusal stops the wake-ups for `PauseAfterReport`, after its own row; only with the push |
 | `Authentication.AccountChangeProofDeviceKeyApproval` | A password or factor change spends the account change proof of an approval |
 
 `Authentication.DeviceKeyVerified` is what lets a reviewer tell a device key use from a TOTP one
