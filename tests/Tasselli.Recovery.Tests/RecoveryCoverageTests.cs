@@ -206,6 +206,8 @@ public sealed partial class RecoveryCoverageTests
         ["SignalFlushService"] =
             "Writes the signals of this process, which has none at its start.",
         ["PresenceWatchCheck"] = "Holds the watches of this process only.",
+        ["ApprovalWakeService"] =
+            "Wakes phones for the requests of this process, which has none at its start, and only while the session of the phone is live.",
         // Each checks or logs a configuration once.
         ["DecoyStartup"] = Reads,
         ["ExportStartupLog"] = Reads,
