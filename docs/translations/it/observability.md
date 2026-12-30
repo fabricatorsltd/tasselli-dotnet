@@ -724,7 +724,7 @@ aggiungono questi contatori al meter `Tasselli.Authentication`.
 | `tasselli.device_key_approval.requests` | `purpose`: `sign-in`, `step-up`, `action`, `account-change` |
 | `tasselli.device_key_approval.outcomes` | `purpose` come sopra; `outcome`: `approved`, `redeemed`, `refused`, `reported`, `mismatch`, `expired` |
 | `tasselli.device_key_approval.location` | `outcome`: `resolved`, `none`, `failed` |
-| `tasselli.device_key_approval.wakes` | `outcome`: `sent`, `forgotten`, `asleep`, `limited`, `failed`, `expired`, `dropped` |
+| `tasselli.device_key_approval.wakes` | `outcome`: `sent`, `forgotten`, `asleep`, `limited`, `failed`, `expired`, `withdrawn`, `dropped` |
 
 `requests` conta i codici avviati da un browser. `refused` è un rifiuto `cancelled`
 nell'app, `reported` uno `notMe` e `mismatch` l'ultimo numero errato. `expired` è
@@ -744,7 +744,8 @@ senza posizione; `failed` è un'eccezione, un timeout o un valore non valido.
 telefono. `sent` è stato consegnato, il che non dice che sia arrivato. `forgotten` è un
 handle non più valido, `asleep` un telefono che non si può raggiungere, `limited` un
 rifiuto perché erano troppi, `failed` un risveglio fallito due volte, `expired` uno con
-meno di 10 secondi rimasti e `dropped` uno per cui la coda non aveva posto. Un'approvazione
+meno di 10 secondi rimasti, `withdrawn` uno il cui handle è stato tolto, o la cui persona
+ha messo in pausa i risvegli, mentre attendeva, e `dropped` uno per cui la coda non aveva posto. Un'approvazione
 che non sveglia nessuno, per il limite o la pausa della persona, non è contata. Un errore
 scrive anche un avviso nel log con il tipo dell'errore e lo stato HTTP.
 

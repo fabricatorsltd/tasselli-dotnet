@@ -668,7 +668,7 @@ add these counters to the meter `Tasselli.Authentication`.
 | `tasselli.device_key_approval.requests` | `purpose`: `sign-in`, `step-up`, `action`, `account-change` |
 | `tasselli.device_key_approval.outcomes` | `purpose` as above; `outcome`: `approved`, `redeemed`, `refused`, `reported`, `mismatch`, `expired` |
 | `tasselli.device_key_approval.location` | `outcome`: `resolved`, `none`, `failed` |
-| `tasselli.device_key_approval.wakes` | `outcome`: `sent`, `forgotten`, `asleep`, `limited`, `failed`, `expired`, `dropped` |
+| `tasselli.device_key_approval.wakes` | `outcome`: `sent`, `forgotten`, `asleep`, `limited`, `failed`, `expired`, `withdrawn`, `dropped` |
 
 `requests` counts the codes a browser began. `refused` is a `cancelled` refusal in
 the app, `reported` a `notMe` one and `mismatch` the last wrong number. `expired`
@@ -687,7 +687,8 @@ location; `failed` is an exception, a timeout or an invalid value.
 `sent` was handed over, which does not say that it arrived. `forgotten` is a handle that
 was no longer valid, `asleep` a phone that cannot be reached, `limited` a refusal for too
 many, `failed` a wake-up that failed twice, `expired` one with less than 10 seconds left,
-and `dropped` one for which the queue had no place. An approval that wakes nobody, for the
+`withdrawn` one whose handle was taken away, or whose person paused the wake-ups, while it
+waited, and `dropped` one for which the queue had no place. An approval that wakes nobody, for the
 limit or the pause of the person, is not counted. A failure also logs a warning with the
 type of the error and the HTTP status.
 

@@ -834,18 +834,34 @@ internal sealed class ProductPush(IPushSender sender) : IApprovalWaker
   Un avvio sveglia ogni telefono della persona che ne ha uno, sui client di
   `DeviceKeyOptions.Clients`. All'accesso questo avviene dopo la password: una password
   errata non sveglia mai un telefono.
+- Un handle conta solo finché la sessione che lo ha salvato è viva. Dopo un logout, una
+  revoca di una, delle altre o di tutte le sessioni, o la sua scadenza, il telefono resta
+  muto finché l'app non accede e invia di nuovo l'handle. L'handle resta sulla chiave. Un
+  host con un proprio `IInteractiveSessionStore` implementa `FindLiveSessionsAsync`:
+  senza, nessun telefono viene svegliato.
 - La risposta delle due route di avvio acquisisce `notified`. True significa che un
   risveglio è in coda, non che è arrivato. Quando è true mostra "Apri l'app sul
   telefono", e offri sempre il codice QR. `push: false` nel corpo di un avvio non chiede
   nessun risveglio; l'app elenca comunque la richiesta.
-- `notified` è false, e l'approvazione vale come sempre, quando nessun telefono ha un
-  handle, oltre `WakeLimit`, durante la pausa e quando in questo processo attendono già
-  1.000 risvegli.
+- `notified` è false, e l'approvazione vale come sempre, quando:
+  - l'avvio ha `push: false`;
+  - nessun telefono sui client elencati ha un handle e una sessione viva;
+  - la persona è oltre `WakeLimit`, o nella pausa dopo un "Non sono stato io";
+  - in questo processo attendono già 1.000 risvegli;
+  - la richiesta non si è potuta aggiungere all'elenco dell'app, o una chiamata al
+    database o al limitatore in questo passo è fallita.
 - **Il numero ora conta di più.** Chi ha la password può far suonare il telefono. Il
   numero lo mostra la pagina, e né il risveglio né l'elenco lo contengono, quindi chi non
   ha avviato la richiesta non ha nulla da scrivere. Tienilo nella pagina che ha chiesto
   l'approvazione.
-- I risvegli partono dopo la risposta, 4 alla volta, dalla memoria del processo: uno perso
+- Chi ha la password può anche esaurire `WakeLimit`, e le richieste della persona non
+  svegliano più nessun telefono per il resto della finestra. Il codice QR e l'elenco
+  funzionano ancora.
+- Solo un "Non sono stato io" che viene salvato avvia la pausa. Una richiesta scaduta,
+  sostituita da una più recente o già terminata risponde `Authentication.InvalidProof` e
+  non ne avvia nessuna.
+- La risposta non attende i risvegli. Partono 4 alla volta dalla memoria del processo, e
+  non quando nel frattempo l'handle è stato tolto o è iniziata una pausa: uno perso
   in un riavvio costa alla persona un tocco. Un waker ha 3 secondi. Un errore è ritentato
   una volta dopo un secondo, e non parte nulla con meno di 10 secondi rimasti.
 - `Forget` rimuove l'handle dalla chiave, a meno che l'app ne abbia già inviato un altro.

@@ -820,6 +820,11 @@ Logout does not revoke the remembered-factor grant. To make the next password
 sign-in on this device ask for the second factor, call
 `DELETE /auth/identity/remembered-factors` (below) before you log out.
 
+With [the push](doc:native-app#wake-the-phone), send `handle: null` before you log out,
+while the access token still works, and delete the handle at the relay or at your push
+service too. When either call fails, go on: the server wakes no phone for a session that
+has ended.
+
 **Sign out the other devices:**
 
 ```http
@@ -2017,8 +2022,12 @@ app gives the host a handle, and a request then wakes the phone:
   changes, and `null` when the person turns the notifications off. The same handle
   again changes nothing. A handle that is not valid any more is removed by the host, so
   send it again at each start of the app.
+- The handle belongs to the session that sent it. A refresh keeps it. A sign-out, a
+  revocation, from another device too, and the end of the session's lifetime stop the
+  wake-ups, so send it again after each sign-in, also when it is the same.
 - 400 `Authentication.InvalidInput` is a handle of another form, 403
-  `Authentication.MethodUnavailable` a key of another client. A host without the push
+  `Authentication.MethodUnavailable` a key of another client, or a host whose own
+  `IStrongAuthenticationAuthority` gives no `AuthenticationActor.SessionId`. A host without the push
   has no such route: 404.
 - The wake-up says nothing about the request. Show a fixed text, such as "A request is
   waiting", and call `pending` when the person opens it.
@@ -2375,6 +2384,7 @@ second factor.
 - [ ] With device keys: sensitive endpoints declare MultiFactor explicitly, and the migration for `DeviceKeyCount` is applied.
 - [ ] With device keys: a lost key (biometrics changed) leads to another factor or a recovery code and a new enrollment, and the account has recovery codes.
 - [ ] Logout, revoke-others and revoke-all clear local storage, and revoke-others sends the remembered-factor header.
+- [ ] With the push: the handle is sent after each sign-in, and before a logout `handle: null` is sent and the handle is deleted at the relay.
 - [ ] The server logs redact `X-Session-Binding`, `Authorization` and `X-Tasselli-Remembered-Factor`.
 - [ ] Face ID, Touch ID, the Android prompt and the passkey ceremonies were run on physical devices.
 

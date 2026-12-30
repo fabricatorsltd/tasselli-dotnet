@@ -838,6 +838,11 @@ prossimo accesso con password su questo dispositivo chieda il secondo fattore,
 chiama `DELETE /auth/identity/remembered-factors` (più sotto) prima di fare il
 logout.
 
+Con [il push](doc:native-app#wake-the-phone), invia `handle: null` prima del logout,
+finché l'access token funziona ancora, ed elimina l'handle anche dal relay o dal tuo
+servizio push. Se una delle due chiamate fallisce, prosegui: il server non sveglia nessun
+telefono per una sessione terminata.
+
 **Esci dagli altri dispositivi:**
 
 ```http
@@ -2068,8 +2073,12 @@ consegna all'host un handle, e da quel momento una richiesta sveglia il telefono
   chiave, di nuovo quando cambia, e `null` quando la persona disattiva le notifiche. Lo
   stesso handle inviato di nuovo non cambia nulla. L'host rimuove un handle che non è più
   valido, quindi invialo di nuovo a ogni avvio dell'app.
+- L'handle appartiene alla sessione che lo ha inviato. Un refresh lo mantiene. Un logout,
+  una revoca, anche da un altro dispositivo, e la fine della durata della sessione fermano
+  i risvegli, quindi invialo di nuovo dopo ogni accesso, anche quando è lo stesso.
 - 400 `Authentication.InvalidInput` è un handle di un'altra forma, 403
-  `Authentication.MethodUnavailable` una chiave di un altro client. Un host senza push non
+  `Authentication.MethodUnavailable` una chiave di un altro client, oppure un host la cui
+  `IStrongAuthenticationAuthority` non dà `AuthenticationActor.SessionId`. Un host senza push non
   ha questa route: 404.
 - Il risveglio non dice nulla della richiesta. Mostra un testo fisso, per esempio "Una
   richiesta è in attesa", e chiama `pending` quando la persona lo apre.
@@ -2433,6 +2442,7 @@ dispositivo chiede un secondo fattore.
 - [ ] Con le chiavi del dispositivo: gli endpoint sensibili dichiarano MultiFactor in modo esplicito, e la migrazione per `DeviceKeyCount` è applicata.
 - [ ] Con le chiavi del dispositivo: una chiave persa (biometria cambiata) porta a un altro fattore o a un codice di recupero e a una nuova registrazione, e l'account ha dei codici di recupero.
 - [ ] Logout, revoke-others e revoke-all svuotano l'archiviazione locale, e revoke-others invia l'header del fattore ricordato.
+- [ ] Con il push: l'handle è inviato dopo ogni accesso, e prima di un logout viene inviato `handle: null` e l'handle è eliminato dal relay.
 - [ ] I log del server oscurano `X-Session-Binding`, `Authorization` e `X-Tasselli-Remembered-Factor`.
 - [ ] Face ID, Touch ID, il prompt di Android e le cerimonie passkey sono stati eseguiti su dispositivi fisici.
 

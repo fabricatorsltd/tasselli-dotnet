@@ -48,8 +48,12 @@
   `ApprovalPushOptions.Relay`. Nessun relay ufficiale è ancora attivo, quindi non c'è un
   indirizzo predefinito e l'avvio fallisce senza uno dei due. L'app salva il suo handle
   con `POST /device-key-approvals/push`, le risposte di avvio acquisiscono `notified`, e
-  "Non sono stato io" ferma i risvegli per un'ora. Senza la chiamata nulla di questo c'è,
+  "Non sono stato io" ferma i risvegli per un'ora. Un telefono è svegliato solo finché la
+  sessione che ne ha salvato l'handle è viva, cosa a cui un host con un proprio
+  `IInteractiveSessionStore` risponde in `FindLiveSessionsAsync`. Senza la chiamata nulla di questo c'è,
   salvo che un avvio accetta `push: false`.
+- La cancellazione di un soggetto elimina anche i limiti dei tentativi delle sue
+  registrazioni di chiavi del dispositivo, approvazioni e risvegli.
 - Breaking: un host che implementa `IAuditChainReader`, per esempio nei suoi test,
   deve aggiungere `TotalAsync`.
 

@@ -4897,5 +4897,7 @@
   "How long no approval of a person wakes a phone after they said that one was not theirs, up to 24 hours, 1 hour by default; zero for no pause.",
   "Registers the wake-up of the app when a device key approval waits for it.",
   "Wakes the phone of a person when a browser begins a device key approval for them, so that they need no QR code. The app stores a handle on its device key with POST /device-key-approvals/push, and the host sends it to the relay of ApprovalPushOptions.Relay, or to the IApprovalWaker the host registers in its place. Start fails without one of the two, or without AddTasselliDeviceKeyApprovals. No official relay runs yet.",
-  "Sets the relay and the limits."
+  "Sets the relay and the limits.",
+  "The session that stored PushHandle: the handle wakes the phone only while that session is live.",
+  "Those of the named sessions (1 to 100) that belong to the subject and are live, by the rule of ListSessionsAsync, with neither a restriction nor an impersonation; in no fixed order. AddTasselliApprovalPush wakes a phone only while the session of its handle is one of them."
 ]

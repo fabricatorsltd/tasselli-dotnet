@@ -761,17 +761,33 @@ internal sealed class ProductPush(IPushSender sender) : IApprovalWaker
   wakes every phone of the person that has one, on the clients of
   `DeviceKeyOptions.Clients`. At sign-in that is after the password: a wrong password
   never wakes a phone.
+- A handle counts only while the session that stored it is live. After a sign-out, a
+  revocation of one, the other or all sessions, or its expiry, the phone stays silent
+  until the app signs in and sends the handle again. The handle itself stays on the key.
+  A host with its own `IInteractiveSessionStore` implements `FindLiveSessionsAsync`:
+  without it no phone is woken.
 - The answer of the two begin routes gains `notified`. True means that a wake-up was
   queued, not that it arrived. Show "Open the app on your phone" when it is true, and
   always offer the QR code. `push: false` in the body of a begin asks for no wake-up; the
   app still lists the request.
-- `notified` is false, and the approval as good as ever, when no phone has a handle, past
-  `WakeLimit`, during the pause and when 1,000 wake-ups already wait in this process.
+- `notified` is false, and the approval as good as ever, when:
+  - the begin has `push: false`;
+  - no phone on the listed clients has a handle and a live session;
+  - the person is past `WakeLimit`, or in the pause after a "This wasn't me";
+  - 1,000 wake-ups already wait in this process;
+  - the request could not be added to the list of the app, or a database or limiter call
+    of this step failed.
 - **The number matters more now.** Someone with the password can make the phone ring.
   The page shows the number and neither the wake-up nor the list carries it, so the
   person who did not begin the request has nothing to type. Keep it on the page that
   asked.
-- The wake-ups leave after the answer, 4 at a time, from the memory of the process: one
+- Someone with the password can also use up `WakeLimit`, and the person's own requests
+  then wake no phone for the rest of the window. The QR code and the list still work.
+- Only a "This wasn't me" that is stored starts the pause. A request that expired, was
+  replaced by a newer one or already ended answers `Authentication.InvalidProof` and
+  starts none.
+- The answer does not wait for the wake-ups. They leave 4 at a time from the memory of
+  the process, and not when the handle was taken away or a pause began meanwhile: one
   that a restart loses costs the person a tap. A waker has 3 seconds. A failure is tried
   once more after a second, and nothing is sent with less than 10 seconds left.
 - `Forget` removes the handle from the key, unless the app has already sent another.

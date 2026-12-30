@@ -44,8 +44,12 @@
   through an `IApprovalWaker` of yours or a relay at `ApprovalPushOptions.Relay`. No
   official relay runs yet, so there is no default address and start fails without one of
   the two. The app stores its handle with `POST /device-key-approvals/push`, the begin
-  answers gain `notified`, and "This wasn't me" stops the wake-ups for an hour. Without
+  answers gain `notified`, and "This wasn't me" stops the wake-ups for an hour. A phone
+  is woken only while the session that stored its handle is live, which a host with its
+  own `IInteractiveSessionStore` answers in `FindLiveSessionsAsync`. Without
   the call nothing of this is there, except that a begin accepts `push: false`.
+- The erasure of a subject also deletes the attempt limits of its device key enrollments,
+  approvals and wake-ups.
 - Breaking: a host that implements `IAuditChainReader`, such as in its tests, must add
   `TotalAsync`.
 
