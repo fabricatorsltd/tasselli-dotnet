@@ -337,6 +337,7 @@ public sealed class ApprovalWakeServiceTests
 
         public TelemetrySink Sink { get; } = new();
         public WakeStore Store { get; } = new();
+        public bool Completed => _service.ExecuteTask!.IsCompletedSuccessfully;
 
         private Host(Action<IServiceCollection> waker, TimeProvider clock)
         {
@@ -429,8 +430,6 @@ public sealed class ApprovalWakeServiceTests
                 await Task.Delay(10);
             }
         }
-
-        public bool Completed => _service.ExecuteTask!.IsCompletedSuccessfully;
 
         public Task StopAsync() => _service.StopAsync(default);
 
