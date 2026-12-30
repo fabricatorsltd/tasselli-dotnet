@@ -233,9 +233,9 @@ phones confirmed is in the next section:
   must set BE=1 and BS=1 or the system rejects the response. Apple DTS calls
   this deliberate. Apple staff have also written that a device-bound
   credential is not a passkey and cannot be returned by a provider extension.
-  How that is enforced is unknown. Today a provider can keep the key in the Secure
-  Enclave as `ThisDeviceOnly` and never export it. The flags then claim a
-  backup that does not exist. Apple staff also answered that using App
+  How that is enforced is unknown. Today a provider can keep the key in the
+  Secure Enclave as `ThisDeviceOnly` and never export it. The flags then claim
+  a backup that does not exist. Apple staff also answered that using App
   Attest out of band, as this design does, is fine.
 - iOS gives no WebAuthn attestation for passkeys outside device management.
   An AAGUID under attestation "none" is whatever the authenticator says.
@@ -259,13 +259,19 @@ of band; no browser ever registered it.
 | iPhone 11, iOS 18.7.8 | Verified | Failed | Failed |
 | Pixel 8 Pro, Android 17 | Verified | Verified | Verified |
 
+- The numbers are small. Each failed cell is one sign-in unless marked.
+  BE 1 with BS 1 was verified three times with two passkeys on the iPhone 15
+  Pro Max, once on the iPhone 11, and twice with two passkeys on the Pixel.
+  The Pixel's other two cells are one passkey used once each.
 - Every verified assertion had user presence and user verification, sign
   count 0 and the expected user handle. The stored credential had an empty
   attestation object, and Identity accepted it.
-- In the failed cases the server had accepted the enrollment, and the later
-  sign-in ended with an error in the browser and nothing at the server. On
-  the iPhone 15 Pro Max the extension had found the passkey and signed. The
-  test does not show whether iOS or the browser dropped the answer, nor why.
+- In the failed cases the server had accepted the enrollment, and no assertion
+  reached it at the later sign-in. On the iPhone 15 Pro Max the extension had
+  found the passkey and signed, and the browser showed an error. The test does
+  not show whether iOS or the browser dropped the answer, nor why.
+- On the iPhone 11 the first enrollment with BE 1 and BS 0 created nothing and
+  showed no error; the second worked. The cause is not known.
 - So on iOS the app declares BE=1 and BS=1, and the flags cannot say that
   the passkey is bound to one device. On Android they can say it, with BE=0
   and BS=0. The server relies on the enrollment evidence on both.
@@ -289,24 +295,59 @@ challenge, and tells these cases apart, each with what the person can do:
 The system does not do this for the app: an iPhone without a passcode turned
 the provider on, then failed to make the key with an error of its own.
 
-**When the lock or the biometry changes later.** The key is created so that
-removing the screen lock or changing the enrolled faces or fingers ends it;
-this was not tried on a phone yet.
-The app shows "activate again", not an error. Activating again is a new
-enrollment under the same rules. If the lost passkey was the only factor, the
-person goes through recovery first.
+**When the lock or the biometry changes later.** The app creates the key with
+`.biometryCurrentSet` on iOS, and on Android for biometric use only, with
+`setInvalidatedByBiometricEnrollment(true)`. By the platforms' documentation:
 
-**Turning the provider on.** iOS allows three AutoFill providers at most, and
-this app takes one place. With three already on, the iPhone 15 Pro Max showed
-the request, answered that the provider was on, and left it off. The app
-therefore reads `ASCredentialIdentityStore.state().isEnabled` after the
-request and, when it is false, tells the person to check for three providers
-and turn one off.
+- on Android, the key ends when a face or finger is added, when all of them
+  are removed, or when the screen lock is removed. Removing one of several is
+  not listed as a cause;
+- on iOS, the key ends when a finger is added or removed, or when the face is
+  enrolled again. A second face and the removal of the passcode are not
+  mentioned.
+
+None of this was tried on a phone yet (item 14 of the spike).
+
+The app shows "activate again", not an error. Activating again is a new
+enrollment under the same rules, so it needs MultiFactor from another factor.
+Without one, the person uses a recovery code, where the policy allows factor
+replacement, or a staff reset.
+
+The dead passkey stays on the server meanwhile. It is listed, and it counts
+for the policy and for `MaximumPasskeys`, until it is removed. After the new
+enrollment the app removes it through `DELETE /factors/{factorId}`. In RFC
+0010's `FreshFactor` mode:
+
+- the removal asks for a PhishingResistant proof, which the new passkey can
+  give (MultiFactor when the host sets `RemovalLevel` so);
+- if the new passkey was enrolled with a weaker proof, such as TOTP, its
+  proof is refused with `Authentication.RecentFactorCooldown` until
+  `availableAt`, 24 hours by default. The app keeps the old credential id and
+  offers the removal again then;
+- a Recovery session that enrolled the new passkey can remove the old one at
+  once, unless its codes are themselves within their cooldown.
+
+**Turning the provider on.** The app takes one of the places iOS has for
+AutoFill providers. On the one phone where the limit was met (iOS 27.3), it
+was three: with three already on, the system showed the request, answered
+that the provider was on, and left it off. The app therefore reads
+`ASCredentialIdentityStore.state().isEnabled` after the request and, when it
+is false, tells the person that the limit may be reached and another provider
+may have to be turned off.
 
 **Who may ask, on Android.** Any app can call Credential Manager in the name
 of a site, so the provider answers only callers it knows by package and
-signing certificate: browsers, and Google Play services for the QR code. The
-list:
+signing certificate. There are two kinds:
+
+- *Callers that speak for a web origin*: browsers, and Google Play services
+  for the QR code. The provider signs for the origin they name.
+- *The product's own app*, for its own step-ups. It names no web origin, and
+  one that does is refused. The provider writes the client data itself, with
+  the origin `android:apk-key-hash:` and the hash of the app's certificate,
+  which Tasselli already checks against the native client's fingerprints. This
+  was not tried on a phone yet.
+
+The list of the first kind:
 
 - holds several certificates for one package. The first QR sign-in on the
   Pixel failed because Play services was signed with a certificate the list
@@ -328,6 +369,14 @@ them apart:
   because the removal may need a proof from this same passkey (RFC 0010). When
   the server refuses, for example because it is the last required factor, or
   cannot be reached, the app keeps the key and says why.
+
+  A passkey already gone from the server counts as removed there: `GET
+  /factors` does not list it, or the removal answers
+  `Authentication.FactorUnavailable`. The app notes that the server part is
+  done before it deletes anything, deletes the record last, and treats what is
+  already missing as deleted, so an interrupted removal can be repeated. A
+  person who can no longer sign in may delete the passkey from the phone only;
+  the app then says that the server may still list it.
 
 ### Enrollment
 
@@ -357,7 +406,9 @@ follow the passkey enrollment routes: the same factor management rule
   hash of the native binding), `challenge:`, `expires:`, `rp:` and `user:`.
 - **Complete** checks, in order:
   1. `publicKey` is a COSE EC2 P-256 ES256 key, at most 128 bytes.
-     `credentialId` is 16 to 64 random bytes in base64url.
+     `credentialId` is 16 to 64 random bytes in base64url. `backedUp`
+     without `backupEligible` is refused: WebAuthn forbids it, and Identity
+     would refuse every later assertion.
   2. `signature` is an ES256 DER signature over the message by that key,
      under RFC 0006's strict parsing. This is proof of possession.
   3. The credential id is unused in the authority, through the existing
@@ -373,11 +424,16 @@ follow the passkey enrollment routes: the same factor management rule
      `apple-app-assert`, the client data hash is one SHA-256 over the message
      bytes followed by the SPKI bytes, `SHA-256(message || SPKI)`, since App
      Attest attests its own key and would otherwise not name the passkey key.
-     The verdict is stored. A
-     rejection is `Authentication.AttestationRejected` and an outage is 503
+     The verdict is stored. A rejection is
+     `Authentication.AttestationRejected` and an outage is 503
      `Authentication.AttestationUnavailable`, both failing closed. Evidence
      is mandatory on this route, whatever `DeviceKeyOptions.Attestation`
      says, since provenance is the route's only purpose.
+
+     In production the verifier must refuse App Attest evidence from the
+     development environment, and an Android chain with a certificate that
+     Google lists as revoked. Without a current copy of that list it reports
+     an outage.
 - The stored `PasskeyCredential` takes `IsUserVerified = true`, the BE and BS
   flags the app declares, empty attestation object and client data, and the
   new members below. Its transports are `internal` and `hybrid`: a browser
@@ -404,8 +460,7 @@ authentication, package and signing certificate. App Attest proves that a
 genuine instance of the app on a genuine device sent the enrollment. It does
 not prove how the passkey key was created; the server takes the app's word
 for that. The verdict string records which one the verifier saw, and for App
-Attest whether the environment was development or production. A production
-host refuses the development one.
+Attest whether the environment was development or production.
 
 The completion sets `EnrollmentAssurance` and `CooldownStartsAt` on the new
 credential exactly as any enrollment does under [RFC 0010](0010-fresh-factor-for-account-changes.md)'s
@@ -548,7 +603,11 @@ Tasselli is 0.x. These go in the changelog:
 - Assertion: an app-enrolled credential (empty attestation object and
   client data) verifies through `PerformAssertionAsync`. An assertion whose
   BE differs from the enrolled flag is refused; one whose BS differs is
-  accepted and the new BS is stored, except BS 1 with BE 0, which is refused.
+  accepted and the new BS is stored. BS 1 with BE 0 is refused, at enrollment
+  and at assertion.
+- Sample verifier: in production it refuses App Attest evidence from the
+  development environment and an Android chain with a revoked certificate,
+  and reports an outage without a current revocation list.
 - Provenance survives use: enroll through the app route, assert through
   the browser and the native platform API, retry after a concurrency
   conflict; provenance, client, verdict and AAGUID are unchanged after
@@ -603,12 +662,12 @@ The Kit change ships in the Kit release that pairs with it.
 | --- | --- | --- |
 | Real-time phishing | A proxy relays the password and the passkey request | Hybrid binds the origin in the client data, the platform checks the relying party id, and the tunnel needs Bluetooth proximity. PhishingResistant. |
 | Synced or exported key | The "device-bound" passkey ends up in a synced manager | The app creates the key `ThisDeviceOnly` in hardware and never exports it; the server records only what the attested app enrolled. The BE and BS flags cannot tell (iOS works only with both at 1), so the guarantee rests on the attested app's code, as RFC 0006's key settings do. |
-| Modified app | A repackaged app enrolls a software key | App Attest or Android Key Attestation through the port, mandatory on the route, failing closed. Android attests the passkey key itself; on iOS the client data hash is SHA-256 over the message followed by the key's SPKI, so the evidence names the key, though it proves the app instance and not the key's storage, which the verdict records. |
+| Modified app | A repackaged app enrolls a software key | App Attest or Android Key Attestation through the port, mandatory on the route, failing closed. In production the verifier refuses development App Attest evidence and Android chains with a certificate revoked by Google. Android attests the passkey key itself; on iOS the client data hash is SHA-256 over the message followed by the key's SPKI, so the evidence names the key, though it proves the app instance and not the key's storage, which the verdict records. |
 | Synced passkey under the requirement | A ceremony passkey (synced or otherwise) is used after `AppAttested` applies | Refused after verification for every purpose, passwordless login included, and left out of `allowCredentials`; sessions and grants issued before the change stay until revoked, as documented. |
 | Provenance loss | A use rewrites the credential and drops its provenance | `Used` copies only sign count, BS and last use onto the stored credential; tested. |
 | Enrollment by a thief | A stolen session enrolls an attacker's app passkey | The factor management rule, the same as every passkey: fresh authentication, and MultiFactor once any factor exists. |
-| Hostile app on the phone | An Android app asks the provider for an assertion in the name of the site | The provider answers only callers known by package and signing certificate. |
-| Account left on the phone | The person signs out and believes the passkey is gone | Sign out and account removal are separate actions; removal revokes on the server and deletes the key. |
+| Hostile app on the phone | An Android app asks the provider for an assertion in the name of the site | The provider answers only callers known by package and signing certificate: browsers and Play services for a web origin, and the product's own app, which cannot name one. |
+| Account left on the phone | The person signs out and believes the passkey is gone | Sign out and account removal are separate actions; removal revokes on the server and deletes the key, and can be repeated after an interruption. |
 | Spoofed AAGUID | A synced manager claims the product's AAGUID at browser registration | The allowlist is a soft filter and never sets provenance; only the attested route does. |
 | Platform change | A later iOS release refuses device-bound provider credentials | RFC 0011, and the policy can be relaxed per tenant. The guide states this risk to hosts. |
 | Provider blocked or missing | Device management blocks providers or Bluetooth, or Android lacks Play services | RFC 0011, at MultiFactor. Endpoints that ask PhishingResistant stay unreachable there, by design. |
@@ -625,8 +684,8 @@ ability to change the password and the factors is RFC 0010's subject.
 - Every product that wants it must ship a passkey provider extension or
   service, register credentials with the system, and teach people to turn
   the provider on in the settings. That is real native work, not a Tasselli
-  setting. On iOS the app also competes for one of three provider places, and
-  on Android its list of callers needs upkeep.
+  setting. On iOS the app also takes one of a limited number of provider
+  places, and on Android its list of callers needs upkeep.
 - It leaves gaps (Firefox on Linux, no Bluetooth, device management, some
   Android devices). Those need RFC 0011, which is weaker.
 - A migration for one column.
@@ -742,10 +801,17 @@ Platform behavior, as reviewed in December 2026:
       as a second factor or step-up does: that the QR code is offered with
       the stored transports. *Open.*
 
-  Consequences: 1 and 3 hold on both platforms and 5 holds on Android, so
-  the RFC keeps both. If an open item fails on a version or a maker, the
-  guide names it as a gap and RFC 0011 covers it. If BE is not stable (2),
-  Identity refuses assertions and the path does not ship on that platform.
+  Consequences:
+  - 1 and 3 hold for the combinations tried, on both platforms, so the RFC
+    keeps both. If 1, 3 or 15 fails on a version, a browser or a maker, the
+    guide names it as a gap and RFC 0011 covers it.
+  - If BE is not stable (2), Identity refuses assertions and the path does
+    not ship on that platform.
+  - If App Attest fails in production (5), the path does not ship on iOS,
+    since evidence is mandatory.
+  - If the key survives an added face or finger (14), someone else's biometry
+    can use the passkey. That is a security failure, not a gap for RFC 0011:
+    the path does not ship on that platform until the key ends.
 - **Provenance beyond passkeys.** A per-tenant `AppAttested` requirement on
   device keys (RFC 0006 attestation `Required`) would let a policy say
   "attested app factors only". Recommendation: defer.
