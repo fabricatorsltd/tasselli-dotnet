@@ -739,7 +739,8 @@ internal sealed class GeoIpResolver(IGeoDatabase database) : IApproximateLocatio
   schermo.
 - L'indirizzo è quello visto dal server, mai una posizione dichiarata dal browser. Il
   resolver viene chiamato una volta, all'avvio di un'approvazione, e solo per un
-  indirizzo pubblico.
+  indirizzo pubblico. Lavora in uno scope proprio, quindi un servizio scoped non contiene
+  ciò che vi ha messo la richiesta, come il tenant.
 - Dietro un BFF, attiva il suo
   [inoltro autenticato dell'indirizzo](doc:conditional-access#say-where-the-client-address-comes-from).
   Con l'inoltro attivo, una richiesta senza un indirizzo autenticato non ha posizione.

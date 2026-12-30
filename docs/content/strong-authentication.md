@@ -669,7 +669,9 @@ internal sealed class GeoIpResolver(IGeoDatabase database) : IApproximateLocatio
   address near the person. It helps the person notice a request from far away, and it
   is no proof and no control. Say "approximate" on the screen.
 - The address is the one the server saw, never a position the browser reports. The
-  resolver is called once, when an approval begins, and only for a public address.
+  resolver is called once, when an approval begins, and only for a public address. It
+  runs in a scope of its own, so a scoped service does not hold what the request put in
+  it, such as the tenant.
 - Behind a BFF, turn on its
   [authenticated forwarding of the address](doc:conditional-access#say-where-the-client-address-comes-from).
   With the forwarding on, a request without an authenticated address has no location.

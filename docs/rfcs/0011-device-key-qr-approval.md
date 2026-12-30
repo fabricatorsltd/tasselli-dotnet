@@ -380,7 +380,8 @@ States move by version-guarded updates of the row, as consume already does:
 
 A terminal update (Refused, Consumed) also rewrites the payload without
 `Location`. One approval is open per continuation and per browser session:
-a new begin refuses the previous one in the same commit.
+a new begin refuses the previous one in the same commit. A replaced approval
+may still keep its location, protected, until the purge.
 
 ### The approval link
 
@@ -648,7 +649,8 @@ person, and about whoever else used their password. Tasselli:
 - stores no IP address for an approval, only the coarsened location, inside
   the protected payload of the challenge row;
 - removes it from the payload at every terminal state, and already when the
-  app approves, since nothing shows it after that; never returns it after
+  app approves, since nothing shows it after that; a replaced approval may
+  keep it, protected, until the purge; never returns it after
   expiry, and the standalone challenge purge deletes expired rows, and those
   that a newer security version ended, about an hour after expiry;
 - shows it only to an approver session of the same subject, never to the
