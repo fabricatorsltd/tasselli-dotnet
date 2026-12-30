@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 
