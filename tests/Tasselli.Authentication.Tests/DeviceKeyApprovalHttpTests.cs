@@ -1366,6 +1366,7 @@ public sealed partial class SessionHttpTests
         public HttpFixture Host { get; } = new();
         public Caller Browser { get; set; } = null!;
         public Caller Phone { get; private set; } = null!;
+        public string KeyId => DeviceKeyHarness.KeyId(_key);
         public DateTimeOffset Now => Host.State.Base.Clock.GetUtcNow();
 
         private ApprovalHttp() => _facts = Admitted(Host);
@@ -1452,8 +1453,6 @@ public sealed partial class SessionHttpTests
             (await ValueAsync(await PollAsync(started)))
                 .GetProperty("proof")
                 .GetString()!;
-
-        public string KeyId => DeviceKeyHarness.KeyId(_key);
 
         public async Task<HttpStatusCode> PushAsync(string? handle)
         {

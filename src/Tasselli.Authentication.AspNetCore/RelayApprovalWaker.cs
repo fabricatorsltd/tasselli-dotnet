@@ -15,6 +15,14 @@ internal sealed class RelayApprovalWaker : IApprovalWaker, IDisposable
     private readonly ApprovalPushOptions _options;
     private readonly Lazy<HttpClient> _client;
 
+    private Uri Address =>
+        new(
+            _options.Relay
+                ?? throw new InvalidOperationException(
+                    "The approval push has no relay."
+                )
+        );
+
     public RelayApprovalWaker(IOptions<ApprovalPushOptions> options)
         : this(options, GuardedHttpClientFactory.Create) { }
 
@@ -27,14 +35,6 @@ internal sealed class RelayApprovalWaker : IApprovalWaker, IDisposable
         // Not for a host with a waker of its own, which has no relay.
         _client = new(() => create(Guard(Address)));
     }
-
-    private Uri Address =>
-        new(
-            _options.Relay
-                ?? throw new InvalidOperationException(
-                    "The approval push has no relay."
-                )
-        );
 
     public async ValueTask<WakeOutcome> WakeAsync(
         string handle,
