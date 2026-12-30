@@ -585,6 +585,7 @@ public sealed class LoginFlowService
         SessionClient client,
         string? networkPartition,
         IPAddress? requester,
+        bool wake,
         CancellationToken ct = default
     )
     {
@@ -626,9 +627,13 @@ public sealed class LoginFlowService
             ct
         );
         await _proofs.RefuseReplacedApprovalAsync(current.ChallengeId, ct);
-        await _proofs.ListApprovalAsync(started.Row, current.ChallengeId, ct);
         DeviceKeyApprovalTelemetry.Requested(DeviceKeyApprovalPurpose.SignIn);
-        return started;
+        return await _proofs.AnnounceApprovalAsync(
+            started,
+            current.ChallengeId,
+            wake,
+            ct
+        );
     }
 
     // The browser's poll of an approval. While the app has not approved, it

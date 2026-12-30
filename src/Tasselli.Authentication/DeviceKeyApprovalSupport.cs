@@ -29,6 +29,9 @@ internal sealed record DeviceKeyApprovalStarted(
     // The stored approval, for the steps after it became current.
     public required AuthenticationChallenge Row { get; init; }
 
+    // Whether a wake-up of a phone was queued; null without the push.
+    public bool? Notified { get; init; }
+
     public override string ToString() => "[device key approval]";
 }
 
@@ -128,6 +131,9 @@ internal sealed record DeviceKeyApprovalSupport(
         Task<ApproximateLocation?>
     >? Locate { get; init; }
 
+    // The push registration; null without AddTasselliApprovalPush.
+    internal ApprovalPushSupport? Push { get; init; }
+
     // An expired row takes no write, so the process remembers which ones it
     // counted: true once per approval, however often a browser polls it.
     internal bool TryClaimExpiry(string approvalId, DateTimeOffset expiresAt) =>
@@ -150,5 +156,6 @@ internal sealed record DeviceKeyApprovalSupport(
             {
                 Expired = registered.Expired,
                 Locate = ApproximateLocations.From(services),
+                Push = ApprovalPushSupport.From(services),
             };
 }

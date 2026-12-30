@@ -363,6 +363,7 @@ public sealed class DeviceKeyApprovalLocationTests
                 null,
                 false,
                 h.Requester,
+                true,
                 gone.Token
             )
         );

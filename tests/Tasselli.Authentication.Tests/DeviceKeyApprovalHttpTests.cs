@@ -576,6 +576,173 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task ThePhoneIsWokenAndFindsTheApproval()
+    {
+        var waker = new PhoneWaker();
+        await using ApprovalHttp f = await ApprovalHttp.StartAsync(
+            more: waker.Register
+        );
+        JsonElement before = await f.BeginAsync();
+        Assert.Equal(
+            [
+                "approvalId",
+                "link",
+                "number",
+                "expiresAt",
+                "retryAfterSeconds",
+                "notified",
+            ],
+            Names(before)
+        );
+        Assert.False(before.GetProperty("notified").GetBoolean());
+        string handle = AuthenticationRules.Token();
+        Assert.Equal(HttpStatusCode.NoContent, await f.PushAsync(handle));
+
+        JsonElement started = await f.BeginAsync(
+            new { purpose = AccountChangePurpose }
+        );
+        Assert.True(started.GetProperty("notified").GetBoolean());
+        Assert.Equal(handle, await waker.NextAsync());
+        JsonElement listed = await ValueAsync(
+            await f.AppAsync("pending", new { })
+        );
+        Assert.Equal(
+            Id(started),
+            listed
+                .GetProperty("requests")[0]
+                .GetProperty("approvalId")
+                .GetString()
+        );
+
+        // Not wanted, and then not possible.
+        Assert.False(
+            (await f.BeginAsync(new { push = false }))
+                .GetProperty("notified")
+                .GetBoolean()
+        );
+        Assert.Equal(HttpStatusCode.NoContent, await f.PushAsync(null));
+        Assert.False(
+            (await f.BeginAsync()).GetProperty("notified").GetBoolean()
+        );
+        Assert.Equal(0, waker.Waiting);
+    }
+
+    [Fact]
+    public async Task AHandleTheWakerDoesNotKnowIsForgotten()
+    {
+        var waker = new PhoneWaker { Outcome = WakeOutcome.Forget };
+        await using ApprovalHttp f = await ApprovalHttp.StartAsync(
+            more: waker.Register
+        );
+        await f.PushAsync(AuthenticationRules.Token());
+
+        await f.BeginAsync();
+        await waker.NextAsync();
+
+        StrongAuthenticationTests.AuthenticationFixture state = f.Host
+            .State
+            .Base;
+        var guard = System.Diagnostics.Stopwatch.StartNew();
+        while (
+            (await state.Store.ReadAsync(state.Subject, default))!
+                .DeviceKeys.Single()
+                .PushHandle
+                is not null
+        )
+        {
+            Assert.True(guard.Elapsed < TimeSpan.FromSeconds(60));
+            await Task.Delay(20);
+        }
+        Assert.False(
+            (await f.BeginAsync()).GetProperty("notified").GetBoolean()
+        );
+    }
+
+    [Fact]
+    public async Task ThePushRouteIsStrictAndMappedOnlyWithThePush()
+    {
+        await using (ApprovalHttp none = await ApprovalHttp.StartAsync())
+        {
+            using HttpResponseMessage missing = await none.AppAsync(
+                "push",
+                new { keyId = "k", handle = (string?)null }
+            );
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            // The page may always say that it wants no wake-up.
+            Assert.False(
+                (await none.BeginAsync(new { push = false })).TryGetProperty(
+                    "notified",
+                    out _
+                )
+            );
+        }
+        await using ApprovalHttp f = await ApprovalHttp.StartAsync(
+            more: new PhoneWaker().Register
+        );
+        string handle = AuthenticationRules.Token();
+        string keyId = f.KeyId;
+        foreach (
+            object body in new object[]
+            {
+                new { keyId },
+                new { handle },
+                new { keyId, handle = "short" },
+                new
+                {
+                    keyId,
+                    handle,
+                    extra = 1,
+                },
+                Padded(
+                    $$"""{"keyId":"{{keyId}}","handle":"{{handle}}"}""",
+                    4097
+                ),
+            }
+        )
+        {
+            Assert.Equal(
+                "Authentication.InvalidInput",
+                await EnvelopeAsync(
+                    await f.AppAsync("push", body),
+                    HttpStatusCode.BadRequest
+                )
+            );
+        }
+        Assert.Equal(
+            "Authentication.MethodUnavailable",
+            await EnvelopeAsync(
+                await f.Browser.SendAsync(
+                    Approvals + "/push",
+                    new { keyId, handle }
+                ),
+                HttpStatusCode.Forbidden
+            )
+        );
+        f.Restrict(
+            new(SessionRestrictionKind.SetupRequired, TimeSpan.FromMinutes(10))
+        );
+        Caller phone = await Caller.LoginAsync(f.Host, SessionProfile.Native);
+        Assert.Equal(
+            "Authentication.SessionRestricted",
+            await SessionCodeAsync(
+                await phone.SendAsync(
+                    Approvals + "/push",
+                    new { keyId, handle }
+                ),
+                HttpStatusCode.Forbidden
+            )
+        );
+        RouteEndpoint route = IdentityRoutes(f.Host)
+            .Single(item =>
+                item.RoutePattern.RawText!.EndsWith(
+                    "/push",
+                    StringComparison.Ordinal
+                )
+            );
+        Assert.NotNull(route.Metadata.GetMetadata<TasselliDenialMetadata>());
+    }
+
+    [Fact]
     public async Task AWrongNumberIsAMismatchAndTheLastOneRefusesTheApproval()
     {
         await using ApprovalHttp f = await ApprovalHttp.StartAsync();
@@ -1158,6 +1325,37 @@ public sealed partial class SessionHttpTests
             };
     }
 
+    // The phone's side of the push: what it was woken with, in order.
+    private sealed class PhoneWaker : IApprovalWaker
+    {
+        private readonly System.Threading.Channels.Channel<string> _woken =
+            System.Threading.Channels.Channel.CreateUnbounded<string>();
+
+        public WakeOutcome Outcome { get; init; }
+        public int Waiting => _woken.Reader.Count;
+
+        public void Register(IServiceCollection services) =>
+            services
+                .AddSingleton<IApprovalWaker>(this)
+                .AddTasselliApprovalPush(_ => { });
+
+        public async Task<string> NextAsync() =>
+            await _woken
+                .Reader.ReadAsync()
+                .AsTask()
+                .WaitAsync(TimeSpan.FromSeconds(60));
+
+        public ValueTask<WakeOutcome> WakeAsync(
+            string handle,
+            TimeSpan expiresIn,
+            CancellationToken cancellationToken
+        )
+        {
+            _woken.Writer.TryWrite(handle);
+            return ValueTask.FromResult(Outcome);
+        }
+    }
+
     // A host with approvals, a browser and the ios app of one subject, whose
     // only factor is the app's key.
     private sealed class ApprovalHttp : IAsyncDisposable
@@ -1254,6 +1452,17 @@ public sealed partial class SessionHttpTests
             (await ValueAsync(await PollAsync(started)))
                 .GetProperty("proof")
                 .GetString()!;
+
+        public string KeyId => DeviceKeyHarness.KeyId(_key);
+
+        public async Task<HttpStatusCode> PushAsync(string? handle)
+        {
+            using HttpResponseMessage response = await AppAsync(
+                "push",
+                new { keyId = KeyId, handle }
+            );
+            return response.StatusCode;
+        }
 
         public Task<HttpResponseMessage> AppAsync(string route, object body) =>
             Phone.SendAsync(Approvals + "/" + route, body);

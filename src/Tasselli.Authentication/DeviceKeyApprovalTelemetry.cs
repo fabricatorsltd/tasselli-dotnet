@@ -17,6 +17,12 @@ internal static class DeviceKeyApprovalTelemetry
     internal const string None = "none";
     internal const string Failed = "failed";
 
+    internal const string Sent = "sent";
+    internal const string Forgotten = "forgotten";
+    internal const string Asleep = "asleep";
+    internal const string Limited = "limited";
+    internal const string Dropped = "dropped";
+
     private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> Requests =
@@ -36,6 +42,14 @@ internal static class DeviceKeyApprovalTelemetry
             "tasselli.device_key_approval.location",
             description: "Location lookups of device key approvals on a host with an IApproximateLocationResolver, by outcome: resolved, none (no public address of the browser, or no location for it) or failed (an exception, a timeout or an invalid value)."
         );
+
+    private static readonly Counter<long> Wakes = Telemetry.CreateCounter<long>(
+        "tasselli.device_key_approval.wakes",
+        description: "Wake-ups of phones for device key approvals on a host with AddTasselliApprovalPush, one per phone, by outcome: sent, forgotten (the handle was no longer valid), asleep (the phone cannot be reached), limited, failed (twice), expired (too little time left) or dropped (the queue was full)."
+    );
+
+    internal static void Woken(string outcome) =>
+        Wakes.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
 
     internal static void Located(string outcome) =>
         Locations.Add(1, new KeyValuePair<string, object?>("outcome", outcome));

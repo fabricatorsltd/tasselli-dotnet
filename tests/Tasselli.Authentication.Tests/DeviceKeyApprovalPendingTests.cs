@@ -205,6 +205,7 @@ public sealed class DeviceKeyApprovalPendingTests
                 null,
                 false,
                 null,
+                true,
                 gone.Token
             )
         );

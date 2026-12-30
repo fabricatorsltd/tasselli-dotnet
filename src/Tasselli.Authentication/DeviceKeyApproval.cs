@@ -22,11 +22,13 @@ public sealed partial class StrongAuthenticationService
     // The browser's step-up begin. actionChallengeId names an RFC 0001 action
     // of this subject and session, accountChange an RFC 0010 account change;
     // not both. The new approval is the browser's only current one. requester
-    // is the address the server saw the browser at, or null when unknown.
+    // is the address the server saw the browser at, or null when unknown. wake
+    // false leaves the phones of the person alone.
     internal async Task<DeviceKeyApprovalStarted> BeginDeviceKeyApprovalStepUpAsync(
         string? actionChallengeId,
         bool accountChange,
         IPAddress? requester,
+        bool wake,
         CancellationToken cancellationToken
     )
     {
@@ -100,7 +102,12 @@ public sealed partial class StrongAuthenticationService
             );
         string? replaced = await PointAsync(approval, cancellationToken);
         await RefuseReplacedApprovalAsync(replaced, cancellationToken);
-        await ListApprovalAsync(approval, replaced, cancellationToken);
+        started = await AnnounceApprovalAsync(
+            started,
+            replaced,
+            wake,
+            cancellationToken
+        );
         DeviceKeyApprovalTelemetry.Requested(purpose);
         return started;
     }
@@ -144,8 +151,8 @@ public sealed partial class StrongAuthenticationService
     // The login flow's begin for a continuation of a verified primary. The
     // approval is current only once the caller has reserved the continuation's
     // attempt with its id (LoginContinuation.ChallengeId); it then hands the
-    // id that reservation replaced to RefuseReplacedApprovalAsync and the row
-    // to ListApprovalAsync. notAfter is the continuation's expiry, requester
+    // id that reservation replaced to RefuseReplacedApprovalAsync and the
+    // approval to AnnounceApprovalAsync. notAfter is the continuation's expiry, requester
     // as at a step-up.
     internal async Task<DeviceKeyApprovalStarted> BeginDeviceKeyApprovalLoginAsync(
         Guid continuationId,
@@ -272,28 +279,6 @@ public sealed partial class StrongAuthenticationService
         }
         catch (Exception error) when (error is not OperationCanceledException)
         { }
-#pragma warning restore CA1031
-    }
-
-    // Puts a current approval among those the app of its subject finds without
-    // a scan, and takes out the one it replaced. False when that failed: the
-    // approval is still good, and its QR code opens it.
-    internal async Task<bool> ListApprovalAsync(
-        AuthenticationChallenge approval,
-        string? replaced,
-        CancellationToken cancellationToken
-    )
-    {
-#pragma warning disable CA1031 // Best effort; the QR code needs no list.
-        try
-        {
-            await AddPendingAsync(approval, replaced, cancellationToken);
-            return true;
-        }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            return false;
-        }
 #pragma warning restore CA1031
     }
 
@@ -540,9 +525,11 @@ public sealed partial class StrongAuthenticationService
         string approvalId,
         bool notMe,
         CancellationToken cancellationToken
-    ) =>
+    )
+    {
+        Approver approver = await ApproverAsync(cancellationToken);
         await AnswerAsync(
-            await ApproverAsync(cancellationToken),
+            approver,
             approvalId,
             (_, _, state) =>
                 Task.FromResult(
@@ -563,6 +550,11 @@ public sealed partial class StrongAuthenticationService
                 ),
             cancellationToken
         );
+        if (notMe)
+        {
+            await PausePushAsync(approver);
+        }
+    }
 
     private (DeviceKeySupport, DeviceKeyApprovalSupport) ApprovalSupport() =>
         DeviceKeys is { Approvals: { } approvals } support

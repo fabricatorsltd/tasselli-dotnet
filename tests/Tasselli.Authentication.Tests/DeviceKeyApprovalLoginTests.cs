@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -454,6 +455,61 @@ public sealed class DeviceKeyApprovalLoginTests
                 .GetProperty("status")
                 .GetString()
         );
+    }
+
+    // Only once the password is right, and once the approval is the current
+    // one of the sign-in.
+    [Fact]
+    public async Task ASignInWakesThePhoneOnceItsApprovalIsCurrent()
+    {
+        await using Fixture f = await Fixture.StartAsync(more: services =>
+            services.AddTasselliApprovalPush(options =>
+                options.Relay = "https://relay.example.com"
+            )
+        );
+        await f.StopWakingAsync();
+        ApprovalWakeQueue queue =
+            f.Host.App.Services.GetRequiredService<ApprovalWakeQueue>();
+        string handle = AuthenticationRules.Token();
+        await f.ChangeAsync(account =>
+            account with
+            {
+                DeviceKeys =
+                [
+                    .. account.DeviceKeys.Select(key =>
+                        key with
+                        {
+                            PushHandle = handle,
+                        }
+                    ),
+                ],
+            }
+        );
+        Login login = await f.LoginAsync();
+        Assert.False(queue.TryTake(out _));
+
+        JsonElement started = await f.BeginAsync(login);
+
+        Assert.True(started.GetProperty("notified").GetBoolean());
+        Assert.True(queue.TryTake(out ApprovalWake? wake));
+        Assert.Equal(handle, wake.Handle);
+        Assert.Equal(
+            started.GetProperty("expiresAt").GetDateTimeOffset(),
+            wake.ExpiresAt
+        );
+
+        JsonElement silent = await LoginHost.ValueAsync(
+            await login.Client.PostAsync(
+                login.Client.Path(Route),
+                new { continuation = login.Continuation, push = false }
+            )
+        );
+        Assert.False(silent.GetProperty("notified").GetBoolean());
+        // A begin that loses its continuation wakes nobody.
+        f.Consuming.BeforeSecondFind = null;
+        f.Consuming.LoseReservation = true;
+        Assert.Equal(InvalidProof, await f.BeginCodeAsync(login));
+        Assert.False(queue.TryTake(out _));
     }
 
     [Fact]
@@ -1330,6 +1386,14 @@ public sealed class DeviceKeyApprovalLoginTests
             return await context.Set<LoginContinuationRecord>().SingleAsync();
         }
 
+        // The queue then keeps what the begins put in it.
+        public Task StopWakingAsync() =>
+            Host
+                .App.Services.GetServices<IHostedService>()
+                .OfType<ApprovalWakeService>()
+                .Single()
+                .StopAsync(default);
+
         public async Task DropChallengesAsync()
         {
             await using PasswordContext context =
@@ -1409,6 +1473,8 @@ public sealed class DeviceKeyApprovalLoginTests
 
         public Func<Task>? BeforeSecondFind { get; set; }
 
+        public bool LoseReservation { get; set; }
+
         public void Decorate(IServiceCollection services)
         {
             ServiceDescriptor inner = services.Last(item =>
@@ -1465,15 +1531,17 @@ public sealed class DeviceKeyApprovalLoginTests
                 int maximumAttempts,
                 CancellationToken cancellationToken
             ) =>
-                inner.TryReserveAttemptAsync(
-                    id,
-                    version,
-                    challengeId,
-                    requestHash,
-                    now,
-                    maximumAttempts,
-                    cancellationToken
-                );
+                probe.LoseReservation
+                    ? Task.FromResult<LoginContinuation?>(null)
+                    : inner.TryReserveAttemptAsync(
+                        id,
+                        version,
+                        challengeId,
+                        requestHash,
+                        now,
+                        maximumAttempts,
+                        cancellationToken
+                    );
 
             public Task<bool> TryReleaseRequestAsync(
                 Guid id,

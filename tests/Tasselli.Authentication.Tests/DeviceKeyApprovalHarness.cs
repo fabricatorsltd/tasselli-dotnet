@@ -52,6 +52,7 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
     public int MaximumAttempts { get; set; } = 5;
     public bool Registered { get; set; } = true;
     public IApproximateLocationResolver? Locations { get; set; }
+    public ApprovalPushSupport? Push { get; set; }
     public IPAddress? Requester { get; set; } = IPAddress.Parse("8.8.8.8");
     public AuthenticationPolicy BrowserPolicy { get; set; } =
         Policy(
@@ -313,6 +314,7 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
                             ? (address, token) =>
                                 locations.ResolveAsync(address, token).AsTask()
                             : null,
+                        Push = Push,
                     }
                     : null,
             },
@@ -323,13 +325,15 @@ internal sealed class DeviceKeyApprovalHarness : IAsyncDisposable
     public Task<DeviceKeyApprovalStarted> BeginAsync(
         string binding = BrowserBinding,
         string? action = null,
-        bool accountChange = false
+        bool accountChange = false,
+        bool wake = true
     ) =>
         BrowserOf(binding)
             .BeginDeviceKeyApprovalStepUpAsync(
                 action,
                 accountChange,
                 Requester,
+                wake,
                 default
             );
 
@@ -460,6 +464,9 @@ internal sealed class ApprovalStoreProbe(IStrongAuthenticationStore inner)
     public Func<Task>? BeforeUpdate { get; set; }
     public Func<Task>? BeforeReserve { get; set; }
 
+    // Runs once, before the next commit of the account.
+    public Func<Task>? BeforeCommit { get; set; }
+
     // The next update is stored and answered as if another write had won.
     public bool LoseNextUpdateAnswer { get; set; }
 
@@ -532,10 +539,18 @@ internal sealed class ApprovalStoreProbe(IStrongAuthenticationStore inner)
         );
     }
 
-    public Task<bool> TryCommitAsync(
+    public async Task<bool> TryCommitAsync(
         AuthenticationCommit commit,
         CancellationToken cancellationToken
-    ) => inner.TryCommitAsync(commit, cancellationToken);
+    )
+    {
+        if (BeforeCommit is { } rival)
+        {
+            BeforeCommit = null;
+            await rival();
+        }
+        return await inner.TryCommitAsync(commit, cancellationToken);
+    }
 
     public Task RegisterFailureAsync(
         AuthenticationChallenge challenge,

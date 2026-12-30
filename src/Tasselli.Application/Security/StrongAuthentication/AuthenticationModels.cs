@@ -212,6 +212,10 @@ public sealed record DeviceKeyCredential(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? CooldownStartsAt { get; init; }
 
+    /// <summary>What wakes the phone of this key when an approval waits for it, 43 base64url characters; null when the app set none. A secret: whoever has it can wake the phone.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PushHandle { get; init; }
+
     public override string ToString() => "[device key credential]";
 }
 
@@ -300,6 +304,10 @@ public sealed record AuthenticationAccount(
     /// <summary>When the recent factor cooldown of the current recovery codes started; null when RecoveryIssuedAt is.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? RecoveryCooldownStartsAt { get; init; }
+
+    /// <summary>Until when no approval wakes a phone of this account, after the person said that one was not theirs; null when never.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? PushPausedUntil { get; init; }
 
     public override string ToString() => "[authentication account]";
 }

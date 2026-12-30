@@ -252,13 +252,16 @@ internal sealed class RecordingLimiter : IAuthenticationAttemptLimiter
     public List<ActionLimitKey> Acquired { get; } = [];
     public bool Full { get; set; }
 
+    // The one limit that is full.
+    public string? FullKey { get; set; }
+
     public Task<Result> TryAcquireAsync(
         IReadOnlyList<ActionLimitKey> keys,
         DateTimeOffset now,
         CancellationToken cancellationToken
     )
     {
-        if (Full)
+        if (Full || keys.Any(key => key.Name == FullKey))
         {
             return Task.FromResult(
                 Result.Failure(new RetryAfterError("x", "Too many.", 42))

@@ -1,8 +1,10 @@
 using System.Collections.Immutable;
 using System.Net;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Kernel.AspNetCore;
 using Tasselli.Kernel.Common;
@@ -21,7 +23,43 @@ public static partial class IdentityEndpoints
     {
         MapDeviceKeyApprovalStepUp(group, routes);
         MapDeviceKeyApprovalApp(group);
+        if (
+            (
+                (IEndpointRouteBuilder)group
+            ).ServiceProvider.GetService<ApprovalWakeQueue>()
+            is not null
+        )
+        {
+            MapApprovalPush(group);
+        }
     }
+
+    // What wakes the phone of the app, stored on its own key.
+    private static void MapApprovalPush(RouteGroupBuilder group) =>
+        group
+            .MapPost(
+                "/device-key-approvals/push",
+                (Delegate)(
+                    (HttpContext http) =>
+                        SessionAsync(http, async (service, feature) =>
+                        {
+                            RequireDeviceKeyClient(http, feature);
+                            ApprovalPushInput input =
+                                await SessionEndpoints.ReadAsync<ApprovalPushInput>(
+                                    http,
+                                    DeviceKeyBodyBytes
+                                );
+                            await service.SetPushHandleAsync(
+                                input.KeyId,
+                                input.Handle,
+                                http.RequestAborted
+                            );
+                            return Results.NoContent();
+                        })
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.StepUp);
 
     private static void MapDeviceKeyApprovalStepUp(
         RouteGroupBuilder group,
@@ -53,6 +91,7 @@ public static partial class IdentityEndpoints
                                         input.ActionChallengeId,
                                         accountChange,
                                         RequesterAddress(http),
+                                        input.Push,
                                         http.RequestAborted
                                     )
                                 )
@@ -317,6 +356,7 @@ public static partial class IdentityEndpoints
                                     client,
                                     http.GetClientIpPartition(),
                                     RequesterAddress(http),
+                                    input.Push,
                                     http.RequestAborted
                                 )
                             )
@@ -393,17 +433,17 @@ public static partial class IdentityEndpoints
             ? null
             : IPAddress.Parse(address);
 
-    private static object ApprovalStartedAnswer(
+    private static ApprovalStartedOutput ApprovalStartedAnswer(
         DeviceKeyApprovalStarted started
     ) =>
-        new
-        {
+        new(
             started.ApprovalId,
             started.Link,
             started.Number,
             started.ExpiresAt,
             started.RetryAfterSeconds,
-        };
+            started.Notified
+        );
 
     // 202: the app has not approved yet.
     private static IResult Waiting(
@@ -422,8 +462,29 @@ public static partial class IdentityEndpoints
 
     private sealed record ApprovalStepUpInput(
         string? ActionChallengeId = null,
-        string? Purpose = null
+        string? Purpose = null,
+        bool Push = true
     );
+
+    // notified is there only with the push registered.
+    private sealed record ApprovalStartedOutput(
+        string ApprovalId,
+        string Link,
+        string Number,
+        DateTimeOffset ExpiresAt,
+        int RetryAfterSeconds,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            bool? Notified
+    )
+    {
+        public override string ToString() => "[device key approval output]";
+    }
+
+    // Handle has no default: only an explicit null takes the stored one away.
+    private sealed record ApprovalPushInput(string KeyId, string? Handle)
+    {
+        public override string ToString() => "[approval push input]";
+    }
 
     private sealed record ApprovalPendingInput;
 
@@ -457,7 +518,10 @@ public static partial class IdentityEndpoints
             "[device key approval refusal input]";
     }
 
-    private sealed record ApprovalLoginInput(string Continuation)
+    private sealed record ApprovalLoginInput(
+        string Continuation,
+        bool Push = true
+    )
     {
         public override string ToString() =>
             "[device key approval login input]";

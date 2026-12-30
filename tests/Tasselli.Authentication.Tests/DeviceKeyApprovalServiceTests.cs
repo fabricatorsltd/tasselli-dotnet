@@ -755,6 +755,7 @@ public sealed class DeviceKeyApprovalServiceTests
                     null,
                     false,
                     null,
+                    true,
                     default
                 )
             )
@@ -813,6 +814,7 @@ public sealed class DeviceKeyApprovalServiceTests
                         null,
                         false,
                         null,
+                        true,
                         default
                     )
                 )

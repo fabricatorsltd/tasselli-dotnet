@@ -413,6 +413,101 @@ public sealed class DeviceKeyApprovalContractTests
         );
     }
 
+    [Fact]
+    public void ThePushHoldsItsRanges()
+    {
+        var defaults = new ApprovalPushOptions();
+        Assert.True(defaults.IsValid());
+        Assert.Null(defaults.Relay);
+        Assert.Equal(new(TimeSpan.FromHours(1), 5), defaults.WakeLimit);
+        Assert.Equal(TimeSpan.FromHours(1), defaults.PauseAfterReport);
+
+        Action<ApprovalPushOptions>[] accepted =
+        [
+            options => options.Relay = "https://relay.example.com",
+            options => options.Relay = "https://relay.example.com:8443",
+            options => options.PauseAfterReport = TimeSpan.Zero,
+            options => options.PauseAfterReport = TimeSpan.FromHours(24),
+        ];
+        Action<ApprovalPushOptions>[] refused =
+        [
+            options => options.Relay = "",
+            options => options.Relay = "http://relay.example.com",
+            options => options.Relay = "https://relay.example.com/",
+            options => options.Relay = "https://relay.example.com/v1/wake",
+            options => options.Relay = "https://user@relay.example.com",
+            options => options.PauseAfterReport = TimeSpan.FromTicks(-1),
+            options => options.PauseAfterReport = TimeSpan.FromHours(24.1),
+            options => options.WakeLimit = new(TimeSpan.FromHours(1), 0),
+        ];
+        Assert.All(accepted, change => Assert.True(Changed(change)));
+        Assert.All(refused, change => Assert.False(Changed(change)));
+
+        static bool Changed(Action<ApprovalPushOptions> change)
+        {
+            var options = new ApprovalPushOptions();
+            change(options);
+            return options.IsValid();
+        }
+    }
+
+    [Fact]
+    public void StartRefusesThePushWithoutARelayOrAWakerAndWithoutApprovals()
+    {
+        ServiceCollection none = Services();
+        none.AddTasselliApprovalPush(_ => { });
+        Refused(none, "ApprovalPushOptions.Relay");
+
+        ServiceCollection path = Services();
+        path.AddTasselliApprovalPush(options =>
+            options.Relay = "https://relay.example.com/v1"
+        );
+        Refused(path, "Relay is an https origin");
+
+        ServiceCollection alone = Services(
+            methods: StrongAuthenticationMethods.Totp
+                | StrongAuthenticationMethods.DeviceKey,
+            approvals: false
+        );
+        alone.AddTasselliApprovalPush(options =>
+            options.Relay = "https://relay.example.com"
+        );
+        Refused(alone, "needs AddTasselliDeviceKeyApprovals");
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void StartAcceptsARelayOrAWakerInEitherOrder(bool own, bool first)
+    {
+        ServiceCollection services = Services();
+        if (own && first)
+        {
+            services.AddScoped<IApprovalWaker, NoWaker>();
+        }
+        for (int call = 0; call < 2; call++)
+        {
+            services.AddTasselliApprovalPush(options =>
+                options.Relay = own ? null : "https://relay.example.com"
+            );
+        }
+        if (own && !first)
+        {
+            services.AddScoped<IApprovalWaker, NoWaker>();
+        }
+        Assert.Single(services, service =>
+            service.ImplementationType == typeof(ApprovalWakeService)
+        );
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        provider.GetRequiredService<IStartupValidator>().Validate();
+
+        Assert.NotNull(DeviceKeySupport.From(provider)!.Approvals!.Push);
+        using ServiceProvider without = Services().BuildServiceProvider();
+        Assert.Null(DeviceKeySupport.From(without)!.Approvals!.Push);
+    }
+
     private static void Refused(ServiceCollection services, string message)
     {
         using ServiceProvider provider = services.BuildServiceProvider();
@@ -504,4 +599,13 @@ public sealed class DeviceKeyApprovalContractTests
             action,
             confirmation
         );
+
+    private sealed class NoWaker : IApprovalWaker
+    {
+        public ValueTask<WakeOutcome> WakeAsync(
+            string handle,
+            TimeSpan expiresIn,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
 }
