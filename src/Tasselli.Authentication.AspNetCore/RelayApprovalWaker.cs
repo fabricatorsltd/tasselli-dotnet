@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -93,7 +92,7 @@ internal sealed class RelayApprovalWaker : IApprovalWaker, IDisposable
     private static GuardedHttpOptions Guard(Uri relay) =>
         new()
         {
-            AllowedPorts = ImmutableArray.Create(relay.Port),
+            AllowedPorts = [relay.Port],
             Timeout = TimeSpan.FromSeconds(3),
             MaximumResponseBytes = 4096,
             SuppressActivityHeaders = true,
