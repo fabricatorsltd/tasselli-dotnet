@@ -17,6 +17,8 @@ internal static class PushHttp
 
     private const int MaximumResponseBytes = 64 * 1024;
 
+    private const int MaximumCandidates = 4;
+
     private static readonly TimeSpan LongestAttempt = TimeSpan.FromSeconds(4);
 
     [SuppressMessage(
@@ -39,7 +41,7 @@ internal static class PushHttp
         var settings = new GuardedConnectSettings
         {
             Admit = GuardedHttpClientFactory.IsPublicAddress,
-            MaximumCandidates = 4,
+            MaximumCandidates = MaximumCandidates,
             ConnectTimeoutPerCandidate = TimeSpan.FromSeconds(1),
             RefuseDnsErrors = true,
             Refuse = reason => new GuardedDestinationException(reason),
@@ -56,7 +58,15 @@ internal static class PushHttp
         // A body is never used. More than this of it closes the connection.
         handler.MaxResponseDrainSize = 4096;
         handler.MaxResponseHeadersLength = 32;
-        return Client(handler, options.ConfigureHandler);
+        return Client(handler, guarded =>
+        {
+            // One more than the candidates can take, so that the last one
+            // is still tried. The time of the attempt ends before it.
+            guarded.ConnectTimeout = TimeSpan.FromSeconds(
+                MaximumCandidates + 1
+            );
+            options.ConfigureHandler?.Invoke(guarded);
+        });
     }
 
     public static bool IsPublic(Uri address) =>

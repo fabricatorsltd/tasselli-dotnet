@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +15,37 @@ namespace Tasselli.Push.Tests;
 
 public sealed class WebPushTests
 {
+    // Real time: the first addresses never answer, as with IPv6 that is dropped.
+    [Fact]
+    public async Task An_address_that_does_not_answer_leaves_time_for_the_next()
+    {
+        IPAddress answers = new([93, 184, 215, 17]);
+        using var browser = new Browser();
+        await using PushHost host = await WebApp.StartAsync(
+            [
+                new([93, 184, 215, 14]),
+                new([93, 184, 215, 15]),
+                new([93, 184, 215, 16]),
+                answers,
+            ],
+            options =>
+            {
+                Func<Socket, IPEndPoint, CancellationToken, ValueTask> connect =
+                    options.Connect!;
+                options.Connect = (socket, address, token) =>
+                    address.Address.Equals(answers)
+                        ? connect(socket, address, token)
+                        : new(Task.Delay(Timeout.Infinite, token));
+            }
+        );
+
+        PushResult result = await host.Sender.SendAsync(
+            WebApp.Request(host, browser.Target)
+        );
+
+        Assert.Equal(new PushResult(PushOutcome.Sent), result);
+    }
+
     [Fact]
     public void The_example_of_the_standard_is_encrypted_to_the_same_bytes()
     {
