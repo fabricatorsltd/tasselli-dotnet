@@ -74,6 +74,28 @@ public interface INotificationWriter
         DbContext context,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// Withdraws every notification that the app published in the scope with
+    /// this InboxPublication.WithdrawalKey, those added to the context and not
+    /// saved yet included. Like a publication it takes effect when the caller
+    /// saves and commits. They then leave every inbox, and what was not sent
+    /// yet is not sent. A key that has nothing, or nothing left, changes
+    /// nothing.
+    /// </summary>
+    /// <param name="scope">The product scope of the publications.</param>
+    /// <param name="publisherApp">The app that published them.</param>
+    /// <param name="withdrawalKey">The key they were published with.</param>
+    /// <param name="context">The context of the caller, on the database of the scope.</param>
+    /// <param name="cancellationToken">Stops the call.</param>
+    /// <returns>How many it withdraws.</returns>
+    Task<int> WithdrawAsync(
+        string scope,
+        string publisherApp,
+        string withdrawalKey,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    ) => throw new NotSupportedException();
 }
 
 internal sealed class EfNotificationWriter(
@@ -115,6 +137,68 @@ internal sealed class EfNotificationWriter(
         );
     }
 
+    public async Task<int> WithdrawAsync(
+        string scope,
+        string publisherApp,
+        string withdrawalKey,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (
+            !NotificationKeys.IsScope(scope)
+            || NotificationKeys.IsReservedScope(scope)
+            || !NotificationKeys.IsPublisherApp(publisherApp)
+            || !NotificationKeys.IsKey(withdrawalKey)
+        )
+        {
+            throw Invalid("Invalid scope, publisher app or withdrawal key.");
+        }
+        await GuardAsync(scope, context, cancellationToken);
+        NotificationWithdrawal.Require(context);
+        string hash = NotificationWithdrawal.Hash(
+            scope,
+            publisherApp,
+            withdrawalKey
+        );
+        int withdrawn = NotificationWithdrawal.Discard(context, hash);
+        long now = clock.GetUtcNow().UtcTicks;
+        NotificationRecord[] stored = await context
+            .Set<NotificationRecord>()
+            .AsTracking()
+            .Where(row =>
+                EF.Property<string?>(row, NotificationWithdrawal.Column) == hash
+                && row.ExpiresUtcTicks > now
+            )
+            .Where(NotificationWithdrawal.Live)
+            .ToArrayAsync(cancellationToken);
+        foreach (NotificationRecord row in stored)
+        {
+            // Withdrawn on this context before, and not saved yet.
+            if (NotificationWithdrawal.IsWithdrawn(row))
+            {
+                continue;
+            }
+            NotificationWithdrawal.End(context, row);
+            // Later than the creation, also on a node whose clock is behind:
+            // the dispatcher tells it from the notice of the publication.
+            long due = Math.Max(now, row.CreatedUtcTicks + 1);
+            context.Add(
+                Delivery(row.Id, NotificationDeliveryChannel.Realtime, due)
+            );
+            // Cancels the mail that waits in the outbox.
+            if (registry.Find(row.Type)?.Allows(InboxChannel.Mail) != false)
+            {
+                context.Add(
+                    Delivery(row.Id, NotificationDeliveryChannel.Mail, due)
+                );
+            }
+            withdrawn++;
+        }
+        return withdrawn;
+    }
+
     internal async Task<PreparedInboxPublication> PrepareCoreAsync(
         InboxPublication publication,
         bool trusted,
@@ -138,6 +222,10 @@ internal sealed class EfNotificationWriter(
         ArgumentNullException.ThrowIfNull(context);
         NotificationType type = Validate(publication, trusted);
         await GuardAsync(publication.Scope, context, cancellationToken);
+        if (publication.WithdrawalKey is not null)
+        {
+            NotificationWithdrawal.Require(context);
+        }
         Guid? stored = await FindAsync(
             context,
             publication.Scope,
@@ -245,7 +333,16 @@ internal sealed class EfNotificationWriter(
             )
             .Select(row => new { row.Id, row.Scope })
             .FirstOrDefaultAsync(cancellationToken);
-        return found is not null && NotificationScopes.Same(found.Scope, scope)
+        return
+            found is not null
+            && NotificationScopes.Same(found.Scope, scope)
+            // Withdrawn on this context and not saved yet: its key is free.
+            && !context
+                .ChangeTracker.Entries<NotificationRecord>()
+                .Any(entry =>
+                    entry.Entity.Id == found.Id
+                    && NotificationWithdrawal.IsWithdrawn(entry.Entity)
+                )
             ? found.Id
             : null;
     }
@@ -369,6 +466,13 @@ internal sealed class EfNotificationWriter(
         )
         {
             throw Invalid("At most 8 valid mentions.");
+        }
+        if (
+            publication.WithdrawalKey is { } key
+            && !NotificationKeys.IsKey(key)
+        )
+        {
+            throw Invalid("Invalid withdrawal key.");
         }
         if (
             publication.Lifetime is { } lifetime
@@ -552,6 +656,18 @@ internal sealed class EfNotificationWriter(
         {
             QueuedTraceId.Set(context, record, QueuedTraceId.Current());
         }
+        if (publication.WithdrawalKey is { } key)
+        {
+            NotificationWithdrawal.Set(
+                context,
+                record,
+                NotificationWithdrawal.Hash(
+                    publication.Scope,
+                    publication.PublisherApp,
+                    key
+                )
+            );
+        }
         foreach (NotificationText text in resolved)
         {
             context
@@ -618,6 +734,20 @@ internal sealed class EfNotificationWriter(
         }
         return id;
     }
+
+    private static NotificationDeliveryRecord Delivery(
+        Guid notification,
+        NotificationDeliveryChannel channel,
+        long due
+    ) =>
+        new()
+        {
+            Id = Guid.CreateVersion7(),
+            NotificationId = notification,
+            Channel = channel,
+            State = NotificationDeliveryState.Pending,
+            DueUtcTicks = due,
+        };
 
     // A shape error is a programming error of the publisher.
     private static ArgumentException Invalid(string message) => new(message);

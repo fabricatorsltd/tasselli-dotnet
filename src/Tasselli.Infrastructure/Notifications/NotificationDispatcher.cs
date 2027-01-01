@@ -235,7 +235,12 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                             notification.Scope,
                             notification.AudienceKind,
                             notification.AudienceKey,
-                            notification.CreatedUtcTicks,
+                            // Only the notice of a withdrawal is due after
+                            // the creation.
+                            Withdrawal = delivery.DueUtcTicks
+                                > notification.CreatedUtcTicks
+                                && notification.ExpiresUtcTicks
+                                    <= notification.CreatedUtcTicks,
                         }
                 )
                 .OrderBy(row => row.DueUtcTicks)
@@ -244,7 +249,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 .ToArrayAsync(cancellationToken);
             foreach (var row in rows)
             {
-                bool drop = row.CreatedUtcTicks < oldest;
+                bool drop = row.DueUtcTicks < oldest;
                 NotificationDeliveryState state = drop
                     ? NotificationDeliveryState.Dropped
                     : NotificationDeliveryState.Done;
@@ -266,6 +271,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                     continue;
                 }
                 moved++;
+                if (row.Withdrawal)
+                {
+                    NotificationTelemetry.Withdrawn.Add(1);
+                }
                 if (drop)
                 {
                     NotificationTelemetry.RealtimeDropped.Add(1);
@@ -397,10 +406,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         bool push = NotificationModel.MapsPush(context);
         IQueryable<NotificationRecord> notifications =
             context.Set<NotificationRecord>();
+        IQueryable<NotificationRecord> ended = Ended(context, now);
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            long[] edge = await notifications
+            long[] edge = await ended
                 .Where(row => row.ExpiresUtcTicks <= now)
                 .OrderBy(row => row.ExpiresUtcTicks)
                 .Skip(batch - 1)
@@ -409,7 +419,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 .ToArrayAsync(cancellationToken);
             if (
                 edge.Length == 0
-                && !await notifications.AnyAsync(
+                && !await ended.AnyAsync(
                     row => row.ExpiresUtcTicks <= now,
                     cancellationToken
                 )
@@ -419,7 +429,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 break;
             }
             long until = edge.Length == 0 ? now : edge[0];
-            IQueryable<NotificationRecord> expired = notifications.Where(row =>
+            IQueryable<NotificationRecord> expired = ended.Where(row =>
                 row.ExpiresUtcTicks <= until
             );
             IQueryable<NotificationDeliveryRecord> deliveries = context
@@ -1096,6 +1106,23 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 false
             );
         }
+        if (
+            !push
+            && notification is not null
+            && NotificationWithdrawal.IsWithdrawn(notification)
+        )
+        {
+            return (
+                await EndWithdrawnMailAsync(
+                    services,
+                    context,
+                    lease,
+                    notification.Id,
+                    cancellationToken
+                ),
+                false
+            );
+        }
         NotificationType? type = notification is null
             ? null
             : _registry.Find(notification.Type);
@@ -1315,7 +1342,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             return (false, false);
         }
         int written = rows.Count;
-        (int enqueued, bool held) = await EnqueueAsync(
+        (int enqueued, bool held, bool withdrawn) = await EnqueueAsync(
             services,
             context,
             index,
@@ -1326,6 +1353,19 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             rows,
             cancellationToken
         );
+        if (held && withdrawn)
+        {
+            return (
+                await EndWithdrawnMailAsync(
+                    services,
+                    context,
+                    lease,
+                    notification.Id,
+                    cancellationToken
+                ),
+                false
+            );
+        }
         if (!held || !await RenewAsync(context, lease, next, cancellationToken))
         {
             NotificationTelemetry.LeasesLost.Add(1);
@@ -1488,8 +1528,9 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     // Step 3: the page's Pending Immediate recipients in batches, each batch
     // after a guarded renewal and, for a type that is not mandatory, after
     // its unsubscribe targets are written. A mail the outbox already holds
-    // (same deduplication key) counts as sent.
-    private async Task<(int Enqueued, bool Held)> EnqueueAsync(
+    // (same deduplication key) counts as sent. It stops when the notification
+    // is withdrawn meanwhile.
+    private async Task<(int Enqueued, bool Held, bool Withdrawn)> EnqueueAsync(
         IServiceProvider services,
         DbContext context,
         short index,
@@ -1512,7 +1553,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         ];
         if (pending.Length == 0)
         {
-            return (0, true);
+            return (0, true, false);
         }
         IMailOutbox outbox = services.GetRequiredService<IMailOutbox>();
         Guid notificationId = notification.Id;
@@ -1541,7 +1582,13 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         {
             if (!await RenewAsync(context, lease, null, cancellationToken))
             {
-                return (enqueued, false);
+                return (enqueued, false, false);
+            }
+            if (
+                await WithdrawnAsync(context, notificationId, cancellationToken)
+            )
+            {
+                return (enqueued, true, true);
             }
             Dictionary<string, Guid>? targets = type.Mandatory
                 ? null
@@ -1667,7 +1714,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 NotificationTelemetry.MailSkipped.Add(skipped.Count);
             }
         }
-        return (enqueued, true);
+        return (
+            enqueued,
+            true,
+            await WithdrawnAsync(context, notificationId, cancellationToken)
+        );
     }
 
     private MailOutboxItem? MailItem(

@@ -759,6 +759,10 @@ internal sealed partial class NotificationDispatcher
         {
             return new(job, NotificationPushState.Skipped, "type");
         }
+        if (NotificationWithdrawal.IsWithdrawn(job.Notification))
+        {
+            return new(job, NotificationPushState.Skipped, "withdrawn");
+        }
         if (job.Read || job.Off)
         {
             return new(

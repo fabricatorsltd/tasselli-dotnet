@@ -90,6 +90,24 @@ public static class NotificationModel
             nameof(ApplyTasselliNotificationTraceId),
             nameof(ApplyTasselliNotifications)
         );
+
+    /// <summary>
+    /// Adds the nullable column WithdrawalKey and its index to notifications,
+    /// which InboxPublication.WithdrawalKey and INotificationWriter.WithdrawAsync
+    /// need. The column holds a hash of the key. Call it after
+    /// ApplyTasselliNotifications in every database that holds notifications,
+    /// and generate the migration. It throws when the notifications are not
+    /// mapped yet or already have such a column.
+    /// </summary>
+    /// <param name="modelBuilder">The model builder of the context.</param>
+    /// <returns>The model builder.</returns>
+    public static ModelBuilder ApplyTasselliNotificationWithdrawal(
+        this ModelBuilder modelBuilder
+    ) =>
+        NotificationWithdrawal.Map(
+            modelBuilder,
+            nameof(ApplyTasselliNotificationWithdrawal)
+        );
 }
 
 public sealed class NotificationConfiguration(

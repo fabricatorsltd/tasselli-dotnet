@@ -64,7 +64,16 @@ internal static class NotificationTelemetry
         "tasselli.notifications.push.sent"
     );
 
-    // Tagged with the reason: read, off, hidden, device or type.
+    // Counted by the dispatcher, once the withdrawal is committed.
+    public static readonly Counter<long> Withdrawn = Meter.CreateCounter<long>(
+        "tasselli.notifications.withdrawn"
+    );
+
+    // Mails of withdrawn notifications taken back from the outbox.
+    public static readonly Counter<long> MailCancelled =
+        Meter.CreateCounter<long>("tasselli.notifications.mail.cancelled");
+
+    // Tagged with the reason: read, off, withdrawn, hidden, device or type.
     public static readonly Counter<long> PushSkipped =
         Meter.CreateCounter<long>("tasselli.notifications.push.skipped");
 

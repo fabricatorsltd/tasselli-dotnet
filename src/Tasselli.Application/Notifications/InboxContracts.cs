@@ -157,6 +157,14 @@ public sealed record InboxPublication(
     public AuthenticationSubject? Actor { get; init; }
     public ImmutableArray<AuthenticationSubject> Mentions { get; init; } = [];
 
+    /// <summary>
+    /// What the notification is about, such as an order, so that the publisher
+    /// can withdraw all of them at once: 1 to 200 characters, the same for as
+    /// many publications as it likes. It needs
+    /// ApplyTasselliNotificationWithdrawal. Null: it cannot be withdrawn.
+    /// </summary>
+    public string? WithdrawalKey { get; init; }
+
     /// <summary>Null uses NotificationOptions.DefaultLifetime.</summary>
     public TimeSpan? Lifetime { get; init; }
 

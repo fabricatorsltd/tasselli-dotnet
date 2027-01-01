@@ -698,6 +698,7 @@ public sealed class NotificationPushTests
         await using Push push = await Push.StartAsync();
         push.Phones.Add(Subject(1), "a", "gone", "refused", "waits");
         push.Phones.Add(Subject(2), "read");
+        push.Phones.Add(Subject(3), "hidden");
         push.Phones.Answer = (item, _) =>
             new(
                 item.Device switch
@@ -717,6 +718,9 @@ public sealed class NotificationPushTests
             "a/1",
             read.NotificationId
         );
+        await push.PublishAsync(3, "s-4");
+        await push.Dispatcher.PassAsync(Database, default);
+        push.Fixture.Access.Hidden[Subject(3)] = true;
         await push.DrainAsync();
         await push.PublishAsync(2, "s-3");
         push.Fixture.Clock.Advance(TimeSpan.FromHours(1));
@@ -730,6 +734,7 @@ public sealed class NotificationPushTests
                 "refused",
                 "retried",
                 "sent",
+                "skipped reason=hidden",
                 "skipped reason=read",
             ],
             counts.Seen.Order(StringComparer.Ordinal)

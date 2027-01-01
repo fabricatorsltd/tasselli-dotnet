@@ -686,6 +686,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
         public Func<MailOutboxItem, Task>? OnEnqueue { get; set; }
 
+        // What CancelAsync answers; without it the outbox cannot cancel.
+        public Func<Guid, Task<bool>>? Cancel { get; set; }
+
         public async Task<MailEnqueueResult> EnqueueAndSaveAsync(
             MailOutboxItem item,
             CancellationToken cancellationToken = default
@@ -707,7 +710,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         public Task<bool> CancelAsync(
             Guid id,
             CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
+        ) => Cancel?.Invoke(id) ?? throw new NotSupportedException();
 
         public Task<MailRequeueResult> RequeueUnknownAsync(
             Guid id,
