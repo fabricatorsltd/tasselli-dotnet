@@ -748,6 +748,23 @@
       ]
     },
     {
+      "id": "sending-push",
+      "title": "Send a push to a phone",
+      "summary": "Send a push through Apple or Google with your own keys: registration, targets, outcomes, retries, time limits and what stays out of logs.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/sending-push.md",
+      "keywords": [
+        "push",
+        "APNs",
+        "FCM",
+        "Firebase",
+        "VoIP",
+        "notification"
+      ]
+    },
+    {
       "id": "transactional-mail",
       "title": "Send transactional mail from Microsoft 365 or Google Workspace",
       "summary": "Fix relay authentication failures, prepare SPF, DKIM and DMARC, and configure the app-only Graph or Gmail API sender.",

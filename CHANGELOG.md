@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add the package `Tasselli.Push`: `AddTasselliPush` and `IPushSender` send a push to one
+  phone through Apple (APNs) or Google (FCM HTTP v1), with the keys of the host, a time
+  budget and explicit outcomes. It stores nothing and adds no route. The guide is
+  `sending-push`. It is not `AddTasselliApprovalPush`, which asks a waker or a relay.
 - A signed-in person can connect their Google or Microsoft 365 calendars by consent.
   The application reads them, publishes events into a calendar that Tasselli creates
   for the connection, or both: `AddTasselliCalendarProviders`,

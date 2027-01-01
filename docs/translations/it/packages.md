@@ -59,6 +59,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Invio tramite API Gmail, da una casella di sistema o da caselle collegate | `Tasselli.Mailing.Google` | [Posta transazionale](doc:transactional-mail), [Gmail connesso](doc:connected-mail#gmail-mailboxes) |
 | Caselle collegate con il consenso | `Tasselli.Authentication.OpenIdConnect`, `Tasselli.Mailing` e `Tasselli.Infrastructure` per salvarle | [Collegare una casella con il consenso](doc:connecting-mailboxes) |
 | Lettura dei calendari collegati, pubblicazione in uno dedicato | `Tasselli.Calendars`, e `Tasselli.Calendars.Google` o `Tasselli.Calendars.MicrosoftGraph`; `Tasselli.Authentication.OpenIdConnect` per collegarli, `Tasselli.Infrastructure` per salvare i consensi | [Collegare e leggere un calendario](doc:connecting-calendars), [pubblicare eventi](doc:connecting-calendars#publish-events-to-a-calendar-of-its-own) |
+| Una push a un telefono tramite Apple o Google | `Tasselli.Push` | [Mandare una push a un telefono](doc:sending-push) |
 | Template revisionati con dati JSON | `Tasselli.Templating.Scriban` | [Composizione delle email](doc:connected-mail) |
 | Validatori e decoratori per gli handler | `Tasselli.Validation` | [Sviluppo](doc:authoring) |
 | Integrazione MCP progressiva nell'applicazione | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [Responsabilità dell'integrazione MCP](doc:mcp) |

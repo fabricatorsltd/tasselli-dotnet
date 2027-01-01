@@ -591,6 +591,7 @@ exists but is not subscribed.
 | `Tasselli.Detection` | `tasselli.detection.*` | |
 | `Tasselli.Mailing` | `tasselli.mail.*` (see [mail meter](doc:background-work#mail-meter)) | |
 | `Tasselli.Notifications` | `tasselli.notifications.*` | yes |
+| `Tasselli.Push` | `tasselli.push.sends`, tags `platform` and `outcome` (see [push](doc:sending-push#operations)) | |
 | `Tasselli.Realtime` | `tasselli.realtime.*` | yes |
 | `Tasselli.Search` | `tasselli.search.*` (see [search observability](doc:search#observability)) | yes |
 | `Tasselli.Tenancy` | `tasselli.tenancy.identity_mismatch`: checks that found a tenant database without the identity the catalog names | |

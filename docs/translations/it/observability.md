@@ -642,6 +642,7 @@ meter o una sorgente di Tasselli esiste ma non è sottoscritto.
 | `Tasselli.Detection` | `tasselli.detection.*` | |
 | `Tasselli.Mailing` | `tasselli.mail.*` (vedi [meter della posta](doc:background-work#mail-meter)) | |
 | `Tasselli.Notifications` | `tasselli.notifications.*` | sì |
+| `Tasselli.Push` | `tasselli.push.sends`, tag `platform` e `outcome` (vedi [push](doc:sending-push#operations)) | |
 | `Tasselli.Realtime` | `tasselli.realtime.*` | sì |
 | `Tasselli.Search` | `tasselli.search.*` (vedi [osservabilità della ricerca](doc:search#observability)) | sì |
 | `Tasselli.Tenancy` | `tasselli.tenancy.identity_mismatch`: controlli che hanno trovato un database di un tenant senza l'identità indicata dal catalogo | |

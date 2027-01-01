@@ -109,6 +109,12 @@ indicato su una rotta funziona solo con `app.UseRateLimiter()` nell'host.
 | `Calendars.Google` | Logica | Legge Google Calendar, e scrive in un calendario dedicato. | Chiama solo l'indirizzo ufficiale di Google. | `Calendars` |
 | `Calendars.MicrosoftGraph` | Logica | Legge i calendari di Microsoft 365, e scrive in uno dedicato. | Chiama solo l'indirizzo ufficiale di Microsoft. | `Calendars` |
 
+### Push
+
+| Pacchetto | Livello | Che cosa fa | Che cosa lo protegge | Usa |
+| --- | --- | --- | --- | --- |
+| `Push` | Logica | Manda una push a un telefono tramite Apple o Google. | Nessuna rotta propria. Destinatari e chiavi restano fuori da log e tracce. | - |
+
 ### Agenti (MCP)
 
 | Pacchetto | Livello | Che cosa fa | Che cosa lo protegge | Usa |

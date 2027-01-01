@@ -107,6 +107,12 @@ with `app.UseRateLimiter()` in the host.
 | `Calendars.Google` | Core | Reads Google Calendar, and writes into a calendar of its own. | Calls only the official address of Google. | `Calendars` |
 | `Calendars.MicrosoftGraph` | Core | Reads the calendars of Microsoft 365, and writes into one of its own. | Calls only the official address of Microsoft. | `Calendars` |
 
+### Push
+
+| Package | Layer | What it does | What protects it | Uses |
+| --- | --- | --- | --- | --- |
+| `Push` | Core | Sends a push to one phone through Apple or Google. | No route of its own. Targets and keys stay out of logs and traces. | - |
+
 ### Agents (MCP)
 
 | Package | Layer | What it does | What protects it | Uses |
