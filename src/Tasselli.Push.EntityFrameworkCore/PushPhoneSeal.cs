@@ -69,6 +69,11 @@ internal sealed class PushPhoneSeal(
         {
             return (null, Unreadable);
         }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            // A protector reports any other failure as temporary.
+            return (null, NoKey);
+        }
     }
 
     private static bool DoesNotOpen(CryptographicException error)

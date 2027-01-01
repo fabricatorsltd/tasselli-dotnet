@@ -201,7 +201,8 @@ PushHandleResult result = await handles.SendAsync(
 context of its own, so a removed phone, a revoked handle or a new target count at once.
 No transaction of its own is open while it talks to Apple or Google. A context that takes
 its database from the current request, as in a host with one database for each tenant,
-has to find it in a new scope too.
+has to find it in a new scope too. Commit your own changes to a phone before you send to it:
+the dead mark is written from another context and would wait for your transaction.
 
 The outcomes are those of [`IPushSender`](#act-on-the-outcome), with two more:
 

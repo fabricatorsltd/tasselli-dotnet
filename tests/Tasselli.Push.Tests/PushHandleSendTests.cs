@@ -172,10 +172,11 @@ public sealed class PushHandleSendTests
     }
 
     [Theory]
-    [InlineData(false, "target_unreadable")]
-    [InlineData(true, "key_unavailable")]
+    [InlineData("wrong", "target_unreadable")]
+    [InlineData("wrapped", "key_unavailable")]
+    [InlineData("bare", "key_unavailable")]
     public async Task A_wrong_or_unreachable_key_fails_without_marking(
-        bool unreachable,
+        string key,
         string reason
     )
     {
@@ -184,9 +185,16 @@ public sealed class PushHandleSendTests
             PhoneHost.Apple("aaaa")
         );
         ServiceProvider process = host.Build(
-            protector: unreachable
-                ? new LostKeyStore()
-                : PhoneHost.NewProtector()
+            protector: key == "wrong"
+                ? PhoneHost.NewProtector()
+                : new LostKeyStore(
+                    key == "bare"
+                        ? new IOException(LostKeyStore.Message)
+                        : new CryptographicException(
+                            LostKeyStore.Message,
+                            new IOException()
+                        )
+                )
         );
 
         PushHandleResult result = await process
@@ -199,6 +207,11 @@ public sealed class PushHandleSendTests
         );
         Assert.Empty(host.Providers.Sends);
         Assert.Null((await host.FindAsync(id))!.DeadSinceUtcTicks);
+        Assert.DoesNotContain(
+            LostKeyStore.Message,
+            host.Logs.Text,
+            StringComparison.Ordinal
+        );
     }
 
     [Fact]
@@ -327,8 +340,11 @@ public sealed class PushHandleSendTests
         }
     }
 
-    private sealed class LostKeyStore : IBinarySecretProtector
+    private sealed class LostKeyStore(Exception failure)
+        : IBinarySecretProtector
     {
+        public const string Message = "The key ring is not there.";
+
         public byte[] Protect(
             SecretProtectionScope scope,
             ReadOnlySpan<byte> plaintext,
@@ -339,10 +355,6 @@ public sealed class PushHandleSendTests
             SecretProtectionScope scope,
             byte[] ciphertext,
             int maximumPlaintextBytes
-        ) =>
-            throw new CryptographicException(
-                "The key ring is not there.",
-                new IOException()
-            );
+        ) => throw failure;
     }
 }

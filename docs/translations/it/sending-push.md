@@ -204,7 +204,9 @@ PushHandleResult result = await handles.SendAsync(
 propri, quindi un telefono rimosso, un handle revocato o un nuovo destinatario contano subito.
 Mentre parla con Apple o Google non tiene aperta nessuna sua transazione. Un context che prende
 il database dalla richiesta corrente, come in un host con un database per tenant, deve trovarlo
-anche in un nuovo scope.
+anche in un nuovo scope. Fai commit delle tue modifiche a un telefono prima di mandargli una
+push: il segno di telefono morto viene scritto da un altro context e aspetterebbe la tua
+transazione.
 
 Gli esiti sono quelli di [`IPushSender`](#act-on-the-outcome), con due in più:
 
