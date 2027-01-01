@@ -215,6 +215,7 @@ internal sealed class NotificationRecovery(
             .Set<NotificationPushRecord>()
             .Where(row =>
                 row.State == NotificationPushState.Pending
+                || row.State == NotificationPushState.PendingUrgent
                 || row.State == NotificationPushState.Leased
                 || row.State == NotificationPushState.Removing
                 || row.State == NotificationPushState.RemovalLeased

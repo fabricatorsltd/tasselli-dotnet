@@ -411,6 +411,27 @@ I limiti qui sotto valgono anche per le notifiche. Se non dici altro un handle a
 push in un'ora e 40 in un giorno: alza `HandleLimits` se le persone ne ricevono di più,
 altrimenti le altre aspettano e vengono scartate dopo `PushMaxAge`.
 
+### Mostrare una push urgente
+
+Un tipo [urgente](doc:notifications#urgent-pushes) cambia il payload. Apple riceve
+`"interruption-level": "time-sensitive"` in `aps`. Google e un browser ricevono la stringa
+`"urgent": "true"` accanto agli altri dati. La priorità resta alta, come per ogni push che mostra
+qualcosa. Senza l'opzione il payload è quello di prima.
+
+- **iPhone.** Aggiungi all'app in Xcode la capability Time Sensitive Notifications. Non è quella
+  degli avvisi critici, che Apple deve approvare. Apple non dice cosa fa una push senza la
+  capability, quindi non aspettarti che superi una full immersion.
+- **Android.** Crea un canale di notifica per quelle urgenti, con importanza alta, e sceglilo in
+  base alla chiave. L'importanza è fissata quando l'app crea il canale; dopo la cambia solo la
+  persona.
+
+```kotlin
+val channel = if (message.data["urgent"] == "true") "urgent" else "news"
+```
+
+Mostra ogni push che ricevi con priorità alta. Se molte non mostrano nulla, Google abbassa la
+priorità delle successive per quel telefono, e allora arrivano tardi anche quelle urgenti.
+
 ### Togliere una notifica dal telefono
 
 Quando una notifica viene ritirata, o la persona la rimuove, il telefono riceve una seconda push

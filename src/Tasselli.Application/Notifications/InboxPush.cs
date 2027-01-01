@@ -48,6 +48,9 @@ public sealed record InboxPush(
     /// <summary>The link as it was published, a path or an https address.</summary>
     public string? Link { get; init; }
 
+    /// <summary>The type is PushUrgent: the push asks to pass a Focus.</summary>
+    public bool Urgent { get; init; }
+
     /// <summary>After this instant the push is worthless.</summary>
     public DateTimeOffset ExpiresAt { get; init; }
 

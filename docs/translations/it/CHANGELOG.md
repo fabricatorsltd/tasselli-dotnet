@@ -33,6 +33,11 @@
   ogni inbox, e ciò che non era ancora partito non parte. Un host che lo usa chiama
   `ApplyTasselliNotificationWithdrawal` e genera una migrazione, che aggiunge una colonna
   nullable con un indice.
+- `PushUrgent` segna un tipo di notifica la cui push aspetta la persona adesso, come la
+  richiesta di approvare un accesso: chiede di superare una full immersion
+  (`time-sensitive` su Apple, la chiave `urgent` nei dati altrove) e non aspetta dietro
+  nessuna push ordinaria. `InboxPush.Urgent` lo dice a un tuo sender. Senza non cambia
+  nulla.
 - Una push già mandata viene tolta dal telefono quando la sua notifica viene ritirata o la
   persona la rimuove, per quanto il telefono lo permette. L'app deve gestire la chiave
   `remove` di una push silenziosa. Un tuo sender aggiunge `IInboxPushSender.RemoveAsync`;

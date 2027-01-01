@@ -50,65 +50,27 @@ internal sealed partial class NotificationDispatcher
 
     // Sends the pushes that are due. Returns whether there was one, so that the
     // passes go on at once.
-    internal async ValueTask<bool> SendPushesAsync(
+    internal ValueTask<bool> SendPushesAsync(
         TenantDatabase database,
         CancellationToken cancellationToken
-    )
-    {
-        // Started once a push is claimed, so an idle pass leaves no span.
-        Activity? activity = null;
-        try
-        {
-            await using DbContext context = await _router.OpenAsync(
-                database,
-                TenantDatabaseAccess.Application,
-                cancellationToken
-            );
-            var token = Guid.NewGuid();
-            List<PushClaim> claimed = await ClaimPushesAsync(
-                context,
-                token,
-                PushPlaces - PushFreshPlaces,
-                PushFreshPlaces,
-                true,
-                cancellationToken
-            );
-            if (claimed.Count == 0)
-            {
-                return false;
-            }
-            activity = NotificationActivities.Source.StartActivity(
-                NotificationActivities.PushDelivery
-            );
-            (int total, int sent) = await SendClaimedAsync(
-                context,
-                database,
-                token,
-                claimed,
-                cancellationToken
-            );
-            activity?.SetTag("tasselli.notifications.claimed", total);
-            activity?.SetTag("tasselli.notifications.sent", sent);
-            return true;
-        }
-        catch (Exception error)
-            when (error is not OperationCanceledException
-                || !cancellationToken.IsCancellationRequested
-            )
-        {
-            NotificationActivities.Fail(activity, error);
-            // The passes log it and leave the database alone for a while.
-            NotificationTelemetry.PushErrors.Add(
-                1,
-                Tag("error", error.GetType().Name)
-            );
-            throw;
-        }
-        finally
-        {
-            activity?.Dispose();
-        }
-    }
+    ) =>
+        SendPushesAsync(
+            database,
+            NotificationPushState.Pending,
+            cancellationToken
+        );
+
+    // The same with the urgent ones, which have all the places of a loop of
+    // their own.
+    internal ValueTask<bool> SendUrgentPushesAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    ) =>
+        SendPushesAsync(
+            database,
+            NotificationPushState.PendingUrgent,
+            cancellationToken
+        );
 
     internal static string DeviceHash(string device) =>
         Convert.ToHexStringLower(
@@ -131,11 +93,14 @@ internal sealed partial class NotificationDispatcher
         ).Add(1);
 
     private static Expression<Func<NotificationPushRecord, bool>> PendingPush(
+        NotificationPushState waiting,
         long now
-    ) =>
-        row =>
-            row.State == NotificationPushState.Pending
-            && row.DueUtcTicks <= now;
+    ) => row => row.State == waiting && row.DueUtcTicks <= now;
+
+    private static NotificationPushState Waiting(NotificationType? type) =>
+        type?.PushUrgent == true
+            ? NotificationPushState.PendingUrgent
+            : NotificationPushState.Pending;
 
     private static Expression<Func<NotificationPushRecord, bool>> EndedPush(
         long now
@@ -169,6 +134,71 @@ internal sealed partial class NotificationDispatcher
             .Select(row => row.SubjectKey)
             .Distinct()
             .CountAsync(cancellationToken);
+    }
+
+    private async ValueTask<bool> SendPushesAsync(
+        TenantDatabase database,
+        NotificationPushState waiting,
+        CancellationToken cancellationToken
+    )
+    {
+        // Started once a push is claimed, so an idle pass leaves no span.
+        Activity? activity = null;
+        try
+        {
+            await using DbContext context = await _router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Application,
+                cancellationToken
+            );
+            var token = Guid.NewGuid();
+            List<PushClaim> claimed = await ClaimPushesAsync(
+                context,
+                token,
+                waiting,
+                PushPlaces - PushFreshPlaces,
+                PushFreshPlaces,
+                // What a dead process left can be anything, so it takes no
+                // place of the urgent ones.
+                waiting == NotificationPushState.Pending,
+                cancellationToken
+            );
+            if (claimed.Count == 0)
+            {
+                return false;
+            }
+            activity = NotificationActivities.Source.StartActivity(
+                NotificationActivities.PushDelivery
+            );
+            (int total, int sent) = await SendClaimedAsync(
+                context,
+                database,
+                token,
+                waiting,
+                claimed,
+                cancellationToken
+            );
+            activity?.SetTag("tasselli.notifications.claimed", total);
+            activity?.SetTag("tasselli.notifications.sent", sent);
+            return true;
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
+        {
+            NotificationActivities.Fail(activity, error);
+            // The passes log it and leave the database alone for a while.
+            NotificationTelemetry.PushErrors.Add(
+                1,
+                Tag("error", error.GetType().Name)
+            );
+            throw;
+        }
+        finally
+        {
+            activity?.Dispose();
+        }
     }
 
     // What a push of the type shows: null leaves the text out.
@@ -359,7 +389,7 @@ internal sealed partial class NotificationDispatcher
         }
         if (rows.Count > 0)
         {
-            PushPasses!.Hint(index);
+            (type.PushUrgent ? PushUrgents : PushPasses)!.Hint(index);
         }
         if (next != FanOutCursor.Done)
         {
@@ -476,7 +506,7 @@ internal sealed partial class NotificationDispatcher
                 SubjectUserId = item.Subject.UserId,
                 DeviceHash = item.Hash,
                 Locale = locales.GetValueOrDefault(item.Subject),
-                State = NotificationPushState.Pending,
+                State = Waiting(type),
                 DueUtcTicks = now.UtcTicks,
                 ExpiresUtcTicks = deadline,
             }),
@@ -542,6 +572,7 @@ internal sealed partial class NotificationDispatcher
     private async Task<List<PushClaim>> ClaimPushesAsync(
         DbContext context,
         Guid token,
+        NotificationPushState waiting,
         int places,
         int fresh,
         bool ended,
@@ -553,7 +584,7 @@ internal sealed partial class NotificationDispatcher
             .Set<NotificationPushRecord>()
             .AsNoTracking();
         IQueryable<NotificationPushRecord> pending = set.Where(
-            PendingPush(now)
+            PendingPush(waiting, now)
         );
         var claimed = new List<PushClaim>();
         if (ended)
@@ -571,7 +602,7 @@ internal sealed partial class NotificationDispatcher
             places > 0
             && await TakeAsync(
                 pending.OrderBy(row => row.DueUtcTicks).ThenBy(row => row.Id),
-                PendingPush(now),
+                PendingPush(waiting, now),
                 places,
                 false
             ) < places;
@@ -582,7 +613,7 @@ internal sealed partial class NotificationDispatcher
                     .Where(row => row.Attempts == 0)
                     .OrderByDescending(row => row.DueUtcTicks)
                     .ThenByDescending(row => row.Id),
-                PendingPush(now),
+                PendingPush(waiting, now),
                 fresh,
                 true
             );
@@ -642,6 +673,7 @@ internal sealed partial class NotificationDispatcher
         DbContext context,
         TenantDatabase database,
         Guid token,
+        NotificationPushState waiting,
         List<PushClaim> claimed,
         CancellationToken cancellationToken
     )
@@ -732,6 +764,7 @@ internal sealed partial class NotificationDispatcher
                     claimed = await ClaimPushesAsync(
                         context,
                         token,
+                        waiting,
                         PushPlaces - PushFreshPlaces - (running.Count - fresh),
                         PushFreshPlaces - fresh,
                         false,
@@ -1075,6 +1108,7 @@ internal sealed partial class NotificationDispatcher
                         )
                         {
                             Text = shown,
+                            Urgent = job.Type!.PushUrgent,
                             Link = notification.Link,
                             ExpiresAt = new(row.ExpiresUtcTicks, TimeSpan.Zero),
                         },
@@ -1161,7 +1195,7 @@ internal sealed partial class NotificationDispatcher
         (NotificationPushState state, long due) = Next(
             job.Row,
             retryAfter,
-            NotificationPushState.Pending
+            Waiting(job.Type)
         );
         return new(job, state) { DueUtcTicks = due };
     }
@@ -1197,7 +1231,10 @@ internal sealed partial class NotificationDispatcher
     )
     {
         Guid id = end.Job.Row.Id;
-        bool again = end.State == NotificationPushState.Pending;
+        bool again =
+            end.State
+            is NotificationPushState.Pending
+                or NotificationPushState.PendingUrgent;
         NotificationPushState state = end.State;
         long due = again ? end.DueUtcTicks : Now();
         // A sent one can still be taken off the device, which needs the subject.
@@ -1339,7 +1376,8 @@ internal sealed partial class NotificationDispatcher
         public override string ToString() => "[push job]";
     }
 
-    // The next state of a claimed row. Pending is a retry at DueUtcTicks.
+    // The next state of a claimed row. Pending, or PendingUrgent, is a retry at
+    // DueUtcTicks.
     private sealed record PushEnd(
         PushJob Job,
         NotificationPushState State,

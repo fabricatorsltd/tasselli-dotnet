@@ -5197,5 +5197,9 @@
   "Wakes the app and shows nothing: no alert, sound or badge in the payload. It can arrive late or never. The web has none.": "Sveglia l'app e non mostra nulla: niente avviso, suono o badge nel payload. Può arrivare tardi o mai. Il web non ne ha.",
   "What the push is for. On Google every push is a data message: Background has normal priority, the others high.": "A cosa serve la push. Su Google ogni push è un messaggio di dati: Background ha priorità normale, le altre alta.",
   "Content answered null, or the target changed to another platform during the send.": "Content ha restituito null, oppure il destinatario è passato a un'altra piattaforma durante l'invio.",
-  "Builds the content once the phone is known, or answers null to send nothing to it.": "Costruisce il contenuto quando il telefono è noto, oppure restituisce null per non mandargli nulla."
+  "Builds the content once the phone is known, or answers null to send nothing to it.": "Costruisce il contenuto quando il telefono è noto, oppure restituisce null per non mandargli nulla.",
+  "True when a push asks to pass a Focus and goes before the ordinary ones.": "True quando una push chiede di superare una full immersion e passa prima di quelle ordinarie.",
+  "A push of this type waits for the person now and is worthless soon, such as a request to approve a sign-in: it asks to pass a Focus, and it does not wait behind the ordinary ones. Not for news. The person can turn that off on the phone.": "Una push di questo tipo aspetta la persona adesso e presto non vale più nulla, come la richiesta di approvare un accesso: chiede di superare una full immersion e non aspetta dietro quelle ordinarie. Non è per le novità. La persona può spegnerlo sul telefono.",
+  "The type is PushUrgent: the push asks to pass a Focus.": "Il tipo è PushUrgent: la push chiede di superare una full immersion.",
+  "Pending, of a type that is PushUrgent: claimed apart from the others.": "Pending, di un tipo PushUrgent: acquisita separatamente dalle altre."
 }

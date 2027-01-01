@@ -904,6 +904,36 @@ its mark. Both carry the same `NotificationId` and `CollapseId`, so the device o
 your app can replace the first. The [security notifications](doc:notifications#security-notifications)
 of Tasselli are not pushed.
 
+### Urgent pushes
+
+Some pushes wait for the person now and are worth nothing soon after, such as a request to
+approve a sign-in. Say so on the type:
+
+```csharp
+.Add("shop.signin.approve", t => t
+    .PublisherTexts()
+    .Allow(InboxChannel.Push)
+    .PushUrgent())
+```
+
+- **On the phone.** The push asks to pass a Focus and the scheduled summary of an iPhone, and on
+  Android and in a browser your app can give it a channel of its own. Your app has a part in
+  this: see [Show an urgent push](doc:sending-push#show-an-urgent-push).
+- **On the way.** It waits behind no ordinary push. The fan-out takes its page first in each
+  pass, and it is sent by a loop of its own, with 20 more places for each database on a node.
+  This loop runs only when a type is urgent. Urgent pushes do wait for each other.
+
+Use it for what happens now or within the hour, never for news or offers. Apple tells the
+person how an urgent push works the first time one arrives, and offers to turn it off. The
+person can do that at any time, and then it arrives like any other. Nothing tells you.
+
+Urgent is not shorter: the type has no age of its own. `PushMaxAge` is an option of the host,
+for all its types. When an old request must not arrive, lower it for all, or
+[withdraw](doc:notifications#withdraw-notifications) the notification once the request has
+ended.
+
+A sender of your own reads `InboxPush.Urgent`. The limits of a handle count urgent pushes too.
+
 ### Take a push off the devices
 
 A push stays in the notification centre of a phone until somebody clears it. Tasselli asks

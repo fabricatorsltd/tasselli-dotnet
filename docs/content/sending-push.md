@@ -406,6 +406,27 @@ The limits below count for notifications too. By default a handle takes 10 pushe
 hour and 40 in a day: raise `HandleLimits` if your people get more, or the rest waits and
 is dropped after `PushMaxAge`.
 
+### Show an urgent push
+
+A type that is [urgent](doc:notifications#urgent-pushes) changes the payload. Apple gets
+`"interruption-level": "time-sensitive"` in `aps`. Google and a browser get the string
+`"urgent": "true"` beside the other data. The priority stays high, as for every push that shows
+something. Without the option the payload is as before.
+
+- **iPhone.** Add the capability Time Sensitive Notifications to the app in Xcode. It is not the
+  one for critical alerts, which Apple has to approve. Apple does not say what a push does without
+  the capability, so do not expect it to pass a Focus.
+- **Android.** Make a notification channel for the urgent ones, with high importance, and choose it
+  by the key. The importance is fixed when the app creates the channel; after that only the person
+  changes it.
+
+```kotlin
+val channel = if (message.data["urgent"] == "true") "urgent" else "news"
+```
+
+Show every push you get with high priority. When many of them show nothing, Google lowers the
+priority of the next ones for that phone, and the urgent ones then arrive late too.
+
 ### Take a notification off the phone
 
 When a notification is withdrawn, or its person removes it, the phone gets a second push that

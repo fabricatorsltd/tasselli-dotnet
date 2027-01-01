@@ -226,11 +226,16 @@ internal static class PushNotificationPayload
             {
                 alert["body"] = text;
             }
-            payload["aps"] = new JsonObject
+            var aps = new JsonObject
             {
                 ["alert"] = alert,
                 ["sound"] = "default",
             };
+            if (push.Urgent)
+            {
+                aps["interruption-level"] = "time-sensitive";
+            }
+            payload["aps"] = aps;
         }
         else
         {
@@ -239,6 +244,10 @@ internal static class PushNotificationPayload
             if (text is not null)
             {
                 payload["body"] = text;
+            }
+            if (push.Urgent)
+            {
+                payload["urgent"] = "true";
             }
         }
         payload["id"] = push.NotificationId.ToString("D");

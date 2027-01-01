@@ -962,6 +962,35 @@ sua registrazione. Tutte e due portano lo stesso `NotificationId` e lo stesso
 [notifiche di sicurezza](doc:notifications#security-notifications) di Tasselli non
 vanno in push.
 
+### Push urgenti
+
+Alcune push aspettano la persona adesso e poco dopo non valgono più nulla, come la richiesta di
+approvare un accesso. Dillo sul tipo:
+
+```csharp
+.Add("shop.signin.approve", t => t
+    .PublisherTexts()
+    .Allow(InboxChannel.Push)
+    .PushUrgent())
+```
+
+- **Sul telefono.** La push chiede di superare una full immersion e il riepilogo programmato di un
+  iPhone, e su Android e in un browser la tua app può darle un canale suo. Una parte tocca all'app:
+  vedi [Mostrare una push urgente](doc:sending-push#show-an-urgent-push).
+- **Nell'invio.** Non aspetta dietro nessuna push ordinaria. L'espansione prende la sua pagina per
+  prima a ogni passaggio, e la manda un ciclo suo, con altri 20 posti per ogni database su un nodo.
+  Questo ciclo gira solo quando un tipo è urgente. Le push urgenti si aspettano tra loro.
+
+Usala per ciò che succede adesso o entro un'ora, mai per novità o offerte. La prima volta che ne
+arriva una, Apple spiega alla persona come funziona e le propone di spegnerla. La persona può farlo
+in ogni momento, e da lì arriva come tutte le altre. Nulla te lo dice.
+
+Urgente non vuol dire più breve: il tipo non ha un'età sua. `PushMaxAge` è un'opzione dell'host, per
+tutti i suoi tipi. Se una richiesta vecchia non deve arrivare, abbassala per tutti, oppure
+[ritira](doc:notifications#withdraw-notifications) la notifica quando la richiesta è finita.
+
+Un tuo sender legge `InboxPush.Urgent`. I limiti di un handle contano anche le push urgenti.
+
 ### Togliere una push dai dispositivi
 
 Una push resta nel centro notifiche di un telefono finché qualcuno non la toglie. Tasselli

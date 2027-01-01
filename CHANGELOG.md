@@ -32,6 +32,10 @@
   withdraws them in the transaction of the host. They leave every inbox, and what was not
   sent yet is not sent. A host that uses it calls `ApplyTasselliNotificationWithdrawal` and
   generates a migration, which adds one nullable column with an index.
+- `PushUrgent` marks a notification type whose push waits for the person now, such as a
+  request to approve a sign-in: it asks to pass a Focus (`time-sensitive` on Apple, the key
+  `urgent` in the data elsewhere) and waits behind no ordinary push. `InboxPush.Urgent`
+  tells your own sender. Nothing changes without it.
 - A push that was sent is taken off the phone when its notification is withdrawn or its
   person removes it, as far as the phone lets it. The app has to handle the key `remove` of
   a silent push. A sender of your own adds `IInboxPushSender.RemoveAsync`; without it the

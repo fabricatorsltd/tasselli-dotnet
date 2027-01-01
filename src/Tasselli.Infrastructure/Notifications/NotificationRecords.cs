@@ -239,6 +239,9 @@ public enum NotificationPushState
 
     /// <summary>The removal is on its way to the device.</summary>
     Removed = 10,
+
+    /// <summary>Pending, of a type that is PushUrgent: claimed apart from the others.</summary>
+    PendingUrgent = 11,
 }
 
 /// <summary>One push of a delivery to one device of a subject, in the table of ApplyTasselliNotificationPush.</summary>

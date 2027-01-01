@@ -35,6 +35,9 @@ public sealed class NotificationType
     /// <summary>The fixed texts a push shows in place of those of the notification; empty without them.</summary>
     public ImmutableArray<InboxPublicationText> PushTexts { get; }
 
+    /// <summary>True when a push asks to pass a Focus and goes before the ordinary ones.</summary>
+    public bool PushUrgent { get; }
+
     internal NotificationType(
         string key,
         string catalogAppId,
@@ -49,7 +52,8 @@ public sealed class NotificationType
         InboxSetting push,
         JsonElement sample,
         bool pushTitleOnly,
-        ImmutableArray<InboxPublicationText> pushTexts
+        ImmutableArray<InboxPublicationText> pushTexts,
+        bool pushUrgent
     )
     {
         Key = key;
@@ -66,6 +70,7 @@ public sealed class NotificationType
         Sample = sample;
         PushTitleOnly = pushTitleOnly;
         PushTexts = pushTexts;
+        PushUrgent = pushUrgent;
     }
 
     public bool Allows(InboxChannel channel) => channels.Contains(channel);
@@ -135,6 +140,7 @@ public sealed class NotificationTypeBuilder
     );
     private bool pushTitleOnly;
     private ImmutableArray<InboxPublicationText> pushTexts = [];
+    private bool pushUrgent;
     private JsonElement sample;
 
     internal NotificationTypeBuilder(string key) => this.key = key;
@@ -228,6 +234,18 @@ public sealed class NotificationTypeBuilder
     }
 
     /// <summary>
+    /// A push of this type waits for the person now and is worthless soon, such
+    /// as a request to approve a sign-in: it asks to pass a Focus, and it does
+    /// not wait behind the ordinary ones. Not for news. The person can turn that
+    /// off on the phone.
+    /// </summary>
+    public NotificationTypeBuilder PushUrgent()
+    {
+        pushUrgent = true;
+        return this;
+    }
+
+    /// <summary>
     /// A push shows these fixed texts, one for each locale, and nothing of the
     /// notification. The default locale is required; an empty Text shows the
     /// title alone. The dispatcher checks the locales at start.
@@ -278,6 +296,12 @@ public sealed class NotificationTypeBuilder
         {
             throw Invalid("a push text on a type that does not allow a push");
         }
+        if (pushUrgent && !channels.Push)
+        {
+            throw Invalid(
+                "an urgent push on a type that does not allow a push"
+            );
+        }
         return new(
             key,
             catalogAppId ?? "",
@@ -292,7 +316,8 @@ public sealed class NotificationTypeBuilder
             push,
             sample.ValueKind == JsonValueKind.Undefined ? Empty : sample,
             pushTitleOnly,
-            pushTexts
+            pushTexts,
+            pushUrgent
         );
     }
 

@@ -5159,5 +5159,9 @@
   "Wakes the app and shows nothing: no alert, sound or badge in the payload. It can arrive late or never. The web has none.",
   "What the push is for. On Google every push is a data message: Background has normal priority, the others high.",
   "Content answered null, or the target changed to another platform during the send.",
-  "Builds the content once the phone is known, or answers null to send nothing to it."
+  "Builds the content once the phone is known, or answers null to send nothing to it.",
+  "True when a push asks to pass a Focus and goes before the ordinary ones.",
+  "A push of this type waits for the person now and is worthless soon, such as a request to approve a sign-in: it asks to pass a Focus, and it does not wait behind the ordinary ones. Not for news. The person can turn that off on the phone.",
+  "The type is PushUrgent: the push asks to pass a Focus.",
+  "Pending, of a type that is PushUrgent: claimed apart from the others."
 ]

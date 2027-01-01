@@ -69,6 +69,32 @@ public sealed class PushNotificationTests
         );
     }
 
+    // The names and the values are those the guide gives to the app.
+    [Theory]
+    [InlineData(
+        PushPlatform.Apple,
+        """{"aps":{"alert":{"title":"Perché","body":"È pronto"},"sound":"default","interruption-level":"time-sensitive"},"id":"0f8fad5b-d9cb-469f-a165-70867728950e","type":"shop.order.ready","link":"/orders/1"}"""
+    )]
+    [InlineData(
+        PushPlatform.Google,
+        """{"title":"Perché","body":"È pronto","urgent":"true","id":"0f8fad5b-d9cb-469f-a165-70867728950e","type":"shop.order.ready","link":"/orders/1"}"""
+    )]
+    [InlineData(
+        PushPlatform.Web,
+        """{"title":"Perché","body":"È pronto","urgent":"true","id":"0f8fad5b-d9cb-469f-a165-70867728950e","type":"shop.order.ready","link":"/orders/1"}"""
+    )]
+    public void An_urgent_push_says_so(PushPlatform platform, string payload) =>
+        Assert.Equal(
+            payload,
+            PushNotificationPayload.Build(
+                Push("h") with
+                {
+                    Urgent = true,
+                },
+                platform
+            )
+        );
+
     [Fact]
     public async Task Apple_removes_with_a_background_push()
     {

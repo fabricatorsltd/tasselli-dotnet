@@ -1141,6 +1141,8 @@ public sealed partial class NotificationPushTests
         while (await dispatcher.PassAsync(Database, default)) { }
 
         Assert.Null(dispatcher.PushPasses);
+        Assert.Null(dispatcher.PushUrgents);
+        Assert.Null(dispatcher.PushRemovals);
         Assert.DoesNotContain(fixture.Commands.Executed, command =>
             command.Text.Contains("push", StringComparison.OrdinalIgnoreCase)
         );
@@ -1813,6 +1815,12 @@ public sealed partial class NotificationPushTests
                 bool found = await dispatcher.PassAsync(Database, default);
                 found |= await dispatcher.FanOutPushesAsync(Database, default);
                 found |= await dispatcher.SendPushesAsync(Database, default);
+                found |=
+                    dispatcher.PushUrgents is not null
+                    && await dispatcher.SendUrgentPushesAsync(
+                        Database,
+                        default
+                    );
                 found |=
                     dispatcher.PushRemovals is not null
                     && await dispatcher.SendRemovalsAsync(Database, default);

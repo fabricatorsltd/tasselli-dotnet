@@ -308,6 +308,7 @@ public sealed class NotificationContractTests
                     ),
             type => type.PushTitleOnly(),
             type => type.PushText(text),
+            type => type.PushUrgent(),
             type => type.Allow(InboxChannel.Push).PushText(),
             type =>
                 type.Allow(InboxChannel.Push).PushTitleOnly().PushText(text),

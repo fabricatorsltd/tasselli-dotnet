@@ -37,13 +37,14 @@ internal sealed partial class NotificationDispatcher : BackgroundService
 
     private readonly Lock _gate = new();
     private readonly Dictionary<
-        (short Index, NotificationDeliveryChannel Channel, bool Mandatory),
+        (short Index, NotificationDeliveryChannel Channel, FanOutLane Lane),
         Lease
     > _held = [];
     private readonly Dictionary<short, long> _maintenanceDue = [];
     private readonly Dictionary<short, long> _readPurgeDue = [];
     private readonly ITenantDatabaseRouter _router;
     private readonly NotificationTypeRegistry _registry;
+    private readonly string[] _urgentTypes;
     private readonly IServiceScopeFactory _scopes;
     private readonly NotificationDispatcherOptions _options;
     private readonly NotificationOptions _notifications;
@@ -59,6 +60,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     internal TenantDatabasePasses? PushFanOuts { get; }
 
     internal TenantDatabasePasses? PushPasses { get; }
+
+    // Null while no type is PushUrgent. Apart from PushPasses: an urgent push
+    // waits behind no ordinary one.
+    internal TenantDatabasePasses? PushUrgents { get; }
 
     // Null also with PushRemovalWindow at zero. Apart from PushPasses: a
     // removal never takes the place of a push.
@@ -76,6 +81,12 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     {
         _router = router;
         _registry = registry;
+        _urgentTypes =
+        [
+            .. registry
+                .Types.Where(type => type.PushUrgent)
+                .Select(type => type.Key),
+        ];
         _scopes = scopes;
         _options = options.Value;
         _notifications = notifications.Value;
@@ -104,6 +115,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         {
             PushFanOuts = PushLoop(FanOutPushesAsync);
             PushPasses = PushLoop(SendPushesAsync);
+            if (_urgentTypes.Length > 0)
+            {
+                PushUrgents = PushLoop(SendUrgentPushesAsync);
+            }
             if (_options.PushRemovalWindow > TimeSpan.Zero)
             {
                 PushRemovals = PushLoop(SendRemovalsAsync);
@@ -376,23 +391,32 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     // fan-out is retried up to MaxAttempts and the database keeps passing.
     // A page of a mandatory notification goes before it, in the same pass:
     // a large group never holds back a security notice, and no number of
-    // those stops the group.
+    // those stops the group. A page of an urgent push goes before both.
     internal async Task<bool> FanOutAsync(
         TenantDatabase database,
         CancellationToken cancellationToken,
         NotificationDeliveryChannel channel = NotificationDeliveryChannel.Mail
     )
     {
-        bool found = await FanOutStepAsync(
+        bool found =
+            channel == NotificationDeliveryChannel.Push
+            && _urgentTypes.Length > 0
+            && await FanOutStepAsync(
+                database,
+                channel,
+                FanOutLane.Urgent,
+                cancellationToken
+            );
+        found |= await FanOutStepAsync(
             database,
             channel,
-            true,
+            FanOutLane.Mandatory,
             cancellationToken
         );
         return await FanOutStepAsync(
                 database,
                 channel,
-                false,
+                FanOutLane.Any,
                 cancellationToken
             ) || found;
     }
@@ -809,6 +833,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 Passes.RunAsync(stoppingToken),
                 PushFanOuts!.RunAsync(stoppingToken),
                 PushPasses.RunAsync(stoppingToken),
+                PushUrgents?.RunAsync(stoppingToken) ?? Task.CompletedTask,
                 PushRemovals?.RunAsync(stoppingToken) ?? Task.CompletedTask
             );
 
@@ -962,7 +987,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     private async Task<bool> FanOutStepAsync(
         TenantDatabase database,
         NotificationDeliveryChannel channel,
-        bool mandatory,
+        FanOutLane lane,
         CancellationToken cancellationToken
     )
     {
@@ -970,7 +995,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         Lease? lease;
         lock (_gate)
         {
-            _held.Remove((database.Index, channel, mandatory), out lease);
+            _held.Remove((database.Index, channel, lane), out lease);
         }
         // Started once a lease is held, so an idle pass leaves no span.
         Activity? activity = null;
@@ -984,7 +1009,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             lease ??= await ClaimAsync(
                 context,
                 channel,
-                mandatory,
+                lane,
                 cancellationToken
             );
             if (lease is null)
@@ -1008,7 +1033,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             {
                 lock (_gate)
                 {
-                    _held[(database.Index, channel, mandatory)] = lease;
+                    _held[(database.Index, channel, lane)] = lease;
                 }
             }
             activity?.SetTag("tasselli.notifications.found", found);
@@ -1045,7 +1070,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     private async Task<Lease?> ClaimAsync(
         DbContext context,
         NotificationDeliveryChannel channel,
-        bool mandatory,
+        FanOutLane lane,
         CancellationToken cancellationToken
     )
     {
@@ -1054,7 +1079,21 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             context.Set<NotificationDeliveryRecord>();
         IQueryable<NotificationDeliveryRecord> due = set.AsNoTracking()
             .Where(Claimable(channel, now));
-        if (mandatory)
+        if (lane == FanOutLane.Urgent)
+        {
+            IQueryable<NotificationRecord> urgent = context
+                .Set<NotificationRecord>()
+                .Where(
+                    EfNotificationInbox.In<NotificationRecord, string>(
+                        item => item.Type,
+                        _urgentTypes
+                    )
+                );
+            due = due.Where(row =>
+                urgent.Any(item => item.Id == row.NotificationId)
+            );
+        }
+        if (lane == FanOutLane.Mandatory)
         {
             due = due.Where(row =>
                 context
@@ -2031,6 +2070,15 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             );
         }
         return finished == 1;
+    }
+
+    // Which deliveries a step of the fan-out claims. Any is the rest of them,
+    // and those of the other two that are due first.
+    internal enum FanOutLane
+    {
+        Any,
+        Mandatory,
+        Urgent,
     }
 
     // Pages counts the expansion pages run under this lease.
