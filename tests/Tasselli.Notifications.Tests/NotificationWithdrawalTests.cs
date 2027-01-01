@@ -8,8 +8,11 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Notifications;
+using Tasselli.Application.Recovery;
+using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Infrastructure.Mailing;
 using Tasselli.Infrastructure.Notifications;
@@ -136,6 +139,30 @@ public sealed class NotificationWithdrawalTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task The_purge_waits_for_what_is_left_to_do_on_the_server() =>
         PurgedAsync(server: true);
+
+    [Fact]
+    public Task The_outbox_of_Tasselli_gives_back_the_mail_that_waits() =>
+        OutboxAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task The_outbox_of_Tasselli_gives_back_the_mail_that_waits_on_the_server() =>
+        OutboxAsync(server: true);
+
+    [Fact]
+    public Task An_erasure_passes_over_what_was_withdrawn_and_removed() =>
+        ErasedAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task An_erasure_passes_over_what_was_withdrawn_and_removed_on_the_server() =>
+        ErasedAsync(server: true);
+
+    [Fact]
+    public Task A_recovery_leaves_it_withdrawn() =>
+        RecoveredAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task A_recovery_leaves_it_withdrawn_on_the_server() =>
+        RecoveredAsync(server: true);
 
     [Fact]
     public async Task A_notification_added_and_withdrawn_before_the_save_is_never_there()
@@ -657,6 +684,141 @@ public sealed class NotificationWithdrawalTests
                 .Single(await RowsAsync<NotificationPushRecord>(fixture))
                 .State
         );
+    }
+
+    private static async Task OutboxAsync(bool server)
+    {
+        await using NotificationStoreFixture fixture =
+            await NotificationStoreFixture.CreateAsync(
+                server,
+                realOutbox: true,
+                context: options => new KeyedContext(options)
+            );
+        fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
+        await fixture.PublishAsync(Keyed("s-1"));
+        await fixture.PublishAsync(Keyed("s-2", "order-7"));
+        await DrainAsync(fixture);
+        Assert.All(await RowsAsync<MailOutboxRecord>(fixture), row =>
+            Assert.Equal(MailOutboxState.Pending, row.State)
+        );
+
+        await SaveWithdrawalAsync(fixture);
+        await DrainAsync(fixture);
+
+        Assert.Equal(
+            [MailOutboxState.Pending, MailOutboxState.Cancelled],
+            (await RowsAsync<MailOutboxRecord>(fixture))
+                .Select(row => row.State)
+                .Order()
+        );
+    }
+
+    // The person wrote one withdrawn notification, is mentioned in another
+    // and removed a third one from the inbox.
+    private static async Task ErasedAsync(bool server)
+    {
+        await using NotificationStoreFixture fixture = await StartAsync(server);
+        AuthenticationSubject subject = Subject(1);
+        var team = new InboxGroup("team", fixture.Clock.Now);
+        ClaimsPrincipal ada = fixture.Access.Reader(
+            "ada",
+            Scope,
+            subject,
+            null,
+            team
+        );
+        ClaimsPrincipal bob = fixture.Access.Reader(
+            "bob",
+            Scope,
+            Subject(2),
+            null,
+            team
+        );
+        InboxPublication group = Keyed("written") with
+        {
+            Audience = InboxAudience.ForGroup("team"),
+        };
+        await fixture.PublishAsync(group with { Actor = subject });
+        await fixture.PublishAsync(
+            group with
+            {
+                SourceKey = "mentions",
+                Mentions = [subject],
+            }
+        );
+        Guid kept = (
+            await fixture.PublishAsync(
+                group with
+                {
+                    SourceKey = "kept",
+                    WithdrawalKey = "order-7",
+                }
+            )
+        ).NotificationId;
+        await fixture.Inbox.RemoveAsync(ada, Scope, kept);
+        Assert.Equal(1, await fixture.CountAsync<NotificationReadRecord>());
+        Assert.Equal(2, await SaveWithdrawalAsync(fixture));
+
+        Assert.All(
+            await new EfNotificationErasure(
+                fixture.Router,
+                NullLogger<EfNotificationErasure>.Instance
+            ).EraseAsync(
+                new SubjectErasureScope(
+                    Guid.NewGuid(),
+                    subject.Authority,
+                    subject.UserId.ToString("D"),
+                    NotificationSubjects.Key(subject),
+                    fixture.Clock.GetUtcNow()
+                ),
+                default
+            ),
+            report => Assert.Equal(SubjectErasureOutcome.Done, report.Outcome)
+        );
+        await DrainAsync(fixture);
+
+        Assert.Equal(0, await fixture.CountAsync<NotificationReadRecord>());
+        Assert.All(await RowsAsync<NotificationRecord>(fixture), row =>
+            Assert.Null(row.ActorKey)
+        );
+        Assert.Equal(
+            kept,
+            Assert
+                .Single(
+                    (await fixture.Inbox.ListAsync(bob, Scope, null, 10)).Items
+                )
+                .Id
+        );
+        Assert.Equal(0, await SaveWithdrawalAsync(fixture));
+    }
+
+    // The restore point is between the withdrawal and its delivery.
+    private static async Task RecoveredAsync(bool server)
+    {
+        await using NotificationStoreFixture fixture = await StartAsync(server);
+        ClaimsPrincipal ada = fixture.Access.Reader("ada", Scope, Subject(1));
+        fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
+        await fixture.PublishAsync(Keyed("s-1"));
+        await SaveWithdrawalAsync(fixture);
+
+        RecoveryStepResult result = await fixture
+            .Services.GetServices<IRecoveryStep>()
+            .Single(step => step.Name == "tasselli.notifications")
+            .RunAsync(
+                new FakeRecoveryContext { Hold = fixture.Clock.Now },
+                default
+            );
+        await DrainAsync(fixture);
+
+        // The mail of the publication and the one that takes it back.
+        Assert.Equal(2, result.Counts["dropped"]);
+        Assert.Empty(fixture.Outbox.Items);
+        Assert.Empty(
+            (await fixture.Inbox.ListAsync(ada, Scope, null, 10)).Items
+        );
+        fixture.Clock.Advance(TimeSpan.FromMinutes(61));
+        await Dispatcher(fixture).MaintainAsync(Database, default);
+        Assert.Equal(0, await fixture.CountAsync<NotificationRecord>());
     }
 
     private static async Task PurgedAsync(bool server)
