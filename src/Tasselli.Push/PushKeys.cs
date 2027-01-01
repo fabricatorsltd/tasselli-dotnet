@@ -76,12 +76,23 @@ internal static class PushKeys
     }
 
     // Also the words of the providers go through here.
-    public static string? Text(JsonElement parent, string name) =>
-        parent.ValueKind == JsonValueKind.Object
-        && parent.TryGetProperty(name, out JsonElement value)
-        && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
+    public static string? Text(JsonElement parent, string name)
+    {
+        try
+        {
+            return
+                parent.ValueKind == JsonValueKind.Object
+                && parent.TryGetProperty(name, out JsonElement value)
+                && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // Valid JSON whose text is not valid Unicode.
+            return null;
+        }
+    }
 
     // It goes into the address of the send.
     private static bool IsProjectId(string value) =>
@@ -100,7 +111,20 @@ internal static class PushKeys
             key.ImportFromPem(pem);
             // The export fails for a public key.
             RSAParameters parameters = key.ExportParameters(true);
-            CryptographicOperations.ZeroMemory(parameters.D);
+            foreach (
+                byte[]? secret in new[]
+                {
+                    parameters.D,
+                    parameters.P,
+                    parameters.Q,
+                    parameters.DP,
+                    parameters.DQ,
+                    parameters.InverseQ,
+                }
+            )
+            {
+                CryptographicOperations.ZeroMemory(secret);
+            }
             if (key.KeySize >= 2048)
             {
                 return key;

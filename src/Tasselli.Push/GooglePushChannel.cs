@@ -178,7 +178,10 @@ internal sealed class GooglePushChannel : IPushChannel
             HttpStatusCode.TooManyRequests => PushOutcome.Limited,
             _ => PushOutcome.Failed,
         };
-        bool refused = answer.Status == HttpStatusCode.Unauthorized;
+        // That code is about the keys Firebase has for Apple, not about our token.
+        bool refused =
+            answer.Status == HttpStatusCode.Unauthorized
+            && code != "THIRD_PARTY_AUTH_ERROR";
         if (refused)
         {
             _tokens.Forget(access);

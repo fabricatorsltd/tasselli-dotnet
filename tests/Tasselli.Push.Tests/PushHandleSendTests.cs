@@ -1,5 +1,7 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.Secrets;
 using Tasselli.Push.EntityFrameworkCore;
@@ -175,6 +177,7 @@ public sealed class PushHandleSendTests
     [InlineData("wrong", "target_unreadable")]
     [InlineData("wrapped", "key_unavailable")]
     [InlineData("bare", "key_unavailable")]
+    [InlineData("slow", "key_unavailable")]
     public async Task A_wrong_or_unreachable_key_fails_without_marking(
         string key,
         string reason
@@ -188,12 +191,17 @@ public sealed class PushHandleSendTests
             protector: key == "wrong"
                 ? PhoneHost.NewProtector()
                 : new LostKeyStore(
-                    key == "bare"
-                        ? new IOException(LostKeyStore.Message)
-                        : new CryptographicException(
+                    key switch
+                    {
+                        "bare" => new IOException(LostKeyStore.Message),
+                        "slow" => new TaskCanceledException(
+                            LostKeyStore.Message
+                        ),
+                        _ => new CryptographicException(
                             LostKeyStore.Message,
                             new IOException()
-                        )
+                        ),
+                    }
                 )
         );
 
@@ -211,6 +219,130 @@ public sealed class PushHandleSendTests
             LostKeyStore.Message,
             host.Logs.Text,
             StringComparison.Ordinal
+        );
+    }
+
+    [Theory]
+    [InlineData("first read", 1, 0)]
+    [InlineData("second read", 2, 0)]
+    [InlineData("limiter", 0, 0)]
+    public async Task The_budget_includes_the_database_and_the_limiter(
+        string where,
+        int read,
+        int sends
+    )
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (_, string handle, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+        var database = new Stuck(read: read);
+        var limiter = new Waiting();
+        ServiceProvider process = host.Build(extra: services =>
+        {
+            services.ConfigureDbContext<PhoneContext>(options =>
+                options.AddInterceptors(database)
+            );
+            if (where == "limiter")
+            {
+                services.AddSingleton<IPushLimiter>(limiter);
+            }
+        });
+
+        Task<PushHandleResult> sending = process
+            .GetRequiredService<IPushHandleSender>()
+            .SendAsync(host.Request(handle));
+        await (where == "limiter" ? limiter.Seen : database.Seen).WaitAsync(
+            TimeSpan.FromSeconds(30)
+        );
+        host.Clock.Advance(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(
+            new PushHandleResult(PushHandleOutcome.Failed, "timeout"),
+            await sending.WaitAsync(TimeSpan.FromSeconds(30))
+        );
+        Assert.Equal(sends, host.Providers.Sends.Count);
+    }
+
+    [Fact]
+    public async Task A_slow_limiter_leaves_less_to_the_send()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (_, string handle, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+        var limiter = new Waiting(() =>
+            host.Clock.Advance(TimeSpan.FromSeconds(9))
+        );
+        ServiceProvider process = host.Build(extra: services =>
+            services.AddSingleton<IPushLimiter>(limiter)
+        );
+        host.Providers.OnSend = (_, _) =>
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            return new TaskCompletionSource<Answer>().Task;
+        };
+
+        Assert.Equal(
+            new PushHandleResult(PushHandleOutcome.Failed, "timeout"),
+            await process
+                .GetRequiredService<IPushHandleSender>()
+                .SendAsync(host.Request(handle))
+                .WaitAsync(TimeSpan.FromSeconds(30))
+        );
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_phone_that_cannot_be_marked_is_still_gone(bool hangs)
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (string id, string handle, _) = await host.PhoneAsync(
+            PhoneHost.Apple("aaaa")
+        );
+        var database = new Stuck(write: true, hangs: hangs);
+        ServiceProvider process = host.Build(extra: services =>
+            services.ConfigureDbContext<PhoneContext>(options =>
+                options.AddInterceptors(database)
+            )
+        );
+        host.Providers.OnSend = (_, _) =>
+            Task.FromResult(Answer.Apple(410, "Unregistered"));
+
+        Task<PushHandleResult> sending = process
+            .GetRequiredService<IPushHandleSender>()
+            .SendAsync(host.Request(handle));
+        await database.Seen.WaitAsync(TimeSpan.FromSeconds(30));
+        host.Clock.Advance(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(
+            new PushHandleResult(PushHandleOutcome.Gone, "Unregistered"),
+            await sending.WaitAsync(TimeSpan.FromSeconds(30))
+        );
+        Assert.Null((await host.FindAsync(id))!.DeadSinceUtcTicks);
+        string line = Assert
+            .Single(host.Logs.Entries, x =>
+                x.Text.Contains("was not marked", StringComparison.Ordinal)
+            )
+            .Text;
+        Assert.DoesNotContain(Stuck.Message, line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_late_push_counts_against_nothing()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync(
+            configure: options =>
+                options.HandleLimits = [new(1, TimeSpan.FromMinutes(1))]
+        );
+        (_, string handle, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+        PushHandleRequest late = host.Request(handle);
+        host.Clock.Advance(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(
+            PushHandleOutcome.Expired,
+            (await host.Sender.SendAsync(late)).Outcome
+        );
+        Assert.Equal(
+            PushHandleOutcome.Sent,
+            (await host.SendAsync(handle)).Outcome
         );
     }
 
@@ -323,6 +455,96 @@ public sealed class PushHandleSendTests
                 all,
                 StringComparison.OrdinalIgnoreCase
             );
+        }
+    }
+
+    // A database that does not answer, and reports a cancelled command as an
+    // error of its own, as some providers do.
+    private sealed class Stuck(
+        int read = 0,
+        bool write = false,
+        bool hangs = true
+    ) : DbCommandInterceptor
+    {
+        public const string Message = "The text of the database.";
+        private readonly TaskCompletionSource _seen = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        private int _reads;
+
+        public Task Seen => _seen.Task;
+
+        public override async ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (++_reads == read)
+            {
+                await FailAsync(cancellationToken);
+            }
+            return result;
+        }
+
+        public override async ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (write)
+            {
+                await FailAsync(cancellationToken);
+            }
+            return result;
+        }
+
+        private async Task FailAsync(CancellationToken cancellationToken)
+        {
+            _seen.TrySetResult();
+            if (hangs)
+            {
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Reported below.
+                }
+            }
+            throw new InvalidOperationException(Message);
+        }
+    }
+
+    // Waits for the budget to end, or lets the push go after some work.
+    private sealed class Waiting(Action? work = null) : IPushLimiter
+    {
+        private readonly TaskCompletionSource _seen = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        public Task Seen => _seen.Task;
+
+        public async ValueTask<TimeSpan?> TryTakeAsync(
+            PushLimitSubject subject,
+            CancellationToken cancellationToken = default
+        )
+        {
+            _seen.TrySetResult();
+            if (work is null)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            work?.Invoke();
+            return null;
         }
     }
 

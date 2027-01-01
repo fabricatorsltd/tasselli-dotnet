@@ -64,6 +64,32 @@ public sealed class PushPhonesTests
     }
 
     [Fact]
+    public async Task A_handle_survives_a_commit_whose_answer_is_lost()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        string id = await host.AddAsync(PhoneHost.Apple("aaaa"));
+        var lost = new FailingCommit();
+        lost.Arm(afterCommit: true);
+        await using PhoneContext context = host.Open(true, lost);
+
+        PushHandleCreation created = await host.Phones.CreateHandleAsync(
+            context,
+            id
+        );
+
+        Assert.False(lost.Armed);
+        Assert.Equal(PushHandleStatus.Created, created.Status);
+        Assert.Equal(
+            1,
+            await host.WithAsync(x => x.Set<PushHandleRecord>().CountAsync())
+        );
+        Assert.Equal(
+            PushHandleOutcome.Sent,
+            (await host.SendAsync(created.Handle!)).Outcome
+        );
+    }
+
+    [Fact]
     public async Task A_handle_is_not_created_over_unsaved_changes()
     {
         await using PhoneHost host = await PhoneHost.StartAsync();

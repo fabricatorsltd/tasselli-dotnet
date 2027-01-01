@@ -123,6 +123,23 @@ public sealed class ApplePushTests
         Assert.Single(host.Providers.Sends);
     }
 
+    [Fact]
+    public async Task An_answer_with_broken_text_is_still_an_answer()
+    {
+        await using PushHost host = await PushHost.StartAsync();
+        host.Providers.OnSend = (number, _) =>
+            Task.FromResult(
+                number == 1
+                    ? new Answer(502, """{"reason":"\ud800"}""")
+                    : Answer.Ok
+            );
+
+        Assert.Equal(
+            PushOutcome.Sent,
+            (await host.SendAsync(host.Apple())).Outcome
+        );
+    }
+
     [Theory]
     [InlineData(503, 200, PushOutcome.Sent)]
     [InlineData(null, 200, PushOutcome.Sent)]

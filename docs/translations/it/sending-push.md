@@ -208,6 +208,8 @@ anche in un nuovo scope. Fai commit delle tue modifiche a un telefono prima di m
 push: il segno di telefono morto viene scritto da un altro context e aspetterebbe la tua
 transazione.
 
+Qui `Budget` copre tutto, comprese le letture e il limitatore.
+
 Gli esiti sono quelli di [`IPushSender`](#act-on-the-outcome), con due in più:
 
 | Esito | Cosa è successo |
@@ -216,6 +218,7 @@ Gli esiti sono quelli di [`IPushSender`](#act-on-the-outcome), con due in più:
 | `Asleep` | Il telefono è segnato come morto. Torna quando il destinatario viene sostituito. |
 | `Gone` | Il pacchetto ha segnato il telefono come morto, se il destinatario è ancora quello provato. |
 | `Rejected` | Non viene segnato nulla. Controlla l'ambiente. |
+| `Stopped` | Il telefono è passato a un'altra piattaforma durante l'invio: `platform_changed`. |
 | `Failed` | Come sopra, oppure `target_unreadable`, quando il destinatario salvato non si apre, o `key_unavailable`, quando le chiavi non si leggono. |
 
 Chiunque può provare handle su una tua rotta. Limita lì quello che un chiamante può provare.
@@ -232,13 +235,17 @@ allora quanto aspettare e `Reason` vale `limit`.
 | `GroupLimits` | nessuno | Un gruppo, su tutti i telefoni. |
 
 Indica un `Group`, per esempio un prodotto, così le push di uno non consumano quello che un
-altro può mandare allo stesso telefono. Senza gruppo il telefono ha un solo conteggio.
+altro può mandare allo stesso telefono. Senza gruppo il telefono ha un solo conteggio. Ricava
+il gruppo da chi il chiamante ha dimostrato di essere, mai dalla richiesta: chi può sceglierlo
+ottiene ogni volta un conteggio nuovo.
 
 Le finestre sono fisse e stanno in memoria: con più istanze ognuna conta per sé, e un riavvio
 riparte da capo. È voluto. Un conteggio nel database sarebbe uno storico di quando ogni
 telefono è stato svegliato. Il limitatore incluso tiene al massimo `LimiterWindows` finestre,
-100000 se non dici altro, e oltre dimentica quella che finisce prima, quindi lascia passare di
-più. Per contare in un posto solo, registra il tuo `IPushLimiter` prima di
+100000 se non dici altro. Oltre, scrive un avviso nel log e dimentica quelle che finiscono
+prima, quindi i limiti di un'ora smettono di valere prima di quelli di un giorno. Con i limiti
+predefiniti una push apre fino a 3 finestre: calcolane 3 per ogni handle usato in un giorno. Per
+contare in un posto solo, registra il tuo `IPushLimiter` prima di
 `AddTasselliPushPhones`.
 
 ### Rimuovere i telefoni vecchi

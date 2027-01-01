@@ -9,6 +9,8 @@ internal sealed class PushClock : TimeProvider
 
     public DateTimeOffset Now => GetUtcNow();
 
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
     public override DateTimeOffset GetUtcNow()
     {
         lock (_gate)
@@ -16,6 +18,8 @@ internal sealed class PushClock : TimeProvider
             return _now;
         }
     }
+
+    public override long GetTimestamp() => GetUtcNow().UtcTicks;
 
     public void Advance(TimeSpan by)
     {

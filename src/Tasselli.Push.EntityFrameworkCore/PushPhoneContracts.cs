@@ -165,12 +165,13 @@ public sealed class PushHandleRequest
     /// <summary>See PushRequest.ExpiresAt.</summary>
     public required DateTimeOffset ExpiresAt { get; init; }
 
-    /// <summary>See PushRequest.Budget; default 10 seconds.</summary>
+    /// <summary>The time for everything, the database included; default 10 seconds.</summary>
     public TimeSpan Budget { get; init; } = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// Whom the caller pushes for, such as one product: 1 to 128 characters. It
-    /// has limits of its own.
+    /// has limits of its own, so take it from who the caller proved to be, never
+    /// from the request.
     /// </summary>
     public string? Group { get; init; }
 

@@ -177,6 +177,12 @@ public sealed class GooglePushTests
                 false
             },
             {
+                "401 THIRD_PARTY_AUTH_ERROR",
+                PushOutcome.Failed,
+                "THIRD_PARTY_AUTH_ERROR",
+                false
+            },
+            {
                 "429 QUOTA_EXCEEDED",
                 PushOutcome.Limited,
                 "QUOTA_EXCEEDED",
@@ -414,6 +420,29 @@ public sealed class GooglePushTests
         );
         Assert.Single(host.Providers.Exchanges);
         Assert.All(host.Providers.Sends, x => Assert.Equal("shared", x.Bearer));
+    }
+
+    [Fact]
+    public async Task A_send_that_is_cancelled_leaves_the_renewal_to_the_others()
+    {
+        await using PushHost host = await PushHost.StartAsync();
+        var held = new TaskCompletionSource<Answer>();
+        host.Providers.OnExchange = _ => held.Task;
+        using var first = new CancellationTokenSource();
+
+        Task<PushResult> cancelled = host.Sender.SendAsync(
+            host.Google(),
+            first.Token
+        );
+        Task<PushResult> other = host.SendAsync(host.Google());
+        await first.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            cancelled
+        );
+        held.SetResult(Answer.Access("shared"));
+
+        Assert.Equal(PushOutcome.Sent, (await other).Outcome);
+        Assert.Single(host.Providers.Exchanges);
     }
 
     [Fact]

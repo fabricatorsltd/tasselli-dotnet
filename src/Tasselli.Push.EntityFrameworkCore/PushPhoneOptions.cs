@@ -48,10 +48,12 @@ public sealed class PushPhoneOptions
 /// <summary>The options of the background removal of phones.</summary>
 public sealed class PushPhoneSweepOptions
 {
-    /// <summary>Without a use for longer than this, a phone is removed.</summary>
+    private static readonly TimeSpan LongestAge = TimeSpan.FromDays(3650);
+
+    /// <summary>Without a use for longer than this, a phone is removed: 1 day to 3650 days.</summary>
     public TimeSpan SilentFor { get; set; } = TimeSpan.FromDays(90);
 
-    /// <summary>Dead for this long, a phone is removed.</summary>
+    /// <summary>Dead for this long, a phone is removed: at most 3650 days.</summary>
     public TimeSpan DeadFor { get; set; } = TimeSpan.FromDays(30);
 
     /// <summary>The time between two passes.</summary>
@@ -59,7 +61,9 @@ public sealed class PushPhoneSweepOptions
 
     internal bool IsValid() =>
         SilentFor >= TimeSpan.FromDays(1)
+        && SilentFor <= LongestAge
         && DeadFor >= TimeSpan.Zero
+        && DeadFor <= LongestAge
         && Interval > TimeSpan.Zero
         && Interval <= TimeSpan.FromDays(1);
 }

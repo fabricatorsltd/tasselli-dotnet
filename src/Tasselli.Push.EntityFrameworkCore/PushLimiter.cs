@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Tasselli.Push.EntityFrameworkCore;
@@ -33,9 +34,10 @@ public interface IPushLimiter
 }
 
 // Fixed windows in memory, so that no database remembers when a phone was woken.
-internal sealed class InMemoryPushLimiter(
+internal sealed partial class InMemoryPushLimiter(
     IOptions<PushPhoneOptions> options,
-    TimeProvider clock
+    TimeProvider clock,
+    ILogger<InMemoryPushLimiter> log
 ) : IPushLimiter
 {
     private readonly PushPhoneOptions _options = options.Value;
@@ -44,6 +46,7 @@ internal sealed class InMemoryPushLimiter(
 
     // One entry for each window, by its end.
     private readonly PriorityQueue<Key, long> _ends = new();
+    private bool _warned;
 
     internal int Windows
     {
@@ -76,6 +79,12 @@ internal sealed class InMemoryPushLimiter(
             return ValueTask.FromResult(Take(asked));
         }
     }
+
+    [LoggerMessage(
+        LogLevel.Warning,
+        "The push limiter is full at {Windows} windows and forgets the ones that end soonest. Raise LimiterWindows."
+    )]
+    private static partial void LogFull(ILogger logger, int windows);
 
     private static IEnumerable<(Key, PushLimit)> Keys(
         char scope,
@@ -130,6 +139,11 @@ internal sealed class InMemoryPushLimiter(
     // Past the cap the window that ends soonest is forgotten, never one of this push.
     private void Trim((Key Key, PushLimit Limit)[] asked)
     {
+        if (_windows.Count > _options.LimiterWindows && !_warned)
+        {
+            _warned = true;
+            LogFull(log, _options.LimiterWindows);
+        }
         List<(Key, long)>? kept = null;
         while (
             _windows.Count > _options.LimiterWindows

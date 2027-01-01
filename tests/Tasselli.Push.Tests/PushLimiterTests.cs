@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Push.EntityFrameworkCore;
 
@@ -7,6 +8,10 @@ public sealed class PushLimiterTests
 {
     private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
     private static readonly TimeSpan Day = TimeSpan.FromDays(1);
+    private static readonly LogSink Logs = new();
+    private static readonly ILoggerFactory Loggers = LoggerFactory.Create(
+        logging => logging.AddProvider(Logs)
+    );
 
     private readonly PushClock _clock = new();
 
@@ -80,6 +85,7 @@ public sealed class PushLimiterTests
             _clock.Advance(TimeSpan.FromSeconds(1));
         }
         Assert.Equal(3, limiter.Windows);
+        Assert.Single(Logs.Entries, x => x.Level == LogLevel.Warning);
         Assert.NotNull(await TakeAsync(limiter, "h49", "p"));
         Assert.Null(await TakeAsync(limiter, "h0", "p"));
         _clock.Advance(Day);
@@ -95,5 +101,9 @@ public sealed class PushLimiterTests
     ) => limiter.TryTakeAsync(new(handle, phone, group));
 
     private InMemoryPushLimiter Limiter(PushPhoneOptions options) =>
-        new(Options.Create(options), _clock);
+        new(
+            Options.Create(options),
+            _clock,
+            Loggers.CreateLogger<InMemoryPushLimiter>()
+        );
 }

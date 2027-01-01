@@ -69,9 +69,10 @@ internal sealed class PushPhoneSeal(
         {
             return (null, Unreadable);
         }
-        catch (Exception error) when (error is not OperationCanceledException)
+        catch (Exception)
         {
-            // A protector reports any other failure as temporary.
+            // A protector reports any other failure as temporary. It gets no
+            // token, so a cancellation is a timeout of its own.
             return (null, NoKey);
         }
     }

@@ -204,6 +204,8 @@ its database from the current request, as in a host with one database for each t
 has to find it in a new scope too. Commit your own changes to a phone before you send to it:
 the dead mark is written from another context and would wait for your transaction.
 
+`Budget` covers everything here, the reads and the limiter included.
+
 The outcomes are those of [`IPushSender`](#act-on-the-outcome), with two more:
 
 | Outcome | What happened |
@@ -212,6 +214,7 @@ The outcomes are those of [`IPushSender`](#act-on-the-outcome), with two more:
 | `Asleep` | The phone is marked dead. It wakes when its target is replaced. |
 | `Gone` | The package marked the phone dead, if its target is still the one tried. |
 | `Rejected` | Nothing is marked. Check the environment. |
+| `Stopped` | The phone changed to another platform during the send: `platform_changed`. |
 | `Failed` | As above, or `target_unreadable`, when the stored target does not open, or `key_unavailable`, when the keys cannot be read. |
 
 Anyone can try handles on a route of yours. Limit there what a caller may try.
@@ -228,13 +231,16 @@ then says how long to wait, and `Reason` is `limit`.
 | `GroupLimits` | none | One group, over all phones. |
 
 Name a `Group`, such as one product, so that the pushes of one do not use up what another
-may send to the same phone. Without a group, the phone has one count.
+may send to the same phone. Without a group, the phone has one count. Take the group from
+who the caller proved to be, never from the request: a caller that chooses it gets a new
+count each time.
 
 The windows are fixed and live in memory: with several instances each one counts for itself,
 and a restart starts again. This is on purpose. A count in the database would be a history
 of when each phone was woken. The built-in limiter keeps at most `LimiterWindows` windows,
-100000 by default, and past that forgets the one that ends soonest, so it then lets more
-through. To count in one place, register your own `IPushLimiter` before
+100000 by default. Past that it logs one warning and forgets the ones that end soonest, so
+the limits of an hour stop working before those of a day. With the default limits a push
+opens up to 3 windows, so allow 3 for each handle in use in a day. To count in one place, register your own `IPushLimiter` before
 `AddTasselliPushPhones`.
 
 ### Remove old phones
