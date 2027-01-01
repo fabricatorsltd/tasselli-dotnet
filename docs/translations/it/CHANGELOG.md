@@ -39,7 +39,8 @@
   migrazione.
 - `AddTasselliCache` accetta una regola su chiave e tipo del valore: solo ciò che la regola
   indica va nella cache distribuita, il resto resta nella memoria dell'istanza, e una
-  modifica avvisa comunque le altre. Senza regola non cambia nulla.
+  modifica avvisa comunque le altre. Una scrittura di un valore così cancella anche ciò che
+  la cache distribuita aveva sotto la sua chiave. Senza regola non cambia nulla.
 - `RemoveAsync` di `FusionCacheService` aspetta la cancellazione nella cache distribuita anche
   se l'host lascia quelle operazioni in background: prima la lettura seguente poteva
   riprendere il valore vecchio.
