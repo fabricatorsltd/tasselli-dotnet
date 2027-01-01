@@ -63,6 +63,8 @@ internal sealed class PhoneHost : IAsyncDisposable
     public IPushHandleSender Sender =>
         Services.GetRequiredService<IPushHandleSender>();
 
+    public PushAppOptions App() => _push.App();
+
     public static DataProtectionSecretProtector NewProtector() =>
         new(new EphemeralDataProtectionProvider());
 

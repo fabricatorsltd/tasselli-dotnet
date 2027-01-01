@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Push test</title>
+<style nonce="__NONCE__">
+  :root { color-scheme: light dark; --line: light-dark(#c9ccd1, #43464c); --soft: light-dark(#f4f5f6, #1d1f22); --quiet: light-dark(#565b63, #a6abb3); --good: light-dark(#17683a, #6fd198); --bad: light-dark(#a32014, #ff9b8f); --accent: light-dark(#1f4fbf, #9bb8ff); }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #131416); color: light-dark(#16181b, #eceef0); }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 64px; display: grid; gap: 32px; }
+  @media (min-width: 860px) { main { grid-template-columns: 3fr 2fr; } header { grid-column: 1 / -1; } }
+  h1 { font-size: 24px; line-height: 1.25; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  p { margin: 0; }
+  header p, .hint { color: var(--quiet); }
+  .hint { font-size: 14px; }
+  form { display: grid; gap: 20px; align-content: start; }
+  .field { display: grid; gap: 6px; }
+  .pair { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+  label { font-weight: 600; font-size: 14px; }
+  input, select, textarea { font: inherit; width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+  select option { background: light-dark(#fff, #1d1f22); }
+  textarea { min-height: 76px; resize: vertical; }
+  #recipient, #data, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+  button { font: inherit; font-weight: 600; min-height: 44px; padding: 9px 20px; border: 0; border-radius: 6px; background: light-dark(#1f4fbf, #9bb8ff); color: light-dark(#fff, #10131a); cursor: pointer; justify-self: start; }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #answer { background: var(--soft); border-radius: 8px; padding: 20px; align-self: start; min-width: 0; }
+  #outcome { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+  #outcome.good { color: var(--good); } #outcome.bad { color: var(--bad); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 16px 0 0; font-size: 14px; }
+  dt { color: var(--quiet); } dd { margin: 0; overflow-wrap: anywhere; }
+  pre { margin: 16px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Push test</h1>
+    <p>Sends one push with the keys of this host. The page exists in development only.</p>
+  </header>
+  <form id="form">
+    <div class="pair">
+      <div class="field"><label for="kind">Recipient kind</label>
+        <select id="kind">
+          <option value="handle">Handle</option>
+          <option value="apple-development">Apple token, app from Xcode</option>
+          <option value="apple-production">Apple token, TestFlight or App Store</option>
+          <option value="firebase-token">Firebase token</option>
+          <option value="firebase-installation">Firebase installation id</option>
+          <option value="web">Browser subscription</option>
+        </select></div>
+      <div class="field" id="app-field"><label for="app">App</label><select id="app"></select></div>
+    </div>
+    <div class="field"><label for="recipient">Recipient</label>
+      <input id="recipient" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="recipient-hint">
+      <p class="hint" id="recipient-hint"></p></div>
+    <div class="field"><label for="title">Title</label><input id="title" value="Hello"></div>
+    <div class="field"><label for="body">Text</label><textarea id="body">A push from the test page.</textarea></div>
+    <div class="field"><label for="data">Data, optional</label>
+      <textarea id="data" spellcheck="false" placeholder='{"link":"/orders/1"}' aria-describedby="data-hint"></textarea>
+      <p class="hint" id="data-hint">A JSON object with string values, which the app reads.</p></div>
+    <div class="pair">
+      <div class="field"><label for="life">Life in seconds</label><input id="life" type="number" min="1" max="86400" value="60"></div>
+      <div class="field"><label for="collapse">Collapse id, optional</label><input id="collapse" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <button id="send">Send push</button>
+  </form>
+  <section id="answer" aria-live="polite">
+    <h2>Answer</h2>
+    <p id="outcome" hidden></p>
+    <p id="meaning">Nothing sent yet.</p>
+    <dl id="facts" hidden></dl>
+    <pre id="payload" hidden></pre>
+  </section>
+</main>
+<script nonce="__NONCE__">
+  const apps = __APPS__, handles = __HANDLES__;
+  const $ = id => document.getElementById(id);
+  const hints = {
+    "handle": "What CreateHandleAsync gave to the host. It knows its app and platform.",
+    "apple-development": "The device token in hexadecimal.",
+    "apple-production": "The device token in hexadecimal.",
+    "firebase-token": "The registration token the app reads from Firebase.",
+    "firebase-installation": "The installation id the app reads from Firebase.",
+    "web": "The subscription as JSON: JSON.stringify(subscription) in the browser."
+  };
+  const meanings = {
+    Sent: "The push service took the push. If nothing shows: notifications may be off, and on Android and in a browser your own code has to show it.",
+    Gone: "The app or the subscription is no longer there, or the token was replaced. Remove the target.",
+    Rejected: "The token is called invalid. With Apple, check whether the app came from Xcode or from the store: each has its own tokens.",
+    Limited: "A limit was reached. Wait, then send again.",
+    Expired: "The life ended before the push could start.",
+    Stopped: "The target changed during the send.",
+    UnknownHandle: "No phone has this handle: never created, revoked, or the phone was removed.",
+    Asleep: "The phone is marked dead. It wakes when the app sends a new target.",
+    Failed: "Not sent. The reason says why, and so does the log of the host."
+  };
+  const reasons = {
+    app_not_configured: "This app has no keys for that platform in PushOptions.Apps.",
+    timeout: "No answer in time. Check the network of this computer.",
+    endpoint_refused: "The address of the subscription is private, or is not in AllowedHosts.",
+    vapid_refused: "The browser subscribed with another VAPID key, or the key is refused.",
+    target_unreadable: "The stored target does not open with the keys of this host.",
+    key_unavailable: "The keys that seal the targets cannot be read.",
+    DeviceTokenNotForTopic: "The token belongs to another app. Check BundleId.",
+    InvalidProviderToken: "Apple refuses the key. Check TeamId, KeyId and the .p8 file.",
+    BadEnvironmentKeyInToken: "The key does not work in this environment of Apple.",
+    SENDER_ID_MISMATCH: "The token belongs to another Firebase project.",
+    PERMISSION_DENIED: "The service account may not send for this project."
+  };
+  if (!handles) $("kind").options[0].remove();
+  function choose() {
+    const kind = $("kind").value, chosen = $("app").value;
+    $("recipient-hint").textContent = hints[kind];
+    $("app-field").hidden = kind === "handle";
+    const side = kind.startsWith("apple") ? "apple" : kind === "web" ? "web" : "google";
+    $("app").replaceChildren(...apps.filter(app => app[side]).map(app => new Option(app.name, app.name)));
+    if ([...$("app").options].some(option => option.value === chosen)) $("app").value = chosen;
+  }
+  function show(title, good, meaning, facts, payload) {
+    $("outcome").hidden = false;
+    $("outcome").textContent = title;
+    $("outcome").className = good ? "good" : "bad";
+    $("meaning").textContent = meaning;
+    $("facts").hidden = !facts.length;
+    $("facts").replaceChildren(...facts.flatMap(([name, value]) => {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = name; dd.textContent = value;
+      return [dt, dd];
+    }));
+    $("payload").hidden = !payload;
+    $("payload").textContent = payload ? JSON.stringify(JSON.parse(payload), null, 2) : "";
+  }
+  $("kind").addEventListener("change", choose);
+  $("form").addEventListener("submit", async event => {
+    event.preventDefault();
+    $("send").disabled = true;
+    $("send").textContent = "Sending...";
+    try {
+      const response = await fetch(location.pathname, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: $("kind").value, recipient: $("recipient").value, app: $("app").value,
+          title: $("title").value, body: $("body").value, data: $("data").value,
+          collapseId: $("collapse").value, life: Number.parseInt($("life").value, 10) || 0
+        })
+      });
+      const answer = await response.json();
+      if (!response.ok) show("Not sent", false, answer.error, []);
+      else {
+        const facts = [["Time", answer.milliseconds + " ms"]];
+        if (answer.reason) facts.unshift(["Reason", answer.reason]);
+        if (answer.retryAfterSeconds != null) facts.push(["Wait", Math.ceil(answer.retryAfterSeconds) + " s"]);
+        show(answer.outcome, answer.outcome === "Sent", reasons[answer.reason] ?? meanings[answer.outcome] ?? "", facts, answer.payload);
+      }
+    } catch {
+      show("No answer", false, "The host did not answer. Is it running?", []);
+    } finally {
+      $("send").disabled = false;
+      $("send").textContent = "Send push";
+    }
+  });
+  choose();
+</script>
+</body>
+</html>

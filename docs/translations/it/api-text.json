@@ -5128,5 +5128,10 @@
   "The pair.": "La coppia.",
   "The public key that the browser needs to subscribe.": "La chiave pubblica che serve al browser per iscriversi.",
   "The private key of the app.": "La chiave privata dell'app.",
-  "65 bytes in base64url.": "65 byte in base64url."
+  "65 bytes in base64url.": "65 byte in base64url.",
+  "A page to try a push by hand while you develop.": "Una pagina per provare una push a mano durante lo sviluppo.",
+  "Maps the page and the route it sends through. Outside the Development environment it maps nothing. Both answer only a browser on the same computer, because anyone who reaches them can send a push.": "Aggiunge la pagina e la rotta con cui invia. Fuori dall'ambiente Development non aggiunge nulla. Tutte e due rispondono solo a un browser sullo stesso computer, perché chi le raggiunge può mandare una push.",
+  "The routes of the host.": "Le rotte dell'host.",
+  "Where the page is.": "Dove si trova la pagina.",
+  "The same routes.": "Le stesse rotte."
 }

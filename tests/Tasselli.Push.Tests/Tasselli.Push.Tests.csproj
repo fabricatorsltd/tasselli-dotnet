@@ -12,6 +12,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Tasselli.Push/Tasselli.Push.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Push.AspNetCore/Tasselli.Push.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Push.EntityFrameworkCore/Tasselli.Push.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Security.DataProtection/Tasselli.Security.DataProtection.csproj" />
     <ProjectReference Include="../../src/Tasselli.Testing/Tasselli.Testing.csproj" />

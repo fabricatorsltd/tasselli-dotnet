@@ -364,6 +364,13 @@
           "Tasselli.Kernel": "[0.40.0, )"
         }
       },
+      "tasselli.push.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Push": "[0.40.0, )",
+          "Tasselli.Push.EntityFrameworkCore": "[0.40.0, )"
+        }
+      },
       "tasselli.push.entityframeworkcore": {
         "type": "Project",
         "dependencies": {

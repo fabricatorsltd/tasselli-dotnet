@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>A test page for Tasselli.Push, for the development environment only.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Tasselli.Push/Tasselli.Push.csproj" />
+    <ProjectReference Include="../Tasselli.Push.EntityFrameworkCore/Tasselli.Push.EntityFrameworkCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="PushTestPage.html" LogicalName="Tasselli.Push.AspNetCore.PushTestPage.html" />
+  </ItemGroup>
+</Project>

@@ -9,6 +9,8 @@
   It also pushes to a browser (Web Push): a `Web` part of the app with a VAPID key
   (`VapidKeys`), `PushTarget.ForWeb` and `PushPlatform.Web`. The payload is encrypted for
   the browser, and only public addresses are called, or the `AllowedHosts` you list.
+  The package `Tasselli.Push.AspNetCore` has `MapTasselliPushTestPage`, a page to try a
+  push by hand, in the development environment only.
   The package `Tasselli.Push.EntityFrameworkCore` is opt-in on top of it:
   `AddTasselliPushPhones<TContext>` keeps phones behind opaque handles on the context of
   the host, with targets sealed by `IBinarySecretProtector` (`IPushPhones`,

@@ -113,6 +113,7 @@ indicato su una rotta funziona solo con `app.UseRateLimiter()` nell'host.
 
 | Pacchetto | Livello | Che cosa fa | Che cosa lo protegge | Usa |
 | --- | --- | --- | --- | --- |
+| `Push.AspNetCore` | Web | Una pagina per provare una push a mano. | Fuori da Development non aggiunge nulla, e risponde solo a un browser sullo stesso computer. | `Push`, `Push.EntityFrameworkCore` |
 | `Push.EntityFrameworkCore` | Database | Tiene i telefoni dietro handle opachi, con limiti di invio. | I destinatari sono sigillati sul loro telefono; di un handle si salva solo l'hash. | `Application`, `Push` |
 | `Push` | Logica | Manda una push a un telefono tramite Apple o Google, o a un browser. | Nessuna rotta propria. Destinatari e chiavi restano fuori da log e tracce. Per un browser chiama solo indirizzi pubblici. | `Kernel` |
 

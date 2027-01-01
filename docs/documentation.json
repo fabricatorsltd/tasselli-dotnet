@@ -1276,6 +1276,10 @@
       "project": "src/Tasselli.Notifications.AspNetCore/Tasselli.Notifications.AspNetCore.csproj"
     },
     {
+      "id": "Tasselli.Push.AspNetCore",
+      "project": "src/Tasselli.Push.AspNetCore/Tasselli.Push.AspNetCore.csproj"
+    },
+    {
       "id": "Tasselli.Presence.AspNetCore",
       "project": "src/Tasselli.Presence.AspNetCore/Tasselli.Presence.AspNetCore.csproj"
     },

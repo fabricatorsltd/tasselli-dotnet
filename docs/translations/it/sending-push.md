@@ -123,6 +123,27 @@ JSON, e quando la annulli.
 Un nuovo tentativo può consegnare la push due volte, se il primo è arrivato ma la sua
 risposta no. Usa `CollapseId`, oppure fai ignorare all'app ciò che ha già visto.
 
+## Provare una push
+
+`Tasselli.Push.AspNetCore` ha una pagina che manda una push a mano e mostra la risposta del
+servizio push con il suo significato più comune:
+
+```csharp
+app.MapTasselliPushTestPage(); // http://localhost:<port>/push-test
+```
+
+Indica un handle dei [tuoi telefoni](doc:sending-push#keep-phones-behind-handles), un
+device token di Apple, un token o un installation id di Firebase, oppure l'iscrizione di
+un browser in JSON, poi un titolo, un testo e, se vuoi, dei dati. Usa le chiavi e i limiti dell'host.
+
+- **Apple** mostra da sé il titolo e il testo.
+- **Google e il web** ricevono `title` e `body` come dati, e li mostra la tua app o il tuo
+  service worker.
+
+Fuori dall'ambiente `Development` la chiamata non aggiunge nulla. In sviluppo la pagina
+risponde solo a un browser sullo stesso computer, con un nome locale: un tunnel riceve
+404. Non chiede di accedere.
+
 ## Push di chiamata
 
 `Kind = PushKind.Call` manda su Apple una push di chiamata, al topic `<bundle id>.voip`. L'app deve

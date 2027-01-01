@@ -9,6 +9,8 @@
   Manda push anche a un browser (Web Push): una parte `Web` dell'app con una chiave VAPID
   (`VapidKeys`), `PushTarget.ForWeb` e `PushPlatform.Web`. Il payload è cifrato per il
   browser, e si chiamano solo indirizzi pubblici, o gli `AllowedHosts` che elenchi.
+  Il pacchetto `Tasselli.Push.AspNetCore` ha `MapTasselliPushTestPage`, una pagina per
+  provare una push a mano, solo nell'ambiente di sviluppo.
   Sopra c'è il pacchetto facoltativo `Tasselli.Push.EntityFrameworkCore`:
   `AddTasselliPushPhones<TContext>` tiene i telefoni dietro handle opachi sul context
   dell'host, con i destinatari sigillati da `IBinarySecretProtector` (`IPushPhones`,

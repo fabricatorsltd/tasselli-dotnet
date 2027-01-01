@@ -489,6 +489,7 @@ internal static class PackageChecks
                 "Tasselli.Recovery",
                 "Tasselli.Recovery.EntityFrameworkCore",
                 "Tasselli.Notifications.AspNetCore",
+                "Tasselli.Push.AspNetCore",
                 "Tasselli.Presence.AspNetCore",
                 "Tasselli.Search.AspNetCore",
                 "Tasselli.Webhooks",

@@ -121,6 +121,27 @@ that cannot be right, such as a payload that is not a JSON object, and when you 
 A retry can deliver a push twice, when the first attempt arrived and its answer did not.
 Use `CollapseId`, or let the app ignore what it has already seen.
 
+## Try a push
+
+`Tasselli.Push.AspNetCore` has a page that sends one push by hand and shows the answer of
+the push service with what it usually means:
+
+```csharp
+app.MapTasselliPushTestPage(); // http://localhost:<port>/push-test
+```
+
+Give it a handle of [your phones](doc:sending-push#keep-phones-behind-handles), an Apple
+device token, a Firebase token or installation id, or the subscription of a browser as
+JSON, then a title, a text and optional data. It uses the keys and the limits of the host.
+
+- **Apple** shows the title and the text by itself.
+- **Google and the web** get `title` and `body` as data, and your app or service worker
+  shows them.
+
+Outside the `Development` environment the call maps nothing. In development the page
+answers only a browser on the same computer, under a local name: a tunnel gets 404. It
+asks for no sign-in.
+
 ## Call pushes
 
 `Kind = PushKind.Call` sends a call push on Apple, to the topic `<bundle id>.voip`. The app

@@ -5090,5 +5090,10 @@
   "The pair.",
   "The public key that the browser needs to subscribe.",
   "The private key of the app.",
-  "65 bytes in base64url."
+  "65 bytes in base64url.",
+  "A page to try a push by hand while you develop.",
+  "Maps the page and the route it sends through. Outside the Development environment it maps nothing. Both answer only a browser on the same computer, because anyone who reaches them can send a push.",
+  "The routes of the host.",
+  "Where the page is.",
+  "The same routes."
 ]
