@@ -1,0 +1,348 @@
+using System.Security.Cryptography;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Push.EntityFrameworkCore;
+
+namespace Tasselli.Push.Tests;
+
+public sealed class PushHandleSendTests
+{
+    [Theory]
+    [InlineData("replaced", PushHandleOutcome.Sent, 2)]
+    [InlineData("removed", PushHandleOutcome.UnknownHandle, 1)]
+    [InlineData("revoked", PushHandleOutcome.UnknownHandle, 1)]
+    [InlineData("platform", PushHandleOutcome.Stopped, 1)]
+    public async Task The_phone_is_read_again_before_every_attempt(
+        string change,
+        PushHandleOutcome outcome,
+        int sends
+    )
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (string id, string handle, string tag) = await host.PhoneAsync(
+            PhoneHost.Apple("aaaa")
+        );
+        host.Providers.OnSend = async (number, _) =>
+        {
+            if (number > 1)
+            {
+                return Answer.Ok;
+            }
+            await using PhoneContext context = host.Open();
+            bool done = change switch
+            {
+                "removed" => await host.Phones.RemoveAsync(context, id),
+                "revoked" => await host.Phones.RevokeHandleAsync(
+                    context,
+                    id,
+                    tag
+                ),
+                "platform" => await host.Phones.ReplaceTargetAsync(
+                    context,
+                    id,
+                    PushTarget.ForFirebaseToken("cccc")
+                ),
+                _ => await host.Phones.ReplaceTargetAsync(
+                    context,
+                    id,
+                    PhoneHost.Apple("bbbb")
+                ),
+            };
+            Assert.True(done);
+            return new Answer(503);
+        };
+
+        PushHandleResult result = await host.SendAsync(handle);
+
+        Assert.Equal(outcome, result.Outcome);
+        Assert.Equal(sends, host.Providers.Sends.Count);
+        if (sends == 2)
+        {
+            Assert.Equal("bbbb", host.Providers.Sends[1].Token);
+        }
+    }
+
+    [Fact]
+    public async Task A_gone_phone_sleeps_until_its_target_is_replaced()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (string id, string handle, _) = await host.PhoneAsync(
+            PhoneHost.Apple("aaaa")
+        );
+        host.Providers.OnSend = (number, _) =>
+            Task.FromResult(
+                number == 1 ? Answer.Apple(410, "Unregistered") : Answer.Ok
+            );
+
+        Assert.Equal(
+            PushHandleOutcome.Gone,
+            (await host.SendAsync(handle)).Outcome
+        );
+        Assert.Equal(
+            host.Clock.Now.UtcTicks,
+            (await host.FindAsync(id))!.DeadSinceUtcTicks
+        );
+        Assert.Equal(
+            PushHandleOutcome.Asleep,
+            (await host.SendAsync(handle)).Outcome
+        );
+        Assert.Single(host.Providers.Sends);
+
+        await host.WithAsync(context =>
+            host.Phones.ReplaceTargetAsync(context, id, PhoneHost.Apple("bbbb"))
+        );
+        Assert.Equal(
+            PushHandleOutcome.Sent,
+            (await host.SendAsync(handle)).Outcome
+        );
+    }
+
+    [Fact]
+    public async Task A_target_replaced_during_the_send_is_not_marked_dead()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (string id, string handle, _) = await host.PhoneAsync(
+            PhoneHost.Apple("aaaa")
+        );
+        host.Providers.OnSend = async (_, _) =>
+        {
+            await host.WithAsync(context =>
+                host.Phones.ReplaceTargetAsync(
+                    context,
+                    id,
+                    PhoneHost.Apple("bbbb")
+                )
+            );
+            return Answer.Apple(410, "Unregistered");
+        };
+
+        Assert.Equal(
+            PushHandleOutcome.Gone,
+            (await host.SendAsync(handle)).Outcome
+        );
+        Assert.Null((await host.FindAsync(id))!.DeadSinceUtcTicks);
+    }
+
+    [Fact]
+    public async Task A_rejected_target_is_not_marked()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (string id, string handle, _) = await host.PhoneAsync(
+            PhoneHost.Apple("aaaa")
+        );
+        host.Providers.OnSend = (_, _) =>
+            Task.FromResult(Answer.Apple(400, "BadDeviceToken"));
+
+        PushHandleResult result = await host.SendAsync(handle);
+
+        Assert.Equal(
+            new PushHandleResult(PushHandleOutcome.Rejected, "BadDeviceToken"),
+            result
+        );
+        Assert.Null((await host.FindAsync(id))!.DeadSinceUtcTicks);
+    }
+
+    [Fact]
+    public async Task A_sealed_target_moved_to_another_phone_does_not_open()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (string id, _, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+        (string other, string handle, _) = await host.PhoneAsync(
+            PhoneHost.Apple("bbbb")
+        );
+        byte[] moved = (await host.FindAsync(id))!.SealedTarget;
+        await host.WithAsync(context =>
+            context
+                .Set<PushPhoneRecord>()
+                .Where(row => row.Id == other)
+                .ExecuteUpdateAsync(set =>
+                    set.SetProperty(row => row.SealedTarget, moved)
+                )
+        );
+
+        PushHandleResult result = await host.SendAsync(handle);
+
+        Assert.Equal(
+            new PushHandleResult(PushHandleOutcome.Failed, "target_unreadable"),
+            result
+        );
+        Assert.Empty(host.Providers.Sends);
+        Assert.Null((await host.FindAsync(other))!.DeadSinceUtcTicks);
+    }
+
+    [Theory]
+    [InlineData(false, "target_unreadable")]
+    [InlineData(true, "key_unavailable")]
+    public async Task A_wrong_or_unreachable_key_fails_without_marking(
+        bool unreachable,
+        string reason
+    )
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (string id, string handle, _) = await host.PhoneAsync(
+            PhoneHost.Apple("aaaa")
+        );
+        ServiceProvider process = host.Build(
+            protector: unreachable
+                ? new LostKeyStore()
+                : PhoneHost.NewProtector()
+        );
+
+        PushHandleResult result = await process
+            .GetRequiredService<IPushHandleSender>()
+            .SendAsync(host.Request(handle));
+
+        Assert.Equal(
+            new PushHandleResult(PushHandleOutcome.Failed, reason),
+            result
+        );
+        Assert.Empty(host.Providers.Sends);
+        Assert.Null((await host.FindAsync(id))!.DeadSinceUtcTicks);
+    }
+
+    [Fact]
+    public async Task A_limited_push_asks_nothing_of_the_provider()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync(
+            configure: options =>
+                options.HandleLimits = [new(1, TimeSpan.FromMinutes(1))]
+        );
+        (_, string handle, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+
+        await host.SendAsync(handle);
+        host.Clock.Advance(TimeSpan.FromSeconds(20));
+
+        Assert.Equal(
+            new PushHandleResult(
+                PushHandleOutcome.Limited,
+                "limit",
+                TimeSpan.FromSeconds(40)
+            ),
+            await host.SendAsync(handle)
+        );
+        Assert.Single(host.Providers.Sends);
+    }
+
+    [Fact]
+    public async Task The_limiter_of_the_host_replaces_the_built_in_one()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (string id, string handle, _) = await host.PhoneAsync(
+            PhoneHost.Apple("aaaa")
+        );
+        var limiter = new Refusing();
+        ServiceProvider process = host.Build(extra: services =>
+            services.AddSingleton<IPushLimiter>(limiter)
+        );
+
+        PushHandleResult result = await process
+            .GetRequiredService<IPushHandleSender>()
+            .SendAsync(host.Request(handle, "one"));
+
+        Assert.Equal(PushHandleOutcome.Limited, result.Outcome);
+        Assert.Equal(
+            (id, "one"),
+            (limiter.Asked!.PhoneId, limiter.Asked.Group)
+        );
+        Assert.Equal(64, limiter.Asked.HandleHash.Length);
+    }
+
+    [Fact]
+    public async Task No_log_result_or_text_names_a_handle_a_target_or_a_tag()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        string token = PhoneHost.NewToken();
+        (string id, string handle, string tag) = await host.PhoneAsync(
+            PhoneHost.Apple(token)
+        );
+        PushHandleCreation created = await host.HandleAsync(id);
+        host.Providers.OnSend = (number, _) =>
+            Task.FromResult(
+                number == 1
+                    ? Answer.Apple(400, "BadDeviceToken")
+                    : Answer.Apple(410, "Unregistered")
+            );
+        List<string> texts = [];
+        PushHandleRequest request = host.Request(handle);
+        texts.Add(request.ToString()!);
+        texts.Add(created.ToString());
+        PushRecipient recipient = new(id, "main", PushPlatform.Apple, tag);
+        texts.Add(recipient.ToString());
+        texts.Add(request.Content(recipient).ToString()!);
+        texts.Add(new PushLimitSubject("hash", id, "one").ToString());
+
+        texts.Add((await host.Sender.SendAsync(request)).ToString());
+        texts.Add((await host.SendAsync(handle)).ToString());
+        ServiceProvider process = host.Build(
+            protector: PhoneHost.NewProtector()
+        );
+        await host.WithAsync(context =>
+            host.Phones.ReplaceTargetAsync(context, id, PhoneHost.Apple(token))
+        );
+        texts.Add(
+            (
+                await process
+                    .GetRequiredService<IPushHandleSender>()
+                    .SendAsync(host.Request(handle))
+            ).ToString()
+        );
+
+        Assert.Contains(
+            "does not open",
+            host.Logs.Text,
+            StringComparison.Ordinal
+        );
+        string all = host.Logs.Text + string.Join('\n', texts);
+        foreach (
+            string secret in new[]
+            {
+                token,
+                handle,
+                tag,
+                created.Handle!,
+                created.Tag!,
+            }
+        )
+        {
+            Assert.DoesNotContain(
+                secret,
+                all,
+                StringComparison.OrdinalIgnoreCase
+            );
+        }
+    }
+
+    private sealed class Refusing : IPushLimiter
+    {
+        public PushLimitSubject? Asked { get; private set; }
+
+        public ValueTask<TimeSpan?> TryTakeAsync(
+            PushLimitSubject subject,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Asked = subject;
+            return ValueTask.FromResult<TimeSpan?>(TimeSpan.FromSeconds(1));
+        }
+    }
+
+    private sealed class LostKeyStore : IBinarySecretProtector
+    {
+        public byte[] Protect(
+            SecretProtectionScope scope,
+            ReadOnlySpan<byte> plaintext,
+            int maximumPlaintextBytes
+        ) => throw new NotSupportedException();
+
+        public byte[] Unprotect(
+            SecretProtectionScope scope,
+            byte[] ciphertext,
+            int maximumPlaintextBytes
+        ) =>
+            throw new CryptographicException(
+                "The key ring is not there.",
+                new IOException()
+            );
+    }
+}
