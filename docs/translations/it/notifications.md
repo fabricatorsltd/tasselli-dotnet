@@ -931,8 +931,8 @@ trattiene.
   può più vedere la notifica. Chiede `IInboxAccess.VisibleToAsync` una volta per ogni
   notifica delle push che prende insieme, entro `PushTimeout`. Se fallisce non parte nulla, e la push si
   ritenta come dopo un `Retry`.
-- Di un database partono insieme al massimo 20 push per nodo, e un'altra inizia quando una
-  finisce. 5 di questi posti sono per le push più nuove mai tentate, così una nuova non
+- Di un database partono insieme al massimo 20 push per nodo. Quando una
+  finisce, altre iniziano entro un attimo. 5 di questi posti sono per le push più nuove mai tentate, così una nuova non
   aspetta dietro a molte bloccate. C'è un limite: Tasselli non sa a quale provider appartiene
   un dispositivo, quindi se le push nuove per un provider bloccato arrivano più in fretta di
   quanto scadano, possono riempire anche quei 5 posti e rallentare le altre. Un nuovo

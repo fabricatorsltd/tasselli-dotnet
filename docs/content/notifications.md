@@ -874,8 +874,8 @@ store or a provider that hangs does not hold them.
   the notification. It asks `IInboxAccess.VisibleToAsync` once for each notification of the
   pushes it takes together, within `PushTimeout`. When that fails, nothing is sent, and the push is tried
   again as after a `Retry`.
-- At most 20 pushes of a database run at the same time on a node, and another one starts
-  when one ends. 5 of these places are for the newest pushes that were never tried, so a new
+- At most 20 pushes of a database run at the same time on a node. When one ends,
+  others start within a moment. 5 of these places are for the newest pushes that were never tried, so a new
   one does not wait behind many that hang. There is a limit: Tasselli does not know which
   provider a device belongs to, so when new pushes for one that hangs keep coming faster than
   they time out, they can fill those 5 places too, and the others are slowed down. A retry

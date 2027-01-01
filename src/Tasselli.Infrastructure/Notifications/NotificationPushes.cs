@@ -30,6 +30,9 @@ internal sealed partial class NotificationDispatcher
     // older ones of a provider that hangs, a new one still leaves.
     internal const int PushFreshPlaces = 5;
 
+    // How long a free place waits for others, to claim several at once.
+    private static readonly TimeSpan PushGather = TimeSpan.FromMilliseconds(50);
+
     // 15 seconds, then three times as long each time: about half an hour for
     // MaxAttempts.
     private static readonly TimeSpan PushBackoff = TimeSpan.FromSeconds(15);
@@ -649,7 +652,9 @@ internal sealed partial class NotificationDispatcher
         int sent = 0;
         ExceptionDispatchInfo? failure = null;
         // Rows are claimed some at a time, so that one question covers several
-        // people: when half of the places are free, or at each tick.
+        // people: when half of the places are free, a moment after one got free,
+        // or at each tick.
+        Task? gathered = null;
         var tick = Task.Delay(_options.PollInterval, cancellationToken);
         var running = new Dictionary<Task<PushEnd?>, bool>();
         var gone = new HashSet<(string Scope, InboxPushDevice Device)>();
@@ -679,7 +684,7 @@ internal sealed partial class NotificationDispatcher
                 // Others can fall due while the rest hangs.
                 await (
                     running.Count < PushPlaces && IsOpen()
-                        ? Task.WhenAny(ended, tick)
+                        ? Task.WhenAny(ended, tick, gathered ?? tick)
                         : ended
                 );
             }
@@ -690,6 +695,7 @@ internal sealed partial class NotificationDispatcher
             )
             {
                 running.Remove(task);
+                gathered ??= Task.Delay(PushGather, cancellationToken);
                 // Null when the host stops: the lease ends and the push is
                 // tried again.
                 if (
@@ -711,11 +717,15 @@ internal sealed partial class NotificationDispatcher
                 }
             }
             if (
-                (running.Count <= PushPlaces / 2 || tick.IsCompleted)
-                && IsOpen()
+                (
+                    running.Count <= PushPlaces / 2
+                    || gathered is { IsCompleted: true }
+                    || tick.IsCompleted
+                ) && IsOpen()
             )
             {
                 tick = Task.Delay(_options.PollInterval, cancellationToken);
+                gathered = null;
                 int fresh = running.Values.Count(item => item);
                 try
                 {
@@ -739,11 +749,30 @@ internal sealed partial class NotificationDispatcher
                 break;
             }
         }
-        await Task.WhenAll(
-            gone.Select(item =>
-                ForgetAsync(index, item.Scope, item.Device, cancellationToken)
+        // Some at a time, for the connections of the host. A device that is left
+        // out is answered Gone again by its next push.
+        long forgetUntil = Now() + _options.PushTimeout.Ticks;
+        foreach (
+            (string Scope, InboxPushDevice Device)[] some in gone.Chunk(
+                PushPlaces
             )
-        );
+        )
+        {
+            if (Now() >= forgetUntil)
+            {
+                break;
+            }
+            await Task.WhenAll(
+                some.Select(item =>
+                    ForgetAsync(
+                        index,
+                        item.Scope,
+                        item.Device,
+                        cancellationToken
+                    )
+                )
+            );
+        }
         failure?.Throw();
         return (total, sent);
 

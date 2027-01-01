@@ -981,6 +981,86 @@ public sealed class NotificationPushTests
     }
 
     [Fact]
+    public async Task Pushes_that_hang_do_not_make_the_others_wait_for_the_next_poll()
+    {
+        await using Push push = await Push.StartAsync(options =>
+        {
+            options.PollInterval = TimeSpan.FromMinutes(10);
+            options.IdleInterval = TimeSpan.FromMinutes(10);
+            options.PushTimeout = TimeSpan.FromMinutes(1);
+        });
+        push.Phones.Add(
+            Subject(1),
+            [.. Enumerable.Range(1, 15).Select(item => "hangs" + item)]
+        );
+        push.Phones.Add(
+            Subject(2),
+            [.. Enumerable.Range(1, 40).Select(item => "works" + item)]
+        );
+        var release = new TaskCompletionSource();
+        var worked = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        int left = 40;
+        push.Phones.OnSend = async (item, _) =>
+        {
+            if (item.Device.StartsWith("hangs", StringComparison.Ordinal))
+            {
+                await release.Task;
+            }
+            else if (Interlocked.Decrement(ref left) == 0)
+            {
+                worked.SetResult();
+            }
+        };
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
+        push.Fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await push.PublishAsync(2, "s-2");
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
+
+        Task<bool> pass = push
+            .Dispatcher.SendPushesAsync(Database, default)
+            .AsTask();
+        try
+        {
+            await worked.Task.WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.False(pass.IsCompleted);
+        }
+        finally
+        {
+            release.SetResult();
+            await pass;
+        }
+    }
+
+    [Fact]
+    public async Task Dead_devices_are_forgotten_some_at_a_time()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(
+            Subject(1),
+            [.. Enumerable.Range(1, 50).Select(item => "gone" + item)]
+        );
+        push.Phones.Answer = (_, _) => new(InboxPushOutcome.Gone);
+        int most = 0;
+        int now = 0;
+        push.Phones.OnForget = async () =>
+        {
+            InterlockedMax(ref most, Interlocked.Increment(ref now));
+            await Task.Delay(20);
+            Interlocked.Decrement(ref now);
+        };
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
+
+        await push.Dispatcher.SendPushesAsync(Database, default);
+
+        Assert.Equal(50, push.Phones.Forgotten.Count);
+        Assert.InRange(most, 2, NotificationDispatcher.PushPlaces);
+    }
+
+    [Fact]
     public async Task What_expires_while_the_ports_answer_is_not_sent()
     {
         await using Push push = await Push.StartAsync();
@@ -1458,6 +1538,8 @@ public sealed class NotificationPushTests
 
         public Func<InboxPush, CancellationToken, Task>? OnSend { get; set; }
 
+        public Func<Task>? OnForget { get; set; }
+
         // Awaited in FindAsync when set.
         public Func<CancellationToken, Task>? OnFind { get; set; }
 
@@ -1488,14 +1570,17 @@ public sealed class NotificationPushTests
             ];
         }
 
-        public ValueTask ForgetAsync(
+        public async ValueTask ForgetAsync(
             string scope,
             InboxPushDevice device,
             CancellationToken cancellationToken
         )
         {
             Forgotten.Enqueue((scope, device));
-            return ValueTask.CompletedTask;
+            if (OnForget is { } forget)
+            {
+                await forget();
+            }
         }
 
         public async Task<InboxPushResult> SendAsync(
