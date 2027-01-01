@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -901,6 +902,27 @@ public sealed class ActionLimiterTests
         await limiter.ReleaseAsync([key], Start);
 
         Assert.Equal(0, await CountAsync(f, key, Start));
+    }
+
+    [Fact]
+    public async Task ACommittedLimiterWithoutAPartitionKeyStopsTheStart()
+    {
+        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
+            null
+        );
+        builder.Services.AddTasselliCommittedActionLimiter<PrimitivesContext>();
+        using IHost host = builder.Build();
+
+        OptionsValidationException error =
+            await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                host.StartAsync()
+            );
+
+        Assert.Contains(
+            "AddTasselliActionLimiter",
+            error.Message,
+            StringComparison.Ordinal
+        );
     }
 
     private static async Task ConcurrentAsync(bool postgres)
