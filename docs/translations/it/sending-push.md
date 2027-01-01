@@ -385,9 +385,10 @@ richieste, quindi non raccoglierla dove i device token non vanno registrati.
 
 Anche l'endpoint di un browser è un segreto, e il pacchetto non ne scrive nei log nemmeno
 l'host. Le metriche di .NET invece nominano gli host che chiama e risolve, in
-`System.Net.Http` e `System.Net.NameResolution`, e così le sue tracce sperimentali delle
-connessioni. Toglili con
+`System.Net.Http` e `System.Net.NameResolution`. Toglili con
 [`RedactOutboundHttpDestinations`](doc:observability#keep-outbound-destinations-out-of-telemetry).
+L'opzione non copre le sorgenti di tracce `Experimental.System.Net`, che li nominano anche
+loro: non raccoglierle.
 
 ## Operatività
 

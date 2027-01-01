@@ -380,8 +380,10 @@ where device tokens must not be recorded.
 
 The endpoint of a browser is a secret too, and the package does not log its host either. The
 metrics of .NET do name the hosts it calls and looks up, in `System.Net.Http` and
-`System.Net.NameResolution`, and so do its experimental connection traces. Remove them with
+`System.Net.NameResolution`. Remove them with
 [`RedactOutboundHttpDestinations`](doc:observability#keep-outbound-destinations-out-of-telemetry).
+That option does not cover the `Experimental.System.Net` trace sources, which name them too:
+do not collect those.
 
 ## Operations
 
