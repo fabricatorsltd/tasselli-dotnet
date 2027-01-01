@@ -17,6 +17,19 @@ namespace Tasselli.Push.AspNetCore;
 /// <summary>A page to try a push by hand while you develop.</summary>
 public static class PushTestPage
 {
+    // What a proxy or an HTTP tunnel adds, or the forwarded headers middleware
+    // keeps of it. A plain TCP tunnel adds nothing and cannot be told apart.
+    private static readonly string[] Forwarded =
+    [
+        "Forwarded",
+        "X-Forwarded-For",
+        "X-Forwarded-Host",
+        "X-Forwarded-Proto",
+        "X-Original-For",
+        "X-Original-Host",
+        "X-Original-Proto",
+    ];
+
     private const int MaximumBody = 16 * 1024;
     private const int LongestLife = 86400;
 
@@ -56,10 +69,13 @@ public static class PushTestPage
         return endpoints;
     }
 
-    // The host too: a tunnel or a name that points here arrives from this
-    // computer as well.
+    // The host too: a name that points here arrives from this computer as well.
     private static bool IsLocal(HttpContext http)
     {
+        if (Forwarded.Any(http.Request.Headers.ContainsKey))
+        {
+            return false;
+        }
         string host = http.Request.Host.Host;
         return http.Connection.RemoteIpAddress is { } address
             && IPAddress.IsLoopback(address)
@@ -135,11 +151,28 @@ public static class PushTestPage
         {
             size.MaxRequestBodySize = MaximumBody;
         }
+        TestPush? push;
         try
         {
-            TestPush push = await http.Request.ReadFromJsonAsync<TestPush>(
+            push = await http.Request.ReadFromJsonAsync<TestPush>(
                 http.RequestAborted
-            ) ?? throw new ArgumentException("There is no push.");
+            );
+        }
+        catch (Exception error)
+            when (error is JsonException or InvalidOperationException)
+        {
+            await RefuseAsync(http, "The request cannot be read as JSON.");
+            return;
+        }
+        if (push is null)
+        {
+            await RefuseAsync(http, "There is no push.");
+            return;
+        }
+        // What is missing in the setup of the host is not caught: the developer
+        // sees it as any other error of the host.
+        try
+        {
             await http.Response.WriteAsJsonAsync(
                 await SendAsync(
                     http.RequestServices,
@@ -161,11 +194,6 @@ public static class PushTestPage
                 http,
                 parameter < 0 ? message : message[..parameter]
             );
-        }
-        catch (Exception error)
-            when (error is JsonException or InvalidOperationException)
-        {
-            await RefuseAsync(http, "The request cannot be read as JSON.");
         }
     }
 

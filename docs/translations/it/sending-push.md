@@ -141,8 +141,10 @@ un browser in JSON, poi un titolo, un testo e, se vuoi, dei dati. Usa le chiavi 
   service worker.
 
 Fuori dall'ambiente `Development` la chiamata non aggiunge nulla. In sviluppo la pagina
-risponde solo a un browser sullo stesso computer, con un nome locale: un tunnel riceve
-404. Non chiede di accedere.
+risponde solo a un browser sullo stesso computer, con un nome locale, e rifiuta ciò che un
+proxy o un tunnel HTTP segna come inoltrato. Non chiede di accedere, e un semplice tunnel
+TCP come `ssh -R` non si distingue dal tuo browser: non aprire ad altri la porta di sviluppo
+finché la pagina è attiva.
 
 ## Push di chiamata
 
@@ -358,6 +360,12 @@ builder.Services.AddTasselliPushNotifications();
 builder.Services.AddScoped<IInboxPushDevices, ShopPushDevices>();
 ```
 
+`ShopContext` deve arrivare ai telefoni senza una richiesta e senza un tenant, perché il
+dispatcher manda in background. Se ogni tenant ha il suo database, tieni i telefoni in uno
+comune a tutti: un handle cercato nel database sbagliato risulta sconosciuto, e `ForgetAsync`
+viene chiamato per un telefono che funziona ancora. Oppure scrivi un tuo `IInboxPushSender`,
+che trova il tenant in `InboxPush.Scope`.
+
 Il tuo `IInboxPushDevices` tiene gli handle di ogni persona: `FindAsync` li restituisce e
 `ForgetAsync` ne elimina uno. Un handle è un segreto come una password, quindi salvalo
 cifrato o dove solo questo codice lo legge. Il dispatcher salva solo il suo SHA-256.
@@ -381,7 +389,7 @@ perderebbe le altre: la tua app usi `id` come tag di ciò che mostra.
 | `Sent` | Mandata. |
 | `UnknownHandle` | Viene chiamato `ForgetAsync`: questo handle non funzionerà mai più. |
 | `Gone`, `Asleep`, `Rejected` | Questa push finisce. L'handle resta, perché torna a funzionare quando il telefono ha un nuovo destinatario. |
-| `Limited`, `Failed`, `Stopped`, `Expired` | Si ritenta finché la push non è troppo vecchia. |
+| `Limited`, `Failed`, `Stopped`, `Expired` | Si ritenta, entro i tentativi e l'età indicati nella guida alle [notifiche](doc:notifications#push). |
 
 I limiti qui sotto valgono anche per le notifiche. Se non dici altro un handle accetta 10
 push in un'ora e 40 in un giorno: alza `HandleLimits` se le persone ne ricevono di più,

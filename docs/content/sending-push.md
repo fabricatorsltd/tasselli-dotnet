@@ -139,8 +139,10 @@ JSON, then a title, a text and optional data. It uses the keys and the limits of
   shows them.
 
 Outside the `Development` environment the call maps nothing. In development the page
-answers only a browser on the same computer, under a local name: a tunnel gets 404. It
-asks for no sign-in.
+answers only a browser on the same computer, under a local name, and refuses what a proxy
+or an HTTP tunnel marks as passed on. It asks for no sign-in, and a plain TCP tunnel such as
+`ssh -R` cannot be told from your own browser: do not open the development port to others
+while the page is mapped.
 
 ## Call pushes
 
@@ -354,6 +356,12 @@ builder.Services.AddTasselliPushNotifications();
 builder.Services.AddScoped<IInboxPushDevices, ShopPushDevices>();
 ```
 
+`ShopContext` must reach the phones with no request and no tenant, because the dispatcher
+sends in the background. Where each tenant has its own database, keep the phones in one that
+all tenants share: a handle looked up in the wrong database counts as unknown, and
+`ForgetAsync` is called for a phone that still works. Or write your own `IInboxPushSender`,
+which finds the tenant in `InboxPush.Scope`.
+
 Your `IInboxPushDevices` keeps the handles of each person: `FindAsync` answers them and
 `ForgetAsync` deletes one. A handle is a secret like a password, so store it encrypted
 or in a place only this code reads. The dispatcher stores only its SHA-256.
@@ -377,7 +385,7 @@ your app use `id` as the tag of what it shows.
 | `Sent` | Sent. |
 | `UnknownHandle` | `ForgetAsync` is called: this handle never works again. |
 | `Gone`, `Asleep`, `Rejected` | This push ends. The handle stays, because it works again when the phone gets a new target. |
-| `Limited`, `Failed`, `Stopped`, `Expired` | Tried again until the push is too old. |
+| `Limited`, `Failed`, `Stopped`, `Expired` | Tried again, up to the attempts and the age in the [notifications](doc:notifications#push) guide. |
 
 The limits below count for notifications too. By default a handle takes 10 pushes in an
 hour and 40 in a day: raise `HandleLimits` if your people get more, or the rest waits and

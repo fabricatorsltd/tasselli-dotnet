@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Tasselli.Push.AspNetCore;
 
@@ -194,6 +195,53 @@ public sealed class PushTestPageTests
     }
 
     [Theory]
+    [InlineData("Forwarded", "for=192.0.2.1")]
+    [InlineData("X-Forwarded-For", "127.0.0.1")]
+    [InlineData("X-Forwarded-Host", "localhost")]
+    [InlineData("X-Original-For", "192.0.2.1")]
+    public async Task A_request_that_a_proxy_passed_on_is_refused(
+        string header,
+        string value
+    )
+    {
+        await using Site site = await Site.StartAsync();
+        site.Client.DefaultRequestHeaders.Add(header, value);
+
+        using HttpResponseMessage page = await site.Client.GetAsync(
+            "/push-test"
+        );
+        using HttpResponseMessage answer = await site.PostAsync(
+            "firebase-token",
+            "abcd",
+            null,
+            null,
+            site.Origin
+        );
+
+        Assert.Equal(HttpStatusCode.NotFound, page.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, answer.StatusCode);
+        Assert.Empty(site.Providers.Sends);
+    }
+
+    [Fact]
+    public async Task A_mistake_in_the_setup_is_not_called_bad_JSON()
+    {
+        await using Site site = await Site.StartAsync(change: services =>
+            services.RemoveAll<IPushSender>()
+        );
+
+        using HttpResponseMessage answer = await site.PostAsync(
+            "firebase-token",
+            "abcd",
+            null,
+            null,
+            site.Origin
+        );
+
+        Assert.Equal(HttpStatusCode.InternalServerError, answer.StatusCode);
+    }
+
+    [Theory]
     [InlineData("Production")]
     [InlineData("Staging")]
     public async Task Outside_development_there_is_no_page(string environment)
@@ -228,7 +276,8 @@ public sealed class PushTestPageTests
         public string Origin { get; private set; } = "";
 
         public static async Task<Site> StartAsync(
-            string environment = "Development"
+            string environment = "Development",
+            Action<IServiceCollection>? change = null
         )
         {
             var site = new Site { Phones = await PhoneHost.StartAsync() };
@@ -245,6 +294,7 @@ public sealed class PushTestPageTests
                 WebApp.Add(site.Providers, options);
             });
             builder.Services.AddSingleton(site.Phones.Sender);
+            change?.Invoke(builder.Services);
             site._app = builder.Build();
             site._app.MapTasselliPushTestPage();
             await site._app.StartAsync();
