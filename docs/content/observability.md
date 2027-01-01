@@ -635,6 +635,7 @@ find work.
 | | `tasselli.notifications.mail_fan_out` | `tasselli.notifications.found` |
 | | `tasselli.notifications.push_fan_out` | `tasselli.notifications.found` |
 | | `tasselli.notifications.push_delivery` | `tasselli.notifications.claimed`, `.sent` |
+| | `tasselli.notifications.push_removal` | `tasselli.notifications.claimed`, `.sent` |
 | `Tasselli.Realtime` | `tasselli.realtime.connect` | `tasselli.realtime.registration`, `.outcome` |
 | | `tasselli.realtime.session_check` | `tasselli.realtime.outcome` |
 | | `tasselli.realtime.session_end` | `tasselli.realtime.aborted`, `.raised` |

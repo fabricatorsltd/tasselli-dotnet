@@ -5183,5 +5183,19 @@
   "The key they were published with.": "La chiave con cui sono state pubblicate.",
   "The context of the caller, on the database of the scope.": "Il contesto del chiamante, sul database dello scope.",
   "How many it withdraws.": "Quante ne ritira.",
-  "The ReadUtcTicks of a notification the subject removed: no read has this instant.": "Il ReadUtcTicks di una notifica che il soggetto ha rimosso: nessuna lettura ha questo istante."
+  "The ReadUtcTicks of a notification the subject removed: no read has this instant.": "Il ReadUtcTicks di una notifica che il soggetto ha rimosso: nessuna lettura ha questo istante.",
+  "Takes a notification that was withdrawn, or that the person removed, off a device that got its push. Without it the sender refuses, and what the device shows stays.": "Toglie una notifica ritirata, o rimossa dalla persona, da un dispositivo che ne ha ricevuto la push. Senza questo metodo chi invia rifiuta, e ciò che il dispositivo mostra resta.",
+  "Takes one notification off a device that got its push. It shows nothing, so it has no title and no text.": "Toglie una notifica da un dispositivo che ne ha ricevuto la push. Non mostra nulla, quindi non ha titolo né testo.",
+  "The CollapseId of the push that showed the notification.": "Il CollapseId della push che ha mostrato la notifica.",
+  "After this instant the removal is not sent.": "Dopo questo istante la rimozione non viene mandata.",
+  "The removal is on its way to the device.": "La rimozione è in viaggio verso il dispositivo.",
+  "Sent, and waits to be taken off the device.": "Mandata, e in attesa di essere tolta dal dispositivo.",
+  "How long after a push it can still be taken off the device, when its notification is withdrawn or removed; 1 to 30 days, default 7 days. Zero takes none off. Meanwhile its row keeps the subject.": "Per quanto tempo dopo una push la si può ancora togliere dal dispositivo, quando la sua notifica viene ritirata o rimossa; da 1 a 30 giorni, 7 giorni se non dici altro. Zero non ne toglie nessuna. Nel frattempo la sua riga tiene il soggetto.",
+  "The push is not sent from this instant on; once it is sent, it is not taken off the device from this instant on.": "Da questo istante la push non viene più mandata; una volta mandata, da questo istante non viene più tolta dal dispositivo.",
+  "The notification was withdrawn or removed while the push was being sent: once sent, it is taken off the device.": "La notifica è stata ritirata o rimossa mentre la push stava partendo: una volta mandata, viene tolta dal dispositivo.",
+  "The authority of the subject, which the send passes to the device port (the key is a hash); cleared when the push ends, or when it can no longer be taken off the device.": "L'autorità del soggetto, che l'invio passa alla porta dei dispositivi (la chiave è un hash); svuotata quando la push finisce, o quando non la si può più togliere dal dispositivo.",
+  "Wakes the app and shows nothing: no alert, sound or badge in the payload. It can arrive late or never. The web has none.": "Sveglia l'app e non mostra nulla: niente avviso, suono o badge nel payload. Può arrivare tardi o mai. Il web non ne ha.",
+  "What the push is for. On Google every push is a data message: Background has normal priority, the others high.": "A cosa serve la push. Su Google ogni push è un messaggio di dati: Background ha priorità normale, le altre alta.",
+  "Content answered null, or the target changed to another platform during the send.": "Content ha restituito null, oppure il destinatario è passato a un'altra piattaforma durante l'invio.",
+  "Builds the content once the phone is known, or answers null to send nothing to it.": "Costruisce il contenuto quando il telefono è noto, oppure restituisce null per non mandargli nulla."
 }

@@ -33,6 +33,12 @@
   ogni inbox, e ciò che non era ancora partito non parte. Un host che lo usa chiama
   `ApplyTasselliNotificationWithdrawal` e genera una migrazione, che aggiunge una colonna
   nullable con un indice.
+- Una push già mandata viene tolta dal telefono quando la sua notifica viene ritirata o la
+  persona la rimuove, per quanto il telefono lo permette. L'app deve gestire la chiave
+  `remove` di una push silenziosa. Un tuo sender aggiunge `IInboxPushSender.RemoveAsync`;
+  senza, la push resta. Per questo una push mandata tiene la sua persona per
+  `PushRemovalWindow`, 7 giorni; zero spegne tutto. `PushKind.Background` manda una push
+  qualsiasi che non mostra nulla.
 - Una persona può rimuovere una notifica dalla propria inbox:
   `INotificationInbox.RemoveAsync` e `POST /notifications/{id}/remove`. Una obbligatoria va
   prima letta. Ogni host con `MapTasselliNotifications` ha la route. Non serve una

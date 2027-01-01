@@ -5145,5 +5145,19 @@
   "The key they were published with.",
   "The context of the caller, on the database of the scope.",
   "How many it withdraws.",
-  "The ReadUtcTicks of a notification the subject removed: no read has this instant."
+  "The ReadUtcTicks of a notification the subject removed: no read has this instant.",
+  "Takes a notification that was withdrawn, or that the person removed, off a device that got its push. Without it the sender refuses, and what the device shows stays.",
+  "Takes one notification off a device that got its push. It shows nothing, so it has no title and no text.",
+  "The CollapseId of the push that showed the notification.",
+  "After this instant the removal is not sent.",
+  "The removal is on its way to the device.",
+  "Sent, and waits to be taken off the device.",
+  "How long after a push it can still be taken off the device, when its notification is withdrawn or removed; 1 to 30 days, default 7 days. Zero takes none off. Meanwhile its row keeps the subject.",
+  "The push is not sent from this instant on; once it is sent, it is not taken off the device from this instant on.",
+  "The notification was withdrawn or removed while the push was being sent: once sent, it is taken off the device.",
+  "The authority of the subject, which the send passes to the device port (the key is a hash); cleared when the push ends, or when it can no longer be taken off the device.",
+  "Wakes the app and shows nothing: no alert, sound or badge in the payload. It can arrive late or never. The web has none.",
+  "What the push is for. On Google every push is a data message: Background has normal priority, the others high.",
+  "Content answered null, or the target changed to another platform during the send.",
+  "Builds the content once the phone is known, or answers null to send nothing to it."
 ]

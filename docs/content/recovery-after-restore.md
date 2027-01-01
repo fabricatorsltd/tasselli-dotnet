@@ -630,7 +630,7 @@ the participants again.
 | Mail due later | Kept, and sent when due | Also mail cancelled or superseded after the restore point |
 | Mail already finished whose observer was still to be told | Kept | The observer can be called again |
 | Notification mail and digests due by the same instant | Ended | Cannot be sent again. The notification stays in the inbox |
-| Notification pushes that wait, whenever they are due | Ended | Cannot be sent again. The notification stays in the inbox |
+| Notification pushes that wait, whenever they are due, and the [removals](doc:notifications#take-a-push-off-the-devices) that wait | Ended | Cannot be sent again. The notification stays in the inbox |
 | Notification inbox, realtime notices, later digests | Kept | |
 | Webhook deliveries | Sent again with the same `webhook-id` | Receivers recognize the repetition |
 | Webhook subscriptions | Those named by the history are disabled; without a history all are | See [disabled webhooks](doc:recovery-after-restore#disabled-webhooks) |

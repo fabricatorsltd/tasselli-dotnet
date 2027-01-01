@@ -337,8 +337,10 @@ Once the withdrawal is committed:
   one mail, or one batch of up to 50 mails on its way to the outbox, which is then taken
   back as above. A mail stays in the outbox if the process stopped between queuing it and
   noting its id.
-- **Sent.** A mail or a push that was delivered is not recalled. Neither is a digest mail
-  that is already in the outbox, because it carries other notifications too.
+- **Sent.** A push that was sent is
+  [taken off the devices](doc:notifications#take-a-push-off-the-devices), as far as the
+  phone lets it. A mail that was delivered is not recalled. Neither is a digest mail that is
+  already in the outbox, because it carries other notifications too.
 
 A publication after the withdrawal is a new notification, with the same withdrawal key
 and with the same source key too, also in the same save. Until the withdrawal is
@@ -498,7 +500,10 @@ Every call resolves the reader through `IInboxAccess` first; a malformed or
   idempotent; an invisible id throws `Notifications.NotFound`.
 - `RemoveAsync`: takes one visible notification out of the inbox of the reader, for good.
   The others of a group keep it. It is then like one that was read: no digest carries it
-  and no push that waits is sent, while an immediate mail still goes. Removing it again
+  and no push that waits is sent, while an immediate mail still goes. A push that was sent is
+  [taken off the devices](doc:notifications#take-a-push-off-the-devices) of that person,
+  which is asked after the removal is stored: when a failure comes between the two, the call
+  throws and a repeated one asks again. Removing it again
   changes nothing; an invisible id throws `Notifications.NotFound`. A mandatory one throws
   `Notifications.Mandatory` until the person has read it. It needs no migration.
 - `ReadAllAsync`: a watermark at the newest visible row of the scope and one
@@ -896,9 +901,58 @@ store or a provider that hangs does not hold them.
 
 A push can arrive twice, for example when a process stops between the send and
 its mark. Both carry the same `NotificationId` and `CollapseId`, so the device or
-your app can replace the first. A delivered push is not taken back when the person reads the
-notification elsewhere. The [security notifications](doc:notifications#security-notifications)
+your app can replace the first. The [security notifications](doc:notifications#security-notifications)
 of Tasselli are not pushed.
+
+### Take a push off the devices
+
+A push stays in the notification centre of a phone until somebody clears it. Tasselli asks
+the phone to take it off when:
+
+- you [withdraw](doc:notifications#withdraw-notifications) the notification: on the devices of
+  everyone who got it;
+- a person removes it with `RemoveAsync`, from any device or from the web: on all the devices
+  of that person.
+
+A notification that is only read stays. Apple asks for two or three silent pushes an hour
+at most, and the reads would use them up.
+
+It is on for every host with push. The dispatcher calls `IInboxPushSender.RemoveAsync` once
+for each push that was sent, also for one that was on its way in that moment. With
+`AddTasselliPushNotifications` this works for the phones behind handles; a sender of your own
+that does not have the method answers `Refused`, and the push stays. **Your app has to do the
+rest**: it gets a silent push with the key `remove` and clears the notification. See
+[Take a notification off the phone](doc:sending-push#take-a-notification-off-the-phone) for
+the code. An app that does not know the key may show an empty notification, so update the app
+first, or set `PushRemovalWindow` to zero, which turns this off.
+
+**It is not guaranteed.** Our side is: the request is stored with the push, tried again like a
+push (6 attempts) and ends after a day. What the phone does with it is not:
+
+| Device | What can keep the notification there |
+| --- | --- |
+| iPhone | The system decides when to wake the app and can skip it. It keeps only the newest silent push that waits, so of several withdrawals at once one may count. It does not wake an app the person closed by force. |
+| Android | A silent push has normal priority: a phone that sleeps gets it when it wakes. |
+| Browser | Nothing is sent, because a push that shows nothing can cost the page its subscription. An open page closes it by itself. |
+
+So let the app compare what is in the notification centre with the inbox each time it opens.
+
+One more limit comes from Apple: for an iPhone that is off it keeps one push per app, in most
+cases the latest. A removal sent meanwhile can take the place of another push that waited. That
+notification is still in the inbox.
+
+- A push can be taken off for `PushRemovalWindow` after it was sent, 7 days unless you say
+  otherwise. For that time its row in `notification_pushes` keeps who the person is (authority
+  and user id), which `FindAsync` needs. It is cleared when the removal ends, and the row is
+  deleted when the window does.
+- `FindAsync` is asked again, so a phone the person no longer has gets nothing. Who may see the
+  notification and who turned push off is not asked: a removal shows nothing.
+- Removals have a loop and 10 places of their own for each database on a node, so they never
+  take the place of a push. The 10 are sent together, and the next ones wait until all have
+  ended.
+- When `RemoveAsync` runs in a process without the dispatcher, the removal waits for the next
+  pass, at most `IdleInterval`.
+- A push that timed out counts as not sent. If it arrived all the same, it stays.
 
 ### Mail templates
 
@@ -929,9 +983,10 @@ the packaged one. `ReplaceChanged` puts the packaged rows back over edits.
 Each database runs the purge every `MaintenanceInterval`, in batches of
 `PurgeBatchSize`: expired notifications (an hour later when the
 [withdrawal key](doc:notifications#withdraw-notifications) is mapped), and withdrawn ones an
-hour after their last delivery ended, with their texts, mentions, reads,
+hour after their last delivery ended, up to a day later while a push waits to be
+[taken off a device](doc:notifications#take-a-push-off-the-devices), with their texts, mentions, reads,
 deliveries and recipient rows; realtime deliveries one day after they ended;
-pushes one day after they expired; finished digests after 30 days; unsubscribe targets once expired; and, once a
+pushes one day after they expired, and sent ones at the end of `PushRemovalWindow`; finished digests after 30 days; unsubscribe targets once expired; and, once a
 day per database and node, read rows covered by the subject's read-all
 watermark. Mail outbox markers follow `MailOutboxOptions.MarkerRetention`,
 which never purges by default; keep it at least the notification lifetime plus
@@ -1408,7 +1463,7 @@ second pass is removed by a rerun.
 
 After a restore of the database, the [recovery](doc:recovery-after-restore#what-happens-to-your-data)
 ends the notification mail that may already have been sent, and every push that
-still waits. What was withdrawn or removed after the backup is back: withdraw again what
+still waits, with the removals that wait. A copy takes nothing off a phone any more. What was withdrawn or removed after the backup is back: withdraw again what
 is still not true.
 
 ## Go live
@@ -1502,6 +1557,7 @@ The host stops at start when an option is out of range.
 | `PublishTimeout` | 2 seconds | 100 ms to 30 seconds per realtime send |
 | `PushMaxAge` | 1 hour | 1 minute to 1 day; a later push is dropped |
 | `PushTimeout` | 15 seconds | 1 second to half of `Lease`, per push and per page of people |
+| `PushRemovalWindow` | 7 days | 1 to 30 days after a push was sent, or zero to [take none off](doc:notifications#take-a-push-off-the-devices) |
 | `Parallelism` | 4 | 1 to 256 databases at a time, for the pushes counted apart |
 | `PollInterval` | 1 second | at least 10 ms; the interval after work or a hint |
 | `IdleInterval` | 30 seconds | `PollInterval` to 1 day, the ceiling of the idle doubling |
@@ -1563,8 +1619,9 @@ identifier or a value; logs carry error types and codes only.
 | `tasselli.notifications.push.refused` | Pushes the sender refused | |
 | `tasselli.notifications.push.retried` | Sends that will be tried again | |
 | `tasselli.notifications.push.failed` | Pushes and fan-outs that ended Failed | error type |
-| `tasselli.notifications.push.errors` | Exceptions and timeouts: a pass, one send, or a `ForgetAsync` | error type |
-| `tasselli.notifications.push.leases_lost` | Fan-outs and sends that lost their lease | |
+| `tasselli.notifications.push.removals` | Attempts to take a sent push off a device | outcome: `sent`, `skipped` (no longer a device of the person), `dropped` (older than a day), `gone`, `refused` (browsers too), `retried`, `failed` |
+| `tasselli.notifications.push.errors` | Exceptions and timeouts: a pass, one send or removal, or a `ForgetAsync` | error type |
+| `tasselli.notifications.push.leases_lost` | Fan-outs, sends and removals that lost their lease | |
 | `tasselli.notifications.push.recipient_caps` | Fan-outs that reached `MaxGroupRecipients` | |
 | `tasselli.notifications.withdrawn` | Notifications withdrawn, counted once the withdrawal is committed; one that two calls withdraw at the same moment can count twice | |
 | `tasselli.notifications.purged` | Expired notifications deleted by the retention purge (tag `table=notifications`) | |

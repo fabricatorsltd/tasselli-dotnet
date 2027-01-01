@@ -73,7 +73,8 @@ PushResult result = await sender.SendAsync(
 
 `Payload` is a JSON object. Apple receives it as it is. Google receives it as the `data` of
 the message, so every value is a string. Messages to Google are data only, with priority
-`HIGH`: the app decides what to show.
+`HIGH`, or `NORMAL` for a [background push](doc:sending-push#background-pushes): the app
+decides what to show.
 
 `Target` is called before every attempt, so return the current one, or `null` to stop when
 the reason for the push has ended. An exception of your callback reaches the caller. A
@@ -148,8 +149,22 @@ the development port to others while the page is mapped.
 
 `Kind = PushKind.Call` sends a call push on Apple, to the topic `<bundle id>.voip`. The app
 must report every such push as a call, or iOS stops delivering them. Allow it for an app
-with `AllowCallPush`; without it the send throws. On Google the kind changes nothing. A
+with `AllowCallPush`; without it the send throws. On Google this kind changes nothing. A
 browser has no call push, and the send throws.
+
+## Background pushes
+
+`Kind = PushKind.Background` wakes the app and shows nothing. Apple gets the push type
+`background` with priority 5, Google a message with priority `NORMAL`. A browser has none, and
+the send throws. For Apple put only `content-available` in `aps`, with your own keys beside it:
+
+```json
+{ "aps": { "content-available": 1 }, "refresh": "orders" }
+```
+
+It may arrive late or never. Apple asks for two or three an hour at most, keeps only the
+newest one that waits and does not wake an app that was closed by force. Google holds it back
+while the phone sleeps.
 
 ## Push to a browser
 
@@ -340,7 +355,7 @@ The outcomes are those of [`IPushSender`](doc:sending-push#act-on-the-outcome), 
 | `Asleep` | The phone is marked dead. It wakes when its target is replaced. |
 | `Gone` | The package marked the phone dead, if its target is still the one tried. |
 | `Rejected` | Nothing is marked. Check the environment, or `AllowedHosts` for a browser. |
-| `Stopped` | The phone changed to another platform during the send: `platform_changed`. |
+| `Stopped` | `Content` answered `null`: `no_content`. Or the phone changed to another platform during the send: `platform_changed`. |
 | `Failed` | As above, or `target_unreadable`, when the stored target does not open, or `key_unavailable`, when the keys cannot be read. |
 
 Anyone can try handles on a route of yours. Limit there what a caller may try.
@@ -390,6 +405,69 @@ your app use `id` as the tag of what it shows.
 The limits below count for notifications too. By default a handle takes 10 pushes in an
 hour and 40 in a day: raise `HandleLimits` if your people get more, or the rest waits and
 is dropped after `PushMaxAge`.
+
+### Take a notification off the phone
+
+When a notification is withdrawn, or its person removes it, the phone gets a second push that
+shows nothing. The [notifications](doc:notifications#take-a-push-off-the-devices) guide says
+when, and what can keep it from working. It is a
+[background push](doc:sending-push#background-pushes) with these keys, and never `title` or
+`body`:
+
+```json
+{ "aps": { "content-available": 1 }, "remove": "<id>", "type": "shop.order.ready" }
+```
+
+Google gets `remove` and `type` as data. `remove` is the `id` of the push to clear. Removals do
+not count against the limits below: there is at most one for each push that was sent.
+
+On an iPhone, the app needs the background mode for remote notifications:
+
+```swift
+// Signing & Capabilities: Background Modes, Remote notifications.
+func application(
+    _ application: UIApplication,
+    didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+) async -> UIBackgroundFetchResult {
+    guard let id = userInfo["remove"] as? String else { return .noData }
+    let center = UNUserNotificationCenter.current()
+    let shown = await center.deliveredNotifications()
+        .filter { $0.request.content.userInfo["id"] as? String == id }
+    center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier))
+    return .newData
+}
+```
+
+The identifier of a push is its `apns-collapse-id`, which is the id without dashes. The code
+looks for the `id` in the payload, so it also finds a notification the app added itself.
+
+On Android, show each push with its id as the tag, and cancel by the same tag:
+
+```kotlin
+override fun onMessageReceived(message: RemoteMessage) {
+    val shown = NotificationManagerCompat.from(this)
+    message.data["remove"]?.let { shown.cancel(it, 0); return }
+    val id = message.data["id"] ?: return
+    shown.notify(id, 0, build(message.data))
+}
+```
+
+An app without the line with `remove` would show a notification with no text. Update the app
+first, or turn the removal off with `PushRemovalWindow`.
+
+A browser gets no such push. The service worker above uses the id as the `tag`, so an open page
+can close what left the inbox:
+
+```js
+// After each read of the inbox: gone has the ids that are no longer in it.
+const worker = await navigator.serviceWorker.ready;
+for (const id of gone) {
+  for (const shown of await worker.getNotifications({ tag: id })) shown.close();
+}
+```
+
+In the app too, do the same each time it opens. It is what clears a notification whose removal
+never arrived.
 
 ### Limits
 
