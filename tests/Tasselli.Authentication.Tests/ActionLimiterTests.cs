@@ -873,6 +873,36 @@ public sealed class ActionLimiterTests
         }
     }
 
+    [Fact]
+    public async Task ACommittedLimitCountsAnActionThatFailsLater()
+    {
+        await using var f = new PrimitivesFixture(false);
+        await f.InitializeAsync();
+        var services = new ServiceCollection();
+        services.AddSingleton<IDbContextFactory<PrimitivesContext>>(f);
+        services.AddTasselliActionLimiter<PrimitivesContext>(options =>
+            options.PartitionKey = Options.PartitionKey
+        );
+        services.AddTasselliCommittedActionLimiter<PrimitivesContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+        ICommittedActionLimiter limiter =
+            scope.ServiceProvider.GetRequiredService<ICommittedActionLimiter>();
+        ActionLimitKey key = new("coupon", "p", TimeSpan.FromHours(1), 1);
+
+        // No transaction of the caller: nothing it does takes this back.
+        Assert.True((await limiter.TryAcquireAsync([key], Start)).IsSuccess);
+        Assert.Equal(1, await CountAsync(f, key, Start));
+        Assert.Equal(
+            ActionLimits.ErrorCode,
+            (await limiter.TryAcquireAsync([key], Start)).Error.Code
+        );
+
+        await limiter.ReleaseAsync([key], Start);
+
+        Assert.Equal(0, await CountAsync(f, key, Start));
+    }
+
     private static async Task ConcurrentAsync(bool postgres)
     {
         await using var f = new PrimitivesFixture(postgres);

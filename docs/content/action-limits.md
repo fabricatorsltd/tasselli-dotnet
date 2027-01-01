@@ -91,6 +91,33 @@ then a rollback also removes the acquisition.
   ordering covers the keys of one call; two calls in one transaction can still
   deadlock against two calls in the opposite order.
 
+## Count attempts that fail
+
+For attempts that must count even when they fail, such as a guessed coupon code, let the
+limiter commit by itself:
+
+```csharp
+services.AddTasselliCommittedActionLimiter<AppDbContext>();
+```
+
+It needs an `IDbContextFactory<AppDbContext>` and the partition key of
+`AddTasselliActionLimiter`. `ICommittedActionLimiter.TryAcquireAsync` opens its own context
+and transaction and commits before it returns, so call it before you open a transaction of
+your own. Keys, errors and the `action_limits` table are the same.
+
+```csharp
+DateTimeOffset now = clock.GetUtcNow();
+ActionLimitKey[] keys = [new("coupon.user", userId, TimeSpan.FromHours(1), 10)];
+Result limit = await limiter.TryAcquireAsync(keys, now, cancellationToken);
+if (limit.IsFailure)
+{
+    return limit.ToApiResult();
+}
+```
+
+To count only wrong codes, give the attempt of a right one back with
+`ReleaseAsync(keys, now, cancellationToken)`, with the same instant.
+
 ## Locking and deadlocks
 
 Each key's row is locked with a conditional `ExecuteUpdate`, then read. When

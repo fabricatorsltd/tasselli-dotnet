@@ -32,6 +32,28 @@ public interface IActionLimiter
     );
 }
 
+/// <summary>
+/// The same limits as IActionLimiter, each call in its own transaction,
+/// committed before the caller continues. An action that fails later still
+/// counts, unless the caller releases it.
+/// </summary>
+public interface ICommittedActionLimiter
+{
+    /// <summary>All keys or none; a full key fails with a RetryAfterError.</summary>
+    Task<Result> TryAcquireAsync(
+        IReadOnlyList<ActionLimitKey> keys,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Removes one acquisition made at acquiredAt from each key, in its own committed transaction; a key without one is unchanged.</summary>
+    Task ReleaseAsync(
+        IReadOnlyList<ActionLimitKey> keys,
+        DateTimeOffset acquiredAt,
+        CancellationToken cancellationToken = default
+    );
+}
+
 public static partial class ActionLimits
 {
     public const string ErrorCode = "ActionLimit.Exceeded";

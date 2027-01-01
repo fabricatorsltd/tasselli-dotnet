@@ -16,7 +16,7 @@ namespace Tasselli.Authentication.EntityFrameworkCore;
 public sealed class EfAuthenticationAttemptLimiter<TContext>(
     IDbContextFactory<TContext> factory,
     ActionLimiterOptions options
-) : IAuthenticationAttemptLimiter, IParallelRelease
+) : IAuthenticationAttemptLimiter, ICommittedActionLimiter, IParallelRelease
     where TContext : DbContext
 {
     // Set by the acquisition a release gives back.

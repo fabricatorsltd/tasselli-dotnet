@@ -539,4 +539,25 @@ public static class ActionLimiterRegistration
         );
         return services;
     }
+
+    /// <summary>
+    /// Registers ICommittedActionLimiter on the IDbContextFactory of
+    /// TContext. AddTasselliActionLimiter gives it the partition key.
+    /// </summary>
+    public static IServiceCollection AddTasselliCommittedActionLimiter<TContext>(
+        this IServiceCollection services
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddScoped<ICommittedActionLimiter>(
+            provider => new EfAuthenticationAttemptLimiter<TContext>(
+                provider.GetRequiredService<IDbContextFactory<TContext>>(),
+                provider
+                    .GetRequiredService<IOptions<ActionLimiterOptions>>()
+                    .Value
+            )
+        );
+        return services;
+    }
 }

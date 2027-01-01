@@ -5133,5 +5133,7 @@
   "Maps the page and the route it sends through. Outside the Development environment it maps nothing. Both answer only a browser on the same computer, because anyone who reaches them can send a push.": "Aggiunge la pagina e la rotta con cui invia. Fuori dall'ambiente Development non aggiunge nulla. Tutte e due rispondono solo a un browser sullo stesso computer, perché chi le raggiunge può mandare una push.",
   "The routes of the host.": "Le rotte dell'host.",
   "Where the page is.": "Dove si trova la pagina.",
-  "The same routes.": "Le stesse rotte."
+  "The same routes.": "Le stesse rotte.",
+  "The same limits as IActionLimiter, each call in its own transaction, committed before the caller continues. An action that fails later still counts, unless the caller releases it.": "Gli stessi limiti di IActionLimiter, con ogni chiamata in una transazione propria, confermata prima che il chiamante continui. Un'azione che fallisce dopo conta comunque, a meno che il chiamante non la restituisca.",
+  "Registers ICommittedActionLimiter on the IDbContextFactory of TContext. AddTasselliActionLimiter gives it the partition key.": "Registra ICommittedActionLimiter sull'IDbContextFactory di TContext. AddTasselliActionLimiter gli fornisce la chiave di partizione."
 }

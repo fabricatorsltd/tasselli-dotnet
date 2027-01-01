@@ -17,6 +17,9 @@
   `IPushHandleSender`), sending limits in memory or an `IPushLimiter` of the host, and
   `AddTasselliPushPhoneSweep<TContext>` for silent and dead phones. A host that uses it
   calls `ApplyTasselliPushPhones` and generates a migration.
+- `AddTasselliCommittedActionLimiter<TContext>` registers `ICommittedActionLimiter`, the
+  limits of `IActionLimiter` committed in a transaction of their own, for attempts that
+  count even when the action fails.
 - `AddTasselliCache` takes a rule on the key and the type of a value: only what the rule
   names goes to the distributed cache, the rest stays in the memory of the instance, and a
   change still tells the others. Nothing changes without a rule.

@@ -98,6 +98,33 @@ tua tabella: in quel caso un rollback rimuove anche l'acquisizione.
   nella stessa transazione possono comunque andare in deadlock con due chiamate
   in ordine opposto.
 
+## Contare i tentativi falliti
+
+Per i tentativi che devono contare anche quando falliscono, come un codice coupon tirato a
+indovinare, lascia che il limiter confermi da solo:
+
+```csharp
+services.AddTasselliCommittedActionLimiter<AppDbContext>();
+```
+
+Richiede un `IDbContextFactory<AppDbContext>` e la chiave di partizione di
+`AddTasselliActionLimiter`. `ICommittedActionLimiter.TryAcquireAsync` apre un contesto e una
+transazione propri e conferma prima di restituire il risultato, quindi chiamalo prima di
+aprire una tua transazione. Chiavi, errori e tabella `action_limits` sono gli stessi.
+
+```csharp
+DateTimeOffset now = clock.GetUtcNow();
+ActionLimitKey[] keys = [new("coupon.user", userId, TimeSpan.FromHours(1), 10)];
+Result limit = await limiter.TryAcquireAsync(keys, now, cancellationToken);
+if (limit.IsFailure)
+{
+    return limit.ToApiResult();
+}
+```
+
+Per contare solo i codici sbagliati, restituisci il tentativo di un codice giusto con
+`ReleaseAsync(keys, now, cancellationToken)`, con lo stesso istante.
+
 ## Lock e deadlock
 
 La riga di ogni chiave viene bloccata con un `ExecuteUpdate` condizionale e poi
