@@ -9,7 +9,7 @@ using Tasselli.Application.Notifications;
 
 namespace Tasselli.Push.EntityFrameworkCore;
 
-/// <summary>Connects the notifications of Tasselli to the phones behind handles.</summary>
+/// <summary>Connects the notifications of Tasselli to the phones and browsers behind handles.</summary>
 public static class PushNotificationRegistration
 {
     /// <summary>
@@ -62,9 +62,9 @@ internal sealed class PushNotificationSender(IPushHandleSender handles)
                         // off and drops the messages of the others, so there the
                         // app replaces by the id in the data.
                         CollapseId =
-                            phone.Platform == PushPlatform.Apple
-                                ? push.CollapseId
-                                : null,
+                            phone.Platform == PushPlatform.Google
+                                ? null
+                                : push.CollapseId,
                     },
             },
             cancellationToken
@@ -90,11 +90,9 @@ internal sealed class PushNotificationSender(IPushHandleSender handles)
         };
 }
 
-// The JSON of a push within what Apple and Google take.
+// The JSON of a push within what each platform takes.
 internal static class PushNotificationPayload
 {
-    public const int MaximumBytes = 4096;
-
     private const string Cut = "...";
 
     // The default encoder writes every letter that is not ASCII as six bytes.
@@ -103,19 +101,28 @@ internal static class PushNotificationPayload
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    public static int MaximumBytes(PushPlatform platform) =>
+        platform switch
+        {
+            PushPlatform.Apple or PushPlatform.Google => 4096,
+            // One record of 4096 bytes, less what the encryption adds.
+            PushPlatform.Web => 3993,
+            _ => throw new ArgumentOutOfRangeException(nameof(platform)),
+        };
+
     // The text is cut first. A link is whole or left out: half of one leads
     // nowhere. The title, at most 160 characters, always fits after that, and
     // so does the id.
     public static string Build(InboxPush push, PushPlatform platform)
     {
         string? link = push.Link;
-        if (!Fits(Write(push, platform, null, link)))
+        if (!Fits(Write(push, platform, null, link), platform))
         {
             link = null;
         }
         string? text = string.IsNullOrEmpty(push.Text) ? null : push.Text;
         string whole = Write(push, platform, text, link);
-        if (text is null || Fits(whole))
+        if (text is null || Fits(whole, platform))
         {
             return whole;
         }
@@ -125,7 +132,8 @@ internal static class PushNotificationPayload
         while (low < high)
         {
             int middle = (low + high + 1) / 2;
-            if (Fits(Write(push, platform, text[..starts[middle]] + Cut, link)))
+            string cut = text[..starts[middle]] + Cut;
+            if (Fits(Write(push, platform, cut, link), platform))
             {
                 low = middle;
             }
@@ -142,8 +150,8 @@ internal static class PushNotificationPayload
         );
     }
 
-    private static bool Fits(string payload) =>
-        Encoding.UTF8.GetByteCount(payload) <= MaximumBytes;
+    private static bool Fits(string payload, PushPlatform platform) =>
+        Encoding.UTF8.GetByteCount(payload) <= MaximumBytes(platform);
 
     private static string Write(
         InboxPush push,
@@ -168,6 +176,7 @@ internal static class PushNotificationPayload
         }
         else
         {
+            // Data, which the app or the service worker shows itself.
             payload["title"] = push.Title;
             if (text is not null)
             {

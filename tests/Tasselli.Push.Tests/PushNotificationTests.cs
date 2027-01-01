@@ -69,6 +69,63 @@ public sealed class PushNotificationTests
         );
     }
 
+    // The names are those the service worker of the guide reads.
+    [Fact]
+    public async Task A_browser_gets_json_it_can_decrypt_and_a_topic()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        using var browser = new Browser();
+        (_, string handle, _) = await host.PhoneAsync(browser.Target);
+
+        InboxPushResult result = await SendAsync(
+            host,
+            handle,
+            sender: Browsers(host)
+        );
+
+        Assert.Equal(new InboxPushResult(InboxPushOutcome.Sent), result);
+        Received sent = Assert.Single(host.Providers.Sends);
+        Assert.Equal(
+            """{"title":"Perché","body":"È pronto","id":"0f8fad5b-d9cb-469f-a165-70867728950e","type":"shop.order.ready","link":"/orders/1"}""",
+            browser.Decrypt(sent.Bytes)
+        );
+        Assert.Equal(Id.ToString("N"), sent.Headers["topic"]);
+        Assert.Equal("1800", sent.Headers["ttl"]);
+    }
+
+    [Fact]
+    public async Task A_browser_gets_as_much_text_as_it_takes()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        using var browser = new Browser();
+        (_, string handle, _) = await host.PhoneAsync(browser.Target);
+
+        InboxPushResult result = await SendAsync(
+            host,
+            handle,
+            push => push with { Text = new string('x', 5000) },
+            Browsers(host)
+        );
+
+        Assert.Equal(InboxPushOutcome.Sent, result.Outcome);
+        string payload = browser.Decrypt(
+            Assert.Single(host.Providers.Sends).Bytes
+        );
+        Assert.Equal(3993, Encoding.UTF8.GetByteCount(payload));
+        using var json = JsonDocument.Parse(payload);
+        Assert.EndsWith(
+            "x...",
+            json.RootElement.GetProperty("body").GetString(),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public void A_platform_nobody_wrote_a_payload_for_is_refused() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            PushNotificationPayload.Build(Push("h"), (PushPlatform)99)
+        );
+
     [Theory]
     [InlineData(400, "BadDeviceToken", InboxPushOutcome.Refused)]
     [InlineData(429, "TooManyRequests", InboxPushOutcome.Retry)]
@@ -180,7 +237,7 @@ public sealed class PushNotificationTests
             Assert.InRange(
                 Encoding.UTF8.GetByteCount(payload),
                 1,
-                PushNotificationPayload.MaximumBytes
+                PushNotificationPayload.MaximumBytes(platform)
             );
             using var json = JsonDocument.Parse(payload);
             JsonElement root = json.RootElement;
@@ -213,7 +270,7 @@ public sealed class PushNotificationTests
                 rest
             );
             Assert.InRange(
-                PushNotificationPayload.MaximumBytes
+                PushNotificationPayload.MaximumBytes(platform)
                     - Encoding.UTF8.GetByteCount(payload),
                 0,
                 // As it is written, escaped where JSON or the encoder wants it.
@@ -287,14 +344,24 @@ public sealed class PushNotificationTests
             Link = "/orders/1",
         };
 
+    // A process whose app also has a web part.
+    private static IPushHandleSender Browsers(PhoneHost host) =>
+        host.Build(extra: services =>
+                services.Configure<PushOptions>(options =>
+                    WebApp.Add(host.Providers, options)
+                )
+            )
+            .GetRequiredService<IPushHandleSender>();
+
     private static async Task<InboxPushResult> SendAsync(
         PhoneHost host,
         string handle,
-        Func<InboxPush, InboxPush>? change = null
+        Func<InboxPush, InboxPush>? change = null,
+        IPushHandleSender? sender = null
     )
     {
         var services = new ServiceCollection();
-        services.AddSingleton(host.Sender);
+        services.AddSingleton(sender ?? host.Sender);
         services.AddTasselliPushNotifications();
         await using ServiceProvider provider = services.BuildServiceProvider();
         InboxPush push = Push(handle) with
