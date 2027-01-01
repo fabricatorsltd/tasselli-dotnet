@@ -2512,7 +2512,7 @@
   "Marks the challenge verified with one conditional update (open, unexpired, attempts left) and writes Authentication.ActionConfirmed; null when the challenge changed meanwhile.",
   "One channel's delivery of a notification, claimed by the dispatcher.",
   "One digest mail of a subject in a scope for one period.",
-  "One notification a subject has read.",
+  "One notification a subject has read, or has removed from its inbox.",
   "One notification. AudienceKey is the subject key for a Subject audience and the group key for a Group; ActorKey is the author's subject key. Params is the publication's raw JSON text.",
   "One page, newest first; limit is 1 to 50 and after is the previous page's NextAfter.",
   "One subject of a mail delivery; Id is the mail deduplication key.",
@@ -5097,7 +5097,7 @@
   "Where the page is.",
   "The same routes.",
   "The same limits as IActionLimiter, each call in its own transaction, committed before the caller continues. An action that fails later still counts, unless the caller releases it.",
-  "Registers ICommittedActionLimiter on the IDbContextFactory of TContext. AddTasselliActionLimiter gives it the partition key.",
+  "Registers ICommittedActionLimiter on the IDbContextFactory of TContext. AddTasselliActionLimiter gives it the partition key; start fails without it.",
   "A push to each device of the person, for the types that allow it.",
   "The setting of the push, null for a type that does not allow it.",
   "True when a push shows the title and leaves the text out.",
@@ -5106,7 +5106,7 @@
   "A push shows these fixed texts, one for each locale, and nothing of the notification. The default locale is required; an empty Text shows the title alone. The dispatcher checks the locales at start.",
   "Adds the table of the push, notification_pushes, which the dispatcher needs when a type allows InboxChannel.Push. Call it beside ApplyTasselliNotifications in every database that holds notifications, and generate the migration.",
   "A push older than this is dropped, not sent; 1 minute to 1 day, default 1 hour. It also ends with the notification.",
-  "How long one push may take, the question to IInboxPushDevices included; 1 second to half of Lease, default 15 seconds.",
+  "How long one push may take, the question to IInboxPushDevices included, and how long the ports may take for one page of people when the pushes are written; 1 second to half of Lease, default 15 seconds.",
   "Read or turned off before the send, or the device is no longer the person's.",
   "Too old to be of use.",
   "One push of a delivery to one device of a subject, in the table of ApplyTasselliNotificationPush.",
@@ -5144,5 +5144,6 @@
   "The app that published them.",
   "The key they were published with.",
   "The context of the caller, on the database of the scope.",
-  "How many it withdraws."
+  "How many it withdraws.",
+  "The ReadUtcTicks of a notification the subject removed: no read has this instant."
 ]

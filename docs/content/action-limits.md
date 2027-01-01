@@ -101,7 +101,7 @@ services.AddTasselliCommittedActionLimiter<AppDbContext>();
 ```
 
 It needs an `IDbContextFactory<AppDbContext>` and the partition key of
-`AddTasselliActionLimiter`. `ICommittedActionLimiter.TryAcquireAsync` opens its own context
+`AddTasselliActionLimiter`; start fails without the key. `ICommittedActionLimiter.TryAcquireAsync` opens its own context
 and transaction and commits before it returns, so call it before you open a transaction of
 your own. Keys, errors and the `action_limits` table are the same.
 

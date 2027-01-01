@@ -29,7 +29,7 @@ Cinque termini reggono il resto di questa guida.
 | Tipo | Una chiave registrata come `helpdesk.ticket.assigned`, con una categoria, i valori predefiniti dei canali e le chiavi di catalogo di titolo e testo, a meno che [li porti ogni pubblicazione](doc:notifications#texts-in-the-publication) |
 | App publisher | Il chiamante che pubblica, a cui sono concessi i prefissi di tipo che può usare |
 | Pubblico | Un soggetto, oppure un gruppo che il tuo prodotto espande in soggetti |
-| Canale | In-app (l'inbox e l'avviso in tempo reale) posta (immediata o digest) o [push](doc:notifications#push) su ogni telefono o browser |
+| Canale | In-app (l'inbox e l'avviso in tempo reale), posta (immediata o digest) o [push](doc:notifications#push) su ogni telefono o browser |
 
 Una pubblicazione viene scritta nella transazione del chiamante: la notifica, i
 suoi testi nei locale dei destinatari e una consegna in attesa per ogni canale
@@ -366,9 +366,11 @@ l'ordine delle conferme: una pubblicazione confermata dopo che il ritiro ha lett
 non viene ritirata.
 
 La chiamata carica nel tuo contesto le notifiche della chiave, quindi una chiave indichi una
-cosa sola, non un intero cliente. Se la cancellazione di un soggetto o la conservazione ne
-elimina una tra la chiamata e il tuo salvataggio, il salvataggio lancia
-`DbUpdateConcurrencyException`: esegui di nuovo la transazione. La colonna contiene un hash
+cosa sola, non un intero cliente. Se la cancellazione di un soggetto ne elimina una tra la
+chiamata e il tuo salvataggio, il salvataggio lancia `DbUpdateConcurrencyException`. Esegui di
+nuovo la transazione su un contesto nuovo, o dopo `db.ChangeTracker.Clear()`: il vecchio
+contesto contiene ancora la riga eliminata. La conservazione non interferisce, perché con la
+colonna aspetta un'ora dopo la scadenza di una notifica. La colonna contiene un hash
 di scope, app e chiave. Senza la chiamata al modello, una pubblicazione con una chiave e
 `WithdrawAsync` lanciano `InvalidOperationException`.
 
@@ -919,15 +921,24 @@ pubblicazione, quindi tieni fuori segreti e nomi.
 **Come viene mandata.** Il dispatcher legge il pubblico a pagine, come per la posta,
 e scrive una riga per ogni dispositivo in `notification_pushes`. Ogni riga ha il suo
 stato, quindi un nuovo tentativo dopo che un dispositivo è fallito non raggiunge di
-nuovo gli altri. L'invio gira separato da realtime e posta: un provider lento non li
+nuovo gli altri. La scrittura delle righe e l'invio girano separati da realtime, posta,
+digest e conservazione: un archivio dei dispositivi o un provider bloccato non li
 trattiene.
 
 - Prima di ogni invio, nuovi tentativi compresi, il dispatcher salta una notifica già
   letta, rimossa o [ritirata](doc:notifications#withdraw-notifications), una persona che ha
   spento la push, un dispositivo che `FindAsync` non restituisce più e una persona che non
   può più vedere la notifica. Chiede `IInboxAccess.VisibleToAsync` una volta per ogni
-  notifica di un blocco, entro `PushTimeout`. Se fallisce non parte nulla, e la push si
+  notifica delle push che prende insieme, entro `PushTimeout`. Se fallisce non parte nulla, e la push si
   ritenta come dopo un `Retry`.
+- Di un database partono insieme al massimo 20 push per nodo, e un'altra inizia quando una
+  finisce. 5 di questi posti sono per le push più nuove mai tentate, così una nuova non
+  aspetta dietro a molte bloccate. C'è un limite: Tasselli non sa a quale provider appartiene
+  un dispositivo, quindi se le push nuove per un provider bloccato arrivano più in fretta di
+  quanto scadano, possono riempire anche quei 5 posti e rallentare le altre. Un `PushTimeout`
+  più breve libera prima i posti.
+- Quando si scrivono le righe, le tue porte hanno un solo `PushTimeout` per ogni pagina di
+  al massimo 200 persone. Una pagina che dura di più si ritenta dopo `Lease`.
 - La tabella tiene lo SHA-256 della stringa del dispositivo, non la stringa. Quindi
   `FindAsync` deve rispondere sempre con lo stesso testo per lo stesso dispositivo.
 - `Retry` e un invio che lancia o supera `PushTimeout` si ritentano dopo 15 secondi,
@@ -973,8 +984,9 @@ ricevono il testo memorizzato e quelli inglesi quello incluso.
 ### Conservazione
 
 Ogni database esegue la pulizia ogni `MaintenanceInterval`, a blocchi di
-`PurgeBatchSize`: le notifiche scadute, e quelle ritirate un'ora dopo la fine
-dell'ultima consegna, con testi, menzioni, letture, consegne
+`PurgeBatchSize`: le notifiche scadute (un'ora dopo quando la
+[chiave di ritiro](doc:notifications#withdraw-notifications) è mappata), e quelle ritirate
+un'ora dopo la fine dell'ultima consegna, con testi, menzioni, letture, consegne
 e righe dei destinatari; le consegne realtime un giorno dopo la fine; le
 push un giorno dopo la scadenza; i
 digest conclusi dopo 30 giorni; i target di disiscrizione scaduti; e, una volta al
@@ -1589,7 +1601,7 @@ L'host si ferma all'avvio quando un'opzione è fuori intervallo.
 | `RealtimeBacklog` | 5 minuti | da 1 secondo a 1 giorno |
 | `PublishTimeout` | 2 secondi | da 100 ms a 30 secondi per invio realtime |
 | `PushMaxAge` | 1 ora | da 1 minuto a 1 giorno; una push più tardi viene scartata |
-| `PushTimeout` | 15 secondi | da 1 secondo a metà di `Lease`, per push |
+| `PushTimeout` | 15 secondi | da 1 secondo a metà di `Lease`, per push e per pagina di persone |
 | `Parallelism` | 4 | da 1 a 256 database alla volta, contati a parte per le push |
 | `PollInterval` | 1 secondo | almeno 10 ms; l'intervallo dopo lavoro o un segnale |
 | `IdleInterval` | 30 secondi | da `PollInterval` a 1 giorno, il tetto del raddoppio a vuoto |
@@ -1654,7 +1666,7 @@ identificativo né un valore; i log portano solo tipi di errore e codici.
 | `tasselli.notifications.push.errors` | Eccezioni e timeout: un passaggio, un singolo invio o un `ForgetAsync` | tipo di errore |
 | `tasselli.notifications.push.leases_lost` | Espansioni e invii che hanno perso il lease | |
 | `tasselli.notifications.push.recipient_caps` | Espansioni che hanno raggiunto `MaxGroupRecipients` | |
-| `tasselli.notifications.withdrawn` | Notifiche ritirate, contate quando il ritiro è confermato | |
+| `tasselli.notifications.withdrawn` | Notifiche ritirate, contate quando il ritiro è confermato; una che due chiamate ritirano nello stesso momento può contare due volte | |
 | `tasselli.notifications.purged` | Notifiche scadute eliminate dalla rimozione periodica (tag `table=notifications`) | |
 | `tasselli.notifications.security.failed` | Avvisi di sicurezza falliti o che hanno esaurito il loro budget | tipo, tipo di errore |
 | `tasselli.notifications.unsubscribes` | Richieste con un clic | esito: `Applied`, `Unchanged`, `Superseded`, `Refused` |

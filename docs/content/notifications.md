@@ -28,7 +28,7 @@ Five terms carry the rest of this guide.
 | Type | A registered key such as `helpdesk.ticket.assigned`, with a category, channel defaults and the catalog keys of its title and text, unless [each publication carries them](doc:notifications#texts-in-the-publication) |
 | Publisher app | The caller that publishes, granted the type prefixes it may use |
 | Audience | One subject, or one group that your product expands into subjects |
-| Channel | In-app (the inbox and the realtime nudge) mail (immediate or digest), or [push](doc:notifications#push) to each phone or browser |
+| Channel | In-app (the inbox and the realtime nudge), mail (immediate or digest), or [push](doc:notifications#push) to each phone or browser |
 
 A publication is written in the caller's transaction: the notification, its
 texts in the locales of the recipients and one pending delivery per channel the
@@ -347,9 +347,11 @@ answers `Duplicate = true`, and is not repeated later. The commits decide betwee
 a publication that commits after the withdrawal read the rows is not withdrawn.
 
 The call loads the notifications of the key into your context, so keep a key to one thing,
-not to a whole customer. If the erasure or the retention deletes one of them between the
-call and your save, the save throws `DbUpdateConcurrencyException`: run your transaction
-again. The column holds a hash of scope, app and key. Without the model call, a publication
+not to a whole customer. If the erasure of a person deletes one of them between the call
+and your save, the save throws `DbUpdateConcurrencyException`. Run your transaction again on a
+new context, or after `db.ChangeTracker.Clear()`: the old context still holds the deleted row.
+The retention does not get in the way, because with the column it waits an hour after a
+notification expires. The column holds a hash of scope, app and key. Without the model call, a publication
 with a key and `WithdrawAsync` throw `InvalidOperationException`.
 
 ### Texts
@@ -862,15 +864,24 @@ publication, so keep secrets and names out of it.
 
 **How it is sent.** The dispatcher reads the audience in pages, as for mail, and
 writes one row for each device in `notification_pushes`. Each row has its own
-state, so a retry after one device failed does not reach the others again. Sending
-runs apart from realtime and mail: a slow provider does not hold them.
+state, so a retry after one device failed does not reach the others again. Writing
+the rows and sending run apart from realtime, mail, digests and retention: a device
+store or a provider that hangs does not hold them.
 
 - Before each send, retries included, the dispatcher skips a notification that was read,
   removed or [withdrawn](doc:notifications#withdraw-notifications), a person who turned
   push off, a device that `FindAsync` no longer answers and a person who may no longer see
-  the notification. It asks `IInboxAccess.VisibleToAsync` once for each notification of a
-  batch, within `PushTimeout`. When that fails, nothing is sent, and the push is tried
+  the notification. It asks `IInboxAccess.VisibleToAsync` once for each notification of the
+  pushes it takes together, within `PushTimeout`. When that fails, nothing is sent, and the push is tried
   again as after a `Retry`.
+- At most 20 pushes of a database run at the same time on a node, and another one starts
+  when one ends. 5 of these places are for the newest pushes that were never tried, so a new
+  one does not wait behind many that hang. There is a limit: Tasselli does not know which
+  provider a device belongs to, so when new pushes for one that hangs keep coming faster than
+  they time out, they can fill those 5 places too, and the others are slowed down. A shorter
+  `PushTimeout` frees the places sooner.
+- When the rows are written, your ports have one `PushTimeout` for each page of up to 200
+  people. A page that takes longer is tried again after `Lease`.
 - The table holds the SHA-256 of the device string, not the string. So `FindAsync`
   must always answer the same text for the same device.
 - `Retry` and a send that throws or passes `PushTimeout` are tried again after 15
@@ -914,8 +925,9 @@ the packaged one. `ReplaceChanged` puts the packaged rows back over edits.
 ### Retention
 
 Each database runs the purge every `MaintenanceInterval`, in batches of
-`PurgeBatchSize`: expired notifications, and withdrawn ones an hour after their last
-delivery ended, with their texts, mentions, reads,
+`PurgeBatchSize`: expired notifications (an hour later when the
+[withdrawal key](doc:notifications#withdraw-notifications) is mapped), and withdrawn ones an
+hour after their last delivery ended, with their texts, mentions, reads,
 deliveries and recipient rows; realtime deliveries one day after they ended;
 pushes one day after they expired; finished digests after 30 days; unsubscribe targets once expired; and, once a
 day per database and node, read rows covered by the subject's read-all
@@ -1487,7 +1499,7 @@ The host stops at start when an option is out of range.
 | `RealtimeBacklog` | 5 minutes | 1 second to 1 day |
 | `PublishTimeout` | 2 seconds | 100 ms to 30 seconds per realtime send |
 | `PushMaxAge` | 1 hour | 1 minute to 1 day; a later push is dropped |
-| `PushTimeout` | 15 seconds | 1 second to half of `Lease`, per push |
+| `PushTimeout` | 15 seconds | 1 second to half of `Lease`, per push and per page of people |
 | `Parallelism` | 4 | 1 to 256 databases at a time, for the pushes counted apart |
 | `PollInterval` | 1 second | at least 10 ms; the interval after work or a hint |
 | `IdleInterval` | 30 seconds | `PollInterval` to 1 day, the ceiling of the idle doubling |
@@ -1552,7 +1564,7 @@ identifier or a value; logs carry error types and codes only.
 | `tasselli.notifications.push.errors` | Exceptions and timeouts: a pass, one send, or a `ForgetAsync` | error type |
 | `tasselli.notifications.push.leases_lost` | Fan-outs and sends that lost their lease | |
 | `tasselli.notifications.push.recipient_caps` | Fan-outs that reached `MaxGroupRecipients` | |
-| `tasselli.notifications.withdrawn` | Notifications withdrawn, counted once the withdrawal is committed | |
+| `tasselli.notifications.withdrawn` | Notifications withdrawn, counted once the withdrawal is committed; one that two calls withdraw at the same moment can count twice | |
 | `tasselli.notifications.purged` | Expired notifications deleted by the retention purge (tag `table=notifications`) | |
 | `tasselli.notifications.security.failed` | Security notices that failed or ran out of their budget | type, error type |
 | `tasselli.notifications.unsubscribes` | One-click requests | outcome: `Applied`, `Unchanged`, `Superseded`, `Refused` |

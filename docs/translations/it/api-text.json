@@ -2539,7 +2539,7 @@
   "Marks the challenge verified with one conditional update (open, unexpired, attempts left) and writes Authentication.ActionConfirmed; null when the challenge changed meanwhile.": "Segna la challenge come verificata con un solo aggiornamento condizionale (aperta, non scaduta, con tentativi disponibili) e scrive Authentication.ActionConfirmed; null se nel frattempo la challenge è cambiata.",
   "One channel's delivery of a notification, claimed by the dispatcher.": "La consegna di una notifica su un canale, presa in carico dal dispatcher.",
   "One digest mail of a subject in a scope for one period.": "Una mail di digest di un soggetto in uno scope per un periodo.",
-  "One notification a subject has read.": "Una notifica che un soggetto ha letto.",
+  "One notification a subject has read, or has removed from its inbox.": "Una notifica che un soggetto ha letto, o ha rimosso dalla sua inbox.",
   "One notification. AudienceKey is the subject key for a Subject audience and the group key for a Group; ActorKey is the author's subject key. Params is the publication's raw JSON text.": "Una notifica. AudienceKey è la chiave del soggetto per un pubblico Subject e la chiave del gruppo per un Group; ActorKey è la chiave del soggetto autore. Params è il testo JSON grezzo della pubblicazione.",
   "One page, newest first; limit is 1 to 50 and after is the previous page's NextAfter.": "Una pagina, dalla più recente; limit va da 1 a 50 e after è il NextAfter della pagina precedente.",
   "One subject of a mail delivery; Id is the mail deduplication key.": "Un soggetto di una consegna mail; Id è la chiave di deduplicazione della mail.",
@@ -5135,7 +5135,7 @@
   "Where the page is.": "Dove si trova la pagina.",
   "The same routes.": "Le stesse rotte.",
   "The same limits as IActionLimiter, each call in its own transaction, committed before the caller continues. An action that fails later still counts, unless the caller releases it.": "Gli stessi limiti di IActionLimiter, con ogni chiamata in una transazione propria, confermata prima che il chiamante continui. Un'azione che fallisce dopo conta comunque, a meno che il chiamante non la restituisca.",
-  "Registers ICommittedActionLimiter on the IDbContextFactory of TContext. AddTasselliActionLimiter gives it the partition key.": "Registra ICommittedActionLimiter sull'IDbContextFactory di TContext. AddTasselliActionLimiter gli fornisce la chiave di partizione.",
+  "Registers ICommittedActionLimiter on the IDbContextFactory of TContext. AddTasselliActionLimiter gives it the partition key; start fails without it.": "Registra ICommittedActionLimiter sull'IDbContextFactory di TContext. AddTasselliActionLimiter gli fornisce la chiave di partizione; senza, l'avvio fallisce.",
   "A push to each device of the person, for the types that allow it.": "Una push a ogni dispositivo della persona, per i tipi che la abilitano.",
   "The setting of the push, null for a type that does not allow it.": "L'impostazione della push, null per un tipo che non la abilita.",
   "True when a push shows the title and leaves the text out.": "True quando una push mostra il titolo e lascia fuori il testo.",
@@ -5144,7 +5144,7 @@
   "A push shows these fixed texts, one for each locale, and nothing of the notification. The default locale is required; an empty Text shows the title alone. The dispatcher checks the locales at start.": "Una push mostra questi testi fissi, uno per ogni locale, e nulla della notifica. Il locale predefinito è obbligatorio; un Text vuoto mostra il solo titolo. Il dispatcher controlla i locale all'avvio.",
   "Adds the table of the push, notification_pushes, which the dispatcher needs when a type allows InboxChannel.Push. Call it beside ApplyTasselliNotifications in every database that holds notifications, and generate the migration.": "Aggiunge la tabella della push, notification_pushes, che serve al dispatcher quando un tipo abilita InboxChannel.Push. Chiamalo accanto ad ApplyTasselliNotifications in ogni database che contiene notifiche e genera la migrazione.",
   "A push older than this is dropped, not sent; 1 minute to 1 day, default 1 hour. It also ends with the notification.": "Una push più vecchia viene scartata, non mandata; da 1 minuto a 1 giorno, predefinito 1 ora. Finisce anche con la notifica.",
-  "How long one push may take, the question to IInboxPushDevices included; 1 second to half of Lease, default 15 seconds.": "Quanto può durare una push, compresa la domanda a IInboxPushDevices; da 1 secondo a metà di Lease, predefinito 15 secondi.",
+  "How long one push may take, the question to IInboxPushDevices included, and how long the ports may take for one page of people when the pushes are written; 1 second to half of Lease, default 15 seconds.": "Quanto può durare una push, compresa la domanda a IInboxPushDevices, e quanto possono durare le porte per una pagina di persone quando si scrivono le push; da 1 secondo a metà di Lease, predefinito 15 secondi.",
   "Read or turned off before the send, or the device is no longer the person's.": "Letta o spenta prima dell'invio, oppure il dispositivo non è più della persona.",
   "Too old to be of use.": "Troppo vecchia per servire.",
   "One push of a delivery to one device of a subject, in the table of ApplyTasselliNotificationPush.": "Una push di una consegna a un dispositivo di un soggetto, nella tabella di ApplyTasselliNotificationPush.",
@@ -5182,5 +5182,6 @@
   "The app that published them.": "L'app che le ha pubblicate.",
   "The key they were published with.": "La chiave con cui sono state pubblicate.",
   "The context of the caller, on the database of the scope.": "Il contesto del chiamante, sul database dello scope.",
-  "How many it withdraws.": "Quante ne ritira."
+  "How many it withdraws.": "Quante ne ritira.",
+  "The ReadUtcTicks of a notification the subject removed: no read has this instant.": "Il ReadUtcTicks di una notifica che il soggetto ha rimosso: nessuna lettura ha questo istante."
 }

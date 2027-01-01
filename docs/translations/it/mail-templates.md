@@ -347,7 +347,9 @@ database; una che non risponde costa fino a un quarto di secondo in più. Una ri
 la cui revisione salvata non è il `ComputeRevision()` del suo contenuto non viene
 messa in cache. Se modifichi i sorgenti con il tuo SQL, imposta anche la nuova
 revisione: con quella vecchia, una copia in cache del vecchio testo viene inviata
-fino alla scadenza.
+fino alla scadenza. Con una
+[regola su ciò che lascia il processo](doc:caching#choose-what-leaves-the-process), indica
+`MailTemplateContent` nella regola per condividere i sorgenti.
 
 ```csharp
 builder.Services.AddTasselliMailTemplateStore<AppDbContext>(options =>
