@@ -760,7 +760,7 @@
         "APNs",
         "FCM",
         "Firebase",
-        "VoIP",
+        "call push",
         "notification"
       ]
     },

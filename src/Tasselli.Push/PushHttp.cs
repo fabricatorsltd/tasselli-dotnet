@@ -30,7 +30,10 @@ internal static class PushHttp
             AllowAutoRedirect = false,
             UseCookies = false,
             ActivityHeadersPropagator = null,
+            ConnectTimeout = TimeSpan.FromSeconds(2),
             PooledConnectionLifetime = TimeSpan.FromMinutes(30),
+            // Longer than the ping delay, or an idle connection closes first.
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(10),
             KeepAlivePingDelay = TimeSpan.FromMinutes(1),
             KeepAlivePingTimeout = TimeSpan.FromSeconds(10),
             EnableMultipleHttp2Connections = true,
@@ -67,11 +70,18 @@ internal static class PushHttp
                     attempt.Token
                 )
                 .ConfigureAwait(false);
-            JsonElement body =
-                response.StatusCode != HttpStatusCode.OK || readSuccess
-                    ? await ReadAsync(response, attempt.Token)
-                        .ConfigureAwait(false)
-                    : default;
+            JsonElement body = default;
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                body = await ReadRefusalAsync(response, attempt.Token)
+                    .ConfigureAwait(false);
+            }
+            else if (readSuccess)
+            {
+                // A body that does not arrive is a network error here.
+                body = await ReadAsync(response, attempt.Token)
+                    .ConfigureAwait(false);
+            }
             return new(
                 response.StatusCode,
                 body,
@@ -79,7 +89,8 @@ internal static class PushHttp
                 Failure: null
             );
         }
-        catch (HttpRequestException)
+        catch (Exception error)
+            when (error is HttpRequestException or IOException)
         {
             // Its message can name the address, so it goes no further.
             return new(null, default, null, "network");
@@ -116,26 +127,41 @@ internal static class PushHttp
         CancellationToken cancellationToken
     )
     {
+        await response
+            .Content.LoadIntoBufferAsync(
+                MaximumResponseBytes,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        byte[] bytes = await response
+            .Content.ReadAsByteArrayAsync(cancellationToken)
+            .ConfigureAwait(false);
         try
         {
-            await response
-                .Content.LoadIntoBufferAsync(
-                    MaximumResponseBytes,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-            byte[] bytes = await response
-                .Content.ReadAsByteArrayAsync(cancellationToken)
-                .ConfigureAwait(false);
             using var document = JsonDocument.Parse(bytes);
             return document.RootElement.Clone();
         }
-        // The status still says what happened.
+        catch (JsonException)
+        {
+            return default;
+        }
+    }
+
+    // The status still says what happened.
+    private static async Task<JsonElement> ReadRefusalAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            return await ReadAsync(response, cancellationToken)
+                .ConfigureAwait(false);
+        }
         catch (Exception error)
             when (error
                     is HttpRequestException
                         or IOException
-                        or JsonException
                         or OperationCanceledException
             )
         {

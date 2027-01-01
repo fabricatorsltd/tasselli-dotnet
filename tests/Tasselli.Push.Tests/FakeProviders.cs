@@ -30,6 +30,9 @@ internal sealed record Answer(int? Status, string Body = "")
 
     public string? RetryAfter { get; init; }
 
+    // The connection breaks after the headers and a part of the body.
+    public bool BreaksBody { get; init; }
+
     public static Answer Apple(int status, string reason) =>
         new(status, $$"""{"reason":"{{reason}}"}""");
 
@@ -190,5 +193,10 @@ internal sealed class FakeProviders : IAsyncDisposable
             context.Response.Headers.Location = "/elsewhere";
         }
         await context.Response.WriteAsync(answer.Body);
+        if (answer.BreaksBody)
+        {
+            await context.Response.Body.FlushAsync();
+            context.Abort();
+        }
     }
 }

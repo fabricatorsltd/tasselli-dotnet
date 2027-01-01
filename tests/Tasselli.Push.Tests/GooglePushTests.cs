@@ -304,6 +304,26 @@ public sealed class GooglePushTests
     }
 
     [Fact]
+    public async Task An_access_token_that_arrives_in_part_is_asked_again()
+    {
+        await using PushHost host = await PushHost.StartAsync();
+        host.Providers.OnExchange = number =>
+            Task.FromResult(
+                number == 1
+                    ? new Answer(200, """{"access_token":"ha""")
+                    {
+                        BreaksBody = true,
+                    }
+                    : Answer.Access("access-2")
+            );
+
+        PushResult result = await host.SendAsync(host.Google());
+
+        Assert.Equal(new PushResult(PushOutcome.Sent), result);
+        Assert.Equal(2, host.Providers.Exchanges.Count);
+    }
+
+    [Fact]
     public async Task A_refused_access_token_is_renewed_once()
     {
         await using PushHost host = await PushHost.StartAsync();

@@ -116,7 +116,7 @@ Use `CollapseId`, or let the app ignore what it has already seen.
 
 ## Call pushes
 
-`Kind = PushKind.Call` sends a VoIP push on Apple, to the topic `<bundle id>.voip`. The app
+`Kind = PushKind.Call` sends a call push on Apple, to the topic `<bundle id>.voip`. The app
 must report every such push as a call, or iOS stops delivering them. Allow it for an app
 with `AllowCallPush`; without it the send throws. On Google the kind changes nothing.
 

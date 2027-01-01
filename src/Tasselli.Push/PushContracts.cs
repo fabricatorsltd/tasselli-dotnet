@@ -16,7 +16,7 @@ public enum PushKind
     /// <summary>A notification.</summary>
     Alert,
 
-    /// <summary>A call push (VoIP) on Apple. The app needs AllowCallPush.</summary>
+    /// <summary>A call push on Apple. The app needs AllowCallPush.</summary>
     Call,
 }
 

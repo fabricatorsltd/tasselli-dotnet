@@ -119,7 +119,7 @@ risposta no. Usa `CollapseId`, oppure fai ignorare all'app ciò che ha già vist
 
 ## Push di chiamata
 
-`Kind = PushKind.Call` manda su Apple una push VoIP, al topic `<bundle id>.voip`. L'app deve
+`Kind = PushKind.Call` manda su Apple una push di chiamata, al topic `<bundle id>.voip`. L'app deve
 segnalare ogni push di questo tipo come una chiamata, altrimenti iOS smette di
 consegnarle. Consentilo a un'app con `AllowCallPush`; senza, l'invio lancia un'eccezione.
 Su Google il tipo non cambia nulla.

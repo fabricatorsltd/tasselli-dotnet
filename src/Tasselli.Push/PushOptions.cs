@@ -42,7 +42,7 @@ public sealed class ApplePushOptions
     /// <summary>The key for apps installed by Xcode.</summary>
     public ApplePushKey? Development { get; set; }
 
-    /// <summary>Allows call pushes (VoIP), which the app must report as a call when they arrive. Default false.</summary>
+    /// <summary>Allows call pushes, which the app must report as a call when they arrive. Default false.</summary>
     public bool AllowCallPush { get; set; }
 
     /// <summary>Redacted.</summary>
