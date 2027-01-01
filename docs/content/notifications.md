@@ -878,8 +878,10 @@ store or a provider that hangs does not hold them.
   when one ends. 5 of these places are for the newest pushes that were never tried, so a new
   one does not wait behind many that hang. There is a limit: Tasselli does not know which
   provider a device belongs to, so when new pushes for one that hangs keep coming faster than
-  they time out, they can fill those 5 places too, and the others are slowed down. A shorter
-  `PushTimeout` frees the places sooner.
+  they time out, they can fill those 5 places too, and the others are slowed down. A retry
+  has no such place: it waits behind the older pushes. And every `PushTimeout` the node stops
+  taking pushes of the database until those on their way end, so one that hangs can hold the
+  others for up to about one more `PushTimeout`. A shorter `PushTimeout` reduces all of this.
 - When the rows are written, your ports have one `PushTimeout` for each page of up to 200
   people. A page that takes longer is tried again after `Lease`.
 - The table holds the SHA-256 of the device string, not the string. So `FindAsync`

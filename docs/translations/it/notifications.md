@@ -935,8 +935,11 @@ trattiene.
   finisce. 5 di questi posti sono per le push più nuove mai tentate, così una nuova non
   aspetta dietro a molte bloccate. C'è un limite: Tasselli non sa a quale provider appartiene
   un dispositivo, quindi se le push nuove per un provider bloccato arrivano più in fretta di
-  quanto scadano, possono riempire anche quei 5 posti e rallentare le altre. Un `PushTimeout`
-  più breve libera prima i posti.
+  quanto scadano, possono riempire anche quei 5 posti e rallentare le altre. Un nuovo
+  tentativo non ha un posto riservato: aspetta dietro alle push più vecchie. E a ogni
+  `PushTimeout` il nodo smette di prendere push del database finché quelle in corso non
+  finiscono, quindi una bloccata può trattenere le altre fino a circa un altro `PushTimeout`.
+  Un `PushTimeout` più breve riduce tutto questo.
 - Quando si scrivono le righe, le tue porte hanno un solo `PushTimeout` per ogni pagina di
   al massimo 200 persone. Una pagina che dura di più si ritenta dopo `Lease`.
 - La tabella tiene lo SHA-256 della stringa del dispositivo, non la stringa. Quindi
