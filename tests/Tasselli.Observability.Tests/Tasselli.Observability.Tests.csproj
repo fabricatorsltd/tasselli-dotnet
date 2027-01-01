@@ -36,6 +36,7 @@
     <ProjectReference Include="../../src/Tasselli.Notifications.AspNetCore/Tasselli.Notifications.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Mailing.MicrosoftGraph/Tasselli.Mailing.MicrosoftGraph.csproj" />
     <ProjectReference Include="../../src/Tasselli.Calendars/Tasselli.Calendars.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Push/Tasselli.Push.csproj" />
     <ProjectReference Include="../../src/Tasselli.Tenancy.Catalog.EntityFrameworkCore/Tasselli.Tenancy.Catalog.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Testing/Tasselli.Testing.csproj" />
   </ItemGroup>

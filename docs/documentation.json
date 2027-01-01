@@ -1155,6 +1155,10 @@
       "project": "src/Tasselli.Calendars.Google/Tasselli.Calendars.Google.csproj"
     },
     {
+      "id": "Tasselli.Push",
+      "project": "src/Tasselli.Push/Tasselli.Push.csproj"
+    },
+    {
       "id": "Tasselli.Mailing",
       "project": "src/Tasselli.Mailing/Tasselli.Mailing.csproj"
     },

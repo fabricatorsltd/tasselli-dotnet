@@ -17,6 +17,7 @@ using Tasselli.Observability;
 using Tasselli.Observability.AspNetCore;
 using Tasselli.Observability.EntityFrameworkCore;
 using Tasselli.OpenApi;
+using Tasselli.Push;
 using Tasselli.Realtime.SignalR;
 using Tasselli.Scheduling.Cronos;
 using Tasselli.Templating.Scriban;
@@ -145,6 +146,7 @@ if (new GraphMailOptions { MaximumRequestBytes = 4_000_001 }.IsValid())
     throw new Exception();
 _ = new ServiceCollection().AddTasselliGoogleSystemMail(_ => { });
 _ = new ServiceCollection().AddTasselliConnectedGmail();
+_ = new ServiceCollection().AddTasselliPush(_ => { });
 _ = new ServiceCollection()
     .AddTasselliGraphCalendars()
     .AddTasselliGoogleCalendars()

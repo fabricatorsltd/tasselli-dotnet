@@ -35,6 +35,7 @@
     <Project Path="src/Tasselli.Calendars/Tasselli.Calendars.csproj" />
     <Project Path="src/Tasselli.Calendars.Google/Tasselli.Calendars.Google.csproj" />
     <Project Path="src/Tasselli.Calendars.MicrosoftGraph/Tasselli.Calendars.MicrosoftGraph.csproj" />
+    <Project Path="src/Tasselli.Push/Tasselli.Push.csproj" />
     <Project Path="src/Tasselli.Scheduling.Cronos/Tasselli.Scheduling.Cronos.csproj" />
     <Project Path="src/Tasselli.Mailing.Google/Tasselli.Mailing.Google.csproj" />
     <Project Path="src/Tasselli.Mailing.MailKit/Tasselli.Mailing.MailKit.csproj" />
@@ -80,6 +81,7 @@
     <Project Path="tests/Tasselli.Tenancy.Rows.Tests/Tasselli.Tenancy.Rows.Tests.csproj" />
     <Project Path="tests/Tasselli.Testing.Tests/Tasselli.Testing.Tests.csproj" />
     <Project Path="tests/Tasselli.Tests/Tasselli.Tests.csproj" />
+    <Project Path="tests/Tasselli.Push.Tests/Tasselli.Push.Tests.csproj" />
     <Project Path="tests/Tasselli.Webhooks.Tests/Tasselli.Webhooks.Tests.csproj" />
     <Project Path="tests/Tasselli.Workflows.Tests/Tasselli.Workflows.Tests.csproj" />
   </Folder>
