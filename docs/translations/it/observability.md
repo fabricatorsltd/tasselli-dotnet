@@ -663,8 +663,8 @@ verifica. `tasselli.audit.seal_lag` (istogramma, `s`) è il tempo che passa da
 quando una voce viene registrata a quando viene sigillata; viene registrato solo
 quando una voce è sigillata. I
 fallimenti delle notifiche sono `tasselli.notifications.realtime.failed`,
-`mail.failed`, `mail.errors`, `security.failed`, `digest.failed` e
-`digest.errors`, con il solo tipo di errore come tag.
+`mail.failed`, `mail.errors`, `security.failed`, `digest.failed`,
+`digest.errors`, `push.failed` e `push.errors`, con il solo tipo di errore come tag.
 
 ### Span dei flussi
 
@@ -684,6 +684,8 @@ quando trovano lavoro.
 | `Tasselli.Notifications` | `tasselli.notifications.publish` | `tasselli.notification.trusted`, `.type`, `.duplicate` |
 | | `tasselli.notifications.realtime_delivery` | `tasselli.notifications.claimed`, `.sent` |
 | | `tasselli.notifications.mail_fan_out` | `tasselli.notifications.found` |
+| | `tasselli.notifications.push_fan_out` | `tasselli.notifications.found` |
+| | `tasselli.notifications.push_delivery` | `tasselli.notifications.claimed`, `.sent` |
 | `Tasselli.Realtime` | `tasselli.realtime.connect` | `tasselli.realtime.registration`, `.outcome` |
 | | `tasselli.realtime.session_check` | `tasselli.realtime.outcome` |
 | | `tasselli.realtime.session_end` | `tasselli.realtime.aborted`, `.raised` |

@@ -341,6 +341,42 @@ The outcomes are those of [`IPushSender`](doc:sending-push#act-on-the-outcome), 
 
 Anyone can try handles on a route of yours. Limit there what a caller may try.
 
+### Send the notifications to phones
+
+The [notifications](doc:notifications#push) of Tasselli can reach these phones. Allow push
+on a type, map its table as that guide says, and connect the two:
+
+```csharp
+builder.Services.AddTasselliPushPhones<ShopContext>();
+builder.Services.AddTasselliPushNotifications();
+builder.Services.AddScoped<IInboxPushDevices, ShopPushDevices>();
+```
+
+Your `IInboxPushDevices` keeps the handles of each person: `FindAsync` answers them and
+`ForgetAsync` deletes one. A handle is a secret like a password, so store it encrypted
+or in a place only this code reads. The dispatcher stores only its SHA-256.
+
+Apple gets an alert with title, text and the default sound, and beside `aps` the keys `id`,
+`type` and `link`. Google gets a data message with the strings `title`, `body`, `id`,
+`type` and `link`, which your app shows itself. A payload holds at most 4096 bytes: the
+text is cut between two letters and ends with `...`, and a link that does not fit is left
+out. The id is always there, so the app can read the notification from the inbox.
+
+An Apple phone replaces a repeated push by its `CollapseId`. For Google no collapse key is
+sent, because it keeps only four for a phone that is off and would lose the others: let
+your app use `id` as the tag of what it shows.
+
+| Outcome of the handle | The notification |
+| --- | --- |
+| `Sent` | Sent. |
+| `UnknownHandle` | `ForgetAsync` is called: this handle never works again. |
+| `Gone`, `Asleep`, `Rejected` | This push ends. The handle stays, because it works again when the phone gets a new target. |
+| `Limited`, `Failed`, `Stopped`, `Expired` | Tried again until the push is too old. |
+
+The limits below count for notifications too. By default a handle takes 10 pushes in an
+hour and 40 in a day: raise `HandleLimits` if your people get more, or the rest waits and
+is dropped after `PushMaxAge`.
+
 ### Limits
 
 Each push counts against every limit, or against none when one is reached. `RetryAfter`

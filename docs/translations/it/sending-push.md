@@ -345,6 +345,42 @@ Gli esiti sono quelli di [`IPushSender`](doc:sending-push#act-on-the-outcome), c
 
 Chiunque può provare handle su una tua rotta. Limita lì quello che un chiamante può provare.
 
+### Mandare le notifiche ai telefoni
+
+Le [notifiche](doc:notifications#push) di Tasselli possono arrivare a questi telefoni.
+Abilita la push su un tipo, mappa la sua tabella come dice quella guida e collega i due:
+
+```csharp
+builder.Services.AddTasselliPushPhones<ShopContext>();
+builder.Services.AddTasselliPushNotifications();
+builder.Services.AddScoped<IInboxPushDevices, ShopPushDevices>();
+```
+
+Il tuo `IInboxPushDevices` tiene gli handle di ogni persona: `FindAsync` li restituisce e
+`ForgetAsync` ne elimina uno. Un handle è un segreto come una password, quindi salvalo
+cifrato o dove solo questo codice lo legge. Il dispatcher salva solo il suo SHA-256.
+
+Apple riceve un avviso con titolo, testo e suono predefinito, e accanto ad `aps` le chiavi
+`id`, `type` e `link`. Google riceve un messaggio di dati con le stringhe `title`, `body`,
+`id`, `type` e `link`, che la tua app mostra da sé. Un payload tiene al massimo 4096 byte: il
+testo viene tagliato tra due lettere e finisce con `...`, e un link che non ci sta resta
+fuori. L'id c'è sempre, così l'app può leggere la notifica dall'inbox.
+
+Un telefono Apple sostituisce una push ripetuta grazie al suo `CollapseId`. A Google non si
+manda una chiave di raggruppamento, perché ne tiene solo quattro per un telefono spento e
+perderebbe le altre: la tua app usi `id` come tag di ciò che mostra.
+
+| Esito dell'handle | La notifica |
+| --- | --- |
+| `Sent` | Mandata. |
+| `UnknownHandle` | Viene chiamato `ForgetAsync`: questo handle non funzionerà mai più. |
+| `Gone`, `Asleep`, `Rejected` | Questa push finisce. L'handle resta, perché torna a funzionare quando il telefono ha un nuovo destinatario. |
+| `Limited`, `Failed`, `Stopped`, `Expired` | Si ritenta finché la push non è troppo vecchia. |
+
+I limiti qui sotto valgono anche per le notifiche. Se non dici altro un handle accetta 10
+push in un'ora e 40 in un giorno: alza `HandleLimits` se le persone ne ricevono di più,
+altrimenti le altre aspettano e vengono scartate dopo `PushMaxAge`.
+
 ### Limiti
 
 Ogni push conta su tutti i limiti, oppure su nessuno se uno è raggiunto. `RetryAfter` dice

@@ -611,7 +611,8 @@ entry has waited for its seal, so it grows when the sealer stands still, and
 `tasselli.audit.seal_lag` (histogram, `s`) is the time from an entry being
 recorded to its seal; it is recorded only when an entry is sealed. Notification failures are
 `tasselli.notifications.realtime.failed`, `mail.failed`, `mail.errors`,
-`security.failed`, `digest.failed` and `digest.errors`, tagged with the error
+`security.failed`, `digest.failed`, `digest.errors`, `push.failed` and
+`push.errors`, tagged with the error
 type only.
 
 ### Flow spans
@@ -632,6 +633,8 @@ find work.
 | `Tasselli.Notifications` | `tasselli.notifications.publish` | `tasselli.notification.trusted`, `.type`, `.duplicate` |
 | | `tasselli.notifications.realtime_delivery` | `tasselli.notifications.claimed`, `.sent` |
 | | `tasselli.notifications.mail_fan_out` | `tasselli.notifications.found` |
+| | `tasselli.notifications.push_fan_out` | `tasselli.notifications.found` |
+| | `tasselli.notifications.push_delivery` | `tasselli.notifications.claimed`, `.sent` |
 | `Tasselli.Realtime` | `tasselli.realtime.connect` | `tasselli.realtime.registration`, `.outcome` |
 | | `tasselli.realtime.session_check` | `tasselli.realtime.outcome` |
 | | `tasselli.realtime.session_end` | `tasselli.realtime.aborted`, `.raised` |

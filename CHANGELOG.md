@@ -20,6 +20,13 @@
 - `AddTasselliCommittedActionLimiter<TContext>` registers `ICommittedActionLimiter`, the
   limits of `IActionLimiter` committed in a transaction of their own, for attempts that
   count even when the action fails.
+- A notification type can allow push (`InboxChannel.Push`): the dispatcher sends title,
+  text, link and id to each device of a person, in their language, with retries for each
+  device, and the person can turn it off. The host gives `IInboxPushDevices` and
+  `IInboxPushSender`, calls `ApplyTasselliNotificationPush` and generates a migration;
+  `AddTasselliPushNotifications` is the sender for phones behind handles. `PushTitleOnly`
+  and `PushText` keep private text off a locked screen. Nothing changes for a host where
+  no type allows push.
 - `AddTasselliCache` takes a rule on the key and the type of a value: only what the rule
   names goes to the distributed cache, the rest stays in the memory of the instance, and a
   change still tells the others. Nothing changes without a rule.

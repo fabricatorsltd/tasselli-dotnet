@@ -2,8 +2,8 @@
 
 Notifications give each person an inbox per
 product scope with an unread count, mail that is immediate or collected into a
-digest, a realtime nudge when something new arrives, preferences per type and
-channel, and a one-click unsubscribe in every mail a person can opt out of.
+digest, a realtime nudge when something new arrives, a push to their phones if
+you turn it on, preferences per type and channel, and a one-click unsubscribe in every mail a person can opt out of.
 Tasselli stores and delivers them; your product decides who is notified, what
 the text says and how the inbox looks.
 
@@ -28,7 +28,7 @@ Five terms carry the rest of this guide.
 | Type | A registered key such as `helpdesk.ticket.assigned`, with a category, channel defaults and the catalog keys of its title and text, unless [each publication carries them](doc:notifications#texts-in-the-publication) |
 | Publisher app | The caller that publishes, granted the type prefixes it may use |
 | Audience | One subject, or one group that your product expands into subjects |
-| Channel | In-app (the inbox and the realtime nudge) or mail (immediate or digest) |
+| Channel | In-app (the inbox and the realtime nudge) mail (immediate or digest), or [push](doc:notifications#push) to each phone |
 
 A publication is written in the caller's transaction: the notification, its
 texts in the locales of the recipients and one pending delivery per channel the
@@ -71,7 +71,8 @@ or `@tasselli/sveltekit-bff/unsubscribe-worker` (see
    public origin, map the unsubscribe route and answer its prefix outside your
    web app ([One-click unsubscribe](doc:notifications#one-click-unsubscribe)),
    and serve the mail templates ([Mail templates](doc:notifications#mail-templates)).
-7. Optional: [Security notifications](doc:notifications#security-notifications),
+7. Optional: [Push](doc:notifications#push),
+   [Security notifications](doc:notifications#security-notifications),
    [Per-tenant databases](doc:notifications#per-tenant-databases) and
    [Erasure](doc:notifications#erasure).
 
@@ -101,10 +102,13 @@ services.AddTasselliNotificationTypes(types => types
   key is registered twice or a type is covered by no grant.
 - `Allow` defaults to in-app only. Without `Defaults`, an allowed channel
   starts On (in-app) or Immediate (mail) and a channel the type does not allow
-  is always Off. In-app accepts On and Off; mail accepts Immediate, Daily,
-  Weekly and Off.
-- `Mandatory()` locks the allowed channels: in-app On, mail Immediate, never
-  in a digest. A default that says otherwise is refused.
+  is always Off. In-app and push accept On and Off; mail accepts Immediate,
+  Daily, Weekly and Off.
+- `InboxChannel.Push` starts On where it is allowed; the third argument of
+  `Defaults` says otherwise. What the phone shows is in
+  [Push](doc:notifications#push).
+- `Mandatory()` locks the allowed channels: in-app and push On, mail Immediate,
+  never in a digest. A default that says otherwise is refused.
 - `Sample` gives the parameters the start-time pattern check formats; their
   names are the declared parameters.
 - `PublisherTexts()` in place of `Catalog(...)` registers a type whose
@@ -128,7 +132,8 @@ services.AddTasselliNotificationTypes(types => types
 
 ## Ports
 
-The product implements three ports. Tasselli caches none of their answers.
+The product implements three ports, and two more for
+[push](doc:notifications#push). Tasselli caches none of their answers.
 
 | Port | Answers |
 | --- | --- |
@@ -177,6 +182,9 @@ for example `new NotificationConfiguration("notify", "notifications", row =>
 | `notification_preferences` | Stored settings per subject, scope, type and channel |
 | `notification_digest_settings` | Digest switch, hour and weekday per subject and scope |
 | `notification_unsubscribe_targets` | Targets of unsubscribe tokens; a digest target stores an empty type, so its unique index holds on every provider |
+
+[Push](doc:notifications#push) adds a twelfth table, `notification_pushes`, with a
+call of its own. A host without push does not have it.
 
 Subject columns hold the account key of `AuthenticationRules.SubjectKey`.
 Instants are UTC ticks. The tables run on SQLite and PostgreSQL in tests and on
@@ -464,9 +472,10 @@ In a [staff impersonation](doc:strong-authentication#impersonate-a-user-as-staff
 four writes answer 409 `Impersonation.ActorRefused` with the action
 `tasselli.notifications`; the reads work.
 
-`tone` is `info`, `success`, `warning` or `error`; `channel` is `inApp` or
-`mail`; `setting` is `on` or `off` for `inApp` and `immediate`, `daily`,
-`weekly` or `off` for `mail`. Other spellings and numbers answer 400. A 200
+`tone` is `info`, `success`, `warning` or `error`; `channel` is `inApp`,
+`mail` or `push`; `setting` is `on` or `off` for `inApp` and `push`, and
+`immediate`, `daily`, `weekly` or `off` for `mail`. `channels` also has `push` for
+a type that allows it, and only for such a type. Other spellings and numbers answer 400. A 200
 body is the `value` of the Tasselli result envelope
 (`{ "isSuccess": true, "value": ... }`); a failure is the envelope with
 `error.code` and `traceId`. Answers carry `Cache-Control: no-store`.
@@ -733,6 +742,74 @@ mail per notification. Mandatory types never go to a digest.
 A digest becomes due without a work hint, so it is sent at most
 `IdleInterval` after its instant.
 
+### Push
+
+A type that allows push reaches each phone of a person with the title, the
+text, the link and the id of the notification, in the language of that person.
+Nothing changes for a host where no type allows it.
+
+1. Allow the channel on the types that need it:
+
+```csharp
+.Add("helpdesk.ticket.assigned", t => t
+    .Catalog("helpdesk", "notify.ticket.assigned.title", "notify.ticket.assigned.text")
+    .Allow(InboxChannel.InApp, InboxChannel.Push)
+    .PushTitleOnly())
+```
+
+2. Call `modelBuilder.ApplyTasselliNotificationPush(schema: "notify")` beside
+   `ApplyTasselliNotifications`, in every database that holds notifications, the
+   account database included, and generate the migration.
+3. Register the two ports as services:
+
+| Port | What it does |
+| --- | --- |
+| `IInboxPushDevices` | `FindAsync` answers the devices of up to a page of people in a scope, each as a string of yours; `ForgetAsync` removes one that no longer exists |
+| `IInboxPushSender` | Sends one `InboxPush` to one device and answers `Sent`, `Gone`, `Retry` or `Refused` |
+
+For phones kept by Tasselli the sender is ready: see
+[Send the notifications to phones](doc:sending-push#send-the-notifications-to-phones).
+
+The host does not start when a type allows push and a port or the table is
+missing. A database that does not open at start is logged and not checked.
+
+**What others can read.** A push passes through Apple or Google, and a locked
+phone shows it to whoever holds it. By default it carries the title and the text.
+For a type with private content choose one of these:
+
+- `PushTitleOnly()` leaves the text out.
+- `PushText(...)` shows a fixed text in place of both, such as "You have a new
+  message". Give one `InboxPublicationText` for each locale; the default locale is
+  required.
+
+The id, the type and the link are always in the push. The link is the one of the
+publication, so keep secrets and names out of it.
+
+**How it is sent.** The dispatcher reads the audience in pages, as for mail, and
+writes one row for each device in `notification_pushes`. Each row has its own
+state, so a retry after one phone failed does not reach the others again. Sending
+runs apart from realtime and mail: a slow provider does not hold them.
+
+- Before each send the dispatcher skips a notification that was read, a person who
+  turned push off and a device that `FindAsync` no longer answers. Whether the
+  person may see the notification is checked when the rows are written, not again
+  at each retry.
+- The table holds the SHA-256 of the device string, not the string. So `FindAsync`
+  must always answer the same text for the same device.
+- `Retry` and a send that throws or passes `PushTimeout` are tried again after 15
+  seconds, then after three times as long each time, or after the delay of the
+  answer when it is longer. There are at most 6 attempts.
+- `Gone` calls `ForgetAsync` once. `Refused` ends that push only.
+- A push is dropped `PushMaxAge` after the publication, 1 hour unless you say
+  otherwise, or when the notification expires. The same instant is the
+  `ExpiresAt` of the send.
+
+A push can arrive twice, for example when a process stops between the send and
+its mark. Both carry the same `NotificationId` and `CollapseId`, so the phone or
+your app can replace the first. Pushes are not withdrawn when the person reads the
+notification elsewhere. The [security notifications](doc:notifications#security-notifications)
+of Tasselli are not pushed.
+
 ### Mail templates
 
 `NotificationMailTemplates.Packaged` holds the `tasselli.notification` and
@@ -762,7 +839,7 @@ the packaged one. `ReplaceChanged` puts the packaged rows back over edits.
 Each database runs the purge every `MaintenanceInterval`, in batches of
 `PurgeBatchSize`: expired notifications with their texts, mentions, reads,
 deliveries and recipient rows; realtime deliveries one day after they ended;
-finished digests after 30 days; unsubscribe targets once expired; and, once a
+pushes one day after they expired; finished digests after 30 days; unsubscribe targets once expired; and, once a
 day per database and node, read rows covered by the subject's read-all
 watermark. Mail outbox markers follow `MailOutboxOptions.MarkerRetention`,
 which never purges by default; keep it at least the notification lifetime plus
@@ -1213,7 +1290,7 @@ the subject by its account key:
 | Notifications the subject wrote (`Actor`, or an `ActorKeys` value) or that mention it | Kept: author cleared, each `MailAddresses` value replaced with `erased@erased.invalid` and each `PreviewTexts` value with `[redacted]` in titles and texts (cut to 160 and 1000 characters), parameters set to `{}`, the [trace id](doc:notifications#find-the-notifications-of-a-request) cleared, the subject's mention row deleted; the link stays, since your product controls it |
 | `tasselli:account` notifications whose source key names the subject as the staff member of an impersonation (its account key, or the SHA-256 of one of `ActorKeys`) | Kept and redacted as above; that key in the source key replaced with a random `erased-` token |
 | Delivery address snapshots equal to one of `MailAddresses` | Cleared |
-| Reads, read-all watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets of the subject | Deleted |
+| Reads, read-all watermarks, preferences, digest settings, digests, recipient rows, pushes and unsubscribe targets of the subject | Deleted |
 
 Actor keys are compared without case. Group notifications that do not
 mention the subject are not touched. Mail the
@@ -1238,7 +1315,8 @@ directory before it calls the eraser. A notification published after the
 second pass is removed by a rerun.
 
 After a restore of the database, the [recovery](doc:recovery-after-restore#what-happens-to-your-data)
-ends the notification mail that may already have been sent.
+ends the notification mail that may already have been sent, and every push that
+still waits.
 
 ## Go live
 
@@ -1254,6 +1332,8 @@ Check each item before the first notification reaches a person.
 - With several nodes, the hub has the product's SignalR backplane and a
   distributed `ISessionEndChannel` is registered
   ([Immediate close on revocation](doc:strong-authentication#immediate-close-on-revocation)).
+- When a type allows push, `notification_pushes` is mapped in the same databases,
+  and you chose what a locked phone may show ([Push](doc:notifications#push)).
 - The `mail_outbox_markers` table is mapped in the outbox's context, and
   `MailOutboxOptions.MarkerRetention` covers the notification lifetime plus the
   retry window ([Retention](doc:notifications#retention)).
@@ -1327,7 +1407,9 @@ The host stops at start when an option is out of range.
 | `Lease` | 2 minutes | 30 seconds to 1 hour |
 | `RealtimeBacklog` | 5 minutes | 1 second to 1 day |
 | `PublishTimeout` | 2 seconds | 100 ms to 30 seconds per realtime send |
-| `Parallelism` | 4 | 1 to 256 databases at a time |
+| `PushMaxAge` | 1 hour | 1 minute to 1 day; a later push is dropped |
+| `PushTimeout` | 15 seconds | 1 second to half of `Lease`, per push |
+| `Parallelism` | 4 | 1 to 256 databases at a time, for the pushes counted apart |
 | `PollInterval` | 1 second | at least 10 ms; the interval after work or a hint |
 | `IdleInterval` | 30 seconds | `PollInterval` to 1 day, the ceiling of the idle doubling |
 | `MaintenanceInterval` | 5 minutes | 1 minute to 1 day |
@@ -1380,13 +1462,23 @@ identifier or a value; logs carry error types and codes only.
 | `tasselli.notifications.digest.errors` | Digest sends that threw and will be retried | |
 | `tasselli.notifications.digest.failed` | Digests that ended Failed | |
 | `tasselli.notifications.digest.roll_overs` | Attaches that moved to the next period | `result=immediate` when an item gave up on the digest |
+| `tasselli.notifications.push.sent` | Pushes sent | |
+| `tasselli.notifications.push.skipped` | Pushes not needed any more | reason: `read`, `off`, `device`, `type` |
+| `tasselli.notifications.push.dropped` | Pushes too late to send | stage: `fan_out` (a whole notification), `send` (one device) |
+| `tasselli.notifications.push.gone` | Devices that no longer exist | |
+| `tasselli.notifications.push.refused` | Pushes the sender refused | |
+| `tasselli.notifications.push.retried` | Sends that will be tried again | |
+| `tasselli.notifications.push.failed` | Pushes and fan-outs that ended Failed | error type |
+| `tasselli.notifications.push.errors` | Passes that threw and will be retried | error type |
+| `tasselli.notifications.push.leases_lost` | Fan-outs and sends that lost their lease | |
+| `tasselli.notifications.push.recipient_caps` | Fan-outs that reached `MaxGroupRecipients` | |
 | `tasselli.notifications.purged` | Expired notifications deleted by the retention purge (tag `table=notifications`) | |
 | `tasselli.notifications.security.failed` | Security notices that failed or ran out of their budget | type, error type |
 | `tasselli.notifications.unsubscribes` | One-click requests | outcome: `Applied`, `Unchanged`, `Superseded`, `Refused` |
 | `tasselli.notifications.unsubscribe.refused_bodies` | POSTs refused before the token was read | |
 
 Alert on any rise of `mail.failed`, `digest.failed`, `mail.errors`,
-`digest.errors` and `security.failed`, and on `mail.leases_lost` that keeps
+`digest.errors`, `push.failed`, `push.errors` and `security.failed`, and on `mail.leases_lost` that keeps
 rising. A few `Refused` unsubscribes are normal, since scanners post to the
 URL; a jump after a key rotation means a removed key still signs mail in the
 inbox.

@@ -20,6 +20,13 @@
 - `AddTasselliCommittedActionLimiter<TContext>` registra `ICommittedActionLimiter`, i limiti
   di `IActionLimiter` confermati in una transazione propria, per i tentativi che contano
   anche quando l'azione fallisce.
+- Un tipo di notifica può abilitare la push (`InboxChannel.Push`): il dispatcher manda
+  titolo, testo, link e id a ogni dispositivo di una persona, nella sua lingua, con nuovi
+  tentativi per ogni dispositivo, e la persona può spegnerla. L'host fornisce
+  `IInboxPushDevices` e `IInboxPushSender`, chiama `ApplyTasselliNotificationPush` e genera
+  una migrazione; `AddTasselliPushNotifications` è chi invia ai telefoni dietro handle.
+  `PushTitleOnly` e `PushText` tengono i testi riservati fuori da uno schermo bloccato. Non
+  cambia nulla per un host in cui nessun tipo abilita la push.
 - `AddTasselliCache` accetta una regola su chiave e tipo del valore: solo ciò che la regola
   indica va nella cache distribuita, il resto resta nella memoria dell'istanza, e una
   modifica avvisa comunque le altre. Senza regola non cambia nulla.

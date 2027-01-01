@@ -576,7 +576,7 @@ un'esecuzione ripresa e una dei passi mancanti lo dicono sempre.
 | `passwords` | `replaced`, `removed`, `without password`, `unknown`, `refused by ...` |
 | `api-keys` | `revoked`, `unknown` |
 | `mail` | `held`, `later`; in una copia `ended`, `cleared` |
-| `notifications` | `dropped`, `digests`, `recipients` |
+| `notifications` | `dropped`, `digests`, `recipients`, e `pushes` dove la tabella delle push è mappata |
 | `webhooks` | `disabled`, `ended`, `repeated`, `expired`, `messages`, `unknown`; in una copia `disabled`, `closed`, `ended` |
 | `alerts` | `repeated`; in una copia `ended` |
 | `decoys` | `created`; in una copia `deleted` |
@@ -641,6 +641,7 @@ password casuale ed esegue di nuovo i partecipanti.
 | Posta in scadenza più tardi | Conservata, e inviata alla sua scadenza | Anche posta annullata o superata dopo il punto di ripristino |
 | Posta già conclusa il cui observer doveva ancora essere avvisato | Conservata | L'observer può essere chiamato di nuovo |
 | Posta di notifica e digest in scadenza entro lo stesso istante | Terminati | Non si possono rimandare. La notifica resta nell'inbox |
+| Push di notifica in attesa, qualunque sia il loro istante | Terminate | Non si possono rimandare. La notifica resta nell'inbox |
 | Inbox delle notifiche, avvisi realtime, digest successivi | Conservati | |
 | Consegne webhook | Inviate di nuovo con lo stesso `webhook-id` | I destinatari riconoscono la ripetizione |
 | Sottoscrizioni webhook | Quelle indicate dalla history sono disabilitate; senza history tutte | Vedi [webhook disabilitati](doc:recovery-after-restore#disabled-webhooks) |
