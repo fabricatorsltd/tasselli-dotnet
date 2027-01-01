@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -626,6 +628,95 @@ public sealed class NotificationPushTests
     }
 
     [Fact]
+    public async Task Every_end_of_a_push_is_counted()
+    {
+        using var counts = new Counts();
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a", "gone", "refused", "waits");
+        push.Phones.Add(Subject(2), "read");
+        push.Phones.Answer = (item, _) =>
+            new(
+                item.Device switch
+                {
+                    "gone" => InboxPushOutcome.Gone,
+                    "refused" => InboxPushOutcome.Refused,
+                    "waits" => InboxPushOutcome.Retry,
+                    _ => InboxPushOutcome.Sent,
+                }
+            );
+        await push.PublishAsync(1, "s-1");
+        await push.DrainAsync();
+        InboxPublishResult read = await push.PublishAsync(2, "s-2");
+        await push.Dispatcher.PassAsync(Database, default);
+        await push.Fixture.Inbox.MarkReadAsync(
+            push.Fixture.Access.Reader("bob", "a/1", Subject(2)),
+            "a/1",
+            read.NotificationId
+        );
+        await push.DrainAsync();
+        await push.PublishAsync(2, "s-3");
+        push.Fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await push.DrainAsync();
+
+        Assert.Equal(
+            [
+                "dropped stage=fan_out",
+                "dropped stage=send",
+                "gone",
+                "refused",
+                "retried",
+                "sent",
+                "skipped reason=read",
+            ],
+            counts.Seen.Order(StringComparer.Ordinal)
+        );
+    }
+
+    [Fact]
+    public async Task A_pass_that_fails_marks_its_span()
+    {
+        var flow = new AsyncLocal<bool> { Value = true };
+        var ended = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Tasselli.Notifications",
+            Sample = (ref _) =>
+                flow.Value
+                    ? ActivitySamplingResult.AllData
+                    : ActivitySamplingResult.None,
+            ActivityStopped = ended.Enqueue,
+        };
+        ActivitySource.AddActivityListener(listener);
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.PassAsync(Database, default);
+        int reads = 0;
+        push.Fixture.Commands.AfterReader = command =>
+            command.CommandText.Contains(
+                "notification_pushes",
+                StringComparison.Ordinal
+            )
+            && ++reads == 2
+                ? throw new InvalidOperationException("down")
+                : Task.CompletedTask;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await push.Dispatcher.SendPushesAsync(Database, default)
+        );
+
+        Activity span = Assert.Single(ended, item =>
+            item.OperationName == "tasselli.notifications.push_delivery"
+        );
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.Null(span.StatusDescription);
+        Assert.Equal(
+            nameof(InvalidOperationException),
+            span.GetTagItem("error.type")
+        );
+    }
+
+    [Fact]
     public async Task A_host_without_push_runs_and_maps_nothing_more()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
@@ -645,6 +736,18 @@ public sealed class NotificationPushTests
         Assert.Null(
             context.Model.FindEntityType(typeof(NotificationPushRecord))
         );
+        IRecoveryStep step = Assert.Single(
+            fixture.Services.GetServices<IRecoveryStep>()
+        );
+        Assert.DoesNotContain(
+            "notification_pushes",
+            await ((IRecoveryTables)step).TablesAsync(default)
+        );
+        RecoveryStepResult restored = await step.RunAsync(
+            new FakeRecoveryContext { Hold = fixture.Clock.Now },
+            default
+        );
+        Assert.DoesNotContain("pushes", restored.Counts.Keys);
         Assert.DoesNotContain(
             await context.Set<NotificationDeliveryRecord>().ToArrayAsync(),
             row => row.Channel == NotificationDeliveryChannel.Push
@@ -1019,6 +1122,49 @@ public sealed class NotificationPushTests
             }
             return Answer?.Invoke(push, number) ?? new(InboxPushOutcome.Sent);
         }
+    }
+
+    // What the push counters get from the flow of one test: tests that run
+    // beside it share the meter.
+    private sealed class Counts : IDisposable
+    {
+        private const string Prefix = "tasselli.notifications.push.";
+
+        private readonly AsyncLocal<bool> _flow = new() { Value = true };
+        private readonly MeterListener _listener = new();
+
+        public ConcurrentQueue<string> Seen { get; } = [];
+
+        public Counts()
+        {
+            _listener.InstrumentPublished = (instrument, meter) =>
+            {
+                if (
+                    instrument.Name.StartsWith(Prefix, StringComparison.Ordinal)
+                )
+                {
+                    meter.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<long>(
+                (instrument, _, tags, _) =>
+                {
+                    if (!_flow.Value)
+                    {
+                        return;
+                    }
+                    string text = instrument.Name[Prefix.Length..];
+                    foreach (KeyValuePair<string, object?> tag in tags)
+                    {
+                        text += $" {tag.Key}={tag.Value}";
+                    }
+                    Seen.Enqueue(text);
+                }
+            );
+            _listener.Start();
+        }
+
+        public void Dispose() => _listener.Dispose();
     }
 
     private sealed class Lines : ILoggerProvider, ILogger

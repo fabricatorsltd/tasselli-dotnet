@@ -34,6 +34,8 @@ internal sealed partial class NotificationDispatcher
         CancellationToken cancellationToken
     )
     {
+        // Started once a push is claimed, so an idle pass leaves no span.
+        Activity? activity = null;
         try
         {
             await using DbContext context = await _router.OpenAsync(
@@ -51,10 +53,9 @@ internal sealed partial class NotificationDispatcher
             {
                 return false;
             }
-            using Activity? activity =
-                NotificationActivities.Source.StartActivity(
-                    NotificationActivities.PushDelivery
-                );
+            activity = NotificationActivities.Source.StartActivity(
+                NotificationActivities.PushDelivery
+            );
             activity?.SetTag("tasselli.notifications.claimed", claimed.Count);
             int sent = await SendClaimedAsync(
                 context,
@@ -71,12 +72,17 @@ internal sealed partial class NotificationDispatcher
                 || !cancellationToken.IsCancellationRequested
             )
         {
+            NotificationActivities.Fail(activity, error);
             // The passes log it and leave the database alone for a while.
             NotificationTelemetry.PushErrors.Add(
                 1,
                 Tag("error", error.GetType().Name)
             );
             throw;
+        }
+        finally
+        {
+            activity?.Dispose();
         }
     }
 
