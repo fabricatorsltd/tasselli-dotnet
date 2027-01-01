@@ -16,6 +16,7 @@
     <Using Include="Xunit" />
     <Using Include="Tasselli.Testing.ManualClock" Alias="TestClock" />
     <ProjectReference Include="../../src/Tasselli.Recovery/Tasselli.Recovery.csproj" />
+    <ProjectReference Include="../../src/Tasselli.Push.EntityFrameworkCore/Tasselli.Push.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Recovery.EntityFrameworkCore/Tasselli.Recovery.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
     <ProjectReference Include="../../src/Tasselli.Security.DataProtection/Tasselli.Security.DataProtection.csproj" />

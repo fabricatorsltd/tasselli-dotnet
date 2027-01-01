@@ -127,6 +127,11 @@ public sealed partial class RecoveryCoverageTests
         ["WebhookAttemptRecord"] = Log,
         ["WebhookScopeGroupRecord"] = "A setting of the product.",
         ["WebhookReceiptRecord"] = Told,
+        // Tasselli.Push.EntityFrameworkCore
+        ["PushPhoneRecord"] =
+            "Removed phones and old targets come back with the database; the guide says to have the apps send their target again.",
+        ["PushHandleRecord"] =
+            "Revoked handles come back with the database; the guide says to revoke them again.",
         // Tasselli.Workflows.EntityFrameworkCore
         ["WorkflowRecord"] =
             "Drawn by people, like the states of the entities beside it, and goes back with them.",
@@ -189,6 +194,8 @@ public sealed partial class RecoveryCoverageTests
         ["IdempotencyPurge"] = Cleans,
         ["IdentityCleaner"] = Cleans,
         ["PresenceSweep"] = Cleans,
+        ["PushPhoneSweep"] =
+            "Removes phones by the dates of their rows, which a restore makes older; such a phone registers again.",
         ["SessionPruner"] = Cleans,
         ["SignalRetentionService"] = Cleans,
         ["UsageSweep"] = Cleans,

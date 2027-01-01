@@ -6,6 +6,12 @@
   un telefono tramite Apple (APNs) o Google (FCM HTTP v1), con le chiavi dell'host, un tempo
   massimo ed esiti espliciti. Non salva nulla e non aggiunge rotte. La guida è
   `sending-push`. Non è `AddTasselliApprovalPush`, che chiede a un waker o a un relay.
+  Sopra c'è il pacchetto facoltativo `Tasselli.Push.EntityFrameworkCore`:
+  `AddTasselliPushPhones<TContext>` tiene i telefoni dietro handle opachi sul context
+  dell'host, con i destinatari sigillati da `IBinarySecretProtector` (`IPushPhones`,
+  `IPushHandleSender`), limiti di invio in memoria o un `IPushLimiter` dell'host, e
+  `AddTasselliPushPhoneSweep<TContext>` per i telefoni silenziosi o morti. Un host che lo
+  usa chiama `ApplyTasselliPushPhones` e genera una migrazione.
 - Una persona che ha fatto l'accesso può collegare con il consenso i propri calendari
   Google o Microsoft 365. L'applicazione li legge, pubblica eventi in un calendario che
   Tasselli crea per la connessione, o tutte e due le cose:

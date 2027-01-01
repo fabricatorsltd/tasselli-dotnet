@@ -111,6 +111,7 @@ with `app.UseRateLimiter()` in the host.
 
 | Package | Layer | What it does | What protects it | Uses |
 | --- | --- | --- | --- | --- |
+| `Push.EntityFrameworkCore` | Database | Keeps phones behind opaque handles, with sending limits. | Targets are sealed to their phone; only the hash of a handle is stored. | `Application`, `Push` |
 | `Push` | Core | Sends a push to one phone through Apple or Google. | No route of its own. Targets and keys stay out of logs and traces. | - |
 
 ### Agents (MCP)

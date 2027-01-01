@@ -4,7 +4,9 @@
 (APNs) o Firebase Cloud Messaging (FCM, HTTP v1). Usi le tue chiavi.
 
 Non salva nulla e non aggiunge rotte. La tua applicazione conserva i destinatari, decide
-cosa mandare e agisce in base all'esito.
+cosa mandare e agisce in base all'esito. Per farti conservare i destinatari, e per permettere a
+un'altra parte del sistema di mandare push a un telefono senza vedere dove si trova, aggiungi
+[`Tasselli.Push.EntityFrameworkCore`](#keep-phones-behind-handles).
 
 Non è [`AddTasselliApprovalPush`](doc:strong-authentication#wake-the-app-for-an-approval).
 Quello sveglia l'app che approva un accesso, tramite un tuo waker o un relay.
@@ -124,9 +126,148 @@ segnalare ogni push di questo tipo come una chiamata, altrimenti iOS smette di
 consegnarle. Consentilo a un'app con `AllowCallPush`; senza, l'invio lancia un'eccezione.
 Su Google il tipo non cambia nulla.
 
+## Tenere i telefoni dietro un handle
+
+`Tasselli.Push.EntityFrameworkCore` salva i telefoni nel tuo database e distribuisce handle.
+Chi ha un handle può mandare push a un telefono e non ne sa nulla.
+
+```csharp
+builder.Services.AddDbContext<ShopContext>(options => options.UseNpgsql(connection));
+builder.Services.AddTasselliPush(ConfigurePush);
+builder.Services.AddTasselliPushPhones<ShopContext>();
+
+// In ShopContext.OnModelCreating
+modelBuilder.ApplyTasselliPushPhones();
+```
+
+Serve un `IBinarySecretProtector`, come quello di `AddTasselliDataProtection` o uno tuo. Genera
+la migrazione per le tabelle `push_phones` e `push_handles`. Il pacchetto funziona su
+PostgreSQL, SQL Server e SQLite.
+
+### Dire chi è un telefono
+
+Il pacchetto non sa chi è un telefono né come lo dimostra. Tienilo in una tua tabella con lo
+stesso id, con una chiave esterna a cascata, così un telefono rimosso non lascia righe tue.
+
+```csharp
+modelBuilder.Entity<Device>()
+    .HasOne<PushPhoneRecord>()
+    .WithOne()
+    .HasForeignKey<Device>(device => device.Id)
+    .OnDelete(DeleteBehavior.Cascade);
+```
+
+```csharp
+string id = phones.Add(context, "shop", PushTarget.ForFirebaseInstallation(installationId));
+context.Add(new Device { Id = id, UserId = userId });
+await context.SaveChangesAsync(cancellationToken);
+```
+
+Ogni operazione di `IPushPhones` usa il context che passi e partecipa alla sua transazione in
+corso. Controlla prima che il chiamante possa agire su quel telefono: un id non è un permesso.
+
+| Metodo | Cosa fa |
+| --- | --- |
+| `Add` | Aggiunge un telefono al context, senza salvare. |
+| `ReplaceTargetAsync` | Salva il nuovo destinatario e toglie il segno di telefono morto. Il giorno di ultimo uso resta. |
+| `MarkUsedAsync` | Registra oggi come giorno di ultimo uso. Chiamalo quando l'app si fa viva. |
+| `RemoveAsync` | Rimuove il telefono, i suoi handle e le tue righe a cascata. |
+| `CreateHandleAsync` | Crea un handle e lo salva. Il context non deve avere modifiche non salvate. |
+| `RevokeHandleAsync` | Revoca l'handle con quel tag. |
+| `ForgetAsync` | Rimuove i telefoni silenziosi o morti da troppo tempo. |
+
+Un telefono ha al massimo `HandlesPerPhone` handle, 50 se non dici altro, anche quando le
+chiamate arrivano insieme. Un handle viene restituito una volta sola, con un tag. Conserva il
+tag per revocarlo e dallo all'app se deve distinguere i propri handle.
+
+### Mandare una push a un handle
+
+```csharp
+PushHandleResult result = await handles.SendAsync(
+    new PushHandleRequest
+    {
+        Handle = handle,
+        ExpiresAt = clock.GetUtcNow().AddMinutes(2),
+        Content = phone => new PushContent
+        {
+            Payload = phone.Platform == PushPlatform.Apple
+                ? $$$"""{"aps":{"alert":"Open the app"},"t":"{{{phone.Tag}}}"}"""
+                : $$"""{"t":"{{phone.Tag}}"}""",
+            CollapseId = phone.Tag,
+        },
+    },
+    cancellationToken
+);
+```
+
+`IPushHandleSender` rilegge il telefono prima di ogni tentativo, in uno scope e un context
+propri, quindi un telefono rimosso, un handle revocato o un nuovo destinatario contano subito.
+Mentre parla con Apple o Google non tiene aperta nessuna sua transazione. Un context che prende
+il database dalla richiesta corrente, come in un host con un database per tenant, deve trovarlo
+anche in un nuovo scope.
+
+Gli esiti sono quelli di [`IPushSender`](#act-on-the-outcome), con due in più:
+
+| Esito | Cosa è successo |
+| --- | --- |
+| `UnknownHandle` | Mai creato, revocato, o il telefono è stato rimosso. |
+| `Asleep` | Il telefono è segnato come morto. Torna quando il destinatario viene sostituito. |
+| `Gone` | Il pacchetto ha segnato il telefono come morto, se il destinatario è ancora quello provato. |
+| `Rejected` | Non viene segnato nulla. Controlla l'ambiente. |
+| `Failed` | Come sopra, oppure `target_unreadable`, quando il destinatario salvato non si apre, o `key_unavailable`, quando le chiavi non si leggono. |
+
+Chiunque può provare handle su una tua rotta. Limita lì quello che un chiamante può provare.
+
+### Limiti
+
+Ogni push conta su tutti i limiti, oppure su nessuno se uno è raggiunto. `RetryAfter` dice
+allora quanto aspettare e `Reason` vale `limit`.
+
+| Opzione | Predefinito | Contato per |
+| --- | --- | --- |
+| `HandleLimits` | 10 in un'ora, 40 in un giorno | Un handle. |
+| `PhoneLimits` | 60 in un giorno | Un telefono, separatamente per ogni `Group` della richiesta. |
+| `GroupLimits` | nessuno | Un gruppo, su tutti i telefoni. |
+
+Indica un `Group`, per esempio un prodotto, così le push di uno non consumano quello che un
+altro può mandare allo stesso telefono. Senza gruppo il telefono ha un solo conteggio.
+
+Le finestre sono fisse e stanno in memoria: con più istanze ognuna conta per sé, e un riavvio
+riparte da capo. È voluto. Un conteggio nel database sarebbe uno storico di quando ogni
+telefono è stato svegliato. Il limitatore incluso tiene al massimo `LimiterWindows` finestre,
+100000 se non dici altro, e oltre dimentica quella che finisce prima, quindi lascia passare di
+più. Per contare in un posto solo, registra il tuo `IPushLimiter` prima di
+`AddTasselliPushPhones`.
+
+### Rimuovere i telefoni vecchi
+
+`ForgetAsync(context, silentFor, deadFor)` rimuove, a blocchi, i telefoni senza un uso da più
+di `silentFor` e quelli morti da `deadFor`. Chiamalo da un tuo job, oppure registra quello del
+pacchetto:
+
+```csharp
+builder.Services.AddTasselliPushPhoneSweep<ShopContext>();
+```
+
+Parte all'avvio e poi ogni ora, con 90 giorni di silenzio e 30 giorni di morte se non dici
+altro. Un telefono risulta silenzioso se non chiami mai `MarkUsedAsync` per lui.
+
+### Cosa c'è nel database
+
+Per un telefono: un id casuale, l'app, la piattaforma, il tipo di destinatario, l'ambiente
+Apple, il destinatario sigillato sull'id, il giorno di ultimo uso e quando è risultato morto.
+Per un handle: il suo SHA-256, il telefono e il tag. Per una push mandata non viene scritto
+nulla, quindi il database non dice quando né quante volte un telefono è stato svegliato.
+
+Il destinatario è sigillato con `IBinarySecretProtector` sotto `ProtectionAuthority`. Un valore
+copiato in un'altra riga non si apre. Tieni le chiavi fuori da questo database.
+
+Un database ripristinato riporta i telefoni e gli handle rimossi o revocati dopo il backup, e i
+vecchi destinatari. Revocali di nuovo e fai rimandare il destinatario alle app.
+
 ## Cosa resta fuori dai log
 
-Destinatari, chiavi, access token e indirizzi che contengono un destinatario non compaiono
+Handle, tag, destinatari, chiavi, access token e indirizzi che contengono un destinatario non compaiono
 in log, eccezioni, activity o `ToString()`. Il pacchetto non usa `IHttpClientFactory`, i
 cui log riportano l'indirizzo di ogni richiesta, non segue redirect e non manda header di
 traccia. La sorgente di eventi .NET `System.Net.Http` invece riporta i percorsi delle

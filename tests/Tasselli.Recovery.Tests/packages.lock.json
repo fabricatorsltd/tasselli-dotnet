@@ -555,6 +555,17 @@
           "Tasselli.Realtime.SignalR": "[0.40.0, )"
         }
       },
+      "tasselli.push": {
+        "type": "Project"
+      },
+      "tasselli.push.entityframeworkcore": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
+          "Tasselli.Application": "[0.40.0, )",
+          "Tasselli.Push": "[0.40.0, )"
+        }
+      },
       "tasselli.realtime.signalr": {
         "type": "Project",
         "dependencies": {

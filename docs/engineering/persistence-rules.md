@@ -35,6 +35,7 @@ SQL Server" below means those tests cover it.
 | Store | Package | SQLite and PostgreSQL | SQL Server |
 | --- | --- | --- | --- |
 | `EfAuditVerifications`, the verification worker and its erasure participant (`audit_verifications`) | Auditing.EntityFrameworkCore | Run in tests: starts at the same moment (one row for each person), two workers claiming one row once, a dead worker, a lost lease, a delete and a host stop during the walk, expiry, erasure | Run in the same tests |
+| The push phones and their handles (`push_phones`, `push_handles`) | Push.EntityFrameworkCore | Run in tests: every operation, the handle maximum under calls at the same moment, the caller's transaction and its rollback, removal of old phones | Run in the same tests |
 | `EfOneTimeIntentStore` | Authentication.EntityFrameworkCore | Run in tests | DDL checked, run live on SQL Server 2022 |
 | `EfActionLimiter` | Authentication.EntityFrameworkCore | Run in tests, with concurrency | DDL checked, run live on SQL Server 2022 |
 | `EfActionConfirmationStore` and the action audit detail | Authentication.EntityFrameworkCore | Run in tests, with concurrent consumes (exactly one wins), the caller's transaction and its rollback | DDL checked, run live on SQL Server 2022 |

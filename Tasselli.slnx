@@ -36,6 +36,7 @@
     <Project Path="src/Tasselli.Calendars.Google/Tasselli.Calendars.Google.csproj" />
     <Project Path="src/Tasselli.Calendars.MicrosoftGraph/Tasselli.Calendars.MicrosoftGraph.csproj" />
     <Project Path="src/Tasselli.Push/Tasselli.Push.csproj" />
+    <Project Path="src/Tasselli.Push.EntityFrameworkCore/Tasselli.Push.EntityFrameworkCore.csproj" />
     <Project Path="src/Tasselli.Scheduling.Cronos/Tasselli.Scheduling.Cronos.csproj" />
     <Project Path="src/Tasselli.Mailing.Google/Tasselli.Mailing.Google.csproj" />
     <Project Path="src/Tasselli.Mailing.MailKit/Tasselli.Mailing.MailKit.csproj" />
