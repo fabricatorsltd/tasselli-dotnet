@@ -25,8 +25,8 @@
   tentativi per ogni dispositivo, e la persona può spegnerla. L'host fornisce
   `IInboxPushDevices` e `IInboxPushSender`, chiama `ApplyTasselliNotificationPush` e genera
   una migrazione; `AddTasselliPushNotifications` è chi invia a telefoni e browser dietro
-  handle. `PushTitleOnly` e `PushText` tengono i testi riservati fuori da uno schermo bloccato. Non
-  cambia nulla per un host in cui nessun tipo abilita la push.
+  handle. `PushTitleOnly` e `PushText` tengono i testi riservati fuori da uno schermo
+  bloccato. Non cambia nulla per un host in cui nessun tipo abilita la push.
 - Un host può ritirare tutte le notifiche che ha pubblicato su una cosa, come un ordine
   annullato: `InboxPublication.WithdrawalKey` la indica, e
   `INotificationWriter.WithdrawAsync` le ritira nella transazione dell'host. Spariscono da

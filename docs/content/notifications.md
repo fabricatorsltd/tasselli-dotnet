@@ -335,7 +335,8 @@ Once the withdrawal is committed:
   that throws `NotSupportedException` there still sends it.
 - **Being sent.** What is on its way in that moment can still go out: one push to a device,
   one mail, or one batch of up to 50 mails on its way to the outbox, which is then taken
-  back as above.
+  back as above. A mail stays in the outbox if the process stopped between queuing it and
+  noting its id.
 - **Sent.** A mail or a push that was delivered is not recalled. Neither is a digest mail
   that is already in the outbox, because it carries other notifications too.
 

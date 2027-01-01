@@ -353,7 +353,8 @@ Quando il ritiro è confermato:
   che lì lancia `NotSupportedException` la invia comunque.
 - **In corso di invio.** Ciò che sta partendo in quel momento può ancora uscire: una push a
   un dispositivo, una mail, o un blocco di al massimo 50 mail dirette all'outbox, che poi
-  vengono riprese come sopra.
+  vengono riprese come sopra. Una mail resta nell'outbox se il processo si è fermato tra
+  l'accodamento e la registrazione del suo id.
 - **Inviato.** Una mail o una push già consegnata non si richiama. Nemmeno una mail di
   digest già nell'outbox, perché porta anche altre notifiche.
 
