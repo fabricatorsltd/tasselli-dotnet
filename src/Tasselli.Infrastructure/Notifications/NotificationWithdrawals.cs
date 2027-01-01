@@ -31,7 +31,8 @@ internal sealed partial class NotificationDispatcher
             notifications = NotificationPushRemoval.WithoutWaiting(
                 context,
                 notifications,
-                now
+                now,
+                now - WithdrawnRetention.Ticks
             );
         }
         if (!NotificationWithdrawal.IsMapped(context))

@@ -259,22 +259,24 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 .ToArrayAsync(cancellationToken);
             foreach (var row in rows)
             {
-                // Before the row ends, so that a stop in between repeats it.
+                bool drop = row.DueUtcTicks < oldest;
+                // Before the row ends, so that a stop in between repeats it. One
+                // that fails waits for the next pass, as long as its notice is
+                // worth something, and holds no other notice.
                 if (
                     row.Withdrawal
-                    && PushRemovals is not null
-                    && NotificationModel.MapsPush(context)
-                    && await NotificationPushRemoval.RequestAsync(
+                    && !await TryRequestRemovalsAsync(
                         context,
+                        database.Index,
                         row.NotificationId,
                         now,
                         cancellationToken
-                    ) > 0
+                    )
+                    && !drop
                 )
                 {
-                    PushRemovals.Hint(database.Index);
+                    continue;
                 }
-                bool drop = row.DueUtcTicks < oldest;
                 NotificationDeliveryState state = drop
                     ? NotificationDeliveryState.Dropped
                     : NotificationDeliveryState.Done;

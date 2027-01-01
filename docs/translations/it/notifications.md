@@ -977,9 +977,12 @@ approvare un accesso. Dillo sul tipo:
 - **Sul telefono.** La push chiede di superare una full immersion e il riepilogo programmato di un
   iPhone, e su Android e in un browser la tua app può darle un canale suo. Una parte tocca all'app:
   vedi [Mostrare una push urgente](doc:sending-push#show-an-urgent-push).
-- **Nell'invio.** Non aspetta dietro nessuna push ordinaria. L'espansione prende la sua pagina per
-  prima a ogni passaggio, e la manda un ciclo suo, con altri 20 posti per ogni database su un nodo.
-  Questo ciclo gira solo quando un tipo è urgente. Le push urgenti si aspettano tra loro.
+- **Nell'invio.** Non aspetta le push ordinarie che ha davanti. L'espansione prende la sua pagina
+  per prima a ogni passaggio, e la manda un ciclo suo, con altri 20 posti per ogni database su un
+  nodo. Questo ciclo gira solo quando un tipo è urgente. Restano due attese: una pagina
+  dell'espansione già iniziata finisce prima, fino a un `PushTimeout` per una pagina obbligatoria e
+  uno per una ordinaria se le tue porte si bloccano; e una push urgente il cui processo si è fermato
+  viene ripresa dal ciclo ordinario, dopo `Lease`. Le push urgenti si aspettano tra loro.
 
 Usala per ciò che succede adesso o entro un'ora, mai per novità o offerte. La prima volta che ne
 arriva una, Apple spiega alla persona come funziona e le propone di spegnerla. La persona può farlo
@@ -1072,7 +1075,7 @@ ricevono il testo memorizzato e quelli inglesi quello incluso.
 Ogni database esegue la pulizia ogni `MaintenanceInterval`, a blocchi di
 `PurgeBatchSize`: le notifiche scadute (un'ora dopo quando la
 [chiave di ritiro](doc:notifications#withdraw-notifications) è mappata), e quelle ritirate
-un'ora dopo la fine dell'ultima consegna, o fino a un giorno più tardi se una push aspetta di
+un'ora dopo la fine dell'ultima consegna, o un'ora dopo l'ultima rimozione, fino a circa un giorno più tardi, se una push doveva
 essere [tolta da un dispositivo](doc:notifications#take-a-push-off-the-devices), con testi, menzioni, letture, consegne
 e righe dei destinatari; le consegne realtime un giorno dopo la fine; le
 push un giorno dopo la scadenza, e quelle mandate alla fine di `PushRemovalWindow`; i

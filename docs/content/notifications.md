@@ -919,9 +919,12 @@ approve a sign-in. Say so on the type:
 - **On the phone.** The push asks to pass a Focus and the scheduled summary of an iPhone, and on
   Android and in a browser your app can give it a channel of its own. Your app has a part in
   this: see [Show an urgent push](doc:sending-push#show-an-urgent-push).
-- **On the way.** It waits behind no ordinary push. The fan-out takes its page first in each
-  pass, and it is sent by a loop of its own, with 20 more places for each database on a node.
-  This loop runs only when a type is urgent. Urgent pushes do wait for each other.
+- **On the way.** It does not wait for the ordinary pushes before it. The fan-out takes its page
+  first in each pass, and it is sent by a loop of its own, with 20 more places for each database
+  on a node. This loop runs only when a type is urgent. Two waits are left: a page of the fan-out
+  that has begun ends first, up to one `PushTimeout` for a mandatory and one for an ordinary page
+  when your ports hang; and an urgent push whose process stopped is taken over by the ordinary
+  loop, after `Lease`. Urgent pushes do wait for each other.
 
 Use it for what happens now or within the hour, never for news or offers. Apple tells the
 person how an urgent push works the first time one arrives, and offers to turn it off. The
@@ -1013,7 +1016,7 @@ the packaged one. `ReplaceChanged` puts the packaged rows back over edits.
 Each database runs the purge every `MaintenanceInterval`, in batches of
 `PurgeBatchSize`: expired notifications (an hour later when the
 [withdrawal key](doc:notifications#withdraw-notifications) is mapped), and withdrawn ones an
-hour after their last delivery ended, up to a day later while a push waits to be
+hour after their last delivery ended, or an hour after the last removal, up to about a day later, when a push had to be
 [taken off a device](doc:notifications#take-a-push-off-the-devices), with their texts, mentions, reads,
 deliveries and recipient rows; realtime deliveries one day after they ended;
 pushes one day after they expired, and sent ones at the end of `PushRemovalWindow`; finished digests after 30 days; unsubscribe targets once expired; and, once a

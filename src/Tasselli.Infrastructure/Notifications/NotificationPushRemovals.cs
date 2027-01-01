@@ -3,7 +3,6 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Notifications;
-using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Tenancy;
 
 namespace Tasselli.Infrastructure.Notifications;
@@ -62,12 +61,15 @@ internal static class NotificationPushRemoval
             cancellationToken
         );
 
+    // One that ended holds its notification for a while too, so that none is let
+    // go between two statements of a purge, which would leave rows behind.
     // Bounded by the age of the removal, so that one nobody sends holds no
     // notification for ever.
     public static IQueryable<NotificationRecord> WithoutWaiting(
         DbContext context,
         IQueryable<NotificationRecord> notifications,
-        long now
+        long now,
+        long recent
     )
     {
         IQueryable<NotificationDeliveryRecord> deliveries =
@@ -80,9 +82,11 @@ internal static class NotificationPushRemoval
                 && item.Channel == NotificationDeliveryChannel.Push
                 && pushes.Any(push =>
                     push.DeliveryId == item.Id
+                    && push.RemovalRequested
                     && (
                         push.State == NotificationPushState.Removing
                         || push.State == NotificationPushState.RemovalLeased
+                        || push.DueUtcTicks > recent
                     )
                     && push.ExpiresUtcTicks > now
                 )
@@ -202,6 +206,45 @@ internal sealed partial class NotificationDispatcher
         finally
         {
             activity?.Dispose();
+        }
+    }
+
+    // For a withdrawn notification. False when it failed, which is counted and
+    // logged here: realtime and mail go on.
+    private async Task<bool> TryRequestRemovalsAsync(
+        DbContext context,
+        short index,
+        Guid notificationId,
+        long now,
+        CancellationToken cancellationToken
+    )
+    {
+        if (PushRemovals is null || !NotificationModel.MapsPush(context))
+        {
+            return true;
+        }
+        try
+        {
+            if (
+                await NotificationPushRemoval.RequestAsync(
+                    context,
+                    notificationId,
+                    now,
+                    cancellationToken
+                ) > 0
+            )
+            {
+                PushRemovals.Hint(index);
+            }
+            return true;
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
+        {
+            PushError(index, error);
+            return false;
         }
     }
 

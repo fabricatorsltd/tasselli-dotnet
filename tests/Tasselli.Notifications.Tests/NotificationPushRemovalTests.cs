@@ -449,6 +449,92 @@ public sealed partial class NotificationPushTests
         }
     }
 
+    // The push table fails once: the other notices still go, and the removal
+    // follows.
+    [Fact]
+    public async Task A_removal_that_cannot_be_asked_holds_no_notice()
+    {
+        await using Push push = await Push.StartAsync(withdrawal: true);
+        push.Phones.Add(Subject(1), "a");
+        await PublishKeyedAsync(push);
+        await push.DrainAsync();
+        await WithdrawAsync(push);
+        push.Fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await push.PublishAsync(2, "other");
+        int notices = push.Fixture.Channel.Notices.Count;
+        int failures = 0;
+        push.Fixture.Commands.AfterNonQuery = command =>
+            command.CommandText.Contains(
+                "UPDATE \"notification_pushes\"",
+                StringComparison.Ordinal
+            )
+            && ++failures == 1
+                ? throw new InvalidOperationException("down")
+                : Task.CompletedTask;
+
+        await push.Dispatcher.SendRealtimeAsync(Database, default);
+        Assert.Equal(1, failures);
+        Assert.Equal(notices + 1, push.Fixture.Channel.Notices.Count);
+        await push.DrainAsync();
+
+        Assert.Equal(notices + 2, push.Fixture.Channel.Notices.Count);
+        Assert.Single(push.Phones.Removals);
+    }
+
+    // The removal ends between two statements of the purge.
+    [Fact]
+    public async Task A_purge_takes_all_of_a_notification_or_nothing()
+    {
+        await using Push push = await Push.StartAsync(withdrawal: true);
+        push.Phones.Add(Subject(1), "a");
+        push.Phones.AnswerRemoval = (_, number) =>
+            number == 1
+                ? new(InboxPushOutcome.Retry, TimeSpan.FromHours(3))
+                : new(InboxPushOutcome.Sent);
+        await PublishKeyedAsync(push);
+        await push.DrainAsync();
+        await WithdrawAsync(push);
+        await push.DrainAsync();
+        // One that the purge does take, so that it runs its statements.
+        await using (DbContext context = push.Fixture.Open(0))
+        {
+            InboxPublishResult old = await push.PublishAsync(2, "old");
+            await context
+                .Set<NotificationRecord>()
+                .Where(row => row.Id == old.NotificationId)
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(row => row.CreatedUtcTicks, 0)
+                        .SetProperty(row => row.ExpiresUtcTicks, 1)
+                );
+        }
+        push.Fixture.Clock.Advance(TimeSpan.FromHours(3));
+        bool ended = false;
+        push.Fixture.Commands.AfterNonQuery = async command =>
+        {
+            if (
+                command.CommandText.Contains(
+                    "DELETE FROM \"notification_recipients\"",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                push.Fixture.Commands.AfterNonQuery = null;
+                ended = await push.Dispatcher.SendRemovalsAsync(
+                    Database,
+                    default
+                );
+            }
+        };
+
+        await push.Dispatcher.MaintainAsync(Database, default);
+
+        Assert.True(ended);
+        Assert.Equal(2, push.Phones.Removals.Count);
+        Assert.Single(await push.RowsAsync());
+        Assert.Equal(1, await push.Fixture.CountAsync<NotificationRecord>());
+    }
+
     [Fact]
     public void A_removal_names_no_device() =>
         Assert.Equal(
@@ -730,6 +816,7 @@ public sealed partial class NotificationPushTests
         await push.Dispatcher.MaintainAsync(Database, default);
         await push.DrainAsync();
         Assert.Equal(2, push.Phones.Removals.Count);
+        push.Fixture.Clock.Advance(TimeSpan.FromHours(1));
         await push.Dispatcher.MaintainAsync(Database, default);
         Assert.Empty(await push.RowsAsync());
         Assert.Equal(0, await push.Fixture.CountAsync<NotificationRecord>());
