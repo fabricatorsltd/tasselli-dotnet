@@ -222,6 +222,32 @@ public sealed class PushNotificationTests
         }
     }
 
+    // The package that sends measures what goes out, not only this adapter.
+    [Fact]
+    public async Task A_text_that_was_cut_is_sent()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (_, string apple, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+        (_, string google, _) = await host.PhoneAsync(
+            PushTarget.ForFirebaseToken("gggg")
+        );
+
+        foreach (string letter in new[] { "界", "\"", "x" })
+        {
+            foreach (string handle in new[] { apple, google })
+            {
+                InboxPushResult result = await SendAsync(host, handle, push =>
+                    push with
+                    {
+                        Text = new string(letter[0], 5000),
+                    }
+                );
+                Assert.Equal(InboxPushOutcome.Sent, result.Outcome);
+            }
+        }
+        Assert.Equal(6, host.Providers.Sends.Count);
+    }
+
     [Fact]
     public void The_title_alone_has_no_body()
     {
