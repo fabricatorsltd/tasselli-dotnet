@@ -96,6 +96,11 @@ internal static class NotificationTelemetry
         "tasselli.notifications.push.failed"
     );
 
+    // Tagged with the outcome: sent, skipped, dropped, gone, refused, retried
+    // or failed.
+    public static readonly Counter<long> PushRemovals =
+        Meter.CreateCounter<long>("tasselli.notifications.push.removals");
+
     // A pass, a send or a port that threw.
     public static readonly Counter<long> PushErrors = Meter.CreateCounter<long>(
         "tasselli.notifications.push.errors"

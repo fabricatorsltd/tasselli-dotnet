@@ -18,6 +18,7 @@ internal static class NotificationActivities
     public const string MailFanOut = "tasselli.notifications.mail_fan_out";
     public const string PushFanOut = "tasselli.notifications.push_fan_out";
     public const string PushDelivery = "tasselli.notifications.push_delivery";
+    public const string PushRemoval = "tasselli.notifications.push_removal";
 
     // For an exception filter: marks the span failed and lets the exception
     // go on unchanged. No description and no exception event.

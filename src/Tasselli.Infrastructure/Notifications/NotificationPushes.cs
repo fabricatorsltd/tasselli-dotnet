@@ -1107,18 +1107,12 @@ internal sealed partial class NotificationDispatcher
         {
             return new(job, NotificationPushState.Skipped, "hidden");
         }
-        InboxPushDevice? device = (
-            await services
-                .GetRequiredService<IInboxPushDevices>()
-                .FindAsync(
-                    job.Notification!.Scope,
-                    [subject],
-                    cancellationToken
-                )
-        ).FirstOrDefault(item =>
-            item is { Device.Length: > 0 }
-            && item.Subject == subject
-            && DeviceHash(item.Device) == job.Row.DeviceHash
+        InboxPushDevice? device = await DeviceAsync(
+            services,
+            job.Notification!.Scope,
+            subject,
+            job.Row.DeviceHash,
+            cancellationToken
         );
         if (device is null)
         {
@@ -1144,14 +1138,45 @@ internal sealed partial class NotificationDispatcher
         };
     }
 
-    // Pending again with the later of the backoff and the wait the sender
-    // asks for, unless the attempts or the time are over.
+    // Asked again before each send: null when the person has it no more.
+    private static async Task<InboxPushDevice?> DeviceAsync(
+        IServiceProvider services,
+        string scope,
+        AuthenticationSubject subject,
+        string hash,
+        CancellationToken cancellationToken
+    ) =>
+        (
+            await services
+                .GetRequiredService<IInboxPushDevices>()
+                .FindAsync(scope, [subject], cancellationToken)
+        ).FirstOrDefault(item =>
+            item is { Device.Length: > 0 }
+            && item.Subject == subject
+            && DeviceHash(item.Device) == hash
+        );
+
     private PushEnd Again(PushJob job, TimeSpan? retryAfter)
     {
-        NotificationPushRecord row = job.Row;
+        (NotificationPushState state, long due) = Next(
+            job.Row,
+            retryAfter,
+            NotificationPushState.Pending
+        );
+        return new(job, state) { DueUtcTicks = due };
+    }
+
+    // Waits again with the later of the backoff and the wait the sender asks
+    // for, unless the attempts or the time are over.
+    private (NotificationPushState State, long DueUtcTicks) Next(
+        NotificationPushRecord row,
+        TimeSpan? retryAfter,
+        NotificationPushState waiting
+    )
+    {
         if (row.Attempts >= MaxAttempts)
         {
-            return new(job, NotificationPushState.Failed);
+            return (NotificationPushState.Failed, 0);
         }
         TimeSpan wait = PushBackoff * Math.Pow(3, row.Attempts - 1);
         if (retryAfter > wait)
@@ -1160,11 +1185,8 @@ internal sealed partial class NotificationDispatcher
         }
         long now = Now();
         return wait.Ticks >= row.ExpiresUtcTicks - now
-            ? new(job, NotificationPushState.Dropped)
-            : new(job, NotificationPushState.Pending)
-            {
-                DueUtcTicks = now + wait.Ticks,
-            };
+            ? (NotificationPushState.Dropped, 0)
+            : (waiting, now + wait.Ticks);
     }
 
     // False when another dispatcher holds the row, or it is gone.
@@ -1178,29 +1200,39 @@ internal sealed partial class NotificationDispatcher
         bool again = end.State == NotificationPushState.Pending;
         NotificationPushState state = end.State;
         long due = again ? end.DueUtcTicks : Now();
-        string? authority = again ? end.Job.Row.SubjectAuthority : null;
-        Guid? user = again ? end.Job.Row.SubjectUserId : null;
-        int marked = await context
+        // A sent one can still be taken off the device, which needs the subject.
+        bool removable =
+            PushRemovals is not null && state == NotificationPushState.Sent;
+        string? authority =
+            again || removable ? end.Job.Row.SubjectAuthority : null;
+        Guid? user = again || removable ? end.Job.Row.SubjectUserId : null;
+        IQueryable<NotificationPushRecord> held = context
             .Set<NotificationPushRecord>()
             .Where(row =>
                 row.Id == id
                 && row.LeaseToken == token
                 && row.State == NotificationPushState.Leased
-            )
-            .ExecuteUpdateAsync(
-                update =>
-                    update
-                        .SetProperty(row => row.State, state)
-                        .SetProperty(row => row.DueUtcTicks, due)
-                        .SetProperty(row => row.LeaseToken, (Guid?)null)
-                        .SetProperty(
-                            row => row.LeaseExpiresUtcTicks,
-                            (long?)null
-                        )
-                        .SetProperty(row => row.SubjectAuthority, authority)
-                        .SetProperty(row => row.SubjectUserId, user),
-                CancellationToken.None
             );
+        if (removable)
+        {
+            bool kept = await MarkSentAsync(held, due);
+            if (kept)
+            {
+                Count(end);
+            }
+            return kept;
+        }
+        int marked = await held.ExecuteUpdateAsync(
+            update =>
+                update
+                    .SetProperty(row => row.State, state)
+                    .SetProperty(row => row.DueUtcTicks, due)
+                    .SetProperty(row => row.LeaseToken, (Guid?)null)
+                    .SetProperty(row => row.LeaseExpiresUtcTicks, (long?)null)
+                    .SetProperty(row => row.SubjectAuthority, authority)
+                    .SetProperty(row => row.SubjectUserId, user),
+            CancellationToken.None
+        );
         if (marked == 1)
         {
             Count(end);

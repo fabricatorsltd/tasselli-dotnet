@@ -16,7 +16,7 @@ using static Tasselli.Integrations.Tests.NotificationStoreFixture;
 
 namespace Tasselli.Integrations.Tests;
 
-public sealed class NotificationPushTests
+public sealed partial class NotificationPushTests
 {
     private const string PushType = "helpdesk.push.assigned";
     private const string TitleType = "helpdesk.push.title";
@@ -72,13 +72,15 @@ public sealed class NotificationPushTests
             ("Ticket per Ada", "Ada ha un ticket."),
             Shown(sent.Single(item => item.Device == "c"))
         );
-        // No reference of a device is stored, and no subject after the end.
+        // No reference of a device is stored, and after the send no more than
+        // the removal needs.
         Assert.All(await push.RowsAsync(), row =>
         {
             Assert.Equal(NotificationPushState.Sent, row.State);
             Assert.Equal(64, row.DeviceHash.Length);
-            Assert.Null(row.SubjectAuthority);
-            Assert.Null(row.SubjectUserId);
+            Assert.NotNull(row.SubjectUserId);
+            Assert.Null(row.Locale);
+            Assert.Equal(published.AddDays(7).UtcTicks, row.ExpiresUtcTicks);
             Assert.Null(row.LeaseToken);
         });
         NotificationDeliveryRecord delivery = await push.DeliveryAsync();
@@ -1408,7 +1410,10 @@ public sealed class NotificationPushTests
 
     private static async Task PurgeAsync(bool server)
     {
-        await using Push push = await Push.StartAsync(server: server);
+        await using Push push = await Push.StartAsync(
+            options => options.PushRemovalWindow = TimeSpan.Zero,
+            server: server
+        );
         push.Phones.Add(Subject(1), "a");
         await push.PublishAsync(1, "s-1");
         await push.DrainAsync();
@@ -1517,6 +1522,18 @@ public sealed class NotificationPushTests
         }
     }
 
+    private sealed class RemovalStoreContext(
+        DbContextOptions<TenantStoreContext> options
+    ) : TenantStoreContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.ApplyTasselliNotificationPush();
+            modelBuilder.ApplyTasselliNotificationWithdrawal();
+        }
+    }
+
     // The phones of the people and what Apple and Google would answer.
     private sealed class FakePhones : IInboxPushDevices, IInboxPushSender
     {
@@ -1544,6 +1561,21 @@ public sealed class NotificationPushTests
         public Func<CancellationToken, Task>? OnFind { get; set; }
 
         public InboxPush[] Sent => [.. _sent];
+
+        public ConcurrentQueue<InboxPushRemoval> Removals { get; } = [];
+
+        // The n-th removal in all, from 1; Sent without it.
+        public Func<
+            InboxPushRemoval,
+            int,
+            InboxPushResult
+        >? AnswerRemoval { get; set; }
+
+        public Func<
+            InboxPushRemoval,
+            CancellationToken,
+            Task
+        >? OnRemove { get; set; }
 
         public void Add(
             AuthenticationSubject subject,
@@ -1597,6 +1629,25 @@ public sealed class NotificationPushTests
                 await hook(push, cancellationToken);
             }
             return Answer?.Invoke(push, number) ?? new(InboxPushOutcome.Sent);
+        }
+
+        public async Task<InboxPushResult> RemoveAsync(
+            InboxPushRemoval removal,
+            CancellationToken cancellationToken
+        )
+        {
+            int number;
+            lock (Removals)
+            {
+                Removals.Enqueue(removal);
+                number = Removals.Count;
+            }
+            if (OnRemove is { } hook)
+            {
+                await hook(removal, cancellationToken);
+            }
+            return AnswerRemoval?.Invoke(removal, number)
+                ?? new(InboxPushOutcome.Sent);
         }
     }
 
@@ -1682,7 +1733,8 @@ public sealed class NotificationPushTests
             Action<NotificationDispatcherOptions>? dispatch = null,
             Action<NotificationOptions>? notifications = null,
             bool server = false,
-            Action<IServiceCollection>? extra = null
+            Action<IServiceCollection>? extra = null,
+            bool withdrawal = false
         )
         {
             var phones = new FakePhones();
@@ -1694,7 +1746,10 @@ public sealed class NotificationPushTests
                     server: server,
                     configure: notifications,
                     dispatch: dispatch,
-                    context: options => new PushStoreContext(options),
+                    context: options =>
+                        withdrawal
+                            ? new RemovalStoreContext(options)
+                            : new PushStoreContext(options),
                     extra: services =>
                     {
                         Add(services, phones);
@@ -1758,6 +1813,9 @@ public sealed class NotificationPushTests
                 bool found = await dispatcher.PassAsync(Database, default);
                 found |= await dispatcher.FanOutPushesAsync(Database, default);
                 found |= await dispatcher.SendPushesAsync(Database, default);
+                found |=
+                    dispatcher.PushRemovals is not null
+                    && await dispatcher.SendRemovalsAsync(Database, default);
                 if (!found)
                 {
                     return;

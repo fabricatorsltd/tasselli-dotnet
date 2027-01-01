@@ -32,6 +32,9 @@ public sealed class NotificationDispatcherOptions
     /// <summary>How long one push may take, the question to IInboxPushDevices included, and how long the ports may take for one page of people when the pushes are written; 1 second to half of Lease, default 15 seconds.</summary>
     public TimeSpan PushTimeout { get; set; } = TimeSpan.FromSeconds(15);
 
+    /// <summary>How long after a push it can still be taken off the device, when its notification is withdrawn or removed; 1 to 30 days, default 7 days. Zero takes none off. Meanwhile its row keeps the subject.</summary>
+    public TimeSpan PushRemovalWindow { get; set; } = TimeSpan.FromDays(7);
+
     /// <summary>Databases passed at the same time; 1 to 256, default 4.</summary>
     public int Parallelism { get; set; } = 4;
 
@@ -93,6 +96,11 @@ public sealed class NotificationDispatcherOptions
         && PushTimeout >= TimeSpan.FromSeconds(1)
         // A batch of pushes ends well within its lease.
         && PushTimeout <= Lease / 2
+        && (
+            PushRemovalWindow == TimeSpan.Zero
+            || PushRemovalWindow >= TimeSpan.FromDays(1)
+                && PushRemovalWindow <= TimeSpan.FromDays(30)
+        )
         && Parallelism is >= 1 and <= 256
         && PollInterval >= TimeSpan.FromMilliseconds(10)
         && IdleInterval >= PollInterval

@@ -232,6 +232,13 @@ public enum NotificationPushState
     Gone = 5,
     Refused = 6,
     Failed = 7,
+
+    /// <summary>Sent, and waits to be taken off the device.</summary>
+    Removing = 8,
+    RemovalLeased = 9,
+
+    /// <summary>The removal is on its way to the device.</summary>
+    Removed = 10,
 }
 
 /// <summary>One push of a delivery to one device of a subject, in the table of ApplyTasselliNotificationPush.</summary>
@@ -251,14 +258,18 @@ public sealed class NotificationPushRecord
     public int Attempts { get; set; }
     public long DueUtcTicks { get; set; }
 
-    /// <summary>The push is not sent from this instant on.</summary>
+    /// <summary>The push is not sent from this instant on; once it is sent, it is not taken off the device from this instant on.</summary>
     public long ExpiresUtcTicks { get; set; }
+
+    /// <summary>The notification was withdrawn or removed while the push was being sent: once sent, it is taken off the device.</summary>
+    public bool RemovalRequested { get; set; }
     public Guid? LeaseToken { get; set; }
     public long? LeaseExpiresUtcTicks { get; set; }
 
     /// <summary>
     /// The authority of the subject, which the send passes to the device port
-    /// (the key is a hash); cleared when the push ends.
+    /// (the key is a hash); cleared when the push ends, or when it can no
+    /// longer be taken off the device.
     /// </summary>
     public string? SubjectAuthority { get; set; }
 

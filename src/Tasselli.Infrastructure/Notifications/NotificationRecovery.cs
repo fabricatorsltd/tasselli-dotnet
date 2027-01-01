@@ -6,8 +6,10 @@ namespace Tasselli.Infrastructure.Notifications;
 // Notification mail after a restore: in Production the deliveries and digests
 // due by HoldUntil end, in a copy all of them. Rows end with the fields the
 // dispatcher leaves. Every push that waits ends, whatever its due time: a
-// retry can be due after HoldUntil, and an old push is worth nothing. The
-// inbox and the realtime notices stay.
+// retry can be due after HoldUntil, and an old push is worth nothing. So does
+// every removal that waits; a push that was sent can be taken off its device
+// only by a withdrawal or a removal after the restore, and never from a copy.
+// The inbox and the realtime notices stay.
 internal sealed class NotificationRecovery(
     Func<CancellationToken, ValueTask<DbContext>> open,
     TimeProvider clock
@@ -186,6 +188,7 @@ internal sealed class NotificationRecovery(
                         context,
                         database,
                         now,
+                        copy,
                         cancellationToken
                     )
                 )
@@ -202,14 +205,29 @@ internal sealed class NotificationRecovery(
         RecoveryContext context,
         DbContext database,
         long now,
+        bool copy,
         CancellationToken cancellationToken
     )
     {
+        IQueryable<NotificationRecord> notifications =
+            database.Set<NotificationRecord>();
         IQueryable<NotificationPushRecord> waiting = database
             .Set<NotificationPushRecord>()
             .Where(row =>
                 row.State == NotificationPushState.Pending
                 || row.State == NotificationPushState.Leased
+                || row.State == NotificationPushState.Removing
+                || row.State == NotificationPushState.RemovalLeased
+                // Withdrawn before the backup, and not marked yet.
+                || row.State == NotificationPushState.Sent
+                    && row.SubjectUserId != null
+                    && (
+                        copy
+                        || notifications.Any(item =>
+                            item.Id == row.NotificationId
+                            && item.ExpiresUtcTicks <= item.CreatedUtcTicks
+                        )
+                    )
             );
         return RecoveryWork.PagesAsync(
             context,
@@ -228,7 +246,10 @@ internal sealed class NotificationRecovery(
                             update
                                 .SetProperty(
                                     row => row.State,
-                                    NotificationPushState.Dropped
+                                    row =>
+                                        row.State == NotificationPushState.Sent
+                                            ? NotificationPushState.Sent
+                                            : NotificationPushState.Dropped
                                 )
                                 .SetProperty(row => row.DueUtcTicks, now)
                                 .SetProperty(row => row.LeaseToken, (Guid?)null)

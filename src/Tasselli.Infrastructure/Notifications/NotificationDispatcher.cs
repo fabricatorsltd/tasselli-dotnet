@@ -60,6 +60,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
 
     internal TenantDatabasePasses? PushPasses { get; }
 
+    // Null also with PushRemovalWindow at zero. Apart from PushPasses: a
+    // removal never takes the place of a push.
+    internal TenantDatabasePasses? PushRemovals { get; }
+
     public NotificationDispatcher(
         ITenantDatabaseRouter router,
         NotificationTypeRegistry registry,
@@ -100,6 +104,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         {
             PushFanOuts = PushLoop(FanOutPushesAsync);
             PushPasses = PushLoop(SendPushesAsync);
+            if (_options.PushRemovalWindow > TimeSpan.Zero)
+            {
+                PushRemovals = PushLoop(SendRemovalsAsync);
+            }
         }
     }
 
@@ -217,6 +225,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                         new
                         {
                             delivery.Id,
+                            delivery.NotificationId,
                             delivery.DueUtcTicks,
                             notification.Scope,
                             notification.AudienceKind,
@@ -235,6 +244,21 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 .ToArrayAsync(cancellationToken);
             foreach (var row in rows)
             {
+                // Before the row ends, so that a stop in between repeats it.
+                if (
+                    row.Withdrawal
+                    && PushRemovals is not null
+                    && NotificationModel.MapsPush(context)
+                    && await NotificationPushRemoval.RequestAsync(
+                        context,
+                        row.NotificationId,
+                        now,
+                        cancellationToken
+                    ) > 0
+                )
+                {
+                    PushRemovals.Hint(database.Index);
+                }
                 bool drop = row.DueUtcTicks < oldest;
                 NotificationDeliveryState state = drop
                     ? NotificationDeliveryState.Dropped
@@ -505,6 +529,20 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         );
         if (push)
         {
+            // Sent ones still name the subject, so they go as soon as they
+            // cannot be taken off the device any more.
+            await MailStoreParts.DeleteBeforeAsync(
+                context
+                    .Set<NotificationPushRecord>()
+                    .Where(row =>
+                        row.State == NotificationPushState.Sent
+                        && row.SubjectUserId != null
+                    ),
+                row => row.ExpiresUtcTicks,
+                now + 1,
+                batch,
+                cancellationToken
+            );
             // The fan-out of a delivery ends with the same instant, so none
             // writes the push of a deleted row again.
             await MailStoreParts.DeleteBeforeAsync(
@@ -770,7 +808,8 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             : Task.WhenAll(
                 Passes.RunAsync(stoppingToken),
                 PushFanOuts!.RunAsync(stoppingToken),
-                PushPasses.RunAsync(stoppingToken)
+                PushPasses.RunAsync(stoppingToken),
+                PushRemovals?.RunAsync(stoppingToken) ?? Task.CompletedTask
             );
 
     // The subjects of a page that the product lets see the audience now.

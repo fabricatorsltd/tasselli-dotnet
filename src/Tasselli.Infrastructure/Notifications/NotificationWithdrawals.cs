@@ -6,7 +6,8 @@ namespace Tasselli.Infrastructure.Notifications;
 
 // What the dispatcher does for a withdrawn notification, once its withdrawal
 // is committed: the fan-out of its mail stops, and the mail that waits in the
-// outbox is taken back. The inbox, the digest and the push leave it out by
+// outbox is taken back. The notice to the inboxes also asks for the removal of
+// the pushes that were sent. The inbox, the digest and the push leave it out by
 // themselves, since it expired.
 internal sealed partial class NotificationDispatcher
 {
@@ -16,7 +17,8 @@ internal sealed partial class NotificationDispatcher
     private static readonly TimeSpan WithdrawnRetention = TimeSpan.FromHours(1);
 
     // The notifications that the purge may delete once they expired: not a
-    // withdrawn one that still has to tell the inboxes or to take back mail.
+    // withdrawn one that still has to tell the inboxes or to take back mail, and
+    // none while one of its pushes waits to be taken off a device.
     private static IQueryable<NotificationRecord> Ended(
         DbContext context,
         long now
@@ -24,6 +26,14 @@ internal sealed partial class NotificationDispatcher
     {
         IQueryable<NotificationRecord> notifications =
             context.Set<NotificationRecord>();
+        if (NotificationModel.MapsPush(context))
+        {
+            notifications = NotificationPushRemoval.WithoutWaiting(
+                context,
+                notifications,
+                now
+            );
+        }
         if (!NotificationWithdrawal.IsMapped(context))
         {
             return notifications;

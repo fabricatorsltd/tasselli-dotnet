@@ -22,7 +22,8 @@ internal sealed class EfNotificationInbox(
     ITenantDatabaseRouter router,
     NotificationTypeRegistry registry,
     NotificationTextResolver texts,
-    TimeProvider clock
+    TimeProvider clock,
+    NotificationDispatcher? dispatcher = null
 ) : INotificationInbox
 {
     internal const int MaximumLimit = 50;
@@ -310,6 +311,22 @@ internal sealed class EfNotificationInbox(
                 id,
                 cancellationToken
             );
+            // After the removal is stored: a push claimed later sees it, and
+            // one claimed before is found here. Also for a repeated call.
+            if (NotificationModel.MapsPush(store.Context))
+            {
+                int pushes = await NotificationPushRemoval.RequestAsync(
+                    store.Context,
+                    reading.Key,
+                    id,
+                    clock.GetUtcNow().UtcTicks,
+                    cancellationToken
+                );
+                if (pushes > 0)
+                {
+                    dispatcher?.PushRemovals?.Hint(store.Database.Index);
+                }
+            }
             return;
         }
         throw new NotificationException(NotificationErrors.NotFound);
