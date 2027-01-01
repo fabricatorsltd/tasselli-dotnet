@@ -53,7 +53,11 @@ public sealed record InboxTypePreference(
     bool Mandatory,
     InboxSetting InApp,
     InboxSetting Mail
-);
+)
+{
+    /// <summary>The setting of the push, null for a type that does not allow it.</summary>
+    public InboxSetting? Push { get; init; }
+}
 
 /// <summary>The digest settings and the visible types of one scope.</summary>
 public sealed record InboxPreferences(

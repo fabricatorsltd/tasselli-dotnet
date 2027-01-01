@@ -104,9 +104,12 @@ public enum InboxChannel
 {
     InApp = 0,
     Mail = 1,
+
+    /// <summary>A push to each device of the person, for the types that allow it.</summary>
+    Push = 2,
 }
 
-/// <summary>On and Off apply to InApp; Immediate, Daily, Weekly and Off apply to Mail.</summary>
+/// <summary>On and Off apply to InApp and Push; Immediate, Daily, Weekly and Off apply to Mail.</summary>
 public enum InboxSetting
 {
     Off = 0,

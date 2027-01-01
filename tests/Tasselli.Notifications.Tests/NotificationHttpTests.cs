@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Notifications;
+using Tasselli.Infrastructure.Notifications;
 using Tasselli.Notifications.AspNetCore;
 using static Tasselli.Integrations.Tests.NotificationStoreFixture;
 
@@ -77,6 +78,61 @@ public sealed class NotificationHttpTests
             ).StatusCode
         );
         Assert.Equal(0, fixture.Access.ReaderCalls);
+    }
+
+    [Fact]
+    public async Task A_type_that_allows_push_shows_the_setting_and_takes_it()
+    {
+        const string PushType = "helpdesk.push";
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        WebApplicationBuilder builder = Builder(fixture);
+        builder.Services.AddTasselliNotificationTypes(types =>
+            types.Add(PushType, type =>
+                type.PublisherTexts()
+                    .Allow(InboxChannel.InApp, InboxChannel.Push)
+            )
+        );
+        await using WebApplication app = await StartAsync(fixture, builder);
+        fixture.Access.Reader("ada", "a/1", Subject(1));
+        HttpClient ada = Client(app, "ada");
+        string url = $"/notifications/preferences/{PushType}?scope=a/1";
+
+        Assert.Equal(
+            """{"inApp":"on","mail":"off","push":"on"}""",
+            await ChannelsAsync(ada, PushType)
+        );
+        await NoContentAsync(
+            await ada.PutAsJsonAsync(
+                url,
+                new { channel = "push", setting = "off" }
+            )
+        );
+        Assert.Equal(
+            """{"inApp":"on","mail":"off","push":"off"}""",
+            await ChannelsAsync(ada, PushType)
+        );
+        await FailsAsync(
+            await ada.PutAsJsonAsync(
+                url,
+                new { channel = "push", setting = "daily" }
+            ),
+            HttpStatusCode.BadRequest,
+            NotificationErrors.InvalidSetting
+        );
+
+        // A type without push answers as before and refuses the channel.
+        Assert.Equal(
+            """{"inApp":"on","mail":"immediate"}""",
+            await ChannelsAsync(ada, TicketType)
+        );
+        await FailsAsync(
+            await ada.PutAsJsonAsync(
+                $"/notifications/preferences/{TicketType}?scope=a/1",
+                new { channel = "push", setting = "on" }
+            ),
+            HttpStatusCode.BadRequest,
+            NotificationErrors.InvalidSetting
+        );
     }
 
     private static async Task EveryRouteAsync(bool server)
@@ -468,11 +524,27 @@ public sealed class NotificationHttpTests
         return builder;
     }
 
+    private static async Task<string> ChannelsAsync(
+        HttpClient client,
+        string type
+    ) =>
+        (
+            await ValueAsync(
+                await client.GetAsync("/notifications/preferences?scope=a/1")
+            )
+        )
+            .GetProperty("types")
+            .EnumerateArray()
+            .Single(item => item.GetProperty("type").GetString() == type)
+            .GetProperty("channels")
+            .GetRawText();
+
     private static async Task<WebApplication> StartAsync(
-        NotificationStoreFixture fixture
+        NotificationStoreFixture fixture,
+        WebApplicationBuilder? builder = null
     )
     {
-        WebApplication app = Builder(fixture).Build();
+        WebApplication app = (builder ?? Builder(fixture)).Build();
         app.UseAuthentication();
         app.UseAuthorization();
         app.UseRateLimiter();

@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Collections.Immutable;
 using System.Text.Json;
 
 namespace Tasselli.Application.Notifications;
@@ -8,6 +9,7 @@ public sealed class NotificationType
 {
     private readonly InboxSetting inApp;
     private readonly InboxSetting mail;
+    private readonly InboxSetting push;
     private readonly InboxChannelSet channels;
 
     public string Key { get; }
@@ -27,6 +29,12 @@ public sealed class NotificationType
     /// <summary>Sample parameters for the start-time pattern check; their names are the declared parameters.</summary>
     public JsonElement Sample { get; }
 
+    /// <summary>True when a push shows the title and leaves the text out.</summary>
+    public bool PushTitleOnly { get; }
+
+    /// <summary>The fixed texts a push shows in place of those of the notification; empty without them.</summary>
+    public ImmutableArray<InboxPublicationText> PushTexts { get; }
+
     internal NotificationType(
         string key,
         string catalogAppId,
@@ -38,7 +46,10 @@ public sealed class NotificationType
         InboxChannelSet channels,
         InboxSetting inApp,
         InboxSetting mail,
-        JsonElement sample
+        InboxSetting push,
+        JsonElement sample,
+        bool pushTitleOnly,
+        ImmutableArray<InboxPublicationText> pushTexts
     )
     {
         Key = key;
@@ -51,7 +62,10 @@ public sealed class NotificationType
         this.channels = channels;
         this.inApp = inApp;
         this.mail = mail;
+        this.push = push;
         Sample = sample;
+        PushTitleOnly = pushTitleOnly;
+        PushTexts = pushTexts;
     }
 
     public bool Allows(InboxChannel channel) => channels.Contains(channel);
@@ -62,19 +76,25 @@ public sealed class NotificationType
         {
             InboxChannel.InApp => inApp,
             InboxChannel.Mail => mail,
+            InboxChannel.Push => push,
             _ => throw new ArgumentOutOfRangeException(nameof(channel)),
         };
 
     public override string ToString() => "[notification type " + Key + "]";
 }
 
-internal readonly record struct InboxChannelSet(bool InApp, bool Mail)
+internal readonly record struct InboxChannelSet(
+    bool InApp,
+    bool Mail,
+    bool Push
+)
 {
     public bool Contains(InboxChannel channel) =>
         channel switch
         {
             InboxChannel.InApp => InApp,
             InboxChannel.Mail => Mail,
+            InboxChannel.Push => Push,
             _ => false,
         };
 }
@@ -85,7 +105,7 @@ public sealed record NotificationGrant(string PublisherApp, string Prefix);
 /// <summary>
 /// Describes one type. Either Catalog or PublisherTexts is required. Allow
 /// defaults to InApp only. Without Defaults an allowed channel starts On
-/// (InApp) or Immediate (Mail).
+/// (InApp and Push) or Immediate (Mail).
 /// </summary>
 public sealed class NotificationTypeBuilder
 {
@@ -103,8 +123,18 @@ public sealed class NotificationTypeBuilder
     private bool publisherTexts;
     private string? category;
     private bool mandatory;
-    private (InboxSetting InApp, InboxSetting Mail)? defaults;
-    private InboxChannelSet channels = new(InApp: true, Mail: false);
+    private (
+        InboxSetting InApp,
+        InboxSetting Mail,
+        InboxSetting? Push
+    )? defaults;
+    private InboxChannelSet channels = new(
+        InApp: true,
+        Mail: false,
+        Push: false
+    );
+    private bool pushTitleOnly;
+    private ImmutableArray<InboxPublicationText> pushTexts = [];
     private JsonElement sample;
 
     internal NotificationTypeBuilder(string key) => this.key = key;
@@ -147,20 +177,23 @@ public sealed class NotificationTypeBuilder
         return this;
     }
 
-    /// <summary>The settings of a subject without a stored preference, per channel.</summary>
+    /// <summary>The settings of a subject without a stored preference, per channel. Push is On when it is left out and the type allows it.</summary>
     public NotificationTypeBuilder Defaults(
         InboxSetting inApp,
-        InboxSetting mail
+        InboxSetting mail,
+        InboxSetting? push = null
     )
     {
         if (
             !NotificationKeys.IsSetting(InboxChannel.InApp, inApp)
             || !NotificationKeys.IsSetting(InboxChannel.Mail, mail)
+            || push is { } chosen
+                && !NotificationKeys.IsSetting(InboxChannel.Push, chosen)
         )
         {
             throw Invalid("a default the channel does not accept");
         }
-        defaults = (inApp, mail);
+        defaults = (inApp, mail, push);
         return this;
     }
 
@@ -174,7 +207,8 @@ public sealed class NotificationTypeBuilder
         }
         this.channels = new(
             channels.Contains(InboxChannel.InApp),
-            channels.Contains(InboxChannel.Mail)
+            channels.Contains(InboxChannel.Mail),
+            channels.Contains(InboxChannel.Push)
         );
         return this;
     }
@@ -183,6 +217,29 @@ public sealed class NotificationTypeBuilder
     public NotificationTypeBuilder Mandatory()
     {
         mandatory = true;
+        return this;
+    }
+
+    /// <summary>A push passes through Apple or Google and shows on a locked screen: this one shows the title and leaves the text out.</summary>
+    public NotificationTypeBuilder PushTitleOnly()
+    {
+        pushTitleOnly = true;
+        return this;
+    }
+
+    /// <summary>
+    /// A push shows these fixed texts, one for each locale, and nothing of the
+    /// notification. The default locale is required; an empty Text shows the
+    /// title alone. The dispatcher checks the locales at start.
+    /// </summary>
+    public NotificationTypeBuilder PushText(params InboxPublicationText[] texts)
+    {
+        ArgumentNullException.ThrowIfNull(texts);
+        if (texts.Length == 0)
+        {
+            throw Invalid("no push text");
+        }
+        pushTexts = [.. texts];
         return this;
     }
 
@@ -212,6 +269,15 @@ public sealed class NotificationTypeBuilder
         }
         InboxSetting inApp = Setting(InboxChannel.InApp, defaults?.InApp);
         InboxSetting mail = Setting(InboxChannel.Mail, defaults?.Mail);
+        InboxSetting push = Setting(InboxChannel.Push, defaults?.Push);
+        if (pushTitleOnly && pushTexts.Length > 0)
+        {
+            throw Invalid("both a push with the title only and push texts");
+        }
+        if ((pushTitleOnly || pushTexts.Length > 0) && !channels.Push)
+        {
+            throw Invalid("a push text on a type that does not allow a push");
+        }
         return new(
             key,
             catalogAppId ?? "",
@@ -223,16 +289,19 @@ public sealed class NotificationTypeBuilder
             channels,
             inApp,
             mail,
-            sample.ValueKind == JsonValueKind.Undefined ? Empty : sample
+            push,
+            sample.ValueKind == JsonValueKind.Undefined ? Empty : sample,
+            pushTitleOnly,
+            pushTexts
         );
     }
 
     private InboxSetting Setting(InboxChannel channel, InboxSetting? chosen)
     {
         InboxSetting open =
-            channel == InboxChannel.InApp
-                ? InboxSetting.On
-                : InboxSetting.Immediate;
+            channel == InboxChannel.Mail
+                ? InboxSetting.Immediate
+                : InboxSetting.On;
         if (!channels.Contains(channel))
         {
             return chosen is null or InboxSetting.Off

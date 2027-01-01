@@ -394,7 +394,12 @@ internal sealed class EfNotificationInbox(
                     type.Mandatory,
                     Effective(type, InboxChannel.InApp, stored),
                     Effective(type, InboxChannel.Mail, stored)
-                )),
+                )
+                {
+                    Push = type.Allows(InboxChannel.Push)
+                        ? Effective(type, InboxChannel.Push, stored)
+                        : null,
+                }),
             ]
         );
     }

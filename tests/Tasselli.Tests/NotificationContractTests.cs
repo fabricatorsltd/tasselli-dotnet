@@ -257,6 +257,70 @@ public sealed class NotificationContractTests
     }
 
     [Fact]
+    public void A_push_is_allowed_by_name_and_starts_on()
+    {
+        NotificationType without = Build(Catalogued);
+        Assert.False(without.Allows(InboxChannel.Push));
+        Assert.Equal(InboxSetting.Off, without.Default(InboxChannel.Push));
+
+        NotificationType with = Build(type =>
+            Catalogued(type)
+                .Allow(InboxChannel.InApp, InboxChannel.Push)
+                .Defaults(InboxSetting.On, InboxSetting.Off)
+        );
+        Assert.True(with.Allows(InboxChannel.Push));
+        Assert.Equal(InboxSetting.On, with.Default(InboxChannel.Push));
+
+        NotificationType off = Build(type =>
+            Catalogued(type)
+                .Allow(InboxChannel.InApp, InboxChannel.Push)
+                .Defaults(InboxSetting.On, InboxSetting.Off, InboxSetting.Off)
+        );
+        Assert.Equal(InboxSetting.Off, off.Default(InboxChannel.Push));
+    }
+
+    [Fact]
+    public void A_push_setting_or_text_that_cannot_work_is_refused()
+    {
+        InboxPublicationText text = new("en", "News", "");
+        Func<NotificationTypeBuilder, NotificationTypeBuilder>[] wrong =
+        [
+            type =>
+                type.Allow(InboxChannel.Push)
+                    .Defaults(
+                        InboxSetting.Off,
+                        InboxSetting.Off,
+                        InboxSetting.Daily
+                    ),
+            type =>
+                type.Defaults(
+                    InboxSetting.On,
+                    InboxSetting.Off,
+                    InboxSetting.On
+                ),
+            type =>
+                type.Allow(InboxChannel.Push)
+                    .Mandatory()
+                    .Defaults(
+                        InboxSetting.Off,
+                        InboxSetting.Off,
+                        InboxSetting.Off
+                    ),
+            type => type.PushTitleOnly(),
+            type => type.PushText(text),
+            type => type.Allow(InboxChannel.Push).PushText(),
+            type =>
+                type.Allow(InboxChannel.Push).PushTitleOnly().PushText(text),
+        ];
+
+        Assert.All(wrong, configure =>
+            Assert.Throws<ArgumentException>(() =>
+                Build(type => configure(Catalogued(type)))
+            )
+        );
+    }
+
+    [Fact]
     public void Channels_and_defaults_follow_the_registration()
     {
         NotificationType inAppOnly = Build(Catalogued);

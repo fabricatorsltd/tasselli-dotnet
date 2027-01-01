@@ -94,11 +94,11 @@ public static partial class NotificationKeys
         value is { Length: > 0 and <= MaximumCategoryLength }
         && CategoryFormat().IsMatch(value);
 
-    /// <summary>InApp accepts On and Off; Mail accepts Immediate, Daily, Weekly and Off.</summary>
+    /// <summary>InApp and Push accept On and Off; Mail accepts Immediate, Daily, Weekly and Off.</summary>
     public static bool IsSetting(InboxChannel channel, InboxSetting setting) =>
         channel switch
         {
-            InboxChannel.InApp => setting
+            InboxChannel.InApp or InboxChannel.Push => setting
                 is InboxSetting.On
                     or InboxSetting.Off,
             InboxChannel.Mail => setting

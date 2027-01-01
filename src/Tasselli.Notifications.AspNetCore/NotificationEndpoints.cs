@@ -204,11 +204,7 @@ public static class NotificationEndpoints
                                 type = type.Type,
                                 category = type.Category,
                                 mandatory = type.Mandatory,
-                                channels = new
-                                {
-                                    inApp = Name(type.InApp),
-                                    mail = Name(type.Mail),
-                                },
+                                channels = Channels(type),
                             }),
                         }
                     );
@@ -304,6 +300,22 @@ public static class NotificationEndpoints
                 )
                 .ToApiResult();
         }
+    }
+
+    // Push is there only for a type that allows it, so the answer of a host
+    // without push stays as it was.
+    private static Dictionary<string, string> Channels(InboxTypePreference type)
+    {
+        var channels = new Dictionary<string, string>
+        {
+            ["inApp"] = Name(type.InApp),
+            ["mail"] = Name(type.Mail),
+        };
+        if (type.Push is { } push)
+        {
+            channels["push"] = Name(push);
+        }
+        return channels;
     }
 
     private static IResult Ok(object value) =>
