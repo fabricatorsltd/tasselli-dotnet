@@ -334,7 +334,9 @@ revision, costs a read of the database; one that does not answer costs up to a
 quarter of a second more. A row whose stored revision is not `ComputeRevision()`
 of its content is not put in the cache. If you change the sources with your own
 SQL, set the new revision too: with the old one, a cached copy of the old text
-is sent until it expires.
+is sent until it expires. With a
+[rule for what leaves the process](doc:caching#choose-what-leaves-the-process), name
+`MailTemplateContent` in it to share the sources.
 
 ```csharp
 builder.Services.AddTasselliMailTemplateStore<AppDbContext>(options =>

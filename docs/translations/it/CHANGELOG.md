@@ -12,6 +12,12 @@
   `IPushHandleSender`), limiti di invio in memoria o un `IPushLimiter` dell'host, e
   `AddTasselliPushPhoneSweep<TContext>` per i telefoni silenziosi o morti. Un host che lo
   usa chiama `ApplyTasselliPushPhones` e genera una migrazione.
+- `AddTasselliCache` accetta una regola su chiave e tipo del valore: solo ciò che la regola
+  indica va nella cache distribuita, il resto resta nella memoria dell'istanza, e una
+  modifica avvisa comunque le altre. Senza regola non cambia nulla.
+- `RemoveAsync` di `FusionCacheService` aspetta la cancellazione nella cache distribuita anche
+  se l'host lascia quelle operazioni in background: prima la lettura seguente poteva
+  riprendere il valore vecchio.
 - Una persona che ha fatto l'accesso può collegare con il consenso i propri calendari
   Google o Microsoft 365. L'applicazione li legge, pubblica eventi in un calendario che
   Tasselli crea per la connessione, o tutte e due le cose:

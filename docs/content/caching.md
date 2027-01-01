@@ -20,6 +20,36 @@ The default registration is process-local. Multiple replicas require a deliberat
 distributed store/backplane, serialization and invalidation strategy. Decide which
 read paths may tolerate stale values and which must consult the authority directly.
 
+### Choose what leaves the process
+
+With a distributed cache on the FusionCache of the host, every value of `ICacheService`
+goes there. Give `AddTasselliCache` a rule to send only what you name:
+
+```csharp
+HashSet<Type> shared = [typeof(MenuDto), typeof(MailTemplateContent)];
+builder.Services.AddTasselliCache((key, type) => shared.Contains(type));
+```
+
+Everything else stays in the memory of the instance that loaded it, and is neither read
+from nor written to the distributed cache. The rule sees the key and the type of the call:
+`SetAsync<object>` asks for `object`. Prefer the type, because a key prefix is easy to get
+wrong: `user:1` may be a person with a password hash and `user:search:a` a public list.
+Answer the same for the same key and type each time, and use one type for one key.
+
+For a value that stays in memory:
+
+- a set or a remove tells the other instances to drop their copy, through the backplane if
+  there is one. That message carries the key, so keep personal data out of keys;
+- a load with `GetOrSetAsync` tells them nothing, because nothing changed.
+
+Registration throws when another `ICacheService` or another rule is already there, since
+the rule would not apply.
+
+`RemoveAsync` waits for the distributed delete, within the timeouts of the host, also when
+the host lets distributed operations run in the background. To empty the cache of every
+instance, call `ClearAsync` on the `IFusionCache` of the host. FusionCache cannot list keys:
+list those of your own memory and distributed stores.
+
 ## Do not cache ambient execution state
 
 Keep per-request tenant context, EF contexts, credentials and rendering contexts
