@@ -13,7 +13,7 @@ public class FusionCacheService : ICacheService
 
     // The last options of each use, by the value of Use.
     private readonly FusionCacheEntryOptions?[] _last =
-        new FusionCacheEntryOptions?[3];
+        new FusionCacheEntryOptions?[2];
 
     /// <summary>Every value goes where the cache of the host sends it.</summary>
     /// <param name="cache">The cache of the host.</param>
@@ -38,11 +38,7 @@ public class FusionCacheService : ICacheService
         await _cache.GetOrSetAsync(
             key,
             factory,
-            Options(
-                key,
-                duration,
-                IsShared<T>(key) ? Use.Shared : Use.LocalFill
-            ),
+            Options(key, duration, IsShared<T>(key) ? Use.Shared : Use.Local),
             token
         );
 
@@ -59,17 +55,23 @@ public class FusionCacheService : ICacheService
         T value,
         TimeSpan duration,
         CancellationToken token = default
-    ) =>
+    )
+    {
+        bool shared = IsShared<T>(key);
+        if (!shared)
+        {
+            // The notice of a set makes the others read the distributed cache,
+            // where a value from before the rule can wait. The notice of a
+            // remove only drops their copy, and this takes that value away too.
+            await RemoveAsync(key, token);
+        }
         await _cache.SetAsync(
             key,
             value,
-            Options(
-                key,
-                duration,
-                IsShared<T>(key) ? Use.Shared : Use.LocalSet
-            ),
+            Options(key, duration, shared ? Use.Shared : Use.Local),
             token: token
         );
+    }
 
     // Waits for the distributed delete: in the background, the next read here
     // could take the old value back from there and keep it.
@@ -112,9 +114,9 @@ public class FusionCacheService : ICacheService
         if (use != Use.Shared)
         {
             KeepHere(options);
-            // A load changes nothing for the other instances. A set does: they
-            // drop their own copy.
-            options.SkipBackplaneNotifications = use == Use.LocalFill;
+            // A load changes nothing for the other instances, and a set has
+            // told them with its remove.
+            options.SkipBackplaneNotifications = true;
         }
         if (!byKey)
         {
@@ -126,8 +128,7 @@ public class FusionCacheService : ICacheService
     private enum Use
     {
         Shared,
-        LocalFill,
-        LocalSet,
+        Local,
     }
 }
 

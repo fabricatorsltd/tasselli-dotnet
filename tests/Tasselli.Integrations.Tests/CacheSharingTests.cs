@@ -52,6 +52,29 @@ public sealed class CacheSharingTests
     }
 
     [Fact]
+    public async Task A_set_does_not_bring_back_what_the_distributed_cache_still_had()
+    {
+        await using var nodes = new Nodes();
+        await nodes.Open.SetAsync(
+            "person",
+            new Person("old"),
+            TimeSpan.FromHours(1)
+        );
+        await FillAsync(nodes.B, "b");
+        int touched = nodes.Store.Touched.Count;
+
+        await nodes.A.SetAsync("person", new Person("changed"), Minute);
+
+        Assert.Null(await nodes.B.GetOrDefaultAsync<Person>("person"));
+        Assert.Equal(
+            "changed",
+            (await nodes.A.GetOrDefaultAsync<Person>("person"))!.Name
+        );
+        Assert.Equal(touched, nodes.Store.Touched.Count);
+        Assert.Empty(nodes.Store.Keys);
+    }
+
+    [Fact]
     public async Task A_shared_value_reaches_the_other_instance()
     {
         await using var nodes = new Nodes();

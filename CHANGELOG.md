@@ -37,7 +37,8 @@
   with `MapTasselliNotifications` has the route. It needs no migration.
 - `AddTasselliCache` takes a rule on the key and the type of a value: only what the rule
   names goes to the distributed cache, the rest stays in the memory of the instance, and a
-  change still tells the others. Nothing changes without a rule.
+  change still tells the others. A set of such a value also deletes what the distributed
+  cache had under its key. Nothing changes without a rule.
 - `RemoveAsync` of `FusionCacheService` waits for the distributed delete also when the host
   lets those operations run in the background: the next read could take the old value back.
 - A signed-in person can connect their Google or Microsoft 365 calendars by consent.
