@@ -110,7 +110,7 @@ internal sealed class GoogleAccessTokens(
                     request,
                     ExchangeTimeout,
                     clock,
-                    readSuccess: true,
+                    BodyUse.All,
                     CancellationToken.None
                 )
                 .ConfigureAwait(false);

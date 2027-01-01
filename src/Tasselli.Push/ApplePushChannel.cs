@@ -104,7 +104,7 @@ internal sealed class ApplePushChannel(
                 request,
                 message.AttemptTimeout,
                 clock,
-                readSuccess: false,
+                BodyUse.Refusal,
                 budget
             )
             .ConfigureAwait(false);

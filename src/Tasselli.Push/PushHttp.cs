@@ -5,42 +5,67 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Tasselli.Kernel.Net;
 
 namespace Tasselli.Push;
 
-// What the requests to Apple and to Google have in common.
+// What the requests to the push services have in common.
 internal static class PushHttp
 {
+    // An address that is not public, or not in the list of the host.
+    public const string Refused = "endpoint_refused";
+
     private const int MaximumResponseBytes = 64 * 1024;
 
     private static readonly TimeSpan LongestAttempt = TimeSpan.FromSeconds(4);
 
-    // Not from IHttpClientFactory: its logs hold the address of each call, and
-    // at Apple that has the target in it. With no propagator the handler also
-    // starts no activity, which would carry the address too.
     [SuppressMessage(
         "Reliability",
         "CA2000",
         Justification = "The client disposes the handler."
     )]
-    public static HttpClient Client(Action<SocketsHttpHandler>? configure)
+    public static HttpClient Client(Action<SocketsHttpHandler>? configure) =>
+        Client(new SocketsHttpHandler(), configure);
+
+    // For an address that a browser chose: it connects to public addresses only,
+    // without a proxy. The caller checks the address itself with IsPublic.
+    [SuppressMessage(
+        "Reliability",
+        "CA2000",
+        Justification = "The client disposes the handler."
+    )]
+    public static HttpClient GuardedClient(PushOptions options)
     {
-        var handler = new SocketsHttpHandler
+        var settings = new GuardedConnectSettings
         {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            ActivityHeadersPropagator = null,
-            ConnectTimeout = TimeSpan.FromSeconds(2),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(30),
-            // Longer than the ping delay, or an idle connection closes first.
-            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(10),
-            KeepAlivePingDelay = TimeSpan.FromMinutes(1),
-            KeepAlivePingTimeout = TimeSpan.FromSeconds(10),
-            EnableMultipleHttp2Connections = true,
+            Admit = GuardedHttpClientFactory.IsPublicAddress,
+            MaximumCandidates = 4,
+            ConnectTimeoutPerCandidate = TimeSpan.FromSeconds(1),
+            RefuseDnsErrors = true,
+            Refuse = reason => new GuardedDestinationException(reason),
         };
-        configure?.Invoke(handler);
-        return new(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        if (options.Resolve is { } resolve)
+        {
+            settings = settings with { Resolve = resolve };
+        }
+        if (options.Connect is { } connect)
+        {
+            settings = settings with { Connect = connect };
+        }
+        SocketsHttpHandler handler = GuardedConnector.CreateHandler(settings);
+        // A body is never used. More than this of it closes the connection.
+        handler.MaxResponseDrainSize = 4096;
+        handler.MaxResponseHeadersLength = 32;
+        return Client(handler, options.ConfigureHandler);
     }
+
+    public static bool IsPublic(Uri address) =>
+        GuardedHttpClientFactory.UrlAcceptable(
+            address,
+            requireHttps: true,
+            [443, 8443],
+            GuardedHttpClientFactory.IsPublicAddress
+        );
 
     // Half of the budget leaves room for the second attempt.
     public static TimeSpan AttemptTimeout(TimeSpan budget) =>
@@ -53,7 +78,7 @@ internal static class PushHttp
         HttpRequestMessage request,
         TimeSpan timeout,
         TimeProvider clock,
-        bool readSuccess,
+        BodyUse use,
         CancellationToken budget
     )
     {
@@ -71,12 +96,16 @@ internal static class PushHttp
                 )
                 .ConfigureAwait(false);
             JsonElement body = default;
-            if (response.StatusCode != HttpStatusCode.OK)
+            if (use == BodyUse.None)
+            {
+                // The status says enough.
+            }
+            else if (response.StatusCode != HttpStatusCode.OK)
             {
                 body = await ReadRefusalAsync(response, attempt.Token)
                     .ConfigureAwait(false);
             }
-            else if (readSuccess)
+            else if (use == BodyUse.All)
             {
                 // A body that does not arrive is a network error here.
                 body = await ReadAsync(response, attempt.Token)
@@ -88,6 +117,16 @@ internal static class PushHttp
                 RetryAfter(response, clock),
                 Failure: null
             );
+        }
+        catch (HttpRequestException error)
+            when (error.InnerException
+                    is GuardedDestinationException
+                    {
+                        Reason: GuardedRefusal.NonPublicAddress
+                    }
+            )
+        {
+            return new(null, default, null, Refused);
         }
         catch (Exception error)
             when (error is HttpRequestException or IOException)
@@ -117,6 +156,28 @@ internal static class PushHttp
     {
         string content = $"{Encode(header)}.{Encode(claims)}";
         return $"{content}.{Base64Url.EncodeToString(sign(Encoding.ASCII.GetBytes(content)))}";
+    }
+
+    // Not from IHttpClientFactory: its logs hold the address of each call, and
+    // at Apple that has the target in it. With no propagator the handler also
+    // starts no activity, which would carry the address too.
+    private static HttpClient Client(
+        SocketsHttpHandler handler,
+        Action<SocketsHttpHandler>? configure
+    )
+    {
+        handler.AllowAutoRedirect = false;
+        handler.UseCookies = false;
+        handler.ActivityHeadersPropagator = null;
+        handler.ConnectTimeout = TimeSpan.FromSeconds(2);
+        handler.PooledConnectionLifetime = TimeSpan.FromMinutes(30);
+        // Longer than the ping delay, or an idle connection closes first.
+        handler.PooledConnectionIdleTimeout = TimeSpan.FromMinutes(10);
+        handler.KeepAlivePingDelay = TimeSpan.FromMinutes(1);
+        handler.KeepAlivePingTimeout = TimeSpan.FromSeconds(10);
+        handler.EnableMultipleHttp2Connections = true;
+        configure?.Invoke(handler);
+        return new(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private static string Encode(JsonObject part) =>
@@ -181,6 +242,15 @@ internal static class PushHttp
     }
 }
 
+internal enum BodyUse
+{
+    None,
+
+    // A 200 of a send is not read.
+    Refusal,
+    All,
+}
+
 // Status is null when there was no answer; Failure then says why. The body can
 // be an access token, so ToString has none of it.
 internal sealed record HttpAnswer(
@@ -190,7 +260,8 @@ internal sealed record HttpAnswer(
     string? Failure
 )
 {
-    public bool IsTemporary => Status is null || (int)Status >= 500;
+    public bool IsTemporary =>
+        Status is { } status ? (int)status >= 500 : Failure != PushHttp.Refused;
 
     public override string ToString() => $"[push answer {Status} {Failure}]";
 }

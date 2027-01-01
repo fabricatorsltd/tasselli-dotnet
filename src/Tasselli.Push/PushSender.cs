@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -49,6 +50,14 @@ internal sealed partial class PushSender : IPushSender, IDisposable
                     PushKeys.Google(google.ServiceAccountJson)!,
                     google.Address,
                     PushHttp.Client(value.ConfigureHandler),
+                    clock
+                );
+            }
+            if (app.Web is { } web)
+            {
+                _channels[(name, PushPlatform.Web)] = new WebPushChannel(
+                    web,
+                    PushHttp.GuardedClient(value),
                     clock
                 );
             }
@@ -152,6 +161,17 @@ internal sealed partial class PushSender : IPushSender, IDisposable
                 nameof(request)
             );
         }
+        if (
+            request.Platform == PushPlatform.Web
+            && Encoding.UTF8.GetByteCount(request.Payload)
+                > WebPushEncryption.LongestPlaintext
+        )
+        {
+            throw new ArgumentException(
+                "A payload for the web has 3993 bytes at most.",
+                nameof(request)
+            );
+        }
     }
 
     private static bool IsPayload(string payload, PushPlatform platform)
@@ -162,7 +182,7 @@ internal sealed partial class PushSender : IPushSender, IDisposable
             JsonElement root = document.RootElement;
             return root.ValueKind == JsonValueKind.Object
                 && (
-                    platform == PushPlatform.Apple
+                    platform != PushPlatform.Google
                     || root.EnumerateObject()
                         .All(property =>
                             property.Value.ValueKind == JsonValueKind.String

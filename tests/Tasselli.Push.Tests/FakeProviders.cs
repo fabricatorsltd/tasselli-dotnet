@@ -15,9 +15,11 @@ internal sealed record Received(
     string Protocol,
     string Path,
     IReadOnlyDictionary<string, string> Headers,
-    string Body
+    byte[] Bytes
 )
 {
+    public string Body => Encoding.UTF8.GetString(Bytes);
+
     public string Token => Path[(Path.LastIndexOf('/') + 1)..];
 
     public string Bearer => Headers["authorization"].Split(' ')[1];
@@ -152,10 +154,8 @@ internal sealed class FakeProviders : IAsyncDisposable
 
     private async Task HandleAsync(HttpContext context)
     {
-        using var reader = new StreamReader(
-            context.Request.Body,
-            Encoding.UTF8
-        );
+        using var body = new MemoryStream();
+        await context.Request.Body.CopyToAsync(body);
         var received = new Received(
             context.Request.Protocol,
             context.Request.Path.Value!,
@@ -164,7 +164,7 @@ internal sealed class FakeProviders : IAsyncDisposable
                 pair => pair.Value.ToString(),
                 StringComparer.OrdinalIgnoreCase
             ),
-            await reader.ReadToEndAsync()
+            body.ToArray()
         );
         bool exchange = received.Path == "/token";
         ConcurrentQueue<Received> queue = exchange ? _exchanges : _sends;
@@ -192,7 +192,11 @@ internal sealed class FakeProviders : IAsyncDisposable
         {
             context.Response.Headers.Location = "/elsewhere";
         }
-        await context.Response.WriteAsync(answer.Body);
+        // A 204 takes no body, not even an empty one.
+        if (answer.Body.Length > 0)
+        {
+            await context.Response.WriteAsync(answer.Body);
+        }
         if (answer.BreaksBody)
         {
             await context.Response.Body.FlushAsync();

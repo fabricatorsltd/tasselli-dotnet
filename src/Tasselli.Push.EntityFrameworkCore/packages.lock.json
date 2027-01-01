@@ -152,7 +152,8 @@
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.16, )"
+          "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.16, )",
+          "Tasselli.Kernel": "[0.40.0, )"
         }
       },
       "Microsoft.EntityFrameworkCore": {

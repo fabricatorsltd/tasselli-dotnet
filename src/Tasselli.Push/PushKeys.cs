@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -9,6 +10,12 @@ namespace Tasselli.Push;
 internal static class PushKeys
 {
     private const int MaximumKeyText = 64 * 1024;
+    private const int PointLength = 65;
+
+    // The order of P-256. Not every system refuses a private key above it.
+    private static readonly byte[] Order = Convert.FromHexString(
+        "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
+    );
 
     public static ECDsa? Apple(string? pem)
     {
@@ -75,6 +82,79 @@ internal static class PushKeys
         }
     }
 
+    public static ECDsa? Vapid(string? text)
+    {
+        byte[]? secret = Decode(text, Order.Length);
+        try
+        {
+            return
+                secret is null
+                || !secret.AsSpan().ContainsAnyExcept((byte)0)
+                || secret.AsSpan().SequenceCompareTo(Order) >= 0
+                ? null
+                : ECDsa.Create(
+                    new ECParameters
+                    {
+                        Curve = ECCurve.NamedCurves.nistP256,
+                        D = secret,
+                    }
+                );
+        }
+        catch (Exception error) when (IsBadKey(error))
+        {
+            return null;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+        }
+    }
+
+    // The key of a browser subscription. Null when it is not a point of P-256.
+    public static ECDiffieHellman? BrowserKey(byte[] point)
+    {
+        if (point.Length != PointLength || point[0] != 4)
+        {
+            return null;
+        }
+        try
+        {
+            return ECDiffieHellman.Create(
+                new ECParameters
+                {
+                    Curve = ECCurve.NamedCurves.nistP256,
+                    Q = new() { X = point[1..33], Y = point[33..] },
+                }
+            );
+        }
+        catch (Exception error) when (IsBadKey(error))
+        {
+            return null;
+        }
+    }
+
+    // The public key, uncompressed.
+    public static byte[] Point(ECParameters key) =>
+        [4, .. key.Q.X!, .. key.Q.Y!];
+
+    // Base64url of exactly these many bytes.
+    public static byte[]? Decode(string? text, int length)
+    {
+        try
+        {
+            return
+                text is { Length: <= 128 }
+                && Base64Url.IsValid(text, out int found)
+                && found == length
+                ? Base64Url.DecodeFromChars(text)
+                : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
     // Also the words of the providers go through here.
     public static string? Text(JsonElement parent, string name)
     {
@@ -93,6 +173,13 @@ internal static class PushKeys
             return null;
         }
     }
+
+    // Windows reports an invalid point as not supported.
+    private static bool IsBadKey(Exception error) =>
+        error
+            is ArgumentException
+                or CryptographicException
+                or PlatformNotSupportedException;
 
     // It goes into the address of the send.
     private static bool IsProjectId(string value) =>

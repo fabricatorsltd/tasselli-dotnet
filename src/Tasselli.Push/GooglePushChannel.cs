@@ -86,7 +86,7 @@ internal sealed class GooglePushChannel : IPushChannel
                 request,
                 message.AttemptTimeout,
                 _clock,
-                readSuccess: false,
+                BodyUse.Refusal,
                 budget
             )
             .ConfigureAwait(false);

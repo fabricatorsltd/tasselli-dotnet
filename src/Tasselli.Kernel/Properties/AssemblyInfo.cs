@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Tasselli.Detection.AspNetCore")]
 [assembly: InternalsVisibleTo("Tasselli.Kernel.AspNetCore")]
 [assembly: InternalsVisibleTo("Tasselli.Mailing.MailKit")]
+[assembly: InternalsVisibleTo("Tasselli.Push")]
 [assembly: InternalsVisibleTo("Tasselli.Realtime.SignalR")]
 [assembly: InternalsVisibleTo("Tasselli.Tests")]
 [assembly: InternalsVisibleTo("Tasselli.Webhooks")]

@@ -1,9 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Sends a push to one phone through Apple (APNs) or Google (FCM HTTP v1), with the keys of the host, a time limit and explicit outcomes.</Description>
+    <Description>Sends a push to one phone through Apple (APNs), Google (FCM HTTP v1) or the push service of a browser (Web Push), with the keys of the host, a time limit and explicit outcomes.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Tasselli.Kernel/Tasselli.Kernel.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />

@@ -24,10 +24,7 @@ internal sealed class PushMessage(PushRequest request, TimeProvider clock)
         {
             return (null, new(new(PushOutcome.Stopped)));
         }
-        if (
-            target.Kind == PushTargetKind.AppleDeviceToken
-            != (Request.Platform == PushPlatform.Apple)
-        )
+        if (target.Platform != Request.Platform)
         {
             throw new InvalidOperationException(
                 "The target is not one of the platform of the push."
@@ -53,7 +50,7 @@ internal sealed record PushReply(PushResult Result)
     // Our own token that was refused, when a new one can be had.
     public string? RefusedToken { get; init; }
 
-    // Apple or Google refuse what the host configured.
+    // The push service refuses what the host configured.
     public bool IsConfiguration { get; init; }
 
     public override string ToString() => $"[push reply {Result.Outcome}]";

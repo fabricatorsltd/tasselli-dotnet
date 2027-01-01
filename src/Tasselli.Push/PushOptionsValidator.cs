@@ -19,11 +19,11 @@ internal sealed class PushOptionsValidator : IValidateOptions<PushOptions>
         {
             if (
                 string.IsNullOrWhiteSpace(app)
-                || settings is not ({ Apple: not null } or { Google: not null })
+                || settings is null or { Apple: null, Google: null, Web: null }
             )
             {
                 failures.Add(
-                    "A push app has a name and an Apple or a Google part."
+                    "A push app has a name and an Apple, a Google or a web part."
                 );
                 continue;
             }
@@ -34,6 +34,10 @@ internal sealed class PushOptionsValidator : IValidateOptions<PushOptions>
             if (settings.Google is { } google)
             {
                 Check(app, google, failures);
+            }
+            if (settings.Web is { } web)
+            {
+                Check(app, web, failures);
             }
         }
         return failures.Count == 0
@@ -114,6 +118,34 @@ internal sealed class PushOptionsValidator : IValidateOptions<PushOptions>
         CheckAddress(prefix, google.Address, failures);
     }
 
+    private static void Check(
+        string app,
+        WebPushOptions web,
+        List<string> failures
+    )
+    {
+        string prefix = $"Push app '{app}': Web";
+        using ECDsa? key = PushKeys.Vapid(web.PrivateKey);
+        if (key is null)
+        {
+            failures.Add(
+                $"{prefix}.PrivateKey is not a VAPID private key, 32 bytes in base64url."
+            );
+        }
+        if (!IsContact(web.Subject))
+        {
+            failures.Add(
+                $"{prefix}.Subject is a mailto: or an https: address."
+            );
+        }
+        if (!web.AllowedHosts.All(IsHost))
+        {
+            failures.Add(
+                $"{prefix}.AllowedHosts has host names, such as push.example.com or *.example.com."
+            );
+        }
+    }
+
     private static void CheckAddress(
         string prefix,
         Uri? address,
@@ -136,6 +168,29 @@ internal sealed class PushOptionsValidator : IValidateOptions<PushOptions>
                 $"{prefix}.Address is an https address without a path, query or user."
             );
         }
+    }
+
+    private static bool IsContact(string? value) =>
+        value is { Length: <= 256 }
+        && value.All(letter => letter is > ' ' and <= '~')
+        && Uri.TryCreate(value, UriKind.Absolute, out Uri? contact)
+        && contact.Host.Length > 0
+        && (
+            contact.Scheme == Uri.UriSchemeHttps
+            || contact.Scheme == Uri.UriSchemeMailto
+                && contact.UserInfo.Length > 0
+        );
+
+    private static bool IsHost(string? entry)
+    {
+        string name =
+            entry?.StartsWith("*.", StringComparison.Ordinal) == true
+                ? entry[2..]
+                : entry ?? "";
+        return name.Contains('.', StringComparison.Ordinal)
+            && !name.EndsWith('.')
+            && name.All(char.IsAscii)
+            && Uri.CheckHostName(name) == UriHostNameType.Dns;
     }
 
     private static bool IsAppleId(string? value) =>

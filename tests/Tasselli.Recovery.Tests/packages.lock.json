@@ -556,7 +556,10 @@
         }
       },
       "tasselli.push": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Kernel": "[0.40.0, )"
+        }
       },
       "tasselli.push.entityframeworkcore": {
         "type": "Project",

@@ -10,7 +10,7 @@ internal static class PushMeter
 
     private static readonly Counter<long> Sends = Meter.CreateCounter<long>(
         "tasselli.push.sends",
-        description: "Pushes, by platform (apple or google) and outcome: sent, gone, rejected, limited, expired, stopped or failed."
+        description: "Pushes, by platform (apple, google or web) and outcome: sent, gone, rejected, limited, expired, stopped or failed."
     );
 
     public static void Count(PushPlatform platform, PushOutcome outcome) =>
@@ -18,7 +18,12 @@ internal static class PushMeter
             1,
             new KeyValuePair<string, object?>(
                 "platform",
-                platform == PushPlatform.Apple ? "apple" : "google"
+                platform switch
+                {
+                    PushPlatform.Apple => "apple",
+                    PushPlatform.Google => "google",
+                    _ => "web",
+                }
             ),
             new KeyValuePair<string, object?>("outcome", Name(outcome))
         );
