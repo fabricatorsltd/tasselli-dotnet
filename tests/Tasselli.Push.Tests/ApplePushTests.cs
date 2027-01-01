@@ -74,6 +74,19 @@ public sealed class ApplePushTests
     }
 
     [Fact]
+    public async Task A_background_push_has_the_type_and_the_priority_Apple_wants()
+    {
+        await using PushHost host = await PushHost.StartAsync();
+
+        await host.SendAsync(With(host.Apple(), kind: PushKind.Background));
+
+        Received push = Assert.Single(host.Providers.Sends);
+        Assert.Equal("background", push.Headers["apns-push-type"]);
+        Assert.Equal(PushHost.BundleId, push.Headers["apns-topic"]);
+        Assert.Equal("5", push.Headers["apns-priority"]);
+    }
+
+    [Fact]
     public async Task A_call_push_is_refused_without_the_right()
     {
         await using PushHost host = await PushHost.StartAsync();

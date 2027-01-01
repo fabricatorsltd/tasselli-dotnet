@@ -16,7 +16,7 @@ public enum PushPlatform
     Web,
 }
 
-/// <summary>What the push is for. On Google every push is a data message, whatever the kind.</summary>
+/// <summary>What the push is for. On Google every push is a data message: Background has normal priority, the others high.</summary>
 public enum PushKind
 {
     /// <summary>A notification.</summary>
@@ -24,6 +24,9 @@ public enum PushKind
 
     /// <summary>A call push on Apple. The app needs AllowCallPush. The web has none.</summary>
     Call,
+
+    /// <summary>Wakes the app and shows nothing: no alert, sound or badge in the payload. It can arrive late or never. The web has none.</summary>
+    Background,
 }
 
 /// <summary>The APNs environment that a device token belongs to.</summary>

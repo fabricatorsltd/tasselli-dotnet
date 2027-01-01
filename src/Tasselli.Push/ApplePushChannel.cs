@@ -87,8 +87,15 @@ internal sealed class ApplePushChannel(
             "apns-topic",
             isCall ? $"{_bundleId}.voip" : _bundleId
         );
-        request.Headers.Add("apns-push-type", isCall ? "voip" : "alert");
-        request.Headers.Add("apns-priority", "10");
+        // Apple refuses a background push with another priority than 5.
+        bool isBackground = push.Kind == PushKind.Background;
+        request.Headers.Add(
+            "apns-push-type",
+            isCall ? "voip"
+                : isBackground ? "background"
+                : "alert"
+        );
+        request.Headers.Add("apns-priority", isBackground ? "5" : "10");
         request.Headers.Add(
             "apns-expiration",
             push.ExpiresAt.ToUnixTimeSeconds()

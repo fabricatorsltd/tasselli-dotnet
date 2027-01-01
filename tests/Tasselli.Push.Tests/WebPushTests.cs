@@ -500,16 +500,16 @@ public sealed class WebPushTests
         );
     }
 
-    [Fact]
-    public async Task The_web_has_no_call_push()
+    [Theory]
+    [InlineData(PushKind.Call)]
+    [InlineData(PushKind.Background)]
+    public async Task The_web_has_alerts_only(PushKind kind)
     {
         await using PushHost host = await WebApp.StartAsync();
         using var browser = new Browser();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            host.SendAsync(
-                WebApp.Request(host, browser.Target, kind: PushKind.Call)
-            )
+            host.SendAsync(WebApp.Request(host, browser.Target, kind: kind))
         );
 
         Assert.Empty(host.Providers.Sends);

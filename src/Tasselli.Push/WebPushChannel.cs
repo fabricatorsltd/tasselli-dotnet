@@ -37,9 +37,13 @@ internal sealed class WebPushChannel(
     )
     {
         PushRequest push = message.Request;
-        if (push.Kind == PushKind.Call)
+        if (push.Kind != PushKind.Alert)
         {
-            throw new InvalidOperationException("The web has no call pushes.");
+            throw new InvalidOperationException(
+                push.Kind == PushKind.Call
+                    ? "The web has no call pushes."
+                    : "The web has no background pushes."
+            );
         }
         (PushTarget? target, PushReply? stop) = await message
             .CheckAsync(budget)

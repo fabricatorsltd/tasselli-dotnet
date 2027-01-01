@@ -130,7 +130,9 @@ internal sealed class GooglePushChannel : IPushChannel
         );
         var android = new JsonObject
         {
-            ["priority"] = "HIGH",
+            // Google lowers the priority of an app whose high messages show
+            // nothing.
+            ["priority"] = push.Kind == PushKind.Background ? "NORMAL" : "HIGH",
             ["ttl"] = string.Create(
                 CultureInfo.InvariantCulture,
                 $"{seconds}s"
