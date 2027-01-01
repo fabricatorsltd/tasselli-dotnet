@@ -585,6 +585,7 @@ internal sealed class EfNotificationWriter(
             {
                 (InboxChannel.InApp, NotificationDeliveryChannel.Realtime),
                 (InboxChannel.Mail, NotificationDeliveryChannel.Mail),
+                (InboxChannel.Push, NotificationDeliveryChannel.Push),
             }
         )
         {
@@ -603,7 +604,7 @@ internal sealed class EfNotificationWriter(
                             // The fan-out needs the subject itself; the
                             // notification row holds only its key.
                             Cursor =
-                                delivery == NotificationDeliveryChannel.Mail
+                                delivery != NotificationDeliveryChannel.Realtime
                                 && publication.Audience.Subject is { } target
                                     ? FanOutCursor.ForSubject(target)
                                     : null,

@@ -26,6 +26,12 @@ public sealed class NotificationDispatcherOptions
     /// <summary>How long one realtime send may take; 100 ms to 30 seconds, default 2 seconds.</summary>
     public TimeSpan PublishTimeout { get; set; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>A push older than this is dropped, not sent; 1 minute to 1 day, default 1 hour. It also ends with the notification.</summary>
+    public TimeSpan PushMaxAge { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>How long one push may take, the question to IInboxPushDevices included; 1 second to half of Lease, default 15 seconds.</summary>
+    public TimeSpan PushTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
     /// <summary>Databases passed at the same time; 1 to 256, default 4.</summary>
     public int Parallelism { get; set; } = 4;
 
@@ -82,6 +88,11 @@ public sealed class NotificationDispatcherOptions
         && RealtimeBacklog <= TimeSpan.FromDays(1)
         && PublishTimeout >= TimeSpan.FromMilliseconds(100)
         && PublishTimeout <= TimeSpan.FromSeconds(30)
+        && PushMaxAge >= TimeSpan.FromMinutes(1)
+        && PushMaxAge <= TimeSpan.FromDays(1)
+        && PushTimeout >= TimeSpan.FromSeconds(1)
+        // A batch of pushes ends well within its lease.
+        && PushTimeout <= Lease / 2
         && Parallelism is >= 1 and <= 256
         && PollInterval >= TimeSpan.FromMilliseconds(10)
         && IdleInterval >= PollInterval

@@ -78,6 +78,7 @@ public enum NotificationDeliveryChannel
 {
     Realtime = 0,
     Mail = 1,
+    Push = 2,
 }
 
 public enum NotificationDeliveryState
@@ -210,6 +211,56 @@ public sealed class NotificationDigestSettingRecord
     public long UpdatedUtcTicks { get; set; }
 
     public override string ToString() => "[notification digest setting record]";
+}
+
+public enum NotificationPushState
+{
+    Pending = 0,
+    Leased = 1,
+    Sent = 2,
+
+    /// <summary>Read or turned off before the send, or the device is no longer the person's.</summary>
+    Skipped = 3,
+
+    /// <summary>Too old to be of use.</summary>
+    Dropped = 4,
+    Gone = 5,
+    Refused = 6,
+    Failed = 7,
+}
+
+/// <summary>One push of a delivery to one device of a subject, in the table of ApplyTasselliNotificationPush.</summary>
+public sealed class NotificationPushRecord
+{
+    public Guid Id { get; set; }
+    public Guid DeliveryId { get; set; }
+    public Guid NotificationId { get; set; }
+    public string SubjectKey { get; set; } = "";
+
+    /// <summary>The SHA-256 of the device reference of the host, in hexadecimal; the reference itself is not stored.</summary>
+    public string DeviceHash { get; set; } = "";
+
+    /// <summary>The locale of the person, or null.</summary>
+    public string? Locale { get; set; }
+    public NotificationPushState State { get; set; }
+    public int Attempts { get; set; }
+    public long DueUtcTicks { get; set; }
+
+    /// <summary>The push is not sent from this instant on.</summary>
+    public long ExpiresUtcTicks { get; set; }
+    public Guid? LeaseToken { get; set; }
+    public long? LeaseExpiresUtcTicks { get; set; }
+
+    /// <summary>
+    /// The authority of the subject, which the send passes to the device port
+    /// (the key is a hash); cleared when the push ends.
+    /// </summary>
+    public string? SubjectAuthority { get; set; }
+
+    /// <summary>The user id of the subject, kept and cleared with SubjectAuthority.</summary>
+    public Guid? SubjectUserId { get; set; }
+
+    public override string ToString() => "[notification push record]";
 }
 
 public enum NotificationUnsubscribeKind

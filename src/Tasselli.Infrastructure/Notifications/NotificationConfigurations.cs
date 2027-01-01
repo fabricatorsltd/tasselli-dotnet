@@ -48,6 +48,31 @@ public static class NotificationModel
     }
 
     /// <summary>
+    /// Adds the table of the push, notification_pushes, which the dispatcher
+    /// needs when a type allows InboxChannel.Push. Call it beside
+    /// ApplyTasselliNotifications in every database that holds notifications,
+    /// and generate the migration.
+    /// </summary>
+    /// <param name="modelBuilder">The model builder of the context.</param>
+    /// <param name="schema">The schema of the table, or null.</param>
+    /// <returns>The model builder.</returns>
+    public static ModelBuilder ApplyTasselliNotificationPush(
+        this ModelBuilder modelBuilder,
+        string? schema = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        return modelBuilder.ApplyConfiguration(
+            new NotificationPushConfiguration(schema)
+        );
+    }
+
+    // A host without push has no such table, and nothing may ask for it.
+    internal static bool MapsPush(DbContext context) =>
+        context.Model.FindEntityType(typeof(NotificationPushRecord))
+            is not null;
+
+    /// <summary>
     /// Adds the nullable column TraceId and its index to notifications: every
     /// publication then stores the W3C trace id of its request, and a mail
     /// made from the notification takes it when ApplyTasselliMailTraceId maps
@@ -307,6 +332,44 @@ public sealed class NotificationDigestConfiguration(
             .IsUnique();
         builder.HasIndex(row => new { row.State, row.DueUtcTicks });
         builder.HasIndex(row => new { row.State, row.LeaseExpiresUtcTicks });
+        builder.HasIndex(row => row.SubjectKey);
+        customize?.Invoke(builder);
+    }
+}
+
+public sealed class NotificationPushConfiguration(
+    string? schema = null,
+    string table = "notification_pushes",
+    Action<EntityTypeBuilder<NotificationPushRecord>>? customize = null
+) : IEntityTypeConfiguration<NotificationPushRecord>
+{
+    public void Configure(EntityTypeBuilder<NotificationPushRecord> builder)
+    {
+        MailStoreParts.Table(builder, schema, table);
+        builder.HasKey(row => row.Id);
+        builder.Property(row => row.Id).ValueGeneratedNever();
+        builder
+            .Property(row => row.SubjectKey)
+            .IsRequired()
+            .HasMaxLength(NotificationModel.SubjectKeyLength);
+        builder.Property(row => row.DeviceHash).IsRequired().HasMaxLength(64);
+        builder
+            .Property(row => row.Locale)
+            .HasMaxLength(MailTemplateLocales.MaximumLocaleLength);
+        builder
+            .Property(row => row.SubjectAuthority)
+            .HasMaxLength(NotificationModel.AuthorityLength);
+        builder
+            .HasIndex(row => new
+            {
+                row.DeliveryId,
+                row.SubjectKey,
+                row.DeviceHash,
+            })
+            .IsUnique();
+        builder.HasIndex(row => new { row.State, row.DueUtcTicks });
+        builder.HasIndex(row => new { row.State, row.LeaseExpiresUtcTicks });
+        builder.HasIndex(row => row.ExpiresUtcTicks);
         builder.HasIndex(row => row.SubjectKey);
         customize?.Invoke(builder);
     }

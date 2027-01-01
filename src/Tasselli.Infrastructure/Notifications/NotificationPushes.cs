@@ -1,0 +1,1012 @@
+using System.Diagnostics;
+using System.Linq.Expressions;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Notifications;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Tenancy;
+
+namespace Tasselli.Infrastructure.Notifications;
+
+// The push of the dispatcher. A page of the fan-out writes one row for each
+// device; the passes of PushPasses claim the rows that are due, send them at
+// the same time and keep the state of each, so a device that failed is tried
+// again and the others are not. A crash between a send and its mark repeats
+// that push, with the same collapse id.
+internal sealed partial class NotificationDispatcher
+{
+    // Claimed and sent together, so one that hangs takes one place only.
+    internal const int PushBatch = 20;
+
+    // 15 seconds, then three times as long each time: about half an hour for
+    // MaxAttempts.
+    private static readonly TimeSpan PushBackoff = TimeSpan.FromSeconds(15);
+
+    // Sends one batch of the pushes that are due. Returns whether there was
+    // one, so that the passes go on at once.
+    internal async ValueTask<bool> SendPushesAsync(
+        TenantDatabase database,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await using DbContext context = await _router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Application,
+                cancellationToken
+            );
+            var token = Guid.NewGuid();
+            List<Guid> claimed = await ClaimPushesAsync(
+                context,
+                token,
+                cancellationToken
+            );
+            if (claimed.Count == 0)
+            {
+                return false;
+            }
+            using Activity? activity =
+                NotificationActivities.Source.StartActivity(
+                    NotificationActivities.PushDelivery
+                );
+            activity?.SetTag("tasselli.notifications.claimed", claimed.Count);
+            int sent = await SendClaimedAsync(
+                context,
+                database.Index,
+                token,
+                claimed,
+                cancellationToken
+            );
+            activity?.SetTag("tasselli.notifications.sent", sent);
+            return true;
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
+        {
+            // The passes log it and leave the database alone for a while.
+            NotificationTelemetry.PushErrors.Add(
+                1,
+                Tag("error", error.GetType().Name)
+            );
+            throw;
+        }
+    }
+
+    internal static string DeviceHash(string device) =>
+        Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(device))
+        );
+
+    private static string Name(NotificationDeliveryChannel channel) =>
+        channel == NotificationDeliveryChannel.Push ? "push" : "mail";
+
+    private static KeyValuePair<string, object?> Tag(
+        string name,
+        string value
+    ) => new(name, value);
+
+    private static void LeaseLost(Lease lease) =>
+        (
+            lease.Channel == NotificationDeliveryChannel.Push
+                ? NotificationTelemetry.PushLeasesLost
+                : NotificationTelemetry.LeasesLost
+        ).Add(1);
+
+    private static Expression<Func<NotificationPushRecord, bool>> DuePush(
+        long now
+    ) =>
+        row =>
+            row.State == NotificationPushState.Pending && row.DueUtcTicks <= now
+            || row.State == NotificationPushState.Leased
+                && row.LeaseExpiresUtcTicks <= now;
+
+    // The people outside this page who have a push of the delivery.
+    private static Task<int> ReachedByPushAsync(
+        DbContext context,
+        Lease lease,
+        IReadOnlyList<AuthenticationSubject> subjects,
+        CancellationToken cancellationToken
+    )
+    {
+        Expression<Func<NotificationPushRecord, bool>> inPage =
+            EfNotificationInbox.In<NotificationPushRecord, string>(
+                row => row.SubjectKey,
+                [.. subjects.Select(NotificationSubjects.Key)]
+            );
+        return context
+            .Set<NotificationPushRecord>()
+            .Where(row => row.DeliveryId == lease.Id)
+            .Where(
+                Expression.Lambda<Func<NotificationPushRecord, bool>>(
+                    Expression.Not(inPage.Body),
+                    inPage.Parameters
+                )
+            )
+            .Select(row => row.SubjectKey)
+            .Distinct()
+            .CountAsync(cancellationToken);
+    }
+
+    // What a push of the type shows: null leaves the text out.
+    private (string Title, string? Text)? PushText(
+        NotificationType type,
+        IEnumerable<NotificationTextRecord> stored,
+        string? locale
+    )
+    {
+        if (type.PushTexts.Length > 0)
+        {
+            // The start check asked for the default locale, which ends the
+            // chain.
+            InboxPublicationText shown = _locales
+                .Chain(locale)
+                .Select(candidate =>
+                    type.PushTexts.FirstOrDefault(item =>
+                        _locales.Canonical(item.Locale) == candidate
+                    )
+                )
+                .First(item => item is not null)!;
+            return (shown.Title, shown.Text.Length == 0 ? null : shown.Text);
+        }
+        return
+            PickText(
+                stored.ToDictionary(row => row.Locale, StringComparer.Ordinal),
+                locale
+            )
+                is { } text
+            ? (text.Title, type.PushTitleOnly ? null : text.Text)
+            : null;
+    }
+
+    // The instant from which a push of the notification is worthless.
+    private long PushDeadline(NotificationRecord notification) =>
+        Math.Min(
+            notification.CreatedUtcTicks + _options.PushMaxAge.Ticks,
+            notification.ExpiresUtcTicks
+        );
+
+    // The ports, the table and the locales of the fixed texts. A database that
+    // does not open now is left to the passes, which try again: it must not
+    // keep the others from working.
+    private async Task CheckPushAsync(CancellationToken cancellationToken)
+    {
+        await using (AsyncServiceScope scope = _scopes.CreateAsyncScope())
+        {
+            IServiceProvider services = scope.ServiceProvider;
+            if (
+                services.GetService<IInboxPushDevices>() is null
+                || services.GetService<IInboxPushSender>() is null
+                || services.GetService<IInboxAccess>() is null
+                || services.GetService<IInboxRecipientDirectory>() is null
+            )
+            {
+                throw new InvalidOperationException(
+                    "A notification type allows push: the dispatcher needs IInboxPushDevices, IInboxPushSender, IInboxAccess and IInboxRecipientDirectory."
+                );
+            }
+        }
+        NotificationType? wrong = _registry.Types.FirstOrDefault(type =>
+            type.PushTexts.Length > 0 && !ArePushTexts(type)
+        );
+        if (wrong is not null)
+        {
+            throw new InvalidOperationException(
+                "The push texts of notification type "
+                    + wrong.Key
+                    + " need one text with a title in the default locale and at most one in each other locale of NotificationOptions.Locales."
+            );
+        }
+        // The account database and one of the tenants, which share a context
+        // type.
+        TenantDatabase? tenant = null;
+        await foreach (
+            TenantDatabase database in _router.AllAsync(cancellationToken)
+        )
+        {
+            if (
+                !database.LeftOut
+                && database.Index != _router.AccountDatabase.Index
+            )
+            {
+                tenant = database;
+                break;
+            }
+        }
+        foreach (
+            TenantDatabase database in new[]
+            {
+                _router.AccountDatabase,
+                tenant,
+            }.OfType<TenantDatabase>()
+        )
+        {
+            bool mapped;
+            try
+            {
+                mapped = await _router.RunAsync(
+                    database,
+                    async (item, token) =>
+                    {
+                        await using DbContext context = await _router.OpenAsync(
+                            item,
+                            TenantDatabaseAccess.Application,
+                            token
+                        );
+                        return NotificationModel.MapsPush(context);
+                    },
+                    cancellationToken
+                );
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException
+                    || !cancellationToken.IsCancellationRequested
+                )
+            {
+                _logger.LogWarning(
+                    "The push table of database {Index} is not checked at start: {ErrorType}.",
+                    database.Index,
+                    error.GetType().Name
+                );
+                continue;
+            }
+            if (!mapped)
+            {
+                throw new InvalidOperationException(
+                    "A notification type allows push: call ApplyTasselliNotificationPush in the model of every database that holds notifications, and generate the migration."
+                );
+            }
+        }
+    }
+
+    private bool ArePushTexts(NotificationType type)
+    {
+        string?[] locales =
+        [
+            .. type.PushTexts.Select(item =>
+                item is { Title: { } title, Text: not null }
+                && title.Length <= NotificationKeys.MaximumTitleLength
+                && item.Text.Length <= NotificationKeys.MaximumTextLength
+                && !string.IsNullOrWhiteSpace(title)
+                    ? _locales.Canonical(item.Locale)
+                    : null
+            ),
+        ];
+        return !locales.Contains(null)
+            && locales.Contains(_locales.Default)
+            && locales.Distinct().Count() == locales.Length;
+    }
+
+    // One page: who wants the push and has a device, then the rows and the
+    // next cursor in one transaction. Ports are called before it.
+    private async Task<(bool Found, bool Keep)> PushPageAsync(
+        IServiceProvider services,
+        DbContext context,
+        short index,
+        Lease lease,
+        NotificationRecord notification,
+        NotificationType type,
+        AuthenticationSubject? audienceSubject,
+        IReadOnlyList<AuthenticationSubject> subjects,
+        string next,
+        CancellationToken cancellationToken
+    )
+    {
+        List<NotificationPushRecord> rows = await PlanPushesAsync(
+            services,
+            context,
+            lease,
+            notification,
+            type,
+            audienceSubject,
+            subjects,
+            cancellationToken
+        );
+        bool held = await context
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(() =>
+                WritePushesAsync(context, lease, rows, next, cancellationToken)
+            );
+        if (!held)
+        {
+            LeaseLost(lease);
+            return (false, false);
+        }
+        if (rows.Count > 0)
+        {
+            PushPasses!.Hint(index);
+        }
+        if (next != FanOutCursor.Done)
+        {
+            return (true, true);
+        }
+        await CompleteAsync(context, lease, cancellationToken);
+        return (true, false);
+    }
+
+    private async Task<List<NotificationPushRecord>> PlanPushesAsync(
+        IServiceProvider services,
+        DbContext context,
+        Lease lease,
+        NotificationRecord notification,
+        NotificationType type,
+        AuthenticationSubject? audienceSubject,
+        IReadOnlyList<AuthenticationSubject> subjects,
+        CancellationToken cancellationToken
+    )
+    {
+        AuthenticationSubject[] allowed =
+            subjects.Count == 0
+                ? []
+                : await VisibleAsync(
+                    services,
+                    notification,
+                    audienceSubject,
+                    subjects,
+                    cancellationToken
+                );
+        if (allowed.Length == 0)
+        {
+            return [];
+        }
+        Dictionary<string, InboxSetting> stored = await StoredSettingsAsync(
+            context,
+            notification,
+            type,
+            InboxChannel.Push,
+            [.. allowed.Select(NotificationSubjects.Key)],
+            cancellationToken
+        );
+        AuthenticationSubject[] wanted =
+        [
+            .. allowed.Where(subject =>
+                stored.GetValueOrDefault(
+                    NotificationSubjects.Key(subject),
+                    type.Default(InboxChannel.Push)
+                ) != InboxSetting.Off
+            ),
+        ];
+        if (wanted.Length == 0)
+        {
+            return [];
+        }
+        IReadOnlyList<InboxPushDevice> found = await services
+            .GetRequiredService<IInboxPushDevices>()
+            .FindAsync(notification.Scope, wanted, cancellationToken);
+        HashSet<AuthenticationSubject> asked = [.. wanted];
+        (AuthenticationSubject Subject, string Hash)[] devices =
+        [
+            .. found
+                .Where(item =>
+                    item is { Device.Length: > 0 }
+                    && asked.Contains(item.Subject)
+                )
+                .Select(item => (item.Subject, DeviceHash(item.Device)))
+                .Distinct(),
+        ];
+        if (devices.Length == 0)
+        {
+            return [];
+        }
+        // Only the language is asked for: a person without a mail address
+        // gets a push.
+        var locales = new Dictionary<AuthenticationSubject, string?>();
+        foreach (
+            InboxRecipient recipient in await services
+                .GetRequiredService<IInboxRecipientDirectory>()
+                .ResolveAsync(
+                    notification.Scope,
+                    [.. devices.Select(item => item.Subject).Distinct()],
+                    cancellationToken
+                )
+        )
+        {
+            locales.TryAdd(
+                recipient.Subject,
+                recipient.Locale
+                    is { Length: <= MailTemplateLocales.MaximumLocaleLength }
+                    ? recipient.Locale
+                    : null
+            );
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        long deadline = PushDeadline(notification);
+        return
+        [
+            .. devices.Select(item => new NotificationPushRecord
+            {
+                Id = Guid.CreateVersion7(now),
+                DeliveryId = lease.Id,
+                NotificationId = notification.Id,
+                SubjectKey = NotificationSubjects.Key(item.Subject),
+                SubjectAuthority = item.Subject.Authority,
+                SubjectUserId = item.Subject.UserId,
+                DeviceHash = item.Hash,
+                Locale = locales.GetValueOrDefault(item.Subject),
+                State = NotificationPushState.Pending,
+                DueUtcTicks = now.UtcTicks,
+                ExpiresUtcTicks = deadline,
+            }),
+        ];
+    }
+
+    // The guarded renewal first, so its row lock holds off a concurrent claim
+    // until the commit. Rows an earlier attempt or page wrote stay as they
+    // are. False when the lease was lost.
+    private async Task<bool> WritePushesAsync(
+        DbContext context,
+        Lease lease,
+        List<NotificationPushRecord> rows,
+        string next,
+        CancellationToken cancellationToken
+    )
+    {
+        context.ChangeTracker.Clear();
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+        if (!await RenewAsync(context, lease, next, cancellationToken))
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return false;
+        }
+        if (rows.Count > 0)
+        {
+            HashSet<(string, string)> known = (
+                await context
+                    .Set<NotificationPushRecord>()
+                    .AsNoTracking()
+                    .Where(row => row.DeliveryId == lease.Id)
+                    .Where(
+                        EfNotificationInbox.In<NotificationPushRecord, string>(
+                            row => row.SubjectKey,
+                            [.. rows.Select(row => row.SubjectKey).Distinct()]
+                        )
+                    )
+                    .Select(row => new { row.SubjectKey, row.DeviceHash })
+                    .ToArrayAsync(cancellationToken)
+            )
+                .Select(row => (row.SubjectKey, row.DeviceHash))
+                .ToHashSet();
+            context
+                .Set<NotificationPushRecord>()
+                .AddRange(
+                    rows.Where(row =>
+                        !known.Contains((row.SubjectKey, row.DeviceHash))
+                    )
+                );
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        context.ChangeTracker.Clear();
+        return true;
+    }
+
+    // One guarded statement for each row, as for every other claim.
+    private async Task<List<Guid>> ClaimPushesAsync(
+        DbContext context,
+        Guid token,
+        CancellationToken cancellationToken
+    )
+    {
+        long now = Now();
+        long until = now + _options.Lease.Ticks;
+        DbSet<NotificationPushRecord> set =
+            context.Set<NotificationPushRecord>();
+        Guid[] candidates = await set.AsNoTracking()
+            .Where(DuePush(now))
+            .OrderBy(row => row.DueUtcTicks)
+            .ThenBy(row => row.Id)
+            .Select(row => row.Id)
+            .Take(PushBatch)
+            .ToArrayAsync(cancellationToken);
+        var claimed = new List<Guid>();
+        foreach (Guid id in candidates)
+        {
+            int changed = await set.Where(row => row.Id == id)
+                .Where(DuePush(now))
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(
+                                row => row.State,
+                                NotificationPushState.Leased
+                            )
+                            .SetProperty(row => row.LeaseToken, token)
+                            .SetProperty(row => row.LeaseExpiresUtcTicks, until)
+                            .SetProperty(
+                                row => row.Attempts,
+                                row => row.Attempts + 1
+                            ),
+                    cancellationToken
+                );
+            if (changed == 1)
+            {
+                claimed.Add(id);
+            }
+        }
+        return claimed;
+    }
+
+    // Sends the claimed rows at the same time and marks each one as soon as it
+    // ends, one mark after the other on the context. Returns how many were
+    // sent.
+    private async Task<int> SendClaimedAsync(
+        DbContext context,
+        short index,
+        Guid token,
+        List<Guid> claimed,
+        CancellationToken cancellationToken
+    )
+    {
+        List<PushJob> jobs = await LoadPushesAsync(
+            context,
+            token,
+            claimed,
+            cancellationToken
+        );
+        int sent = 0;
+        var gone = new HashSet<(string Scope, InboxPushDevice Device)>();
+        await foreach (
+            Task<PushEnd?> task in Task.WhenEach(
+                jobs.Select(job => RunPushAsync(index, job, cancellationToken))
+            )
+        )
+        {
+            // Null when the host stops: the lease ends and the push is tried
+            // again.
+            if (await task is not { } end)
+            {
+                continue;
+            }
+            try
+            {
+                // Also while the host stops, or a push that left is repeated.
+                if (!await MarkPushAsync(context, token, end))
+                {
+                    NotificationTelemetry.PushLeasesLost.Add(1);
+                    continue;
+                }
+            }
+            catch (Exception error)
+            {
+                PushError(index, error);
+                continue;
+            }
+            if (end.State == NotificationPushState.Sent)
+            {
+                sent++;
+            }
+            if (
+                end is { State: NotificationPushState.Gone, Device: { } device }
+            )
+            {
+                gone.Add((end.Job.Notification!.Scope, device));
+            }
+        }
+        await Task.WhenAll(
+            gone.Select(item =>
+                ForgetAsync(index, item.Scope, item.Device, cancellationToken)
+            )
+        );
+        return sent;
+    }
+
+    // Read after the claim, so that what the person did before it counts.
+    private async Task<List<PushJob>> LoadPushesAsync(
+        DbContext context,
+        Guid token,
+        List<Guid> claimed,
+        CancellationToken cancellationToken
+    )
+    {
+        IQueryable<NotificationReadRecord> reads =
+            context.Set<NotificationReadRecord>();
+        IQueryable<NotificationReadMarkRecord> marks =
+            context.Set<NotificationReadMarkRecord>();
+        var rows = await (
+            from push in context
+                .Set<NotificationPushRecord>()
+                .AsNoTracking()
+                .Where(
+                    EfNotificationInbox.In<NotificationPushRecord, Guid>(
+                        row => row.Id,
+                        claimed
+                    )
+                )
+            where
+                push.LeaseToken == token
+                && push.State == NotificationPushState.Leased
+            join source in context.Set<NotificationRecord>().AsNoTracking()
+                on push.NotificationId equals source.Id
+                into sources
+            from notification in sources.DefaultIfEmpty()
+            select new
+            {
+                Push = push,
+                Notification = notification,
+                Read = reads.Any(read =>
+                    read.SubjectKey == push.SubjectKey
+                    && read.NotificationId == push.NotificationId
+                )
+                    || marks.Any(mark =>
+                        mark.SubjectKey == push.SubjectKey
+                        && mark.Scope == notification.Scope
+                        && (
+                            notification.CreatedUtcTicks
+                                < mark.ReadBeforeUtcTicks
+                            || notification.CreatedUtcTicks
+                                == mark.ReadBeforeUtcTicks
+                                && notification.Id <= mark.ReadBeforeId
+                        )
+                    ),
+            }
+        ).ToArrayAsync(cancellationToken);
+        if (rows.Length == 0)
+        {
+            return [];
+        }
+        ILookup<Guid, NotificationTextRecord> texts = (
+            await context
+                .Set<NotificationTextRecord>()
+                .AsNoTracking()
+                .Where(
+                    EfNotificationInbox.In<NotificationTextRecord, Guid>(
+                        row => row.NotificationId,
+                        [
+                            .. rows.Select(row => row.Push.NotificationId)
+                                .Distinct(),
+                        ]
+                    )
+                )
+                .ToArrayAsync(cancellationToken)
+        ).ToLookup(row => row.NotificationId);
+        Dictionary<(string, string, string), InboxSetting> settings = (
+            await context
+                .Set<NotificationPreferenceRecord>()
+                .AsNoTracking()
+                .Where(row => row.Channel == InboxChannel.Push)
+                .Where(
+                    EfNotificationInbox.In<
+                        NotificationPreferenceRecord,
+                        string
+                    >(
+                        row => row.SubjectKey,
+                        [.. rows.Select(row => row.Push.SubjectKey).Distinct()]
+                    )
+                )
+                .ToArrayAsync(cancellationToken)
+        ).ToDictionary(
+            row => (row.SubjectKey, row.Scope, row.Type),
+            row => row.Setting
+        );
+        return
+        [
+            .. rows.Select(row =>
+            {
+                NotificationRecord? notification = row.Notification;
+                NotificationType? type = notification is null
+                    ? null
+                    : _registry.Find(notification.Type);
+                return new PushJob(
+                    row.Push,
+                    notification,
+                    type,
+                    row.Read,
+                    type is { Mandatory: false }
+                        && settings.GetValueOrDefault(
+                            (
+                                row.Push.SubjectKey,
+                                notification!.Scope,
+                                notification.Type
+                            ),
+                            type.Default(InboxChannel.Push)
+                        ) == InboxSetting.Off,
+                    type is null
+                        ? null
+                        : PushText(
+                            type,
+                            texts[row.Push.NotificationId],
+                            row.Push.Locale
+                        )
+                );
+            }),
+        ];
+    }
+
+    // How one claimed push ends: without a send when nothing is left to send,
+    // else with the answer of the sender. It never throws; null means that the
+    // host stops.
+    private async Task<PushEnd?> RunPushAsync(
+        short index,
+        PushJob job,
+        CancellationToken cancellationToken
+    )
+    {
+        NotificationPushRecord row = job.Row;
+        if (row.Attempts > MaxAttempts)
+        {
+            return new(job, NotificationPushState.Failed);
+        }
+        if (
+            job.Notification is not { } notification
+            || job.Type?.Allows(InboxChannel.Push) != true
+            || job.Text is not { } text
+            || row
+                is not {
+                    SubjectAuthority: { } authority,
+                    SubjectUserId: { } user
+                }
+        )
+        {
+            return new(job, NotificationPushState.Skipped, "type");
+        }
+        if (job.Read || job.Off)
+        {
+            return new(
+                job,
+                NotificationPushState.Skipped,
+                job.Read ? "read" : "off"
+            );
+        }
+        if (row.ExpiresUtcTicks <= Now())
+        {
+            return new(job, NotificationPushState.Dropped);
+        }
+        try
+        {
+            await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken
+            );
+            timeout.CancelAfter(_options.PushTimeout);
+            // WaitAsync bounds a port that ignores its token.
+            return await AskSenderAsync(
+                    scope.ServiceProvider,
+                    job,
+                    new(authority, user),
+                    device =>
+                        new(
+                            notification.Scope,
+                            device,
+                            notification.Id,
+                            notification.Type,
+                            text.Title
+                        )
+                        {
+                            Text = text.Text,
+                            Link = notification.Link,
+                            ExpiresAt = new(row.ExpiresUtcTicks, TimeSpan.Zero),
+                        },
+                    timeout.Token
+                )
+                .WaitAsync(_options.PushTimeout, cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception error)
+        {
+            PushError(index, error);
+            return Again(job, null);
+        }
+    }
+
+    private async Task<PushEnd?> AskSenderAsync(
+        IServiceProvider services,
+        PushJob job,
+        AuthenticationSubject subject,
+        Func<string, InboxPush> push,
+        CancellationToken cancellationToken
+    )
+    {
+        InboxPushDevice? device = (
+            await services
+                .GetRequiredService<IInboxPushDevices>()
+                .FindAsync(
+                    job.Notification!.Scope,
+                    [subject],
+                    cancellationToken
+                )
+        ).FirstOrDefault(item =>
+            item is { Device.Length: > 0 }
+            && item.Subject == subject
+            && DeviceHash(item.Device) == job.Row.DeviceHash
+        );
+        if (device is null)
+        {
+            return new(job, NotificationPushState.Skipped, "device");
+        }
+        InboxPushResult result = await services
+            .GetRequiredService<IInboxPushSender>()
+            .SendAsync(push(device.Device), cancellationToken);
+        return result.Outcome switch
+        {
+            InboxPushOutcome.Sent => new(job, NotificationPushState.Sent),
+            InboxPushOutcome.Gone => new(job, NotificationPushState.Gone)
+            {
+                Device = device,
+            },
+            InboxPushOutcome.Retry => Again(job, result.RetryAfter),
+            _ => new(job, NotificationPushState.Refused),
+        };
+    }
+
+    // Pending again with the later of the backoff and the wait the sender
+    // asks for, unless the attempts or the time are over.
+    private PushEnd Again(PushJob job, TimeSpan? retryAfter)
+    {
+        NotificationPushRecord row = job.Row;
+        if (row.Attempts >= MaxAttempts)
+        {
+            return new(job, NotificationPushState.Failed);
+        }
+        TimeSpan wait = PushBackoff * Math.Pow(3, row.Attempts - 1);
+        if (retryAfter > wait)
+        {
+            wait = retryAfter.Value;
+        }
+        long now = Now();
+        return wait.Ticks >= row.ExpiresUtcTicks - now
+            ? new(job, NotificationPushState.Dropped)
+            : new(job, NotificationPushState.Pending)
+            {
+                DueUtcTicks = now + wait.Ticks,
+            };
+    }
+
+    // False when another dispatcher holds the row, or it is gone.
+    private async Task<bool> MarkPushAsync(
+        DbContext context,
+        Guid token,
+        PushEnd end
+    )
+    {
+        Guid id = end.Job.Row.Id;
+        bool again = end.State == NotificationPushState.Pending;
+        NotificationPushState state = end.State;
+        long due = again ? end.DueUtcTicks : Now();
+        string? authority = again ? end.Job.Row.SubjectAuthority : null;
+        Guid? user = again ? end.Job.Row.SubjectUserId : null;
+        int marked = await context
+            .Set<NotificationPushRecord>()
+            .Where(row =>
+                row.Id == id
+                && row.LeaseToken == token
+                && row.State == NotificationPushState.Leased
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(row => row.State, state)
+                        .SetProperty(row => row.DueUtcTicks, due)
+                        .SetProperty(row => row.LeaseToken, (Guid?)null)
+                        .SetProperty(
+                            row => row.LeaseExpiresUtcTicks,
+                            (long?)null
+                        )
+                        .SetProperty(row => row.SubjectAuthority, authority)
+                        .SetProperty(row => row.SubjectUserId, user),
+                CancellationToken.None
+            );
+        if (marked == 1)
+        {
+            Count(end);
+        }
+        return marked == 1;
+    }
+
+    private static void Count(PushEnd end)
+    {
+        switch (end.State)
+        {
+            case NotificationPushState.Sent:
+                NotificationTelemetry.PushSent.Add(1);
+                break;
+            case NotificationPushState.Skipped:
+                NotificationTelemetry.PushSkipped.Add(
+                    1,
+                    Tag("reason", end.Reason!)
+                );
+                break;
+            case NotificationPushState.Dropped:
+                NotificationTelemetry.PushDropped.Add(1, Tag("stage", "send"));
+                break;
+            case NotificationPushState.Gone:
+                NotificationTelemetry.PushGone.Add(1);
+                break;
+            case NotificationPushState.Refused:
+                NotificationTelemetry.PushRefused.Add(1);
+                break;
+            case NotificationPushState.Failed:
+                NotificationTelemetry.PushFailed.Add(
+                    1,
+                    Tag("error", "Notifications.Attempts")
+                );
+                break;
+            default:
+                NotificationTelemetry.PushRetried.Add(1);
+                break;
+        }
+    }
+
+    // After the mark, so the host hears of it once; a failure is not repeated,
+    // since the next push finds the device gone again.
+    private async Task ForgetAsync(
+        short index,
+        string scope,
+        InboxPushDevice device,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await using AsyncServiceScope services = _scopes.CreateAsyncScope();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken
+            );
+            timeout.CancelAfter(_options.PushTimeout);
+            await services
+                .ServiceProvider.GetRequiredService<IInboxPushDevices>()
+                .ForgetAsync(scope, device, timeout.Token)
+                .AsTask()
+                .WaitAsync(_options.PushTimeout, cancellationToken);
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
+        {
+            PushError(index, error);
+        }
+    }
+
+    private void PushError(short index, Exception error)
+    {
+        NotificationTelemetry.PushErrors.Add(
+            1,
+            Tag("error", error.GetType().Name)
+        );
+        _logger.LogWarning(
+            "A notification push of database {Index} failed with {ErrorType}.",
+            index,
+            error.GetType().Name
+        );
+    }
+
+    // A claimed row with what its push needs; Text is null when the type or
+    // the texts are gone.
+    private sealed record PushJob(
+        NotificationPushRecord Row,
+        NotificationRecord? Notification,
+        NotificationType? Type,
+        bool Read,
+        bool Off,
+        (string Title, string? Text)? Text
+    )
+    {
+        public override string ToString() => "[push job]";
+    }
+
+    // The next state of a claimed row. Pending is a retry at DueUtcTicks.
+    private sealed record PushEnd(
+        PushJob Job,
+        NotificationPushState State,
+        string? Reason = null
+    )
+    {
+        public long DueUtcTicks { get; init; }
+
+        public InboxPushDevice? Device { get; init; }
+
+        public override string ToString() => "[push end]";
+    }
+}

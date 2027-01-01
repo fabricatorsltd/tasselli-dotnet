@@ -60,6 +60,44 @@ internal static class NotificationTelemetry
     public static readonly Counter<long> RecipientCaps =
         Meter.CreateCounter<long>("tasselli.notifications.mail.recipient_caps");
 
+    public static readonly Counter<long> PushSent = Meter.CreateCounter<long>(
+        "tasselli.notifications.push.sent"
+    );
+
+    // Tagged with the reason: read, off, device or type.
+    public static readonly Counter<long> PushSkipped =
+        Meter.CreateCounter<long>("tasselli.notifications.push.skipped");
+
+    // Older than PushMaxAge; tagged with the stage, fan_out or send.
+    public static readonly Counter<long> PushDropped =
+        Meter.CreateCounter<long>("tasselli.notifications.push.dropped");
+
+    public static readonly Counter<long> PushGone = Meter.CreateCounter<long>(
+        "tasselli.notifications.push.gone"
+    );
+
+    public static readonly Counter<long> PushRefused =
+        Meter.CreateCounter<long>("tasselli.notifications.push.refused");
+
+    public static readonly Counter<long> PushRetried =
+        Meter.CreateCounter<long>("tasselli.notifications.push.retried");
+
+    // A fan-out or a push to one device that is not tried again.
+    public static readonly Counter<long> PushFailed = Meter.CreateCounter<long>(
+        "tasselli.notifications.push.failed"
+    );
+
+    // A pass, a send or a port that threw.
+    public static readonly Counter<long> PushErrors = Meter.CreateCounter<long>(
+        "tasselli.notifications.push.errors"
+    );
+
+    public static readonly Counter<long> PushLeasesLost =
+        Meter.CreateCounter<long>("tasselli.notifications.push.leases_lost");
+
+    public static readonly Counter<long> PushRecipientCaps =
+        Meter.CreateCounter<long>("tasselli.notifications.push.recipient_caps");
+
     public static readonly Counter<long> Purged = Meter.CreateCounter<long>(
         "tasselli.notifications.purged"
     );

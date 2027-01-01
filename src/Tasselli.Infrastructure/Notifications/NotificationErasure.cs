@@ -29,7 +29,8 @@ public static class NotificationErasureRegistration
     /// replaced in their titles and texts, their parameters emptied and their
     /// trace id cleared; delivery address snapshots equal to one of the
     /// MailAddresses are cleared; its reads, read marks, preferences, digest
-    /// settings, digests, recipient rows and unsubscribe targets are deleted.
+    /// settings, digests, recipient rows, pushes and unsubscribe targets are
+    /// deleted.
     /// Requires AddTasselliNotifications.
     /// </summary>
     public static IServiceCollection AddTasselliNotificationErasure(
@@ -305,6 +306,15 @@ internal sealed class EfNotificationErasure(
                 .Set<NotificationRecipientRecord>()
                 .Where(row => deliveries.Any(item => item.Id == row.DeliveryId))
                 .ExecuteDeleteAsync(cancellationToken);
+            if (NotificationModel.MapsPush(context))
+            {
+                counts.Deleted += await context
+                    .Set<NotificationPushRecord>()
+                    .Where(row =>
+                        deliveries.Any(item => item.Id == row.DeliveryId)
+                    )
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
             counts.Deleted += await deliveries.ExecuteDeleteAsync(
                 cancellationToken
             );
@@ -552,6 +562,16 @@ internal sealed class EfNotificationErasure(
             probe,
             cancellationToken
         );
+        if (NotificationModel.MapsPush(context))
+        {
+            counts.Deleted += await DeleteAsync(
+                context
+                    .Set<NotificationPushRecord>()
+                    .Where(row => row.SubjectKey == key),
+                probe,
+                cancellationToken
+            );
+        }
         counts.Deleted += await DeleteAsync(
             context
                 .Set<NotificationReadRecord>()

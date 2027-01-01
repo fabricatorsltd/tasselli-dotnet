@@ -5,7 +5,9 @@ namespace Tasselli.Infrastructure.Notifications;
 
 // Notification mail after a restore: in Production the deliveries and digests
 // due by HoldUntil end, in a copy all of them. Rows end with the fields the
-// dispatcher leaves. The inbox and the realtime notices stay.
+// dispatcher leaves. Every push that waits ends, whatever its due time: a
+// retry can be due after HoldUntil, and an old push is worth nothing. The
+// inbox and the realtime notices stay.
 internal sealed class NotificationRecovery(
     Func<CancellationToken, ValueTask<DbContext>> open,
     TimeProvider clock
@@ -36,6 +38,7 @@ internal sealed class NotificationRecovery(
                 typeof(NotificationDeliveryRecord),
                 typeof(NotificationRecipientRecord),
                 typeof(NotificationDigestRecord),
+                typeof(NotificationPushRecord),
             }
                 .Select(type =>
                     context
@@ -61,12 +64,15 @@ internal sealed class NotificationRecovery(
         IQueryable<NotificationDeliveryRecord> deliveries = database
             .Set<NotificationDeliveryRecord>()
             .Where(row =>
-                row.Channel == NotificationDeliveryChannel.Mail
-                && (
+                (
                     row.State == NotificationDeliveryState.Pending
                     || row.State == NotificationDeliveryState.Leased
                 )
-                && row.DueUtcTicks <= hold
+                && (
+                    row.Channel == NotificationDeliveryChannel.Mail
+                        && row.DueUtcTicks <= hold
+                    || row.Channel == NotificationDeliveryChannel.Push
+                )
             );
         IQueryable<NotificationDigestRecord> digests = database
             .Set<NotificationDigestRecord>()
@@ -167,11 +173,80 @@ internal sealed class NotificationRecovery(
                     ),
             cancellationToken
         );
-        return RecoveryWork.Result(
+        // A host without push keeps the report it had.
+        return NotificationModel.MapsPush(database)
+            ? RecoveryWork.Result(
+                context,
+                ("dropped", dropped),
+                ("digests", skipped),
+                ("recipients", recipients),
+                (
+                    "pushes",
+                    await DropPushesAsync(
+                        context,
+                        database,
+                        now,
+                        cancellationToken
+                    )
+                )
+            )
+            : RecoveryWork.Result(
+                context,
+                ("dropped", dropped),
+                ("digests", skipped),
+                ("recipients", recipients)
+            );
+    }
+
+    private static Task<long> DropPushesAsync(
+        RecoveryContext context,
+        DbContext database,
+        long now,
+        CancellationToken cancellationToken
+    )
+    {
+        IQueryable<NotificationPushRecord> waiting = database
+            .Set<NotificationPushRecord>()
+            .Where(row =>
+                row.State == NotificationPushState.Pending
+                || row.State == NotificationPushState.Leased
+            );
+        return RecoveryWork.PagesAsync(
             context,
-            ("dropped", dropped),
-            ("digests", skipped),
-            ("recipients", recipients)
+            token => waiting.LongCountAsync(token),
+            (size, token) =>
+                waiting
+                    .OrderBy(row => row.Id)
+                    .Select(row => row.Id)
+                    .Take(size)
+                    .ToArrayAsync(token),
+            (ids, token) =>
+                waiting
+                    .Where(row => ids.Contains(row.Id))
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(
+                                    row => row.State,
+                                    NotificationPushState.Dropped
+                                )
+                                .SetProperty(row => row.DueUtcTicks, now)
+                                .SetProperty(row => row.LeaseToken, (Guid?)null)
+                                .SetProperty(
+                                    row => row.LeaseExpiresUtcTicks,
+                                    (long?)null
+                                )
+                                .SetProperty(
+                                    row => row.SubjectAuthority,
+                                    (string?)null
+                                )
+                                .SetProperty(
+                                    row => row.SubjectUserId,
+                                    (Guid?)null
+                                ),
+                        token
+                    ),
+            cancellationToken
         );
     }
 

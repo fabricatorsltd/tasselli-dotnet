@@ -181,6 +181,7 @@ public sealed class RecoveryTablesTests
                 "tasselli.mailbox-grants/mailbox_revocations",
                 "tasselli.notifications/notification_deliveries",
                 "tasselli.notifications/notification_digests",
+                "tasselli.notifications/notification_pushes",
                 "tasselli.notifications/notification_recipients",
                 "tasselli.oidc-login-intents/authentication_oidc_login_intents",
                 "tasselli.one-time-intents/one_time_intents",

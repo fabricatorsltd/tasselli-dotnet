@@ -1,0 +1,1230 @@
+using System.Collections.Concurrent;
+using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Tasselli.Application.Notifications;
+using Tasselli.Application.Recovery;
+using Tasselli.Application.Security.Erasure;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Infrastructure.Notifications;
+using Tasselli.Tenancy;
+using static Tasselli.Integrations.Tests.NotificationStoreFixture;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class NotificationPushTests
+{
+    private const string PushType = "helpdesk.push.assigned";
+    private const string TitleType = "helpdesk.push.title";
+    private const string FixedType = "helpdesk.push.fixed";
+    private const string MandatoryPush = "helpdesk.push.escalated";
+    private const string OffType = "helpdesk.push.off";
+
+    private static readonly TenantDatabase Database = new(0);
+
+    [Fact]
+    public async Task Each_device_gets_the_notification_in_the_language_of_the_person()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a", "b");
+        push.Phones.Add(Subject(2), "c");
+        push.Fixture.Directory.Locales[Subject(2)] = "it-CH";
+        push.Fixture.Access.GroupLocales.Add("it");
+        push.Fixture.Access.Members["team"] =
+        [
+            .. Enumerable.Range(1, 3).Select(Subject),
+        ];
+        DateTimeOffset published = push.Fixture.Clock.Now;
+
+        InboxPublishResult result = await push.Fixture.PublishAsync(
+            Publication(
+                "a/1",
+                "s-1",
+                InboxAudience.ForGroup("team"),
+                PushType
+            ) with
+            {
+                Link = "/tickets/1",
+            }
+        );
+        await push.DrainAsync();
+
+        InboxPush[] sent = push.Phones.Sent;
+        Assert.Equal(["a", "b", "c"], sent.Select(item => item.Device).Order());
+        Assert.All(sent, item =>
+        {
+            Assert.Equal("a/1", item.Scope);
+            Assert.Equal(result.NotificationId, item.NotificationId);
+            Assert.Equal(result.NotificationId.ToString("N"), item.CollapseId);
+            Assert.Equal(PushType, item.Type);
+            Assert.Equal("/tickets/1", item.Link);
+            Assert.Equal(published.AddHours(1), item.ExpiresAt);
+        });
+        Assert.Equal(
+            ("Ticket for Ada", "Ada has a ticket."),
+            Shown(sent.Single(item => item.Device == "a"))
+        );
+        Assert.Equal(
+            ("Ticket per Ada", "Ada ha un ticket."),
+            Shown(sent.Single(item => item.Device == "c"))
+        );
+        // No reference of a device is stored, and no subject after the end.
+        Assert.All(await push.RowsAsync(), row =>
+        {
+            Assert.Equal(NotificationPushState.Sent, row.State);
+            Assert.Equal(64, row.DeviceHash.Length);
+            Assert.Null(row.SubjectAuthority);
+            Assert.Null(row.SubjectUserId);
+            Assert.Null(row.LeaseToken);
+        });
+        NotificationDeliveryRecord delivery = await push.DeliveryAsync();
+        Assert.Equal(NotificationDeliveryState.Done, delivery.State);
+        Assert.Null(delivery.Cursor);
+    }
+
+    [Fact]
+    public async Task The_author_the_hidden_and_who_turned_it_off_get_nothing()
+    {
+        await using Push push = await Push.StartAsync();
+        for (int number = 1; number <= 5; number++)
+        {
+            push.Phones.Add(Subject(number), "d" + number);
+        }
+        push.Fixture.Access.PageSize = 2;
+        push.Fixture.Access.Members["team"] =
+        [
+            .. Enumerable.Range(1, 5).Select(Subject),
+        ];
+        push.Fixture.Access.Hidden[Subject(2)] = true;
+        await push.SettingAsync(Subject(3), InboxSetting.Off);
+        // The same type without mail and in another scope say nothing here.
+        await push.SettingAsync(Subject(4), InboxSetting.Off, scope: "a/2");
+
+        await push.Fixture.PublishAsync(
+            Publication(
+                "a/1",
+                "s-1",
+                InboxAudience.ForGroup("team"),
+                PushType
+            ) with
+            {
+                Actor = Subject(1),
+            }
+        );
+        await push.DrainAsync();
+
+        Assert.Equal(
+            ["d4", "d5"],
+            push.Phones.Sent.Select(item => item.Device).Order()
+        );
+        // The others have no row at all.
+        Assert.Equal(2, (await push.RowsAsync()).Length);
+    }
+
+    [Fact]
+    public async Task A_type_can_start_off_and_a_mandatory_one_ignores_the_choice()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "one");
+        push.Phones.Add(Subject(2), "two");
+        await push.SettingAsync(Subject(2), InboxSetting.On, OffType);
+        await push.SettingAsync(Subject(1), InboxSetting.Off, MandatoryPush);
+
+        await push.PublishAsync(1, "s-1", OffType);
+        await push.PublishAsync(2, "s-2", OffType);
+        await push.DrainAsync();
+        Assert.Equal("two", Assert.Single(push.Phones.Sent).Device);
+
+        await push.PublishAsync(1, "s-3", MandatoryPush);
+        await push.DrainAsync();
+        Assert.Equal("one", push.Phones.Sent[1].Device);
+    }
+
+    [Fact]
+    public Task Only_the_device_that_failed_is_tried_again() =>
+        TriedAgainAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task Only_the_device_that_failed_is_tried_again_on_the_server() =>
+        TriedAgainAsync(server: true);
+
+    [Fact]
+    public async Task The_wait_the_sender_asks_for_is_kept()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        push.Phones.Answer = (_, number) =>
+            number == 1
+                ? new(InboxPushOutcome.Retry, TimeSpan.FromMinutes(20))
+                : new(InboxPushOutcome.Sent);
+        await push.PublishAsync(1, "s-1");
+        await push.DrainAsync();
+
+        push.Fixture.Clock.Advance(TimeSpan.FromMinutes(19));
+        await push.DrainAsync();
+        Assert.Single(push.Phones.Sent);
+
+        push.Fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await push.DrainAsync();
+        Assert.Equal(2, push.Phones.Sent.Length);
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(10_000_000)]
+    public async Task A_wait_past_the_end_drops_the_push(int minutes)
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        push.Phones.Answer = (_, _) =>
+            new(InboxPushOutcome.Retry, TimeSpan.FromMinutes(minutes));
+        await push.PublishAsync(1, "s-1");
+        await push.DrainAsync();
+
+        Assert.Equal(
+            NotificationPushState.Dropped,
+            (await push.RowsAsync()).Single().State
+        );
+    }
+
+    [Fact]
+    public async Task The_attempts_are_six()
+    {
+        await using Push push = await Push.StartAsync(options =>
+            options.PushMaxAge = TimeSpan.FromDays(1)
+        );
+        push.Phones.Add(Subject(1), "a");
+        push.Phones.Answer = (_, number) =>
+            number % 2 == 0
+                ? throw new InvalidOperationException("down")
+                : new(InboxPushOutcome.Retry);
+        await push.PublishAsync(1, "s-1");
+
+        for (int round = 0; round < 10; round++)
+        {
+            await push.DrainAsync();
+            push.Fixture.Clock.Advance(TimeSpan.FromHours(1));
+        }
+
+        Assert.Equal(6, push.Phones.Sent.Length);
+        NotificationPushRecord row = (await push.RowsAsync()).Single();
+        Assert.Equal(NotificationPushState.Failed, row.State);
+        Assert.Null(row.SubjectAuthority);
+    }
+
+    // The push left, and the process stopped before it knew.
+    [Fact]
+    public async Task A_stop_between_the_send_and_its_mark_repeats_that_push_only()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a", "b");
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.PassAsync(Database, default);
+        using var stop = new CancellationTokenSource();
+        push.Phones.OnSend = async (item, token) =>
+        {
+            if (item.Device == "b")
+            {
+                // The other one is marked first.
+                await push.WaitAsync(NotificationPushState.Sent);
+                await stop.CancelAsync();
+                await Task.Delay(Timeout.Infinite, token);
+            }
+        };
+        await push.Dispatcher.SendPushesAsync(Database, stop.Token);
+        push.Phones.OnSend = null;
+
+        using IHost other = push.Another();
+        NotificationDispatcher second =
+            other.Services.GetRequiredService<NotificationDispatcher>();
+        // Leased until the lease of the dead process ends.
+        Assert.False(await second.SendPushesAsync(Database, default));
+        push.Fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.True(await second.SendPushesAsync(Database, default));
+        Assert.False(await second.SendPushesAsync(Database, default));
+
+        InboxPush[] sent = push.Phones.Sent;
+        Assert.Equal(["a", "b", "b"], sent.Select(item => item.Device).Order());
+        Assert.Single(sent.Select(item => item.CollapseId).Distinct());
+        Assert.All(await push.RowsAsync(), row =>
+            Assert.Equal(NotificationPushState.Sent, row.State)
+        );
+    }
+
+    [Fact]
+    public async Task A_push_another_dispatcher_is_sending_is_left_to_it()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.PassAsync(Database, default);
+        var sending = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        push.Phones.OnSend = (_, _) =>
+        {
+            sending.TrySetResult();
+            return release.Task;
+        };
+        using IHost other = push.Another();
+
+        Task<bool> first = push
+            .Dispatcher.SendPushesAsync(Database, default)
+            .AsTask();
+        await sending.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        bool second = await other
+            .Services.GetRequiredService<NotificationDispatcher>()
+            .SendPushesAsync(Database, default);
+        release.SetResult();
+
+        Assert.True(await first);
+        Assert.False(second);
+        Assert.Single(push.Phones.Sent);
+    }
+
+    // The other dispatcher claims between the search of this one and its claim.
+    [Fact]
+    public async Task A_push_claimed_meanwhile_is_not_claimed_again()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.PassAsync(Database, default);
+        using IHost other = push.Another();
+        NotificationDispatcher second =
+            other.Services.GetRequiredService<NotificationDispatcher>();
+        bool meanwhile = false;
+        push.Fixture.Commands.AfterReader = async command =>
+        {
+            if (
+                command.CommandText.Contains(
+                    "notification_pushes",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                push.Fixture.Commands.AfterReader = null;
+                meanwhile = await second.SendPushesAsync(Database, default);
+            }
+        };
+
+        Assert.False(await push.Dispatcher.SendPushesAsync(Database, default));
+
+        Assert.True(meanwhile);
+        Assert.Single(push.Phones.Sent);
+    }
+
+    [Fact]
+    public Task Two_dispatchers_send_each_push_once() =>
+        TwoDispatchersAsync(server: false, people: 60);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task Two_dispatchers_send_each_push_once_on_the_server() =>
+        TwoDispatchersAsync(server: true, people: 250);
+
+    // The rows and the cursor of a page are saved together, so a page that runs
+    // again after a lost lease finds its rows.
+    [Fact]
+    public async Task A_page_that_runs_again_writes_no_second_push()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        NotificationDeliveryRecord before = await push.DeliveryAsync();
+        await push.DrainAsync();
+        await using (DbContext context = push.Fixture.Open(0))
+        {
+            await context
+                .Set<NotificationDeliveryRecord>()
+                .Where(row => row.Id == before.Id)
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(
+                            row => row.State,
+                            NotificationDeliveryState.Pending
+                        )
+                        .SetProperty(row => row.Cursor, before.Cursor)
+                );
+        }
+
+        await push.DrainAsync();
+
+        Assert.Single(push.Phones.Sent);
+        Assert.Single(await push.RowsAsync());
+        Assert.Equal(
+            NotificationDeliveryState.Done,
+            (await push.DeliveryAsync()).State
+        );
+    }
+
+    [Fact]
+    public async Task A_group_ends_at_the_maximum_of_people_with_a_device()
+    {
+        await using Push push = await Push.StartAsync(notifications: options =>
+            options.MaxGroupRecipients = 3
+        );
+        push.Fixture.Access.PageSize = 2;
+        push.Fixture.Access.Members["team"] =
+        [
+            .. Enumerable.Range(1, 7).Select(Subject),
+        ];
+        foreach (int number in Enumerable.Range(1, 7))
+        {
+            push.Phones.Add(Subject(number), "x" + number, "y" + number);
+        }
+
+        await push.Fixture.PublishAsync(
+            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), PushType)
+        );
+        await push.DrainAsync();
+
+        Assert.Equal(6, push.Phones.Sent.Length);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_the_person_has_read_is_not_pushed(bool all)
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        InboxPublishResult result = await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.PassAsync(Database, default);
+        ClaimsPrincipal reader = push.Fixture.Access.Reader(
+            "ada",
+            "a/1",
+            Subject(1)
+        );
+        if (all)
+        {
+            await push.Fixture.Inbox.ReadAllAsync(reader, "a/1");
+        }
+        else
+        {
+            await push.Fixture.Inbox.MarkReadAsync(
+                reader,
+                "a/1",
+                result.NotificationId
+            );
+        }
+
+        await push.DrainAsync();
+
+        Assert.Empty(push.Phones.Sent);
+        Assert.Equal(
+            NotificationPushState.Skipped,
+            (await push.RowsAsync()).Single().State
+        );
+    }
+
+    [Fact]
+    public async Task A_choice_or_a_removed_device_counts_up_to_the_send()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        push.Phones.Add(Subject(2), "b");
+        await push.PublishAsync(1, "s-1");
+        await push.PublishAsync(2, "s-2");
+        for (int pass = 0; pass < 3; pass++)
+        {
+            await push.Dispatcher.PassAsync(Database, default);
+        }
+        Assert.Equal(2, (await push.RowsAsync()).Length);
+
+        await push.SettingAsync(Subject(1), InboxSetting.Off);
+        push.Phones.Devices.Clear();
+        push.Phones.Add(Subject(1), "a");
+        push.Phones.Add(Subject(2), "new");
+        await push.DrainAsync();
+
+        Assert.Empty(push.Phones.Sent);
+        Assert.All(await push.RowsAsync(), row =>
+            Assert.Equal(NotificationPushState.Skipped, row.State)
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_late_push_is_dropped(bool fannedOut)
+    {
+        await using Push push = await Push.StartAsync(options =>
+            options.PushMaxAge = TimeSpan.FromMinutes(10)
+        );
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        if (fannedOut)
+        {
+            await push.Dispatcher.PassAsync(Database, default);
+        }
+        push.Fixture.Clock.Advance(TimeSpan.FromMinutes(10));
+
+        await push.DrainAsync();
+
+        Assert.Empty(push.Phones.Sent);
+        NotificationPushRecord[] rows = await push.RowsAsync();
+        if (fannedOut)
+        {
+            Assert.Equal(
+                NotificationPushState.Dropped,
+                Assert.Single(rows).State
+            );
+        }
+        else
+        {
+            Assert.Empty(rows);
+            Assert.Equal(
+                NotificationDeliveryState.Dropped,
+                (await push.DeliveryAsync()).State
+            );
+        }
+    }
+
+    [Fact]
+    public async Task A_push_ends_with_its_notification()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        DateTimeOffset end = push.Fixture.Clock.Now.AddMinutes(5);
+        await using (DbContext context = push.Fixture.Open(0))
+        {
+            await context
+                .Set<NotificationRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.ExpiresUtcTicks, end.UtcTicks)
+                );
+        }
+
+        await push.DrainAsync();
+
+        Assert.Equal(end, Assert.Single(push.Phones.Sent).ExpiresAt);
+    }
+
+    [Fact]
+    public async Task A_device_that_is_gone_is_reported_once_and_a_refusal_never()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "gone", "refused", "good");
+        push.Phones.Answer = (item, _) =>
+            new(
+                item.Device switch
+                {
+                    "gone" => InboxPushOutcome.Gone,
+                    "refused" => InboxPushOutcome.Refused,
+                    _ => InboxPushOutcome.Sent,
+                }
+            );
+        await push.PublishAsync(1, "s-1");
+        await push.DrainAsync();
+        push.Fixture.Clock.Advance(TimeSpan.FromMinutes(30));
+        await push.DrainAsync();
+
+        Assert.Equal(3, push.Phones.Sent.Length);
+        Assert.Equal(
+            ("a/1", new InboxPushDevice(Subject(1), "gone")),
+            Assert.Single(push.Phones.Forgotten)
+        );
+        Assert.Equal(
+            [
+                NotificationPushState.Sent,
+                NotificationPushState.Gone,
+                NotificationPushState.Refused,
+            ],
+            (await push.RowsAsync()).Select(row => row.State).Order()
+        );
+    }
+
+    [Fact]
+    public async Task A_device_that_hangs_holds_no_other()
+    {
+        await using Push push = await Push.StartAsync(options =>
+            options.PushTimeout = TimeSpan.FromSeconds(1)
+        );
+        push.Phones.Add(Subject(1), "hangs", "b", "c");
+        var never = new TaskCompletionSource();
+        // It ignores its token.
+        push.Phones.OnSend = (item, _) =>
+            item.Device == "hangs" ? never.Task : Task.CompletedTask;
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.PassAsync(Database, default);
+
+        Task<bool> pass = push
+            .Dispatcher.SendPushesAsync(Database, default)
+            .AsTask();
+        await pass.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(
+            [
+                NotificationPushState.Pending,
+                NotificationPushState.Sent,
+                NotificationPushState.Sent,
+            ],
+            (await push.RowsAsync()).Select(row => row.State).Order()
+        );
+    }
+
+    [Fact]
+    public async Task A_type_chooses_what_the_locked_screen_shows()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        push.Phones.Add(Subject(2), "b");
+        push.Fixture.Directory.Locales[Subject(2)] = "it-CH";
+
+        await push.PublishAsync(1, "s-1", TitleType);
+        await push.DrainAsync();
+        Assert.Equal(("Ticket for Ada", null), Shown(push.Phones.Sent[0]));
+
+        await push.PublishAsync(1, "s-2", FixedType);
+        await push.DrainAsync();
+        Assert.Equal(("News", null), Shown(push.Phones.Sent[1]));
+
+        await push.PublishAsync(2, "s-3", FixedType);
+        await push.DrainAsync();
+        Assert.Equal(("Novità", "Apri l'app"), Shown(push.Phones.Sent[2]));
+    }
+
+    [Fact]
+    public async Task No_log_or_text_names_a_device_or_what_it_shows()
+    {
+        using var logs = new Lines();
+        await using Push push = await Push.StartAsync(extra: services =>
+            services.AddLogging(logging =>
+                logging.SetMinimumLevel(LogLevel.Trace).AddProvider(logs)
+            )
+        );
+        push.Phones.Add(Subject(1), "secret-device");
+        push.Phones.Answer = (item, _) =>
+            throw new InvalidOperationException(item.Device + item.Title);
+        await push.PublishAsync(1, "s-1");
+        await push.DrainAsync();
+
+        InboxPush item = Assert.Single(push.Phones.Sent);
+        string all = string.Join(
+            '\n',
+            [
+                .. logs.Texts,
+                item.ToString(),
+                new InboxPushDevice(Subject(1), "secret-device").ToString(),
+                (await push.RowsAsync()).Single().ToString(),
+            ]
+        );
+        Assert.Contains(
+            "A notification push of database 0 failed with InvalidOperationException.",
+            all,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("secret-device", all, StringComparison.Ordinal);
+        Assert.DoesNotContain("Ticket for", all, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            Subject(1).UserId.ToString(),
+            all,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task A_host_without_push_runs_and_maps_nothing_more()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.Commands.Recording = true;
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+        await dispatcher.StartAsync(default);
+        await dispatcher.StopAsync(default);
+        await fixture.PublishAsync(Publication("a/1", "s-1"));
+        while (await dispatcher.PassAsync(Database, default)) { }
+
+        Assert.Null(dispatcher.PushPasses);
+        Assert.DoesNotContain(fixture.Commands.Executed, command =>
+            command.Text.Contains("push", StringComparison.OrdinalIgnoreCase)
+        );
+        await using DbContext context = fixture.Open(0);
+        Assert.Null(
+            context.Model.FindEntityType(typeof(NotificationPushRecord))
+        );
+        Assert.DoesNotContain(
+            await context.Set<NotificationDeliveryRecord>().ToArrayAsync(),
+            row => row.Channel == NotificationDeliveryChannel.Push
+        );
+    }
+
+    [Theory]
+    [InlineData("ports", "IInboxPushDevices")]
+    [InlineData("table", "ApplyTasselliNotificationPush")]
+    [InlineData("account", "ApplyTasselliNotificationPush")]
+    [InlineData("texts", "helpdesk.push.odd")]
+    [InlineData("none", null)]
+    public async Task The_start_says_what_is_missing(
+        string missing,
+        string? message
+    )
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            tenants: missing == "account",
+            context: missing == "table"
+                ? null
+                : options => new PushStoreContext(options),
+            extra: services =>
+            {
+                Push.AddTypes(services);
+                if (missing == "texts")
+                {
+                    services.AddTasselliNotificationTypes(types =>
+                        types.Add("helpdesk.push.odd", type =>
+                            type.PublisherTexts()
+                                .Allow(InboxChannel.Push)
+                                .PushText(
+                                    new InboxPublicationText("it", "x", "")
+                                )
+                        )
+                    );
+                }
+                if (missing != "ports")
+                {
+                    var phones = new FakePhones();
+                    services.AddSingleton<IInboxPushDevices>(phones);
+                    services.AddSingleton<IInboxPushSender>(phones);
+                }
+            }
+        );
+        NotificationDispatcher dispatcher =
+            fixture.Services.GetRequiredService<NotificationDispatcher>();
+
+        if (message is null)
+        {
+            await dispatcher.StartAsync(default);
+            await dispatcher.StopAsync(default);
+            return;
+        }
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                dispatcher.StartAsync(default)
+            );
+        Assert.Contains(message, error.Message, StringComparison.Ordinal);
+    }
+
+    // The whole host: the hint of the publication, the fan-out and the passes
+    // that send.
+    [Fact]
+    public async Task A_running_host_sends_the_push()
+    {
+        await using Push push = await Push.StartAsync(options =>
+            options.PollInterval = TimeSpan.FromMilliseconds(10)
+        );
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.StartAsync(default);
+        try
+        {
+            await push.WaitAsync(NotificationPushState.Sent);
+        }
+        finally
+        {
+            await push.Dispatcher.StopAsync(default);
+        }
+        Assert.Single(push.Phones.Sent);
+    }
+
+    [Fact]
+    public Task The_purge_takes_old_pushes_and_those_of_what_expired() =>
+        PurgeAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task The_purge_takes_old_pushes_on_the_server() =>
+        PurgeAsync(server: true);
+
+    [Fact]
+    public Task An_erasure_takes_the_pushes_of_the_person() =>
+        ErasureAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task An_erasure_takes_the_pushes_on_the_server() =>
+        ErasureAsync(server: true);
+
+    [Theory]
+    [InlineData(RecoveryPurpose.Production)]
+    [InlineData(RecoveryPurpose.Copy)]
+    public Task A_restore_sends_no_push_that_waited(RecoveryPurpose purpose) =>
+        RecoveryAsync(server: false, purpose);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task A_restore_sends_no_push_that_waited_on_the_server() =>
+        RecoveryAsync(server: true, RecoveryPurpose.Production);
+
+    private static (string, string?) Shown(InboxPush push) =>
+        (push.Title, push.Text);
+
+    private static async Task TriedAgainAsync(bool server)
+    {
+        await using Push push = await Push.StartAsync(server: server);
+        push.Phones.Add(Subject(1), "a", "b", "c");
+        push.Phones.Answer = (item, number) =>
+            item.Device != "b" ? new(InboxPushOutcome.Sent)
+            : number == 1 ? new(InboxPushOutcome.Retry)
+            : number == 2 ? throw new InvalidOperationException("down")
+            : new(InboxPushOutcome.Sent);
+        await push.PublishAsync(1, "s-1");
+
+        await push.DrainAsync();
+        Assert.Equal(3, push.Phones.Sent.Length);
+        push.Fixture.Clock.Advance(TimeSpan.FromSeconds(14));
+        await push.DrainAsync();
+        Assert.Equal(3, push.Phones.Sent.Length);
+        push.Fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await push.DrainAsync();
+        Assert.Equal(4, push.Phones.Sent.Length);
+        push.Fixture.Clock.Advance(TimeSpan.FromSeconds(44));
+        await push.DrainAsync();
+        Assert.Equal(4, push.Phones.Sent.Length);
+        push.Fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await push.DrainAsync();
+        push.Fixture.Clock.Advance(TimeSpan.FromMinutes(30));
+        await push.DrainAsync();
+
+        Assert.Equal(
+            ["a", "b", "b", "b", "c"],
+            push.Phones.Sent.Select(item => item.Device).Order()
+        );
+        Assert.Single(
+            push.Phones.Sent.Select(item => item.CollapseId).Distinct()
+        );
+        Assert.All(await push.RowsAsync(), row =>
+            Assert.Equal(NotificationPushState.Sent, row.State)
+        );
+    }
+
+    private static async Task TwoDispatchersAsync(bool server, int people)
+    {
+        await using Push push = await Push.StartAsync(server: server);
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, people).Select(Subject),
+        ];
+        push.Fixture.Access.Members["team"] = members;
+        push.Fixture.Access.PageSize = 40;
+        foreach ((int number, AuthenticationSubject member) in members.Index())
+        {
+            push.Phones.Add(member, "x" + number, "y" + number);
+        }
+        await push.Fixture.PublishAsync(
+            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), PushType)
+        );
+        await push.Fixture.PublishAsync(
+            Publication("a/1", "s-2", InboxAudience.ForGroup("team"), PushType)
+        );
+        using IHost other = push.Another();
+        NotificationDispatcher[] dispatchers =
+        [
+            push.Dispatcher,
+            other.Services.GetRequiredService<NotificationDispatcher>(),
+        ];
+        for (int round = 0; round < 2; round++)
+        {
+            await Task.WhenAll(
+                dispatchers.Select(dispatcher =>
+                    Task.Run(() => Push.DrainAsync(dispatcher))
+                )
+            );
+        }
+
+        Assert.Equal(4 * people, push.Phones.Sent.Length);
+        Assert.Equal(
+            4 * people,
+            push.Phones.Sent.Select(item => (item.Device, item.CollapseId))
+                .Distinct()
+                .Count()
+        );
+        Assert.All(await push.RowsAsync(), row =>
+            Assert.Equal(NotificationPushState.Sent, row.State)
+        );
+    }
+
+    private static async Task PurgeAsync(bool server)
+    {
+        await using Push push = await Push.StartAsync(server: server);
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        await push.DrainAsync();
+
+        push.Fixture.Clock.Advance(TimeSpan.FromHours(25));
+        await push.Dispatcher.MaintainAsync(Database, default);
+        Assert.Single(await push.RowsAsync());
+        push.Fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await push.Dispatcher.MaintainAsync(Database, default);
+        Assert.Empty(await push.RowsAsync());
+
+        await push.PublishAsync(1, "s-2");
+        await push.DrainAsync();
+        await using DbContext context = push.Fixture.Open(0);
+        await context
+            .Set<NotificationRecord>()
+            .ExecuteUpdateAsync(update =>
+                update.SetProperty(row => row.ExpiresUtcTicks, 1)
+            );
+        await push.Dispatcher.MaintainAsync(Database, default);
+        Assert.Empty(await push.RowsAsync());
+        Assert.Empty(await context.Set<NotificationRecord>().ToArrayAsync());
+    }
+
+    private static async Task ErasureAsync(bool server)
+    {
+        await using Push push = await Push.StartAsync(
+            server: server,
+            extra: services => services.AddTasselliNotificationErasure()
+        );
+        push.Phones.Add(Subject(1), "a");
+        push.Phones.Add(Subject(2), "b");
+        push.Phones.Answer = (_, _) => new(InboxPushOutcome.Retry);
+        push.Fixture.Access.Members["team"] = [Subject(1), Subject(2)];
+        await push.PublishAsync(1, "own");
+        await push.Fixture.PublishAsync(
+            Publication("a/1", "team", InboxAudience.ForGroup("team"), PushType)
+        );
+        await push.DrainAsync();
+        Assert.Equal(3, (await push.RowsAsync()).Length);
+
+        ISubjectErasureStore store = Assert.Single(
+            push.Fixture.Services.GetServices<ISubjectErasureStore>()
+        );
+        SubjectErasureStoreReport report = Assert.Single(
+            await store.EraseAsync(
+                Push.Erasing(Subject(1)),
+                CancellationToken.None
+            )
+        );
+
+        Assert.Equal(SubjectErasureOutcome.Done, report.Outcome);
+        Assert.Equal(
+            NotificationSubjects.Key(Subject(2)),
+            Assert.Single(await push.RowsAsync()).SubjectKey
+        );
+    }
+
+    private static async Task RecoveryAsync(
+        bool server,
+        RecoveryPurpose purpose
+    )
+    {
+        await using Push push = await Push.StartAsync(server: server);
+        push.Phones.Add(Subject(1), "a");
+        push.Phones.Answer = (_, _) =>
+            new(InboxPushOutcome.Retry, TimeSpan.FromMinutes(30));
+        await push.PublishAsync(1, "tried");
+        await push.DrainAsync();
+        await push.PublishAsync(1, "waiting");
+        // The retry of the first is due after the hold.
+        var run = new FakeRecoveryContext
+        {
+            Purpose = purpose,
+            Hold = push.Fixture.Clock.Now.AddMinutes(-1),
+        };
+
+        IRecoveryStep step = Assert.Single(
+            push.Fixture.Services.GetServices<IRecoveryStep>()
+        );
+        RecoveryStepResult result = await step.RunAsync(run, default);
+        push.Phones.Answer = null;
+        push.Fixture.Clock.Advance(TimeSpan.FromMinutes(31));
+        await push.DrainAsync();
+
+        Assert.Equal(1, result.Counts["pushes"]);
+        Assert.Equal(1, result.Counts["dropped"]);
+        Assert.Single(push.Phones.Sent);
+        NotificationPushRecord row = Assert.Single(await push.RowsAsync());
+        Assert.Equal(NotificationPushState.Dropped, row.State);
+        Assert.Null(row.SubjectAuthority);
+        Assert.Contains(
+            "notification_pushes",
+            await ((IRecoveryTables)step).TablesAsync(default)
+        );
+    }
+
+    private sealed class PushStoreContext(
+        DbContextOptions<TenantStoreContext> options
+    ) : TenantStoreContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.ApplyTasselliNotificationPush();
+        }
+    }
+
+    // The phones of the people and what Apple and Google would answer.
+    private sealed class FakePhones : IInboxPushDevices, IInboxPushSender
+    {
+        private readonly ConcurrentQueue<InboxPush> _sent = [];
+        private readonly ConcurrentDictionary<string, int> _numbers = [];
+
+        public ConcurrentDictionary<
+            AuthenticationSubject,
+            string[]
+        > Devices { get; } = [];
+
+        public ConcurrentQueue<(
+            string Scope,
+            InboxPushDevice Device
+        )> Forgotten { get; } = [];
+
+        // The n-th push of one device, from 1; Sent without it.
+        public Func<InboxPush, int, InboxPushResult>? Answer { get; set; }
+
+        public Func<InboxPush, CancellationToken, Task>? OnSend { get; set; }
+
+        public InboxPush[] Sent => [.. _sent];
+
+        public void Add(
+            AuthenticationSubject subject,
+            params string[] devices
+        ) => Devices[subject] = devices;
+
+        public ValueTask<IReadOnlyList<InboxPushDevice>> FindAsync(
+            string scope,
+            IReadOnlyList<AuthenticationSubject> subjects,
+            CancellationToken cancellationToken
+        ) =>
+            ValueTask.FromResult<IReadOnlyList<InboxPushDevice>>([
+                .. subjects.SelectMany(subject =>
+                    Devices
+                        .GetValueOrDefault(subject, [])
+                        .Select(device => new InboxPushDevice(subject, device))
+                ),
+            ]);
+
+        public ValueTask ForgetAsync(
+            string scope,
+            InboxPushDevice device,
+            CancellationToken cancellationToken
+        )
+        {
+            Forgotten.Enqueue((scope, device));
+            return ValueTask.CompletedTask;
+        }
+
+        public async Task<InboxPushResult> SendAsync(
+            InboxPush push,
+            CancellationToken cancellationToken
+        )
+        {
+            _sent.Enqueue(push);
+            int number = _numbers.AddOrUpdate(push.Device, 1, (_, count) =>
+                count + 1
+            );
+            if (OnSend is { } hook)
+            {
+                await hook(push, cancellationToken);
+            }
+            return Answer?.Invoke(push, number) ?? new(InboxPushOutcome.Sent);
+        }
+    }
+
+    private sealed class Lines : ILoggerProvider, ILogger
+    {
+        private readonly ConcurrentQueue<string> _texts = [];
+
+        public string[] Texts => [.. _texts];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        ) => _texts.Enqueue($"{formatter(state, exception)} {exception}");
+
+        public void Dispose() { }
+    }
+
+    private sealed class Push : IAsyncDisposable
+    {
+        private Action<NotificationDispatcherOptions>? _dispatch;
+
+        public NotificationStoreFixture Fixture { get; private init; } = null!;
+
+        public FakePhones Phones { get; private init; } = null!;
+
+        public NotificationDispatcher Dispatcher =>
+            Fixture.Services.GetRequiredService<NotificationDispatcher>();
+
+        public static async Task<Push> StartAsync(
+            Action<NotificationDispatcherOptions>? dispatch = null,
+            Action<NotificationOptions>? notifications = null,
+            bool server = false,
+            Action<IServiceCollection>? extra = null
+        )
+        {
+            var phones = new FakePhones();
+            return new()
+            {
+                _dispatch = dispatch,
+                Phones = phones,
+                Fixture = await CreateAsync(
+                    server: server,
+                    configure: notifications,
+                    dispatch: dispatch,
+                    context: options => new PushStoreContext(options),
+                    extra: services =>
+                    {
+                        Add(services, phones);
+                        extra?.Invoke(services);
+                    }
+                ),
+            };
+        }
+
+        public static void AddTypes(IServiceCollection services) =>
+            services.AddTasselliNotificationTypes(types =>
+                types
+                    .Add(PushType, type =>
+                        type.Catalog(App, "assigned.title", "assigned.text")
+                            .Allow(InboxChannel.InApp, InboxChannel.Push)
+                    )
+                    .Add(TitleType, type =>
+                        type.Catalog(App, "assigned.title", "assigned.text")
+                            .Allow(InboxChannel.Push)
+                            .PushTitleOnly()
+                    )
+                    .Add(FixedType, type =>
+                        type.Catalog(App, "assigned.title", "assigned.text")
+                            .Allow(InboxChannel.Push)
+                            .PushText(
+                                new("en", "News", ""),
+                                new("it", "Novità", "Apri l'app")
+                            )
+                    )
+                    .Add(MandatoryPush, type =>
+                        type.Catalog(App, "assigned.title", "assigned.text")
+                            .Allow(InboxChannel.Push)
+                            .Mandatory()
+                    )
+                    .Add(OffType, type =>
+                        type.Catalog(App, "assigned.title", "assigned.text")
+                            .Allow(InboxChannel.Push)
+                            .Defaults(
+                                InboxSetting.Off,
+                                InboxSetting.Off,
+                                InboxSetting.Off
+                            )
+                    )
+            );
+
+        public static SubjectErasureScope Erasing(
+            AuthenticationSubject subject
+        ) =>
+            new(
+                Guid.NewGuid(),
+                subject.Authority,
+                subject.UserId.ToString("D"),
+                NotificationSubjects.Key(subject),
+                DateTimeOffset.UnixEpoch
+            );
+
+        public static async Task DrainAsync(NotificationDispatcher dispatcher)
+        {
+            for (int round = 0; round < 1000; round++)
+            {
+                bool found = await dispatcher.PassAsync(Database, default);
+                found |= await dispatcher.SendPushesAsync(Database, default);
+                if (!found)
+                {
+                    return;
+                }
+            }
+            throw new InvalidOperationException(
+                "The dispatcher never went idle."
+            );
+        }
+
+        public IHost Another() =>
+            Fixture.Build(dispatch: _dispatch, extra: services =>
+                Add(services, Phones)
+            );
+
+        public Task DrainAsync() => DrainAsync(Dispatcher);
+
+        public Task<InboxPublishResult> PublishAsync(
+            int subject,
+            string source,
+            string type = PushType
+        ) =>
+            Fixture.PublishAsync(
+                Publication(
+                    "a/1",
+                    source,
+                    InboxAudience.ForSubject(Subject(subject)),
+                    type
+                )
+            );
+
+        public async Task SettingAsync(
+            AuthenticationSubject subject,
+            InboxSetting setting,
+            string type = PushType,
+            string scope = "a/1"
+        )
+        {
+            await using DbContext context = Fixture.Open(0);
+            context.Add(
+                new NotificationPreferenceRecord
+                {
+                    SubjectKey = NotificationSubjects.Key(subject),
+                    Scope = scope,
+                    Type = type,
+                    Channel = InboxChannel.Push,
+                    Setting = setting,
+                }
+            );
+            await context.SaveChangesAsync();
+        }
+
+        public async Task<NotificationPushRecord[]> RowsAsync()
+        {
+            await using DbContext context = Fixture.Open(0);
+            return await context
+                .Set<NotificationPushRecord>()
+                .AsNoTracking()
+                .ToArrayAsync();
+        }
+
+        public async Task<NotificationDeliveryRecord> DeliveryAsync()
+        {
+            await using DbContext context = Fixture.Open(0);
+            return await context
+                .Set<NotificationDeliveryRecord>()
+                .AsNoTracking()
+                .SingleAsync(row =>
+                    row.Channel == NotificationDeliveryChannel.Push
+                );
+        }
+
+        public async Task WaitAsync(NotificationPushState state)
+        {
+            using var guard = new CancellationTokenSource(
+                TimeSpan.FromSeconds(60)
+            );
+            while (!(await RowsAsync()).Any(row => row.State == state))
+            {
+                await Task.Delay(20, guard.Token);
+            }
+        }
+
+        public ValueTask DisposeAsync() => Fixture.DisposeAsync();
+
+        private static void Add(IServiceCollection services, FakePhones phones)
+        {
+            AddTypes(services);
+            services.AddSingleton<IInboxPushDevices>(phones);
+            services.AddSingleton<IInboxPushSender>(phones);
+        }
+    }
+}

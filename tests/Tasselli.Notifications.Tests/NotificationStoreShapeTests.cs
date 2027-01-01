@@ -65,6 +65,26 @@ public sealed partial class NotificationStoreShapeTests
     }
 
     [Fact]
+    public void ThePushTableIsACallOfItsOwn()
+    {
+        using var context = new PushShapeContext(SqlServer());
+        string sql = CreateScript(context);
+
+        Assert.Equal(1, CreateTable().Count(sql));
+        Assert.Contains(
+            "CREATE TABLE [notify].[notification_pushes]",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "CREATE UNIQUE INDEX [IX_notification_pushes_DeliveryId_SubjectKey_DeviceHash]",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(" WHERE ", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ACustomizedTableNameAndSchemaAreUsed()
     {
         using var context = new CustomContext(SqlServer());
@@ -161,6 +181,13 @@ public sealed partial class NotificationStoreShapeTests
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
             modelBuilder.ApplyTasselliNotifications("notify");
+    }
+
+    private sealed class PushShapeContext(DbContextOptions options)
+        : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.ApplyTasselliNotificationPush("notify");
     }
 
     private sealed class CustomContext(DbContextOptions options)

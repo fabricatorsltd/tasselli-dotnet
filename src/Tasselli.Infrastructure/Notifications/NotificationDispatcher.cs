@@ -19,7 +19,9 @@ namespace Tasselli.Infrastructure.Notifications;
 
 // Delivers notifications, one pass per database of the router. A pass sends
 // one batch of realtime notices, runs one page of one mail fan-out, sends the
-// digests that are due and, every MaintenanceInterval, the retention purge. Every state change of a delivery
+// digests that are due and, every MaintenanceInterval, the retention purge.
+// With a type that allows push it also runs one page of a push fan-out, and
+// passes of their own send the pushes. Every state change of a delivery
 // is a conditional ExecuteUpdate keyed by its id (and lease token), so
 // dispatchers on several nodes can share a database; none goes through a
 // tracked save, which would trigger the work hint for the database itself.
@@ -31,10 +33,13 @@ internal sealed partial class NotificationDispatcher : BackgroundService
 
     private static readonly TimeSpan RealtimeRetention = TimeSpan.FromDays(1);
     private static readonly TimeSpan DigestRetention = TimeSpan.FromDays(30);
+    private static readonly TimeSpan PushRetention = TimeSpan.FromDays(1);
 
     private readonly Lock _gate = new();
-    private readonly Dictionary<(short Index, bool Mandatory), Lease> _held =
-    [];
+    private readonly Dictionary<
+        (short Index, NotificationDeliveryChannel Channel, bool Mandatory),
+        Lease
+    > _held = [];
     private readonly Dictionary<short, long> _maintenanceDue = [];
     private readonly Dictionary<short, long> _readPurgeDue = [];
     private readonly ITenantDatabaseRouter _router;
@@ -47,6 +52,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     private readonly ILogger<NotificationDispatcher> _logger;
 
     internal TenantDatabasePasses Passes { get; }
+
+    // Null while no type allows push, so that such a host runs nothing more.
+    // Apart from Passes: a provider that hangs never holds realtime and mail.
+    internal TenantDatabasePasses? PushPasses { get; }
 
     public NotificationDispatcher(
         ITenantDatabaseRouter router,
@@ -82,12 +91,29 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             logger,
             clock
         );
+        if (_registry.Types.Any(type => type.Allows(InboxChannel.Push)))
+        {
+            PushPasses = new TenantDatabasePasses(
+                router,
+                new TenantDatabasePassesOptions
+                {
+                    Parallelism = _options.Parallelism,
+                    MinimumInterval = _options.PollInterval,
+                    IdleInterval = _options.IdleInterval,
+                    DispatchOnly = true,
+                },
+                SendPushesAsync,
+                logger,
+                clock
+            );
+        }
     }
 
     /// <summary>
     /// Fails start when a type allows mail and the mail ports are missing, or
     /// when a type that is not mandatory allows mail and no unsubscribe origin
-    /// is set.
+    /// is set, or when a type allows push and its ports or its table are
+    /// missing.
     /// </summary>
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -117,6 +143,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 "A notification type that is not mandatory allows mail: the dispatcher needs PublicUnsubscribeOrigin or PublicOrigin for the unsubscribe URL."
             );
         }
+        if (PushPasses is not null)
+        {
+            await CheckPushAsync(cancellationToken);
+        }
         await base.StartAsync(cancellationToken);
     }
 
@@ -129,6 +159,14 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     {
         bool found = await SendRealtimeAsync(database, cancellationToken) > 0;
         found |= await FanOutAsync(database, cancellationToken);
+        if (PushPasses is not null)
+        {
+            found |= await FanOutAsync(
+                database,
+                cancellationToken,
+                NotificationDeliveryChannel.Push
+            );
+        }
         found |= await SendDigestsAsync(database, cancellationToken) > 0;
         if (TakeMaintenance(database.Index))
         {
@@ -314,7 +352,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         return moved;
     }
 
-    // Runs one page of the mail fan-out this database holds, or of one it
+    // Runs one page of the fan-out of the channel this database holds, or of one it
     // claims. A failure is logged and the lease left to expire, so the
     // fan-out is retried up to MaxAttempts and the database keeps passing.
     // A page of a mandatory notification goes before it, in the same pass:
@@ -322,12 +360,22 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     // those stops the group.
     internal async Task<bool> FanOutAsync(
         TenantDatabase database,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        NotificationDeliveryChannel channel = NotificationDeliveryChannel.Mail
     )
     {
-        bool found = await FanOutStepAsync(database, true, cancellationToken);
-        return await FanOutStepAsync(database, false, cancellationToken)
-            || found;
+        bool found = await FanOutStepAsync(
+            database,
+            channel,
+            true,
+            cancellationToken
+        );
+        return await FanOutStepAsync(
+                database,
+                channel,
+                false,
+                cancellationToken
+            ) || found;
     }
 
     // Retention of one database: expired notifications with everything that
@@ -346,6 +394,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             TenantDatabaseAccess.Application,
             cancellationToken
         );
+        bool push = NotificationModel.MapsPush(context);
         IQueryable<NotificationRecord> notifications =
             context.Set<NotificationRecord>();
         while (true)
@@ -382,6 +431,15 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 .Set<NotificationRecipientRecord>()
                 .Where(row => deliveries.Any(item => item.Id == row.DeliveryId))
                 .ExecuteDeleteAsync(cancellationToken);
+            if (push)
+            {
+                await context
+                    .Set<NotificationPushRecord>()
+                    .Where(row =>
+                        deliveries.Any(item => item.Id == row.DeliveryId)
+                    )
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
             await deliveries.ExecuteDeleteAsync(cancellationToken);
             await context
                 .Set<NotificationTextRecord>()
@@ -449,6 +507,18 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             batch,
             cancellationToken
         );
+        if (push)
+        {
+            // The fan-out of a delivery ends with the same instant, so none
+            // writes the push of a deleted row again.
+            await MailStoreParts.DeleteBeforeAsync(
+                context.Set<NotificationPushRecord>(),
+                row => row.ExpiresUtcTicks,
+                now - PushRetention.Ticks,
+                batch,
+                cancellationToken
+            );
+        }
         if (!ReadPurgeDue(database.Index, now))
         {
             return;
@@ -503,24 +573,15 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         {
             return [];
         }
-        IInboxAccess access = services.GetRequiredService<IInboxAccess>();
         IInboxRecipientDirectory directory =
             services.GetRequiredService<IInboxRecipientDirectory>();
-        InboxAudience audience = audienceSubject is not null
-            ? InboxAudience.ForSubject(audienceSubject)
-            : InboxAudience.ForGroup(notification.AudienceKey);
-        IReadOnlySet<AuthenticationSubject> visible =
-            await access.VisibleToAsync(
-                notification.Scope,
-                audience,
-                new DateTimeOffset(notification.CreatedUtcTicks, TimeSpan.Zero),
-                subjects,
-                cancellationToken
-            );
-        AuthenticationSubject[] allowed =
-        [
-            .. subjects.Where(visible.Contains).Distinct(),
-        ];
+        AuthenticationSubject[] allowed = await VisibleAsync(
+            services,
+            notification,
+            audienceSubject,
+            subjects,
+            cancellationToken
+        );
         if (allowed.Length == 0)
         {
             return [];
@@ -538,37 +599,14 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         }
         string[] keys = [.. allowed.Select(NotificationSubjects.Key)];
         string scope = notification.Scope;
-        string typeKey = notification.Type;
-        // A mandatory type ignores preferences and digest settings.
-        Dictionary<string, InboxSetting> stored = type.Mandatory
-            ? []
-            : NotificationScopes
-                .AllOwn(
-                    await context
-                        .Set<NotificationPreferenceRecord>()
-                        .AsNoTracking()
-                        .Where(row =>
-                            row.Scope == scope
-                            && row.Type == typeKey
-                            && row.Channel == InboxChannel.Mail
-                        )
-                        .Where(
-                            EfNotificationInbox.In<
-                                NotificationPreferenceRecord,
-                                string
-                            >(row => row.SubjectKey, keys)
-                        )
-                        .Select(row => new
-                        {
-                            row.SubjectKey,
-                            row.Setting,
-                            row.Scope,
-                        })
-                        .ToArrayAsync(cancellationToken),
-                    row => row.Scope,
-                    scope
-                )
-                .ToDictionary(row => row.SubjectKey, row => row.Setting);
+        Dictionary<string, InboxSetting> stored = await StoredSettingsAsync(
+            context,
+            notification,
+            type,
+            InboxChannel.Mail,
+            keys,
+            cancellationToken
+        );
         string[] digestKeys =
         [
             .. keys.Where(key =>
@@ -727,7 +765,84 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             : TimeZoneInfo.Utc;
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-        Passes.RunAsync(stoppingToken);
+        PushPasses is null
+            ? Passes.RunAsync(stoppingToken)
+            : Task.WhenAll(
+                Passes.RunAsync(stoppingToken),
+                PushPasses.RunAsync(stoppingToken)
+            );
+
+    // The subjects of a page that the product lets see the audience now.
+    private static async Task<AuthenticationSubject[]> VisibleAsync(
+        IServiceProvider services,
+        NotificationRecord notification,
+        AuthenticationSubject? audienceSubject,
+        IReadOnlyList<AuthenticationSubject> subjects,
+        CancellationToken cancellationToken
+    )
+    {
+        InboxAudience audience = audienceSubject is not null
+            ? InboxAudience.ForSubject(audienceSubject)
+            : InboxAudience.ForGroup(notification.AudienceKey);
+        IReadOnlySet<AuthenticationSubject> visible = await services
+            .GetRequiredService<IInboxAccess>()
+            .VisibleToAsync(
+                notification.Scope,
+                audience,
+                new DateTimeOffset(notification.CreatedUtcTicks, TimeSpan.Zero),
+                subjects,
+                cancellationToken
+            );
+        return [.. subjects.Where(visible.Contains).Distinct()];
+    }
+
+    // The stored settings of these subjects for the type on one channel. A
+    // mandatory type ignores them.
+    private static async Task<
+        Dictionary<string, InboxSetting>
+    > StoredSettingsAsync(
+        DbContext context,
+        NotificationRecord notification,
+        NotificationType type,
+        InboxChannel channel,
+        string[] keys,
+        CancellationToken cancellationToken
+    )
+    {
+        if (type.Mandatory)
+        {
+            return [];
+        }
+        string scope = notification.Scope;
+        string typeKey = notification.Type;
+        return NotificationScopes
+            .AllOwn(
+                await context
+                    .Set<NotificationPreferenceRecord>()
+                    .AsNoTracking()
+                    .Where(row =>
+                        row.Scope == scope
+                        && row.Type == typeKey
+                        && row.Channel == channel
+                    )
+                    .Where(
+                        EfNotificationInbox.In<
+                            NotificationPreferenceRecord,
+                            string
+                        >(row => row.SubjectKey, keys)
+                    )
+                    .Select(row => new
+                    {
+                        row.SubjectKey,
+                        row.Setting,
+                        row.Scope,
+                    })
+                    .ToArrayAsync(cancellationToken),
+                row => row.Scope,
+                scope
+            )
+            .ToDictionary(row => row.SubjectKey, row => row.Setting);
+    }
 
     private static DateTimeOffset ToInstant(DateTime local, TimeZoneInfo zone)
     {
@@ -746,10 +861,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         BitConverter.ToInt64(RandomNumberGenerator.GetBytes(8));
 
     private static Expression<Func<NotificationDeliveryRecord, bool>> Claimable(
+        NotificationDeliveryChannel channel,
         long now
     ) =>
         row =>
-            row.Channel == NotificationDeliveryChannel.Mail
+            row.Channel == channel
             && (
                 row.State == NotificationDeliveryState.Pending
                     && row.DueUtcTicks <= now
@@ -788,14 +904,16 @@ internal sealed partial class NotificationDispatcher : BackgroundService
 
     private async Task<bool> FanOutStepAsync(
         TenantDatabase database,
+        NotificationDeliveryChannel channel,
         bool mandatory,
         CancellationToken cancellationToken
     )
     {
+        bool push = channel == NotificationDeliveryChannel.Push;
         Lease? lease;
         lock (_gate)
         {
-            _held.Remove((database.Index, mandatory), out lease);
+            _held.Remove((database.Index, channel, mandatory), out lease);
         }
         // Started once a lease is held, so an idle pass leaves no span.
         Activity? activity = null;
@@ -806,8 +924,9 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 TenantDatabaseAccess.Application,
                 cancellationToken
             );
-            lease ??= await ClaimMailAsync(
+            lease ??= await ClaimAsync(
                 context,
+                channel,
                 mandatory,
                 cancellationToken
             );
@@ -816,7 +935,9 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 return false;
             }
             activity = NotificationActivities.Source.StartActivity(
-                NotificationActivities.MailFanOut
+                push
+                    ? NotificationActivities.PushFanOut
+                    : NotificationActivities.MailFanOut
             );
             await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
             (bool found, bool keep) = await PageAsync(
@@ -830,7 +951,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             {
                 lock (_gate)
                 {
-                    _held[(database.Index, mandatory)] = lease;
+                    _held[(database.Index, channel, mandatory)] = lease;
                 }
             }
             activity?.SetTag("tasselli.notifications.found", found);
@@ -842,12 +963,17 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             )
         {
             NotificationActivities.Fail(activity, error);
-            NotificationTelemetry.FanOutErrors.Add(
+            (
+                push
+                    ? NotificationTelemetry.PushErrors
+                    : NotificationTelemetry.FanOutErrors
+            ).Add(
                 1,
                 new KeyValuePair<string, object?>("error", error.GetType().Name)
             );
             _logger.LogError(
-                "A notification mail fan-out of database {Index} failed with {ErrorType}; it is retried after its lease.",
+                "A notification {Channel} fan-out of database {Index} failed with {ErrorType}; it is retried after its lease.",
+                Name(channel),
                 database.Index,
                 error.GetType().Name
             );
@@ -859,8 +985,9 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         }
     }
 
-    private async Task<Lease?> ClaimMailAsync(
+    private async Task<Lease?> ClaimAsync(
         DbContext context,
+        NotificationDeliveryChannel channel,
         bool mandatory,
         CancellationToken cancellationToken
     )
@@ -869,7 +996,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         DbSet<NotificationDeliveryRecord> set =
             context.Set<NotificationDeliveryRecord>();
         IQueryable<NotificationDeliveryRecord> due = set.AsNoTracking()
-            .Where(Claimable(now));
+            .Where(Claimable(channel, now));
         if (mandatory)
         {
             due = due.Where(row =>
@@ -890,7 +1017,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             var token = Guid.NewGuid();
             long until = now + _options.Lease.Ticks;
             int claimed = await set.Where(row => row.Id == id)
-                .Where(Claimable(now))
+                .Where(Claimable(channel, now))
                 .ExecuteUpdateAsync(
                     update =>
                         update
@@ -908,7 +1035,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 );
             if (claimed == 1)
             {
-                return new(id, token);
+                return new(id, token, channel);
             }
         }
         return null;
@@ -946,9 +1073,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         ).FirstOrDefaultAsync(cancellationToken);
         NotificationDeliveryRecord? delivery = read?.Delivery;
         NotificationRecord? notification = read?.Notification;
+        bool push = lease.Channel == NotificationDeliveryChannel.Push;
         if (delivery is null)
         {
-            NotificationTelemetry.LeasesLost.Add(1);
+            LeaseLost(lease);
             return (false, false);
         }
         if (delivery.Attempts > MaxAttempts)
@@ -967,6 +1095,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         NotificationType? type = notification is null
             ? null
             : _registry.Find(notification.Type);
+        if (push && type?.Allows(InboxChannel.Push) == false)
+        {
+            // Published before the host took the push from the type.
+            type = null;
+        }
         if (
             notification is null
             || notification.ExpiresUtcTicks <= now
@@ -985,6 +1118,24 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 ),
                 false
             );
+        }
+        if (push && PushDeadline(notification) <= now)
+        {
+            bool dropped = await FinishAsync(
+                context,
+                lease,
+                NotificationDeliveryState.Dropped,
+                null,
+                cancellationToken
+            );
+            if (dropped)
+            {
+                NotificationTelemetry.PushDropped.Add(
+                    1,
+                    Tag("stage", "fan_out")
+                );
+            }
+            return (dropped, false);
         }
         var cursor = FanOutCursor.Parse(delivery.Cursor);
         if (cursor.Exhausted)
@@ -1075,14 +1226,20 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                     row => row.SubjectKey,
                     [.. subjects.Select(NotificationSubjects.Key)]
                 );
-            reached = await prior
-                .Where(
-                    Expression.Lambda<Func<NotificationRecipientRecord, bool>>(
-                        Expression.Not(inPage.Body),
-                        inPage.Parameters
-                    )
+            reached = push
+                ? await ReachedByPushAsync(
+                    context,
+                    lease,
+                    subjects,
+                    cancellationToken
                 )
-                .CountAsync(cancellationToken);
+                : await prior
+                    .Where(
+                        Expression.Lambda<
+                            Func<NotificationRecipientRecord, bool>
+                        >(Expression.Not(inPage.Body), inPage.Parameters)
+                    )
+                    .CountAsync(cancellationToken);
         }
         int room = Math.Max(0, _notifications.MaxGroupRecipients - reached);
         if (subjects.Count > room)
@@ -1090,7 +1247,26 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             // MaxGroupRecipients ends the expansion.
             subjects = [.. subjects.Take(room)];
             next = FanOutCursor.Done;
-            NotificationTelemetry.RecipientCaps.Add(1);
+            (
+                push
+                    ? NotificationTelemetry.PushRecipientCaps
+                    : NotificationTelemetry.RecipientCaps
+            ).Add(1);
+        }
+        if (push)
+        {
+            return await PushPageAsync(
+                services,
+                context,
+                index,
+                lease,
+                notification,
+                type,
+                cursor.Subject,
+                subjects,
+                next,
+                cancellationToken
+            );
         }
         IReadOnlyList<RecipientPlan> plans = await PlanAsync(
             services,
@@ -1659,6 +1835,16 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         CancellationToken cancellationToken
     )
     {
+        if (lease.Channel == NotificationDeliveryChannel.Push)
+        {
+            return await FinishAsync(
+                context,
+                lease,
+                NotificationDeliveryState.Done,
+                null,
+                cancellationToken
+            );
+        }
         await context
             .Set<NotificationRecipientRecord>()
             .Where(row =>
@@ -1722,12 +1908,14 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             );
         if (finished == 1 && state == NotificationDeliveryState.Failed)
         {
-            NotificationTelemetry.FanOutFailed.Add(
-                1,
-                new KeyValuePair<string, object?>("error", error)
-            );
+            (
+                lease.Channel == NotificationDeliveryChannel.Push
+                    ? NotificationTelemetry.PushFailed
+                    : NotificationTelemetry.FanOutFailed
+            ).Add(1, new KeyValuePair<string, object?>("error", error));
             _logger.LogWarning(
-                "A notification mail fan-out failed with {ErrorCode}.",
+                "A notification {Channel} fan-out failed with {ErrorCode}.",
+                Name(lease.Channel),
                 error
             );
         }
@@ -1735,7 +1923,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     }
 
     // Pages counts the expansion pages run under this lease.
-    internal sealed record Lease(Guid Id, Guid Token)
+    internal sealed record Lease(
+        Guid Id,
+        Guid Token,
+        NotificationDeliveryChannel Channel = NotificationDeliveryChannel.Mail
+    )
     {
         public int Pages { get; set; }
     }
@@ -1765,7 +1957,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     }
 }
 
-// The fan-out position stored in a mail delivery's Cursor: null starts a
+// The fan-out position stored in the Cursor of a mail or push delivery: null starts a
 // group expansion, "g:" and the product's cursor continues it, "s:" with the
 // authority and user id names the subject of a Subject audience (the
 // notification row holds only its key), "e" is exhausted.

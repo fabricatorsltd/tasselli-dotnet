@@ -103,6 +103,7 @@ public sealed partial class RecoveryCoverageTests
         ["NotificationDeliveryRecord"] = "tasselli.notifications",
         ["NotificationRecipientRecord"] = "tasselli.notifications",
         ["NotificationDigestRecord"] = "tasselli.notifications",
+        ["NotificationPushRecord"] = "tasselli.notifications",
         ["NotificationRecord"] = "The inbox, which stays.",
         ["NotificationTextRecord"] = "The inbox, which stays.",
         ["NotificationMentionRecord"] = "The inbox, which stays.",
