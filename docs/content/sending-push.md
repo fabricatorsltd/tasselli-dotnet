@@ -205,8 +205,10 @@ bytes, and your service worker decides what to show:
 ```js
 // push.js
 self.addEventListener("push", (event) => {
-  const { title, body, url } = event.data.json();
-  event.waitUntil(self.registration.showNotification(title, { body, data: url }));
+  const { title, body, id, link } = event.data.json();
+  event.waitUntil(
+    self.registration.showNotification(title, { body, tag: id, data: link ?? "/" }),
+  );
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
@@ -343,8 +345,8 @@ Anyone can try handles on a route of yours. Limit there what a caller may try.
 
 ### Send the notifications to phones
 
-The [notifications](doc:notifications#push) of Tasselli can reach these phones. Allow push
-on a type, map its table as that guide says, and connect the two:
+The [notifications](doc:notifications#push) of Tasselli can reach these phones and browsers.
+Allow push on a type, map its table as that guide says, and connect the two:
 
 ```csharp
 builder.Services.AddTasselliPushPhones<ShopContext>();
@@ -358,11 +360,15 @@ or in a place only this code reads. The dispatcher stores only its SHA-256.
 
 Apple gets an alert with title, text and the default sound, and beside `aps` the keys `id`,
 `type` and `link`. Google gets a data message with the strings `title`, `body`, `id`,
-`type` and `link`, which your app shows itself. A payload holds at most 4096 bytes: the
+`type` and `link`, which your app shows itself. A browser gets the same five as JSON, for the
+[service worker](doc:sending-push#push-to-a-browser) above. `body` and `link` can be missing.
+A payload holds at most 4096 bytes, or 3993 for a browser: the
 text is cut between two letters and ends with `...`, and a link that does not fit is left
 out. The id is always there, so the app can read the notification from the inbox.
 
-An Apple phone replaces a repeated push by its `CollapseId`. For Google no collapse key is
+An Apple phone replaces a repeated push by its `CollapseId`. For a browser
+it is the `Topic`, which replaces a push that still waits at the push service, and `tag` in the
+service worker replaces one that is shown. For Google no collapse key is
 sent, because it keeps only four for a phone that is off and would lose the others: let
 your app use `id` as the tag of what it shows.
 

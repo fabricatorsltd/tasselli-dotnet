@@ -208,8 +208,10 @@ JSON, fino a 3993 byte, e il tuo service worker decide cosa mostrare:
 ```js
 // push.js
 self.addEventListener("push", (event) => {
-  const { title, body, url } = event.data.json();
-  event.waitUntil(self.registration.showNotification(title, { body, data: url }));
+  const { title, body, id, link } = event.data.json();
+  event.waitUntil(
+    self.registration.showNotification(title, { body, tag: id, data: link ?? "/" }),
+  );
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
@@ -347,8 +349,8 @@ Chiunque può provare handle su una tua rotta. Limita lì quello che un chiamant
 
 ### Mandare le notifiche ai telefoni
 
-Le [notifiche](doc:notifications#push) di Tasselli possono arrivare a questi telefoni.
-Abilita la push su un tipo, mappa la sua tabella come dice quella guida e collega i due:
+Le [notifiche](doc:notifications#push) di Tasselli possono arrivare a questi telefoni e
+browser. Abilita la push su un tipo, mappa la sua tabella come dice quella guida e collega i due:
 
 ```csharp
 builder.Services.AddTasselliPushPhones<ShopContext>();
@@ -362,11 +364,15 @@ cifrato o dove solo questo codice lo legge. Il dispatcher salva solo il suo SHA-
 
 Apple riceve un avviso con titolo, testo e suono predefinito, e accanto ad `aps` le chiavi
 `id`, `type` e `link`. Google riceve un messaggio di dati con le stringhe `title`, `body`,
-`id`, `type` e `link`, che la tua app mostra da sé. Un payload tiene al massimo 4096 byte: il
-testo viene tagliato tra due lettere e finisce con `...`, e un link che non ci sta resta
+`id`, `type` e `link`, che la tua app mostra da sé. Un browser riceve le stesse
+cinque come JSON, per il [service worker](doc:sending-push#push-to-a-browser) qui sopra.
+`body` e `link` possono mancare. Un payload tiene al massimo 4096 byte, o 3993 per un
+browser: il testo viene tagliato tra due lettere e finisce con `...`, e un link che non ci sta resta
 fuori. L'id c'è sempre, così l'app può leggere la notifica dall'inbox.
 
-Un telefono Apple sostituisce una push ripetuta grazie al suo `CollapseId`. A Google non si
+Un telefono Apple sostituisce una push ripetuta grazie al suo `CollapseId`. Per un
+browser è il `Topic`, che sostituisce una push ancora in attesa al servizio push, mentre `tag`
+nel service worker sostituisce quella già mostrata. A Google non si
 manda una chiave di raggruppamento, perché ne tiene solo quattro per un telefono spento e
 perderebbe le altre: la tua app usi `id` come tag di ciò che mostra.
 

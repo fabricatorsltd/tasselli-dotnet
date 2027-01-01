@@ -24,9 +24,19 @@
   titolo, testo, link e id a ogni dispositivo di una persona, nella sua lingua, con nuovi
   tentativi per ogni dispositivo, e la persona può spegnerla. L'host fornisce
   `IInboxPushDevices` e `IInboxPushSender`, chiama `ApplyTasselliNotificationPush` e genera
-  una migrazione; `AddTasselliPushNotifications` è chi invia ai telefoni dietro handle.
-  `PushTitleOnly` e `PushText` tengono i testi riservati fuori da uno schermo bloccato. Non
+  una migrazione; `AddTasselliPushNotifications` è chi invia a telefoni e browser dietro
+  handle. `PushTitleOnly` e `PushText` tengono i testi riservati fuori da uno schermo bloccato. Non
   cambia nulla per un host in cui nessun tipo abilita la push.
+- Un host può ritirare tutte le notifiche che ha pubblicato su una cosa, come un ordine
+  annullato: `InboxPublication.WithdrawalKey` la indica, e
+  `INotificationWriter.WithdrawAsync` le ritira nella transazione dell'host. Spariscono da
+  ogni inbox, e ciò che non era ancora partito non parte. Un host che lo usa chiama
+  `ApplyTasselliNotificationWithdrawal` e genera una migrazione, che aggiunge una colonna
+  nullable con un indice.
+- Una persona può rimuovere una notifica dalla propria inbox:
+  `INotificationInbox.RemoveAsync` e `POST /notifications/{id}/remove`. Una obbligatoria va
+  prima letta. Ogni host con `MapTasselliNotifications` ha la route. Non serve una
+  migrazione.
 - `AddTasselliCache` accetta una regola su chiave e tipo del valore: solo ciò che la regola
   indica va nella cache distribuita, il resto resta nella memoria dell'istanza, e una
   modifica avvisa comunque le altre. Senza regola non cambia nulla.
@@ -90,7 +100,7 @@
 
 Un host che non usa nulla di questo non vede cambiamenti, salvo la route
 `/device-key-approvals/pending` e la sua riga su un host con le approvazioni con la
-chiave del dispositivo.
+chiave del dispositivo, e la route `/{id}/remove` accanto alle altre dell'inbox.
 
 ## 0.40.0 (2026-12-29)
 

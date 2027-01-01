@@ -3,7 +3,7 @@
 Le notifiche danno a ogni persona un'inbox per
 scope del prodotto con un conteggio dei non letti, posta immediata o raccolta in
 un digest, un avviso in tempo reale quando arriva qualcosa di nuovo, una push
-sui telefoni se la attivi, preferenze per tipo e canale e una disiscrizione con
+su telefoni e browser se la attivi, preferenze per tipo e canale e una disiscrizione con
 un clic in ogni mail da cui una persona può uscire. Tasselli le memorizza e le consegna; il tuo
 prodotto decide chi viene notificato, cosa dice il testo e che aspetto ha
 l'inbox.
@@ -29,7 +29,7 @@ Cinque termini reggono il resto di questa guida.
 | Tipo | Una chiave registrata come `helpdesk.ticket.assigned`, con una categoria, i valori predefiniti dei canali e le chiavi di catalogo di titolo e testo, a meno che [li porti ogni pubblicazione](doc:notifications#texts-in-the-publication) |
 | App publisher | Il chiamante che pubblica, a cui sono concessi i prefissi di tipo che può usare |
 | Pubblico | Un soggetto, oppure un gruppo che il tuo prodotto espande in soggetti |
-| Canale | In-app (l'inbox e l'avviso in tempo reale) posta (immediata o digest) o [push](doc:notifications#push) su ogni telefono |
+| Canale | In-app (l'inbox e l'avviso in tempo reale) posta (immediata o digest) o [push](doc:notifications#push) su ogni telefono o browser |
 
 Una pubblicazione viene scritta nella transazione del chiamante: la notifica, i
 suoi testi nei locale dei destinatari e una consegna in attesa per ogni canale
@@ -75,6 +75,7 @@ con `@tasselli/sveltekit-bff/node-server` o
    ([Disiscrizione con un clic](doc:notifications#one-click-unsubscribe)), e
    servi i template di posta ([Template di posta](doc:notifications#mail-templates)).
 7. Facoltativo: [Push](doc:notifications#push),
+   [Ritirare le notifiche](doc:notifications#withdraw-notifications),
    [Notifiche di sicurezza](doc:notifications#security-notifications),
    [Database per tenant](doc:notifications#per-tenant-databases) e
    [Cancellazione](doc:notifications#erasure).
@@ -110,7 +111,7 @@ services.AddTasselliNotificationTypes(types => types
   canale che il tipo non abilita è sempre Off. L'in-app e la push accettano On
   e Off; la mail accetta Immediate, Daily, Weekly e Off.
 - `InboxChannel.Push` parte da On dove è abilitato; il terzo argomento di
-  `Defaults` dice altro. Cosa mostra il telefono è in
+  `Defaults` dice altro. Cosa mostra il dispositivo è in
   [Push](doc:notifications#push).
 - `Mandatory()` blocca i canali abilitati: in-app e push On, mail Immediate,
   mai in un digest. Un valore predefinito diverso viene rifiutato.
@@ -182,7 +183,7 @@ aggiungere colonne shadow.
 | `notifications` | Una riga per pubblicazione; univoca su scope, app publisher e chiave di origine |
 | `notification_texts` | Titolo e testo per locale memorizzato, con la revisione del catalogo (null per i testi di una pubblicazione) |
 | `notification_mentions` | I soggetti menzionati |
-| `notification_reads` | Le letture singole per soggetto |
+| `notification_reads` | Le letture singole e le rimozioni per soggetto |
 | `notification_read_marks` | I watermark di "segna tutto come letto" per soggetto e scope |
 | `notification_deliveries` | Una riga per canale, presa in carico dal dispatcher |
 | `notification_recipients` | I destinatari mail di una consegna |
@@ -193,6 +194,9 @@ aggiungere colonne shadow.
 
 La [push](doc:notifications#push) aggiunge una dodicesima tabella,
 `notification_pushes`, con una chiamata a parte. Un host senza push non la ha.
+Altre due chiamate aggiungono a `notifications` una colonna nullable ciascuna: il
+[trace id](doc:notifications#find-the-notifications-of-a-request) e la
+[chiave di ritiro](doc:notifications#withdraw-notifications).
 
 Le colonne dei soggetti contengono la chiave dell'account di
 `AuthenticationRules.SubjectKey`. Gli istanti sono tick UTC. Le tabelle girano
@@ -298,6 +302,74 @@ NotificationRecord[] found = await db.Set<NotificationRecord>()
 Senza la chiamata non viene salvato nulla e nessun errore lo segnala: le mail create dalle
 notifiche semplicemente non hanno un id. La chiamata genera un errore quando esiste già
 una tua colonna `TraceId`.
+
+### Ritirare le notifiche
+
+Un ordine viene annullato, e ciò che hai pubblicato su di esso non è più vero. Dai a ogni
+pubblicazione che lo riguarda la stessa `WithdrawalKey`, e ritirale tutte con una chiamata.
+
+Aggiungi un'altra chiamata al modello e genera la migrazione:
+
+```csharp
+modelBuilder.ApplyTasselliNotifications(schema: "notify");
+modelBuilder.ApplyTasselliNotificationWithdrawal();
+```
+
+Aggiunge a `notifications` la colonna nullable `WithdrawalKey` (64 caratteri) e il suo
+indice. Applicala prima di distribuire il codice con la chiamata, in ogni database che
+contiene notifiche, e su una tabella grande crea l'indice online. Le notifiche che c'erano
+già non hanno una chiave e non si possono ritirare.
+
+```csharp
+await writer.PublishAsync(
+    new InboxPublication(scope, "shop", "shop.order.shipped", audience, $"shipped-{order.Id}")
+    {
+        WithdrawalKey = $"order-{order.Id}",
+    },
+    db, ct);
+
+// Later, in the transaction that cancels the order:
+order.Cancel();
+await writer.WithdrawAsync(scope, "shop", $"order-{order.Id}", db, ct);
+await db.SaveChangesAsync(ct);
+```
+
+`WithdrawAsync` funziona come una pubblicazione: modifica il tuo contesto, e non succede
+nulla finché non salvi e confermi. Risponde quante notifiche ritira. Chiamarla due volte,
+o per una chiave che non ha nulla, non cambia nulla. Raggiunge solo ciò che la stessa app
+ha pubblicato nello stesso scope, e la chiave si confronta in modo esatto, maiuscole
+comprese.
+
+La chiave sorgente non può farlo: indica una sola pubblicazione, mentre la chiave di ritiro
+indica ciò di cui parlano.
+
+Quando il ritiro è confermato:
+
+- **Inbox.** Le notifiche non sono più in nessun elenco e in nessun conteggio, anche quelle
+  già lette. Le inbox aperte ricevono un avviso [realtime](doc:notifications#realtime) e
+  leggono di nuovo.
+- **Non ancora inviato.** Una mail, una voce di digest o una push in attesa non parte. Una
+  mail che attende nell'outbox viene ripresa con `IMailOutbox.CancelAsync`; un tuo outbox
+  che lì lancia `NotSupportedException` la invia comunque.
+- **In corso di invio.** Ciò che sta partendo in quel momento può ancora uscire: una push a
+  un dispositivo, una mail, o un blocco di al massimo 50 mail dirette all'outbox, che poi
+  vengono riprese come sopra.
+- **Inviato.** Una mail o una push già consegnata non si richiama. Nemmeno una mail di
+  digest già nell'outbox, perché porta anche altre notifiche.
+
+Una pubblicazione dopo il ritiro è una notifica nuova, con la stessa chiave di ritiro e
+anche con la stessa chiave sorgente, pure nello stesso salvataggio. Finché il ritiro non è
+confermato la vecchia chiave sorgente è occupata: una pubblicazione che la usa da un'altra
+transazione risponde `Duplicate = true`, e non viene ripetuta dopo. Tra le due decide
+l'ordine delle conferme: una pubblicazione confermata dopo che il ritiro ha letto le righe
+non viene ritirata.
+
+La chiamata carica nel tuo contesto le notifiche della chiave, quindi una chiave indichi una
+cosa sola, non un intero cliente. Se la cancellazione di un soggetto o la conservazione ne
+elimina una tra la chiamata e il tuo salvataggio, il salvataggio lancia
+`DbUpdateConcurrencyException`: esegui di nuovo la transazione. La colonna contiene un hash
+di scope, app e chiave. Senza la chiamata al modello, una pubblicazione con una chiave e
+`WithdrawAsync` lanciano `InvalidOperationException`.
 
 ### Testi
 
@@ -451,6 +523,12 @@ venga aperto.
   dell'account scorrono in modo indipendente. `Unread` conta fino a 999.
 - `MarkReadAsync`: una riga di lettura nel database che contiene la notifica,
   idempotente; un id non visibile lancia `Notifications.NotFound`.
+- `RemoveAsync`: toglie una notifica visibile dall'inbox del lettore, per sempre. Gli altri
+  di un gruppo la conservano. Da quel momento è come una già letta: nessun digest la porta
+  e nessuna push in attesa parte, mentre una mail immediata parte comunque. Rimuoverla di
+  nuovo non cambia nulla; un id non visibile lancia `Notifications.NotFound`. Una
+  obbligatoria lancia `Notifications.Mandatory` finché la persona non l'ha letta. Non
+  serve una migrazione.
 - `ReadAllAsync`: un watermark sulla riga visibile più recente dello scope e
   uno su quella dello scope dell'account. Una notifica confermata più tardi con
   un istante di creazione precedente risulta letta; la finestra è limitata
@@ -492,6 +570,7 @@ come un valore della query ripetuto, `scope` compreso, su ogni route.
 | `GET /notifications?scope=&after=&limit=` | | 200 `{ items: [{ id, type, tone, title, text, link, locale, createdAt, read }], unread, unreadCapped, nextAfter }`; `limit` da 1 a 50, predefinito 20; `after` è il `nextAfter` precedente; 400 `Notifications.InvalidSetting` per un `limit` fuori intervallo o non numerico, un `after` malformato o un valore della query ripetuto |
 | `GET /notifications/unread?scope=` | | 200 `{ unread, capped }`, fino a 999 |
 | `POST /notifications/{id}/read?scope=` | `{}` | 204, idempotente; 404 se non visibile o non è un id |
+| `POST /notifications/{id}/remove?scope=` | `{}` | 204, idempotente; 404 se non visibile o non è un id; 409 `Notifications.Mandatory` per una obbligatoria non ancora letta |
 | `POST /notifications/read-all?scope=` | `{}` | 204 |
 | `GET /notifications/scopes` | | 200 `{ scopes: [{ scope, label }] }` da `IInboxAccess.ScopesAsync` |
 | `GET /notifications/preferences?scope=` | | 200 `{ digest: { enabled, hour, weekday }, types: [{ type, category, mandatory, channels: { inApp, mail } }] }` |
@@ -499,7 +578,7 @@ come un valore della query ripetuto, `scope` compreso, su ogni route.
 | `PUT /notifications/preferences/digest?scope=` | `{ enabled, hour, weekday }` | 204; 400 fuori intervallo |
 
 In una [impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-as-staff)
-le quattro scritture rispondono 409 `Impersonation.ActorRefused` con l'azione
+le cinque scritture rispondono 409 `Impersonation.ActorRefused` con l'azione
 `tasselli.notifications`; le letture funzionano.
 
 `tone` è `info`, `success`, `warning` o `error`; `channel` è `inApp`, `mail`
@@ -795,7 +874,7 @@ inviato al massimo `IdleInterval` dopo quell'istante.
 
 ### Push
 
-Un tipo che abilita la push raggiunge ogni telefono di una persona con il titolo, il
+Un tipo che abilita la push raggiunge ogni telefono e browser di una persona con il titolo, il
 testo, il link e l'id della notifica, nella lingua di quella persona. Non cambia
 nulla per un host in cui nessun tipo la abilita.
 
@@ -818,14 +897,14 @@ nulla per un host in cui nessun tipo la abilita.
 | `IInboxPushDevices` | `FindAsync` risponde con i dispositivi di una pagina di persone in uno scope, ciascuno come stringa tua; `ForgetAsync` ne rimuove uno che non esiste più |
 | `IInboxPushSender` | Manda una `InboxPush` a un dispositivo e risponde `Sent`, `Gone`, `Retry` o `Refused` |
 
-Per i telefoni tenuti da Tasselli chi invia è già pronto: vedi
+Per i telefoni e i browser tenuti da Tasselli chi invia è già pronto: vedi
 [Mandare le notifiche ai telefoni](doc:sending-push#send-the-notifications-to-phones).
 
 L'host non parte se un tipo abilita la push e manca una porta o la tabella. Un
 database che all'avvio non si apre viene scritto nel log e non controllato.
 
-**Cosa possono leggere gli altri.** Una push passa da Apple o Google, e un telefono
-bloccato la mostra a chi lo ha in mano. Se non dici altro porta titolo e testo. Per
+**Cosa possono leggere gli altri.** Una push passa da Apple, da Google o dal
+servizio push di un browser, che la riceve cifrata, e un dispositivo bloccato la mostra a chi lo ha in mano. Se non dici altro porta titolo e testo. Per
 un tipo con contenuti riservati scegli una di queste:
 
 - `PushTitleOnly()` lascia fuori il testo.
@@ -838,14 +917,16 @@ pubblicazione, quindi tieni fuori segreti e nomi.
 
 **Come viene mandata.** Il dispatcher legge il pubblico a pagine, come per la posta,
 e scrive una riga per ogni dispositivo in `notification_pushes`. Ogni riga ha il suo
-stato, quindi un nuovo tentativo dopo che un telefono è fallito non raggiunge di
+stato, quindi un nuovo tentativo dopo che un dispositivo è fallito non raggiunge di
 nuovo gli altri. L'invio gira separato da realtime e posta: un provider lento non li
 trattiene.
 
-- Prima di ogni invio il dispatcher salta una notifica già letta, una persona che ha
-  spento la push e un dispositivo che `FindAsync` non restituisce più. Se la persona
-  può vedere la notifica si controlla quando si scrivono le righe, non di nuovo a
-  ogni tentativo.
+- Prima di ogni invio, nuovi tentativi compresi, il dispatcher salta una notifica già
+  letta, rimossa o [ritirata](doc:notifications#withdraw-notifications), una persona che ha
+  spento la push, un dispositivo che `FindAsync` non restituisce più e una persona che non
+  può più vedere la notifica. Chiede `IInboxAccess.VisibleToAsync` una volta per ogni
+  notifica di un blocco, entro `PushTimeout`. Se fallisce non parte nulla, e la push si
+  ritenta come dopo un `Retry`.
 - La tabella tiene lo SHA-256 della stringa del dispositivo, non la stringa. Quindi
   `FindAsync` deve rispondere sempre con lo stesso testo per lo stesso dispositivo.
 - `Retry` e un invio che lancia o supera `PushTimeout` si ritentano dopo 15 secondi,
@@ -857,8 +938,8 @@ trattiene.
 
 Una push può arrivare due volte, per esempio se un processo si ferma tra l'invio e la
 sua registrazione. Tutte e due portano lo stesso `NotificationId` e lo stesso
-`CollapseId`, così il telefono o la tua app può sostituire la prima. Le push non
-vengono ritirate quando la persona legge la notifica altrove. Le
+`CollapseId`, così il dispositivo o la tua app può sostituire la prima. Una push
+consegnata non viene ripresa quando la persona legge la notifica altrove. Le
 [notifiche di sicurezza](doc:notifications#security-notifications) di Tasselli non
 vanno in push.
 
@@ -891,7 +972,8 @@ ricevono il testo memorizzato e quelli inglesi quello incluso.
 ### Conservazione
 
 Ogni database esegue la pulizia ogni `MaintenanceInterval`, a blocchi di
-`PurgeBatchSize`: le notifiche scadute con testi, menzioni, letture, consegne
+`PurgeBatchSize`: le notifiche scadute, e quelle ritirate un'ora dopo la fine
+dell'ultima consegna, con testi, menzioni, letture, consegne
 e righe dei destinatari; le consegne realtime un giorno dopo la fine; le
 push un giorno dopo la scadenza; i
 digest conclusi dopo 30 giorni; i target di disiscrizione scaduti; e, una volta al
@@ -1375,10 +1457,10 @@ dell'account:
 | Righe | Azione |
 | --- | --- |
 | Notifiche indirizzate al soggetto | Eliminate con testi, menzioni, letture, consegne (compreso lo snapshot dell'indirizzo) e righe dei destinatari |
-| Notifiche scritte dal soggetto (`Actor`, o un valore di `ActorKeys`) o che lo menzionano | Conservate: autore rimosso, ogni valore di `MailAddresses` sostituito con `erased@erased.invalid` e ogni valore di `PreviewTexts` con `[redacted]` in titoli e testi (tagliati a 160 e 1000 caratteri), parametri impostati a `{}`, il [trace id](doc:notifications#find-the-notifications-of-a-request) azzerato, la riga di menzione del soggetto eliminata; il link resta, perché lo controlla il tuo prodotto |
+| Notifiche scritte dal soggetto (`Actor`, o un valore di `ActorKeys`) o che lo menzionano | Conservate: autore rimosso, ogni valore di `MailAddresses` sostituito con `erased@erased.invalid` e ogni valore di `PreviewTexts` con `[redacted]` in titoli e testi (tagliati a 160 e 1000 caratteri), parametri impostati a `{}`, il [trace id](doc:notifications#find-the-notifications-of-a-request) azzerato, la riga di menzione del soggetto eliminata; il link e l'hash della [chiave di ritiro](doc:notifications#withdraw-notifications) restano, perché li controlla il tuo prodotto |
 | Notifiche `tasselli:account` la cui chiave sorgente nomina il soggetto come membro dello staff di un'impersonificazione (la sua chiave dell'account, o lo SHA-256 di uno degli `ActorKeys`) | Conservate e oscurate come sopra; quella chiave nella chiave sorgente sostituita con un token casuale `erased-` |
 | Snapshot dell'indirizzo delle consegne uguali a uno dei `MailAddresses` | Rimossi |
-| Letture, watermark di lettura, preferenze, impostazioni del digest, digest, righe dei destinatari, push e target di disiscrizione del soggetto | Eliminati |
+| Letture, rimozioni, watermark di lettura, preferenze, impostazioni del digest, digest, righe dei destinatari, push e target di disiscrizione del soggetto | Eliminati |
 
 Le chiavi attore vengono confrontate senza distinguere maiuscole e minuscole.
 Le notifiche di gruppo che non menzionano il soggetto non vengono toccate. La
@@ -1408,7 +1490,8 @@ dopo il secondo passaggio viene rimossa da una nuova esecuzione.
 
 Dopo un ripristino del database, il [recupero](doc:recovery-after-restore#what-happens-to-your-data)
 termina la posta di notifica che forse è già stata inviata, e ogni push ancora in
-attesa.
+attesa. Ciò che è stato ritirato o rimosso dopo il backup ritorna: ritira di nuovo ciò che
+ancora non è vero.
 
 ## Prima di andare in produzione
 
@@ -1423,7 +1506,7 @@ Controlla ogni punto prima che la prima notifica raggiunga una persona.
   tipo ha il segnale di lavoro
   ([Database per tenant](doc:notifications#per-tenant-databases)).
 - Quando un tipo abilita la push, `notification_pushes` è mappata negli stessi
-  database, e hai scelto cosa può mostrare un telefono bloccato
+  database, e hai scelto cosa può mostrare un dispositivo bloccato
   ([Push](doc:notifications#push)).
 - Con più nodi, l'hub ha il backplane SignalR del prodotto ed è registrato un
   `ISessionEndChannel` distribuito
@@ -1523,7 +1606,7 @@ L'host si ferma all'avvio quando un'opzione è fuori intervallo.
 | --- | --- |
 | `Notifications.WrongStore` | Il contesto che pubblica non è il database a cui lo scope instrada |
 | `Notifications.NotFound` | Nessun lettore, nessun database o nessuna notifica visibile |
-| `Notifications.Mandatory` | Una scrittura di preferenza su un tipo obbligatorio |
+| `Notifications.Mandatory` | Una scrittura di preferenza su un tipo obbligatorio, o la rimozione di una notifica obbligatoria non letta |
 | `Notifications.InvalidSetting` | Un'impostazione che il canale non accetta, o un valore del digest fuori intervallo |
 | `Notifications.Denied` | L'hub ha rifiutato lo scope; il client si ferma |
 | `Notifications.Unavailable` | Una porta del prodotto ha fallito o è scaduta; il client riprova |
@@ -1550,6 +1633,7 @@ identificativo né un valore; i log portano solo tipi di errore e codici.
 | `tasselli.notifications.realtime.unsent` | Avvisi presi in carico senza un canale registrato | |
 | `tasselli.notifications.mail.enqueued` | Mail accodate all'outbox | |
 | `tasselli.notifications.mail.skipped` | Destinatari senza indirizzo o con uno che l'outbox rifiuta | |
+| `tasselli.notifications.mail.cancelled` | Mail di notifiche ritirate riprese dall'outbox | |
 | `tasselli.notifications.mail.leases_lost` | Espansioni che hanno perso il lease | |
 | `tasselli.notifications.mail.errors` | Passaggi di espansione che hanno lanciato e verranno ritentati | |
 | `tasselli.notifications.mail.failed` | Consegne finite in Failed | |
@@ -1560,7 +1644,7 @@ identificativo né un valore; i log portano solo tipi di errore e codici.
 | `tasselli.notifications.digest.failed` | Digest finiti in Failed | |
 | `tasselli.notifications.digest.roll_overs` | Agganci spostati al periodo successivo | `result=immediate` quando un elemento ha rinunciato al digest |
 | `tasselli.notifications.push.sent` | Push mandate | |
-| `tasselli.notifications.push.skipped` | Push che non servono più | motivo: `read`, `off`, `device`, `type` |
+| `tasselli.notifications.push.skipped` | Push che non servono più | motivo: `read` (anche rimossa), `off`, `withdrawn` (ritirata), `hidden` (non può più vederla), `device`, `type` |
 | `tasselli.notifications.push.dropped` | Push arrivate troppo tardi all'invio | fase: `fan_out` (un'intera notifica), `send` (un dispositivo) |
 | `tasselli.notifications.push.gone` | Dispositivi che non esistono più | |
 | `tasselli.notifications.push.refused` | Push rifiutate da chi invia | |
@@ -1569,6 +1653,7 @@ identificativo né un valore; i log portano solo tipi di errore e codici.
 | `tasselli.notifications.push.errors` | Eccezioni e timeout: un passaggio, un singolo invio o un `ForgetAsync` | tipo di errore |
 | `tasselli.notifications.push.leases_lost` | Espansioni e invii che hanno perso il lease | |
 | `tasselli.notifications.push.recipient_caps` | Espansioni che hanno raggiunto `MaxGroupRecipients` | |
+| `tasselli.notifications.withdrawn` | Notifiche ritirate, contate quando il ritiro è confermato | |
 | `tasselli.notifications.purged` | Notifiche scadute eliminate dalla rimozione periodica (tag `table=notifications`) | |
 | `tasselli.notifications.security.failed` | Avvisi di sicurezza falliti o che hanno esaurito il loro budget | tipo, tipo di errore |
 | `tasselli.notifications.unsubscribes` | Richieste con un clic | esito: `Applied`, `Unchanged`, `Superseded`, `Refused` |

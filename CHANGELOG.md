@@ -24,9 +24,17 @@
   text, link and id to each device of a person, in their language, with retries for each
   device, and the person can turn it off. The host gives `IInboxPushDevices` and
   `IInboxPushSender`, calls `ApplyTasselliNotificationPush` and generates a migration;
-  `AddTasselliPushNotifications` is the sender for phones behind handles. `PushTitleOnly`
-  and `PushText` keep private text off a locked screen. Nothing changes for a host where
-  no type allows push.
+  `AddTasselliPushNotifications` is the sender for phones and browsers behind handles.
+  `PushTitleOnly` and `PushText` keep private text off a locked screen. Nothing changes
+  for a host where no type allows push.
+- A host can withdraw every notification it published about one thing, such as a cancelled
+  order: `InboxPublication.WithdrawalKey` names it, and `INotificationWriter.WithdrawAsync`
+  withdraws them in the transaction of the host. They leave every inbox, and what was not
+  sent yet is not sent. A host that uses it calls `ApplyTasselliNotificationWithdrawal` and
+  generates a migration, which adds one nullable column with an index.
+- A person can remove a notification from their own inbox: `INotificationInbox.RemoveAsync`
+  and `POST /notifications/{id}/remove`. A mandatory one has to be read first. Every host
+  with `MapTasselliNotifications` has the route. It needs no migration.
 - `AddTasselliCache` takes a rule on the key and the type of a value: only what the rule
   names goes to the distributed cache, the rest stays in the memory of the instance, and a
   change still tells the others. Nothing changes without a rule.
@@ -84,7 +92,8 @@
   `TotalAsync`.
 
 A host that uses none of this sees no change, except for the route
-`/device-key-approvals/pending` and its row on a host with device key approvals.
+`/device-key-approvals/pending` and its row on a host with device key approvals, and the
+route `/{id}/remove` beside the other inbox routes.
 
 ## 0.40.0 (2026-12-29)
 

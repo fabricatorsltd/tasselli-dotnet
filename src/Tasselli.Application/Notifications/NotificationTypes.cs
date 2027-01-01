@@ -220,7 +220,7 @@ public sealed class NotificationTypeBuilder
         return this;
     }
 
-    /// <summary>A push passes through Apple or Google and shows on a locked screen: this one shows the title and leaves the text out.</summary>
+    /// <summary>A push passes through Apple, Google or the service of a browser and shows on a locked screen: this one shows the title and leaves the text out.</summary>
     public NotificationTypeBuilder PushTitleOnly()
     {
         pushTitleOnly = true;
