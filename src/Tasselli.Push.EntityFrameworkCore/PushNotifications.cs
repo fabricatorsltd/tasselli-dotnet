@@ -72,6 +72,47 @@ internal sealed class PushNotificationSender(IPushHandleSender handles)
         return new(Outcome(result.Outcome), result.RetryAfter);
     }
 
+    public async Task<InboxPushResult> RemoveAsync(
+        InboxPushRemoval removal,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(removal);
+        bool isBrowser = false;
+        PushHandleResult result = await handles.SendAsync(
+            new()
+            {
+                Handle = removal.Device,
+                ExpiresAt = removal.ExpiresAt,
+                IsUncounted = true,
+                Content = phone =>
+                {
+                    // A push that shows nothing can cost a browser its
+                    // subscription.
+                    isBrowser = phone.Platform == PushPlatform.Web;
+                    return isBrowser
+                        ? null
+                        : new()
+                        {
+                            Kind = PushKind.Background,
+                            Payload = PushNotificationPayload.BuildRemoval(
+                                removal,
+                                phone.Platform
+                            ),
+                            CollapseId =
+                                phone.Platform == PushPlatform.Google
+                                    ? null
+                                    : removal.CollapseId,
+                        };
+                },
+            },
+            cancellationToken
+        );
+        return isBrowser
+            ? new(InboxPushOutcome.Refused)
+            : new(Outcome(result.Outcome), result.RetryAfter);
+    }
+
     private static InboxPushOutcome Outcome(PushHandleOutcome outcome) =>
         outcome switch
         {
@@ -148,6 +189,23 @@ internal static class PushNotificationPayload
             low == 0 ? null : text[..starts[low]].TrimEnd() + Cut,
             link
         );
+    }
+
+    // No title and no body: an app that does not know "remove" has nothing to
+    // show. The type is at most 64 characters, so it always fits.
+    public static string BuildRemoval(
+        InboxPushRemoval removal,
+        PushPlatform platform
+    )
+    {
+        var payload = new JsonObject();
+        if (platform == PushPlatform.Apple)
+        {
+            payload["aps"] = new JsonObject { ["content-available"] = 1 };
+        }
+        payload["remove"] = removal.NotificationId.ToString("D");
+        payload["type"] = removal.Type;
+        return payload.ToJsonString(Json);
     }
 
     private static bool Fits(string payload, PushPlatform platform) =>

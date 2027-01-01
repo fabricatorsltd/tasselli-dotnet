@@ -91,15 +91,20 @@ internal sealed partial class PushHandleSender<TContext>(
             return new(PushHandleOutcome.Expired);
         }
         PushPhoneRecord phone = first.Phone;
-        PushContent content = request.Content(
+        PushContent? content = request.Content(
             new(phone.Id, phone.App, phone.Platform, first.Tag)
-        ) ?? throw new InvalidOperationException("There is no content.");
+        );
+        if (content is null)
+        {
+            return new(PushHandleOutcome.Stopped, "no_content");
+        }
         if (
-            await limiter.TryTakeAsync(
+            !request.IsUncounted
+            && await limiter.TryTakeAsync(
                 new(Convert.ToHexString(hash), phone.Id, request.Group),
                 budget
-            ) is
-            { } wait
+            )
+                is { } wait
         )
         {
             return new(PushHandleOutcome.Limited, "limit", wait);

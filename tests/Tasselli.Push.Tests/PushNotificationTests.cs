@@ -69,6 +69,126 @@ public sealed class PushNotificationTests
         );
     }
 
+    [Fact]
+    public async Task Apple_removes_with_a_background_push()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (_, string handle, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+
+        InboxPushResult result = await RemoveAsync(host, handle);
+
+        Assert.Equal(new InboxPushResult(InboxPushOutcome.Sent), result);
+        Received sent = Assert.Single(host.Providers.Sends);
+        Assert.Equal(
+            """{"aps":{"content-available":1},"remove":"0f8fad5b-d9cb-469f-a165-70867728950e","type":"shop.order.ready"}""",
+            sent.Body
+        );
+        Assert.Equal("background", sent.Headers["apns-push-type"]);
+        Assert.Equal("5", sent.Headers["apns-priority"]);
+        Assert.Equal(Id.ToString("N"), sent.Headers["apns-collapse-id"]);
+        Assert.Equal(
+            host.Clock.Now.AddDays(1)
+                .ToUnixTimeSeconds()
+                .ToString(CultureInfo.InvariantCulture),
+            sent.Headers["apns-expiration"]
+        );
+    }
+
+    [Fact]
+    public async Task Google_removes_with_data_of_normal_priority()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (_, string handle, _) = await host.PhoneAsync(
+            PushTarget.ForFirebaseToken("gggg")
+        );
+
+        await RemoveAsync(host, handle);
+
+        Assert.Equal(
+            """{"message":{"token":"gggg","data":{"remove":"0f8fad5b-d9cb-469f-a165-70867728950e","type":"shop.order.ready"},"android":{"priority":"NORMAL","ttl":"86400s"}}}""",
+            Assert.Single(host.Providers.Sends).Body
+        );
+    }
+
+    [Fact]
+    public async Task A_browser_gets_no_removal()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        using var browser = new Browser();
+        (_, string handle, _) = await host.PhoneAsync(browser.Target);
+
+        InboxPushResult result = await RemoveAsync(
+            host,
+            handle,
+            Browsers(host)
+        );
+
+        Assert.Equal(new InboxPushResult(InboxPushOutcome.Refused), result);
+        Assert.Empty(host.Providers.Sends);
+    }
+
+    [Fact]
+    public async Task Removals_count_against_no_limit()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync(
+            configure: options =>
+                options.HandleLimits = [new(2, TimeSpan.FromHours(1))]
+        );
+        (_, string handle, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+        await SendAsync(host, handle);
+
+        for (int number = 0; number < 5; number++)
+        {
+            Assert.Equal(
+                InboxPushOutcome.Sent,
+                (await RemoveAsync(host, handle)).Outcome
+            );
+        }
+
+        // The second of the two is still there, and no third.
+        Assert.Equal(
+            InboxPushOutcome.Sent,
+            (await SendAsync(host, handle)).Outcome
+        );
+        Assert.Equal(
+            InboxPushOutcome.Retry,
+            (await SendAsync(host, handle)).Outcome
+        );
+        Assert.Equal(
+            InboxPushOutcome.Sent,
+            (await RemoveAsync(host, handle)).Outcome
+        );
+    }
+
+    [Fact]
+    public async Task A_removal_ends_as_a_push_does()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (string id, string handle, _) = await host.PhoneAsync(
+            PhoneHost.Apple("aaaa")
+        );
+        host.Providers.OnSend = (number, _) =>
+            Task.FromResult(
+                number == 1
+                    ? Answer.Apple(429, "TooManyRequests")
+                    : Answer.Apple(410, "Unregistered")
+            );
+
+        Assert.Equal(
+            InboxPushOutcome.Retry,
+            (await RemoveAsync(host, handle)).Outcome
+        );
+        Assert.Equal(
+            InboxPushOutcome.Refused,
+            (await RemoveAsync(host, handle)).Outcome
+        );
+        await host.WithAsync(context => host.Phones.RemoveAsync(context, id));
+        Assert.Equal(
+            InboxPushOutcome.Gone,
+            (await RemoveAsync(host, handle)).Outcome
+        );
+    }
+
     // The names are those the service worker of the guide reads.
     [Fact]
     public async Task A_browser_gets_json_it_can_decrypt_and_a_topic()
@@ -360,10 +480,7 @@ public sealed class PushNotificationTests
         IPushHandleSender? sender = null
     )
     {
-        var services = new ServiceCollection();
-        services.AddSingleton(sender ?? host.Sender);
-        services.AddTasselliPushNotifications();
-        await using ServiceProvider provider = services.BuildServiceProvider();
+        await using ServiceProvider provider = Provider(sender ?? host.Sender);
         InboxPush push = Push(handle) with
         {
             ExpiresAt = host.Clock.Now.AddMinutes(30),
@@ -371,5 +488,31 @@ public sealed class PushNotificationTests
         return await provider
             .GetRequiredService<IInboxPushSender>()
             .SendAsync(change?.Invoke(push) ?? push, default);
+    }
+
+    private static async Task<InboxPushResult> RemoveAsync(
+        PhoneHost host,
+        string handle,
+        IPushHandleSender? sender = null
+    )
+    {
+        await using ServiceProvider provider = Provider(sender ?? host.Sender);
+        return await provider
+            .GetRequiredService<IInboxPushSender>()
+            .RemoveAsync(
+                new("a/1", handle, Id, "shop.order.ready")
+                {
+                    ExpiresAt = host.Clock.Now.AddDays(1),
+                },
+                default
+            );
+    }
+
+    private static ServiceProvider Provider(IPushHandleSender sender)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(sender);
+        services.AddTasselliPushNotifications();
+        return services.BuildServiceProvider();
     }
 }

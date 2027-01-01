@@ -414,7 +414,7 @@ public sealed class PushHandleSendTests
         texts.Add(created.ToString());
         PushRecipient recipient = new(id, "main", PushPlatform.Apple, tag);
         texts.Add(recipient.ToString());
-        texts.Add(request.Content(recipient).ToString()!);
+        texts.Add(request.Content(recipient)!.ToString()!);
         texts.Add(new PushLimitSubject("hash", id, "one").ToString());
 
         texts.Add((await host.Sender.SendAsync(request)).ToString());

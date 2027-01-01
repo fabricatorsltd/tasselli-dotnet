@@ -57,6 +57,23 @@ public sealed record InboxPush(
     public override string ToString() => "[inbox push " + Type + "]";
 }
 
+/// <summary>Takes one notification off a device that got its push. It shows nothing, so it has no title and no text.</summary>
+public sealed record InboxPushRemoval(
+    string Scope,
+    string Device,
+    Guid NotificationId,
+    string Type
+)
+{
+    /// <summary>After this instant the removal is not sent.</summary>
+    public DateTimeOffset ExpiresAt { get; init; }
+
+    /// <summary>The CollapseId of the push that showed the notification.</summary>
+    public string CollapseId => NotificationId.ToString("N");
+
+    public override string ToString() => "[inbox push removal " + Type + "]";
+}
+
 public enum InboxPushOutcome
 {
     /// <summary>The push is on its way.</summary>
@@ -85,4 +102,14 @@ public interface IInboxPushSender
         InboxPush push,
         CancellationToken cancellationToken
     );
+
+    /// <summary>
+    /// Takes a notification that was withdrawn, or that the person removed, off
+    /// a device that got its push. Without it the sender refuses, and what the
+    /// device shows stays.
+    /// </summary>
+    Task<InboxPushResult> RemoveAsync(
+        InboxPushRemoval removal,
+        CancellationToken cancellationToken
+    ) => Task.FromResult(new InboxPushResult(InboxPushOutcome.Refused));
 }

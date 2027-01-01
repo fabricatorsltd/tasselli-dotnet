@@ -159,8 +159,8 @@ public sealed class PushHandleRequest
     /// <summary>The handle, as it was created.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Builds the content once the phone is known.</summary>
-    public required Func<PushRecipient, PushContent> Content { get; init; }
+    /// <summary>Builds the content once the phone is known, or answers null to send nothing to it.</summary>
+    public required Func<PushRecipient, PushContent?> Content { get; init; }
 
     /// <summary>See PushRequest.ExpiresAt.</summary>
     public required DateTimeOffset ExpiresAt { get; init; }
@@ -174,6 +174,9 @@ public sealed class PushHandleRequest
     /// from the request.
     /// </summary>
     public string? Group { get; init; }
+
+    // Counts against no limit: a removal, of which there is one for each push.
+    internal bool IsUncounted { get; init; }
 
     /// <summary>Redacted.</summary>
     public override string ToString() => "[push handle request]";
@@ -197,7 +200,7 @@ public enum PushHandleOutcome
     /// <summary>ExpiresAt passed before an attempt could start.</summary>
     Expired,
 
-    /// <summary>The target changed to another platform during the send.</summary>
+    /// <summary>Content answered null, or the target changed to another platform during the send.</summary>
     Stopped,
 
     /// <summary>The network, the provider, the configuration or the sealed target; Reason says which.</summary>
