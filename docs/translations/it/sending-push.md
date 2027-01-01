@@ -1,7 +1,8 @@
 # Mandare una push a un telefono
 
 `Tasselli.Push` manda una push a un telefono, tramite Apple Push Notification service
-(APNs) o Firebase Cloud Messaging (FCM, HTTP v1). Usi le tue chiavi.
+(APNs) o Firebase Cloud Messaging (FCM, HTTP v1), o a un
+[browser](doc:sending-push#push-to-a-browser), tramite Web Push. Usi le tue chiavi.
 
 Non salva nulla e non aggiunge rotte. La tua applicazione conserva i destinatari, decide
 cosa mandare e agisce in base all'esito. Per farti conservare i destinatari, e per permettere a
@@ -13,7 +14,8 @@ Quello sveglia l'app che approva un accesso, tramite un tuo waker o un relay.
 
 ## Registrare le app
 
-Un'app ha una parte Apple, una parte Google o entrambe. I nomi li scegli tu.
+Un'app ha una parte Apple, una parte Google, una
+[parte web](doc:sending-push#push-to-a-browser) o più di una. I nomi li scegli tu.
 
 ```csharp
 builder.Services.AddTasselliPush(options =>
@@ -82,14 +84,15 @@ arriva al chiamante. Un destinatario è uno di questi:
 | `PushTarget.ForApple` | Un device token di APNs, con il suo ambiente |
 | `PushTarget.ForFirebaseToken` | Un registration token di Firebase, mandato come `token` |
 | `PushTarget.ForFirebaseInstallation` | Un installation id di Firebase, mandato come `fid` |
+| `PushTarget.ForWeb` | L'iscrizione alle push di un browser |
 
 ## Agire in base all'esito
 
 | Esito | Cosa è successo | Cosa fare |
 | --- | --- | --- |
-| `Sent` | Apple o Google l'hanno presa. Può ancora non arrivare. | Niente. |
-| `Gone` | L'app non c'è più. | Rimuovi il destinatario, se è ancora l'ultimo restituito dal callback. |
-| `Rejected` | Il destinatario è dichiarato non valido. Un ambiente sbagliato dà lo stesso esito. | Controlla l'ambiente prima di rimuoverlo. |
+| `Sent` | Il servizio push l'ha presa. Può ancora non arrivare. | Niente. |
+| `Gone` | L'app non c'è più, o il browser non è più iscritto. | Rimuovi il destinatario, se è ancora l'ultimo restituito dal callback. |
+| `Rejected` | Il destinatario è dichiarato non valido. Un ambiente sbagliato dà lo stesso esito. Per un browser, il suo indirizzo non si può chiamare. | Controlla l'ambiente, o `AllowedHosts`, prima di rimuoverlo. |
 | `Limited` | Troppe richieste. | Aspetta `RetryAfter`, quando c'è. |
 | `Expired` | `ExpiresAt` è passato prima che un tentativo potesse partire. | Niente. |
 | `Stopped` | Il callback ha restituito `null`. | Niente. |
@@ -97,17 +100,18 @@ arriva al chiamante. Un destinatario è uno di questi:
 
 `Reason` è una parola breve, che puoi mettere nei log: quella del provider, come `BadTopic`
 o `SENDER_ID_MISMATCH`, oppure una del pacchetto, come `network`, `timeout` o
-`app_not_configured`.
+`app_not_configured`. Per un browser ogni motivo è del pacchetto: `vapid_refused` vuol dire che
+si è iscritto con un'altra chiave, e di ciò che scrive il servizio non si conserva nulla.
 
-`SendAsync` non lancia eccezioni per ciò che fanno Apple, Google o la rete. Le lancia per
+`SendAsync` non lancia eccezioni per ciò che fanno il servizio push o la rete. Le lancia per
 una richiesta che non può essere corretta, per esempio un payload che non è un oggetto
 JSON, e quando la annulli.
 
 ## Tempi e nuovi tentativi
 
 - `ExpiresAt` è un istante assoluto. Nessun tentativo parte da quel momento in poi, e al
-  provider si chiede di scartare la push allora. Per Google è il tempo rimasto, in secondi
-  interi, fino a 28 giorni.
+  provider si chiede di scartare la push allora. Per Google e per un browser è il tempo
+  rimasto, in secondi interi, fino a 28 giorni.
 - `Budget` limita l'intero invio, access token e nuovi tentativi compresi. Il valore
   predefinito è 10 secondi. Un tentativo dura al massimo 4 secondi, o metà del budget se è
   meno.
@@ -124,12 +128,109 @@ risposta no. Usa `CollapseId`, oppure fai ignorare all'app ciò che ha già vist
 `Kind = PushKind.Call` manda su Apple una push di chiamata, al topic `<bundle id>.voip`. L'app deve
 segnalare ogni push di questo tipo come una chiamata, altrimenti iOS smette di
 consegnarle. Consentilo a un'app con `AllowCallPush`; senza, l'invio lancia un'eccezione.
-Su Google il tipo non cambia nulla.
+Su Google il tipo non cambia nulla. Un browser non ha push di chiamata, e l'invio lancia
+un'eccezione.
+
+## Mandare una push a un browser
+
+I browser ricevono le push con Web Push. Ogni browser indica il proprio servizio push, quindi
+non c'è un account da aprire: ti identifichi con una coppia di chiavi, chiamata VAPID. Creane
+una per ogni app, una volta sola, e tienila nel tuo archivio dei segreti.
+
+```csharp
+VapidKeyPair keys = VapidKeys.Generate();
+```
+
+```csharp
+options.Apps["shop"].Web = new()
+{
+    PrivateKey = configuration["Push:WebKey"]!,
+    Subject = "mailto:push@example.com",
+};
+```
+
+- `Subject` è dove un servizio push può contattarti: un indirizzo `mailto:` o `https:`. Lo
+  vede ogni servizio.
+- Al browser serve la chiave pubblica per iscriversi: `VapidKeys.PublicKeyOf(privateKey)`.
+  Con una nuova coppia di chiavi ogni browser deve iscriversi di nuovo.
+
+```js
+// In the page, after a click. /push.js is the service worker.
+await navigator.serviceWorker.register("/push.js");
+const worker = await navigator.serviceWorker.ready;
+const subscription = await worker.pushManager.subscribe({
+  userVisibleOnly: true,
+  applicationServerKey: publicKey,
+});
+await fetch("/push-subscription", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(subscription),
+});
+```
+
+Il corpo contiene `endpoint`, `keys.p256dh` e `keys.auth`. Salvali come destinatario della
+persona che ha fatto l'accesso, e come segreti: chi li ha può mandare push a quel browser.
+
+```csharp
+PushTarget target = PushTarget.ForWeb(
+    subscription.Endpoint,
+    subscription.Keys.P256dh,
+    subscription.Keys.Auth
+);
+```
+
+`ForWeb` lancia una `ArgumentException` per un'iscrizione che non può essere corretta: in quel
+caso rispondi 400. Manda con `Platform = PushPlatform.Web`. Il payload è un qualsiasi oggetto
+JSON, fino a 3993 byte, e il tuo service worker decide cosa mostrare:
+
+```js
+// push.js
+self.addEventListener("push", (event) => {
+  const { title, body, url } = event.data.json();
+  event.waitUntil(self.registration.showNotification(title, { body, data: url }));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(clients.openWindow(event.notification.data));
+});
+```
+
+Ogni push deve mostrare una notifica, altrimenti il browser può chiudere l'iscrizione. Su
+iPhone può iscriversi solo una web app aggiunta alla schermata Home.
+
+Il payload è cifrato per il browser, con una chiave nuova a ogni tentativo. Il servizio push
+vede chi sei, quando mandi, la dimensione a passi di 256 byte e il `Topic`, cioè il
+`CollapseId`, o un suo hash quando supera i 32 caratteri o ne ha altri oltre a lettere, cifre,
+`-` e `_`.
+
+### Scegliere quali servizi push chiamare
+
+L'endpoint arriva da un browser, quindi un chiamante può mandarti qualsiasi indirizzo. Il
+pacchetto chiama solo https, sulle porte 443 e 8443, su indirizzi pubblici. Controlla
+l'indirizzo a cui si collega, non segue redirect e non usa il proxy di sistema. Ciò che non
+chiama finisce in `Rejected` con `endpoint_refused`.
+
+Un chiamante può comunque far chiamare al tuo server qualsiasi host pubblico. Imposta la lista
+dei servizi che ti aspetti, e non può più farlo:
+
+```csharp
+options.Apps["shop"].Web!.AllowedHosts.Add("fcm.googleapis.com");
+options.Apps["shop"].Web!.AllowedHosts.Add("*.push.services.mozilla.com");
+options.Apps["shop"].Web!.AllowedHosts.Add("*.push.apple.com");
+options.Apps["shop"].Web!.AllowedHosts.Add("*.notify.windows.com");
+```
+
+Sono i servizi di Chrome, Firefox, Safari ed Edge al momento in cui scriviamo. La lista è
+vuota se non la imposti, perché un browser può usarne un altro: dopo averla impostata cerca
+`endpoint_refused` nei log. `*.example.com` ammette ciò che sta sotto `example.com`, non
+`example.com`.
 
 ## Tenere i telefoni dietro un handle
 
 `Tasselli.Push.EntityFrameworkCore` salva i telefoni nel tuo database e distribuisce handle.
 Chi ha un handle può mandare push a un telefono e non ne sa nulla.
+Anche un browser con la sua iscrizione qui è un telefono.
 
 ```csharp
 builder.Services.AddDbContext<ShopContext>(options => options.UseNpgsql(connection));
@@ -202,7 +303,7 @@ PushHandleResult result = await handles.SendAsync(
 
 `IPushHandleSender` rilegge il telefono prima di ogni tentativo, in uno scope e un context
 propri, quindi un telefono rimosso, un handle revocato o un nuovo destinatario contano subito.
-Mentre parla con Apple o Google non tiene aperta nessuna sua transazione. Un context che prende
+Mentre parla con il servizio push non tiene aperta nessuna sua transazione. Un context che prende
 il database dalla richiesta corrente, come in un host con un database per tenant, deve trovarlo
 anche in un nuovo scope. Fai commit delle tue modifiche a un telefono prima di mandargli una
 push: il segno di telefono morto viene scritto da un altro context e aspetterebbe la tua
@@ -217,7 +318,7 @@ Gli esiti sono quelli di [`IPushSender`](doc:sending-push#act-on-the-outcome), c
 | `UnknownHandle` | Mai creato, revocato, o il telefono è stato rimosso. |
 | `Asleep` | Il telefono è segnato come morto. Torna quando il destinatario viene sostituito. |
 | `Gone` | Il pacchetto ha segnato il telefono come morto, se il destinatario è ancora quello provato. |
-| `Rejected` | Non viene segnato nulla. Controlla l'ambiente. |
+| `Rejected` | Non viene segnato nulla. Controlla l'ambiente, o `AllowedHosts` per un browser. |
 | `Stopped` | Il telefono è passato a un'altra piattaforma durante l'invio: `platform_changed`. |
 | `Failed` | Come sopra, oppure `target_unreadable`, quando il destinatario salvato non si apre, o `key_unavailable`, quando le chiavi non si leggono. |
 
@@ -282,10 +383,16 @@ cui log riportano l'indirizzo di ogni richiesta, non segue redirect e non manda 
 traccia. La sorgente di eventi .NET `System.Net.Http` invece riporta i percorsi delle
 richieste, quindi non raccoglierla dove i device token non vanno registrati.
 
+Anche l'endpoint di un browser è un segreto, e il pacchetto non ne scrive nei log nemmeno
+l'host. Le metriche di .NET invece nominano gli host che chiama e risolve, in
+`System.Net.Http` e `System.Net.NameResolution`, e così le sue tracce sperimentali delle
+connessioni. Toglili con
+[`RedactOutboundHttpDestinations`](doc:observability#keep-outbound-destinations-out-of-telemetry).
+
 ## Operatività
 
 Il meter `Tasselli.Push` ha il contatore `tasselli.push.sends`, con i tag `platform`
-(`apple` o `google`) e `outcome`. `AddTasselliObservability` lo sottoscrive.
+(`apple`, `google` o `web`) e `outcome`. `AddTasselliObservability` lo sottoscrive.
 
 `Failed`, `Limited` e `Rejected` finiscono nei log con il nome dell'app, come errori quando
 la configurazione è rifiutata e come warning negli altri casi.
@@ -293,5 +400,5 @@ la configurazione è rifiutata e come warning negli altri casi.
 ## Cosa non è stato provato
 
 I test usano server propri sulla macchina locale. Il pacchetto non ha mandato push tramite i
-veri servizi di Apple o Google. Provalo con le tue chiavi e un telefono prima di prometterlo
-a qualcuno.
+veri servizi di Apple o Google, né a un vero browser. Provalo con le tue chiavi e un telefono o
+un browser prima di prometterlo a qualcuno.

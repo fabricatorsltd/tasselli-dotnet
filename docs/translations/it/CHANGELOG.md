@@ -6,6 +6,9 @@
   un telefono tramite Apple (APNs) o Google (FCM HTTP v1), con le chiavi dell'host, un tempo
   massimo ed esiti espliciti. Non salva nulla e non aggiunge rotte. La guida è
   `sending-push`. Non è `AddTasselliApprovalPush`, che chiede a un waker o a un relay.
+  Manda push anche a un browser (Web Push): una parte `Web` dell'app con una chiave VAPID
+  (`VapidKeys`), `PushTarget.ForWeb` e `PushPlatform.Web`. Il payload è cifrato per il
+  browser, e si chiamano solo indirizzi pubblici, o gli `AllowedHosts` che elenchi.
   Sopra c'è il pacchetto facoltativo `Tasselli.Push.EntityFrameworkCore`:
   `AddTasselliPushPhones<TContext>` tiene i telefoni dietro handle opachi sul context
   dell'host, con i destinatari sigillati da `IBinarySecretProtector` (`IPushPhones`,

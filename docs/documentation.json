@@ -750,7 +750,7 @@
     {
       "id": "sending-push",
       "title": "Send a push to a phone",
-      "summary": "Send a push through Apple or Google with your own keys: registration, targets, outcomes, retries, time limits, phones behind handles and what stays out of logs.",
+      "summary": "Send a push through Apple or Google, or to a browser, with your own keys: registration, targets, outcomes, retries, time limits, phones behind handles and what stays out of logs.",
       "group": "Integrations",
       "kind": "guide",
       "status": "released",
@@ -761,6 +761,9 @@
         "FCM",
         "Firebase",
         "call push",
+        "Web Push",
+        "VAPID",
+        "browser",
         "handle",
         "notification"
       ]

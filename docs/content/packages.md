@@ -57,7 +57,7 @@ only in the integration layer that actually needs it.
 | Gmail API sending, from one system mailbox or connected mailboxes | `Tasselli.Mailing.Google` | [Transactional mail](doc:transactional-mail), [connected Gmail](doc:connected-mail#gmail-mailboxes) |
 | Mailboxes connected by consent | `Tasselli.Authentication.OpenIdConnect`, `Tasselli.Mailing`, and `Tasselli.Infrastructure` to store them | [Connect a mailbox by consent](doc:connecting-mailboxes) |
 | Reading connected calendars, publishing to one of its own | `Tasselli.Calendars`, and `Tasselli.Calendars.Google` or `Tasselli.Calendars.MicrosoftGraph`; `Tasselli.Authentication.OpenIdConnect` to connect them, `Tasselli.Infrastructure` to store the consents | [Connect and read a calendar](doc:connecting-calendars), [publish events](doc:connecting-calendars#publish-events-to-a-calendar-of-its-own) |
-| A push to one phone through Apple or Google | `Tasselli.Push` | [Send a push to a phone](doc:sending-push) |
+| A push to one phone through Apple or Google, or to one browser | `Tasselli.Push` | [Send a push to a phone](doc:sending-push) |
 | Phones kept in your database behind opaque handles, with sending limits | `Tasselli.Push.EntityFrameworkCore` | [Keep phones behind handles](doc:sending-push#keep-phones-behind-handles) |
 | Reviewed JSON-data templates | `Tasselli.Templating.Scriban` | [Mail composition](doc:connected-mail) |
 | Validators and handler decorators | `Tasselli.Validation` | [Authoring](doc:authoring) |
