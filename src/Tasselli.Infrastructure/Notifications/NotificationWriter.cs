@@ -175,10 +175,23 @@ internal sealed class EfNotificationWriter(
             .ToArrayAsync(cancellationToken);
         foreach (NotificationRecord row in stored)
         {
-            // Withdrawn on this context before, and not saved yet.
-            if (NotificationWithdrawal.IsWithdrawn(row))
+            if (NotificationWithdrawal.IsUnsaved(context.Entry(row)))
             {
                 continue;
+            }
+            if (NotificationWithdrawal.IsWithdrawn(row))
+            {
+                // Saved on this context and rolled back: the database has it
+                // as it was, and the tracked row does not.
+                await context.Entry(row).ReloadAsync(cancellationToken);
+                if (
+                    context.Entry(row).State == EntityState.Detached
+                    || NotificationWithdrawal.IsWithdrawn(row)
+                )
+                {
+                    // Gone, or withdrawn by another one meanwhile.
+                    continue;
+                }
             }
             NotificationWithdrawal.End(context, row);
             // Later than the creation, also on a node whose clock is behind:
@@ -187,13 +200,11 @@ internal sealed class EfNotificationWriter(
             context.Add(
                 Delivery(row.Id, NotificationDeliveryChannel.Realtime, due)
             );
-            // Cancels the mail that waits in the outbox.
-            if (registry.Find(row.Type)?.Allows(InboxChannel.Mail) != false)
-            {
-                context.Add(
-                    Delivery(row.Id, NotificationDeliveryChannel.Mail, due)
-                );
-            }
+            // Takes back the mail that waits in the outbox, also of a type that
+            // allows mail no more.
+            context.Add(
+                Delivery(row.Id, NotificationDeliveryChannel.Mail, due)
+            );
             withdrawn++;
         }
         return withdrawn;
@@ -312,7 +323,9 @@ internal sealed class EfNotificationWriter(
     {
         NotificationRecord? added = context
             .ChangeTracker.Entries<NotificationRecord>()
-            .Where(entry => entry.State != EntityState.Deleted)
+            // A saved one counts only while the database has it: its
+            // transaction can have rolled back.
+            .Where(entry => entry.State == EntityState.Added)
             .Select(entry => entry.Entity)
             .FirstOrDefault(row =>
                 row.Scope == scope
@@ -341,7 +354,7 @@ internal sealed class EfNotificationWriter(
                 .ChangeTracker.Entries<NotificationRecord>()
                 .Any(entry =>
                     entry.Entity.Id == found.Id
-                    && NotificationWithdrawal.IsWithdrawn(entry.Entity)
+                    && NotificationWithdrawal.IsUnsaved(entry)
                 )
             ? found.Id
             : null;

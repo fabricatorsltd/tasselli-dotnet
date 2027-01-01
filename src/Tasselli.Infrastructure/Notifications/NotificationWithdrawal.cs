@@ -10,13 +10,14 @@ namespace Tasselli.Infrastructure.Notifications;
 // The withdrawal key of a publication: a shadow column with an index that
 // exists only when the host makes its model call. It holds a hash, so that two
 // keys that differ only in case stay apart on every database and the index
-// stays narrow. A withdrawn notification expires at its creation, which no
-// publication does (a lifetime is at least a day): everything that leaves out
-// what expired leaves it out, whatever the clock of the node says.
+// stays narrow. A withdrawn notification expired years before its creation: what
+// leaves out what expired leaves it out, whatever the clock of the node says,
+// and the purge still takes them in batches.
 internal static class NotificationWithdrawal
 {
     public const string Column = "WithdrawalKey";
     public const int Length = 64;
+    private const long Before = 3650 * TimeSpan.TicksPerDay;
     private const string Mark = "Tasselli:WithdrawalKey";
 
     public static readonly Expression<Func<NotificationRecord, bool>> Live =
@@ -24,6 +25,10 @@ internal static class NotificationWithdrawal
 
     public static bool IsWithdrawn(NotificationRecord row) =>
         row.ExpiresUtcTicks <= row.CreatedUtcTicks;
+
+    // Withdrawn on this context, and the host has not saved yet.
+    public static bool IsUnsaved(EntityEntry<NotificationRecord> entry) =>
+        entry.State == EntityState.Modified && IsWithdrawn(entry.Entity);
 
     public static ModelBuilder Map(ModelBuilder modelBuilder, string call)
     {
@@ -118,7 +123,7 @@ internal static class NotificationWithdrawal
     {
         EntityEntry<NotificationRecord> entry = context.Entry(row);
         entry.Property(item => item.ExpiresUtcTicks).CurrentValue =
-            row.CreatedUtcTicks;
+            row.CreatedUtcTicks - Before;
         entry.Property(item => item.SourceKey).CurrentValue =
             "withdrawn-" + Guid.NewGuid().ToString("N");
     }

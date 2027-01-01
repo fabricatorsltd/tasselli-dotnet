@@ -357,6 +357,14 @@ internal sealed class EfNotificationErasure(
                     )
                 )
                 .ExecuteDeleteAsync(cancellationToken);
+            // Again, for what a withdrawal added after the first time. None
+            // can commit once the notifications are gone.
+            if (NotificationWithdrawal.IsMapped(context))
+            {
+                counts.Deleted += await deliveries.ExecuteDeleteAsync(
+                    cancellationToken
+                );
+            }
             if (ids.Length < Batch)
             {
                 return;

@@ -11,7 +11,8 @@ namespace Tasselli.Infrastructure.Notifications;
 internal sealed partial class NotificationDispatcher
 {
     // How long the purge leaves a withdrawn notification after its last
-    // delivery: a second withdrawal that read it meanwhile can still save.
+    // delivery, and any other after its end: a withdrawal that read it
+    // meanwhile can still save.
     private static readonly TimeSpan WithdrawnRetention = TimeSpan.FromHours(1);
 
     // The notifications that the purge may delete once they expired: not a
@@ -32,15 +33,17 @@ internal sealed partial class NotificationDispatcher
             context.Set<NotificationDeliveryRecord>();
         return notifications.Where(row =>
             row.ExpiresUtcTicks > row.CreatedUtcTicks
-            || !deliveries.Any(item =>
-                item.NotificationId == row.Id
-                && item.Channel != NotificationDeliveryChannel.Push
-                && (
-                    item.State == NotificationDeliveryState.Pending
-                    || item.State == NotificationDeliveryState.Leased
-                    || item.DueUtcTicks > recent
+                && row.ExpiresUtcTicks <= recent
+            || row.ExpiresUtcTicks <= row.CreatedUtcTicks
+                && !deliveries.Any(item =>
+                    item.NotificationId == row.Id
+                    && item.Channel != NotificationDeliveryChannel.Push
+                    && (
+                        item.State == NotificationDeliveryState.Pending
+                        || item.State == NotificationDeliveryState.Leased
+                        || item.DueUtcTicks > recent
+                    )
                 )
-            )
         );
     }
 

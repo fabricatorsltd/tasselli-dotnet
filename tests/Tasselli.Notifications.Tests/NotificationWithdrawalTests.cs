@@ -164,6 +164,169 @@ public sealed class NotificationWithdrawalTests
     public Task A_recovery_leaves_it_withdrawn_on_the_server() =>
         RecoveredAsync(server: true);
 
+    // The strategy of the host runs the transaction again on one context, whose
+    // tracked rows say that the first try was saved.
+    [Fact]
+    public async Task A_transaction_that_runs_again_withdraws_and_publishes()
+    {
+        await using NotificationStoreFixture fixture = await StartAsync();
+        ClaimsPrincipal ada = fixture.Access.Reader("ada", Scope, Subject(1));
+        Guid first = (await fixture.PublishAsync(Keyed("s-1"))).NotificationId;
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        var commit = new FailingCommit();
+        await using var context = new KeyedContext(
+            new DbContextOptionsBuilder<TenantStoreContext>()
+                .UseSqlite(
+                    fixture.Open(0).Database.GetConnectionString(),
+                    sqlite =>
+                        sqlite.ExecutionStrategy(
+                            dependencies => new RetryingStrategy(dependencies)
+                        )
+                )
+                .AddInterceptors(commit)
+                .Options
+        );
+        commit.Arm();
+        var tries = new List<(int Withdrawn, bool Old, bool New)>();
+
+        await context
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(async () =>
+            {
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync();
+                int withdrawn = await WithdrawAsync(fixture, context);
+                InboxPublishResult old = await fixture.Writer.PublishAsync(
+                    Keyed("s-1"),
+                    context
+                );
+                InboxPublishResult other = await fixture.Writer.PublishAsync(
+                    Keyed("s-2"),
+                    context
+                );
+                tries.Add((withdrawn, old.Duplicate, other.Duplicate));
+                await context.SaveChangesAsync();
+                await transaction.CommitAsync();
+            });
+
+        Assert.Equal([(1, false, false), (1, false, false)], tries);
+        InboxItem[] items =
+        [
+            .. (await fixture.Inbox.ListAsync(ada, Scope, null, 10)).Items,
+        ];
+        Assert.Equal(2, items.Length);
+        Assert.DoesNotContain(items, item => item.Id == first);
+    }
+
+    // It expires while the transaction of the host runs.
+    [Fact]
+    public async Task The_purge_does_not_take_what_a_withdrawal_just_read()
+    {
+        await using NotificationStoreFixture fixture = await StartAsync();
+        await fixture.PublishAsync(
+            Keyed("s-1") with
+            {
+                Lifetime = TimeSpan.FromDays(1),
+            }
+        );
+        await DrainAsync(fixture);
+        fixture.Clock.Advance(TimeSpan.FromHours(23.9));
+        await using DbContext context = fixture.Open(0);
+        Assert.Equal(1, await WithdrawAsync(fixture, context));
+        fixture.Clock.Advance(TimeSpan.FromMinutes(20));
+        await Dispatcher(fixture).MaintainAsync(Database, default);
+
+        await context.SaveChangesAsync();
+
+        // Without a withdrawal it goes an hour later.
+        await fixture.PublishAsync(
+            Keyed("s-2") with
+            {
+                Lifetime = TimeSpan.FromDays(1),
+            }
+        );
+        await DrainAsync(fixture);
+        fixture.Clock.Advance(TimeSpan.FromHours(25));
+        await Dispatcher(fixture).MaintainAsync(Database, default);
+        Assert.Equal(0, await fixture.CountAsync<NotificationRecord>());
+    }
+
+    [Fact]
+    public async Task An_erasure_leaves_no_delivery_of_a_withdrawal_beside_it()
+    {
+        await using NotificationStoreFixture fixture = await StartAsync();
+        await fixture.PublishAsync(Keyed("s-1"));
+        bool withdrawn = false;
+        fixture.Commands.AfterNonQuery = async command =>
+        {
+            if (
+                command.CommandText.StartsWith(
+                    "DELETE FROM \"notification_deliveries\"",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                fixture.Commands.AfterNonQuery = null;
+                withdrawn = await SaveWithdrawalAsync(fixture) == 1;
+            }
+        };
+
+        await EraseAsync(fixture, Subject(1));
+
+        Assert.True(withdrawn);
+        Assert.Equal(0, await fixture.CountAsync<NotificationRecord>());
+        Assert.Equal(0, await fixture.CountAsync<NotificationDeliveryRecord>());
+    }
+
+    [Fact]
+    public async Task The_mail_of_a_type_that_allows_mail_no_more_is_taken_back()
+    {
+        await using NotificationStoreFixture fixture = await StartAsync(
+            extra: services =>
+                services.AddTasselliNotificationTypes(types =>
+                    types.Add("helpdesk.inapp", type =>
+                        type.Catalog(App, "closed.title", "closed.text")
+                            .Allow(InboxChannel.InApp)
+                    )
+                )
+        );
+        fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
+        int cancelled = 0;
+        fixture.Outbox.Cancel = _ =>
+        {
+            cancelled++;
+            return Task.FromResult(true);
+        };
+        await fixture.PublishAsync(Keyed("s-1"));
+        await DrainAsync(fixture);
+        await using (DbContext context = fixture.Open(0))
+        {
+            await context
+                .Set<NotificationRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Type, "helpdesk.inapp")
+                );
+        }
+
+        await SaveWithdrawalAsync(fixture);
+        await DrainAsync(fixture);
+
+        Assert.Equal(1, cancelled);
+    }
+
+    [Fact]
+    public async Task A_node_whose_clock_is_behind_does_not_show_it()
+    {
+        await using NotificationStoreFixture fixture = await StartAsync();
+        ClaimsPrincipal ada = fixture.Access.Reader("ada", Scope, Subject(1));
+        await fixture.PublishAsync(Keyed("s-1"));
+        await SaveWithdrawalAsync(fixture);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(-5));
+
+        Assert.Equal(0, (await fixture.Inbox.UnreadAsync(ada, Scope)).Unread);
+    }
+
     [Fact]
     public async Task A_notification_added_and_withdrawn_before_the_save_is_never_there()
     {
@@ -760,22 +923,7 @@ public sealed class NotificationWithdrawalTests
         Assert.Equal(1, await fixture.CountAsync<NotificationReadRecord>());
         Assert.Equal(2, await SaveWithdrawalAsync(fixture));
 
-        Assert.All(
-            await new EfNotificationErasure(
-                fixture.Router,
-                NullLogger<EfNotificationErasure>.Instance
-            ).EraseAsync(
-                new SubjectErasureScope(
-                    Guid.NewGuid(),
-                    subject.Authority,
-                    subject.UserId.ToString("D"),
-                    NotificationSubjects.Key(subject),
-                    fixture.Clock.GetUtcNow()
-                ),
-                default
-            ),
-            report => Assert.Equal(SubjectErasureOutcome.Done, report.Outcome)
-        );
+        await EraseAsync(fixture, subject);
         await DrainAsync(fixture);
 
         Assert.Equal(0, await fixture.CountAsync<NotificationReadRecord>());
@@ -792,6 +940,27 @@ public sealed class NotificationWithdrawalTests
         );
         Assert.Equal(0, await SaveWithdrawalAsync(fixture));
     }
+
+    private static async Task EraseAsync(
+        NotificationStoreFixture fixture,
+        AuthenticationSubject subject
+    ) =>
+        Assert.All(
+            await new EfNotificationErasure(
+                fixture.Router,
+                NullLogger<EfNotificationErasure>.Instance
+            ).EraseAsync(
+                new SubjectErasureScope(
+                    Guid.NewGuid(),
+                    subject.Authority,
+                    subject.UserId.ToString("D"),
+                    NotificationSubjects.Key(subject),
+                    fixture.Clock.GetUtcNow()
+                ),
+                default
+            ),
+            report => Assert.Equal(SubjectErasureOutcome.Done, report.Outcome)
+        );
 
     // The restore point is between the withdrawal and its delivery.
     private static async Task RecoveredAsync(bool server)
