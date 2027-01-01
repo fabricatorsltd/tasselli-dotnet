@@ -47,6 +47,15 @@ internal sealed class EfPushPhones(
     )
     {
         ArgumentNullException.ThrowIfNull(target);
+        // A database that ignores case finds the row also by another spelling of
+        // the id, and the target would be sealed to that one.
+        string? stored = await Phone(context, phoneId)
+            .Select(row => row.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (!string.Equals(stored, phoneId, StringComparison.Ordinal))
+        {
+            return false;
+        }
         byte[] sealedTarget = seal.Seal(phoneId, target);
         return await Phone(context, phoneId)
                 .ExecuteUpdateAsync(

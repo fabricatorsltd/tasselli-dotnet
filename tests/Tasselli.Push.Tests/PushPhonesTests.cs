@@ -170,12 +170,18 @@ public sealed class PushPhonesTests
         );
 
         await using PhoneHost host = await PhoneHost.StartAsync();
-        ServiceProvider wrong = host.Build(options =>
-            options.HandleLimits = [new(0, TimeSpan.FromHours(1))]
-        );
-        Assert.Throws<OptionsValidationException>(() =>
-            wrong.GetRequiredService<IOptions<PushPhoneOptions>>().Value
-        );
+        foreach (
+            PushLimit limit in (PushLimit[])
+                [new(0, TimeSpan.FromHours(1)), new(5, TimeSpan.MaxValue)]
+        )
+        {
+            ServiceProvider wrong = host.Build(options =>
+                options.HandleLimits = [limit]
+            );
+            Assert.Throws<OptionsValidationException>(() =>
+                wrong.GetRequiredService<IOptions<PushPhoneOptions>>().Value
+            );
+        }
     }
 
     private static async Task LifeAsync(bool server)
@@ -198,6 +204,24 @@ public sealed class PushPhonesTests
         );
         Assert.Equal(first, host.Providers.Sends[0].Token);
         Assert.Equal(tag, host.Providers.Sends[0].Headers["apns-collapse-id"]);
+
+        // The server may ignore case, the seal of the target does not.
+        string spelled = string.Concat(
+            id.Select(letter =>
+                char.IsLower(letter)
+                    ? char.ToUpperInvariant(letter)
+                    : char.ToLowerInvariant(letter)
+            )
+        );
+        Assert.False(
+            await host.WithAsync(context =>
+                host.Phones.ReplaceTargetAsync(
+                    context,
+                    spelled,
+                    PhoneHost.Apple(first)
+                )
+            )
+        );
 
         host.Clock.Advance(TimeSpan.FromDays(3));
         Assert.True(

@@ -2,12 +2,14 @@ namespace Tasselli.Push.EntityFrameworkCore;
 
 /// <summary>At most Count pushes in a window, which starts with its first one.</summary>
 /// <param name="Count">The pushes of a window.</param>
-/// <param name="Window">How long a window lasts.</param>
+/// <param name="Window">How long a window lasts, at most 3650 days.</param>
 public sealed record PushLimit(int Count, TimeSpan Window);
 
 /// <summary>The options of the phones.</summary>
 public sealed class PushPhoneOptions
 {
+    private static readonly TimeSpan LongestWindow = TimeSpan.FromDays(3650);
+
     /// <summary>The authority of the sealed targets. A change makes the stored ones unreadable.</summary>
     public string ProtectionAuthority { get; set; } = "push";
 
@@ -39,7 +41,9 @@ public sealed class PushPhoneOptions
             .Concat(PhoneLimits)
             .Concat(GroupLimits)
             .All(limit =>
-                limit is { Count: >= 1 } && limit.Window > default(TimeSpan)
+                limit is { Count: >= 1 }
+                && limit.Window > default(TimeSpan)
+                && limit.Window <= LongestWindow
             )
         && LimiterWindows
             >= HandleLimits.Count + PhoneLimits.Count + GroupLimits.Count;

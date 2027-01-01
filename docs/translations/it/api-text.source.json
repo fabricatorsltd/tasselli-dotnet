@@ -5019,7 +5019,7 @@
   "Sends one push. It reads in contexts of its own, and writes only the dead mark.",
   "At most Count pushes in a window, which starts with its first one.",
   "The pushes of a window.",
-  "How long a window lasts.",
+  "How long a window lasts, at most 3650 days.",
   "The options of the phones.",
   "The authority of the sealed targets. A change makes the stored ones unreadable.",
   "The handles one phone can have.",

@@ -5057,7 +5057,7 @@
   "Sends one push. It reads in contexts of its own, and writes only the dead mark.": "Manda una push. Legge in context propri e scrive solo il segno di telefono morto.",
   "At most Count pushes in a window, which starts with its first one.": "Al massimo Count push in una finestra, che inizia con la prima.",
   "The pushes of a window.": "Le push di una finestra.",
-  "How long a window lasts.": "Quanto dura una finestra.",
+  "How long a window lasts, at most 3650 days.": "Quanto dura una finestra, al massimo 3650 giorni.",
   "The options of the phones.": "Le opzioni dei telefoni.",
   "The authority of the sealed targets. A change makes the stored ones unreadable.": "L'autorità dei destinatari sigillati. Cambiarla rende illeggibili quelli salvati.",
   "The handles one phone can have.": "Gli handle che un telefono può avere.",
