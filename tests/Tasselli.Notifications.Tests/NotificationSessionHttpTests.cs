@@ -78,6 +78,11 @@ public sealed partial class SessionHttpTests
                 HttpMethod.Post
             ),
             (
+                $"/notifications/{Guid.NewGuid()}/remove?scope=a/1",
+                new { },
+                HttpMethod.Post
+            ),
+            (
                 "/notifications/preferences/helpdesk.ticket.assigned?scope=a/1",
                 new { channel = "mail", setting = "off" },
                 HttpMethod.Put
@@ -189,6 +194,13 @@ public sealed partial class SessionHttpTests
         }
 
         public Task MarkReadAsync(
+            ClaimsPrincipal principal,
+            string scope,
+            Guid id,
+            CancellationToken cancellationToken = default
+        ) => Count();
+
+        public Task RemoveAsync(
             ClaimsPrincipal principal,
             string scope,
             Guid id,

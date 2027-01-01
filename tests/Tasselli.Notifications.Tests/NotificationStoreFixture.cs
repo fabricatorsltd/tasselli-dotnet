@@ -966,6 +966,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
         public Func<DbCommand, Task>? AfterReader { get; set; }
 
+        // The same for a statement that answers no rows.
+        public Func<DbCommand, Task>? AfterNonQuery { get; set; }
+
         public ValueTask<InterceptionResult> CreatingSavepointAsync(
             DbTransaction transaction,
             TransactionEventData eventData,
@@ -992,7 +995,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             return result;
         }
 
-        public override ValueTask<int> NonQueryExecutedAsync(
+        public override async ValueTask<int> NonQueryExecutedAsync(
             DbCommand command,
             CommandExecutedEventData eventData,
             int result,
@@ -1000,7 +1003,11 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         )
         {
             Record(command, eventData);
-            return ValueTask.FromResult(result);
+            if (AfterNonQuery is { } hook)
+            {
+                await hook(command);
+            }
+            return result;
         }
 
         public override Task CommandFailedAsync(

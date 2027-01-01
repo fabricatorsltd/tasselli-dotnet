@@ -528,6 +528,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         await MailStoreParts.DeleteBeforeAsync(
             context
                 .Set<NotificationReadRecord>()
+                // No watermark says what the subject removed.
+                .Where(read =>
+                    read.ReadUtcTicks != NotificationReadRecord.Removed
+                )
                 .Where(read =>
                     notifications.Any(row =>
                         row.Id == read.NotificationId

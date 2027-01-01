@@ -9,7 +9,7 @@ public static class NotificationErrors
     /// <summary>No reader, no database or no visible notification for the request.</summary>
     public const string NotFound = "Notifications.NotFound";
 
-    /// <summary>A preference write on a mandatory type.</summary>
+    /// <summary>A preference write on a mandatory type, or the removal of a mandatory notification that was not read.</summary>
     public const string Mandatory = "Notifications.Mandatory";
 
     /// <summary>A setting the channel does not accept, or a digest value out of range.</summary>

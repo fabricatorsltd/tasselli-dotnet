@@ -50,9 +50,14 @@ public sealed class NotificationMentionRecord
     public override string ToString() => "[notification mention record]";
 }
 
-/// <summary>One notification a subject has read.</summary>
+/// <summary>One notification a subject has read, or has removed from its inbox.</summary>
 public sealed class NotificationReadRecord
 {
+    /// <summary>The ReadUtcTicks of a notification the subject removed: no read has this instant.</summary>
+    // The last instant there is: a host can map the ticks to a date, and a row
+    // without an instant is a read.
+    public const long Removed = 3_155_378_975_999_999_999;
+
     public string SubjectKey { get; set; } = "";
     public Guid NotificationId { get; set; }
     public long ReadUtcTicks { get; set; }

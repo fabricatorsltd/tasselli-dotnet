@@ -74,8 +74,9 @@ public sealed record InboxPreferences(
 /// opens. A scope that is malformed or under "tasselli:", a null reader, a
 /// scope without a database, an unknown or invisible notification or type
 /// throw Notifications.NotFound; a malformed cursor, limit or setting throws
-/// Notifications.InvalidSetting; a preference write on a mandatory type
-/// throws Notifications.Mandatory.
+/// Notifications.InvalidSetting; a preference write on a mandatory type and
+/// the removal of an unread mandatory notification throw
+/// Notifications.Mandatory.
 /// </summary>
 public interface INotificationInbox
 {
@@ -101,6 +102,23 @@ public interface INotificationInbox
         Guid id,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// Removes one visible notification from the inbox of the caller only, for
+    /// good: the others of a group keep it. Removing it again changes nothing.
+    /// A mandatory one that was not read yet throws Notifications.Mandatory.
+    /// </summary>
+    /// <param name="principal">The caller.</param>
+    /// <param name="scope">The product scope.</param>
+    /// <param name="id">The notification.</param>
+    /// <param name="cancellationToken">Stops the call.</param>
+    /// <returns>A task that ends once it is removed.</returns>
+    Task RemoveAsync(
+        ClaimsPrincipal principal,
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken = default
+    ) => throw new NotSupportedException();
 
     /// <summary>
     /// Marks everything visible now as read: a watermark at the newest

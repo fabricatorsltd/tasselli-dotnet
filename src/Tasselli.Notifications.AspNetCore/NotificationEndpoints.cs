@@ -31,8 +31,8 @@ public static class NotificationEndpoints
 
     /// <summary>
     /// Maps the caller's inbox under prefix: GET {prefix}?scope=&amp;after=&amp;limit=,
-    /// GET /unread, POST /{id}/read, POST /read-all, GET /scopes, GET
-    /// /preferences, PUT /preferences/{type} and PUT /preferences/digest. Every
+    /// GET /unread, POST /{id}/read, POST /{id}/remove, POST /read-all, GET
+    /// /scopes, GET /preferences, PUT /preferences/{type} and PUT /preferences/digest. Every
     /// route requires the named authorization and rate limiting policies; a
     /// blank name throws ArgumentException here, and missing
     /// AddTasselliNotifications or IInboxAccess throws
@@ -40,7 +40,7 @@ public static class NotificationEndpoints
     /// bodies are the value of the Tasselli result envelope and failures the
     /// envelope with Notifications.NotFound (404), Notifications.InvalidSetting
     /// (400) or Notifications.Mandatory (409) and the trace id. In an
-    /// impersonation session the four writes answer 409
+    /// impersonation session the five writes answer 409
     /// Impersonation.ActorRefused and change nothing. The session
     /// handler checks X-Session-CSRF on browser writes before any route runs.
     /// </summary>
@@ -133,15 +133,25 @@ public static class NotificationEndpoints
             (HttpContext http, string id, INotificationInbox inbox) =>
                 WriteAsync(http, async () =>
                 {
-                    // A malformed id is as unknown as a guessed one.
-                    if (!Guid.TryParseExact(id, "D", out Guid parsed))
-                    {
-                        throw new NotificationException(
-                            NotificationErrors.NotFound
-                        );
-                    }
+                    Guid parsed = Id(id);
                     await ReadObjectAsync(http);
                     await inbox.MarkReadAsync(
+                        http.User,
+                        Scope(http),
+                        parsed,
+                        http.RequestAborted
+                    );
+                    return Results.NoContent();
+                })
+        );
+        group.MapPost(
+            "/{id}/remove",
+            (HttpContext http, string id, INotificationInbox inbox) =>
+                WriteAsync(http, async () =>
+                {
+                    Guid parsed = Id(id);
+                    await ReadObjectAsync(http);
+                    await inbox.RemoveAsync(
                         http.User,
                         Scope(http),
                         parsed,
@@ -320,6 +330,12 @@ public static class NotificationEndpoints
 
     private static IResult Ok(object value) =>
         Results.Json(new ResultEnvelope<object>(true, value, null), Json);
+
+    // A malformed id is as unknown as a guessed one.
+    private static Guid Id(string id) =>
+        Guid.TryParseExact(id, "D", out Guid parsed)
+            ? parsed
+            : throw new NotificationException(NotificationErrors.NotFound);
 
     // A missing scope is no scope; a repeated one throws in Single (400).
     private static string Scope(HttpContext http) =>

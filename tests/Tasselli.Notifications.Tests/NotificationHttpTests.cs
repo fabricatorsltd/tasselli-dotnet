@@ -344,6 +344,67 @@ public sealed class NotificationHttpTests
                 .GetBoolean()
         );
 
+        // Remove (idempotent), and what is unknown or of somebody else.
+        fixture.Access.Reader("eve", Scope, Subject(2));
+        using HttpClient eve = Client(app, "eve");
+        foreach (
+            (HttpClient caller, string id) in new[]
+            {
+                (ada, Guid.NewGuid().ToString()),
+                (ada, "not-an-id"),
+                (eve, newer.ToString()),
+            }
+        )
+        {
+            await FailsAsync(
+                await caller.PostAsJsonAsync(
+                    $"/notifications/{id}/remove?scope=a/1",
+                    new { }
+                ),
+                HttpStatusCode.NotFound,
+                NotificationErrors.NotFound
+            );
+        }
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            await NoContentAsync(
+                await ada.PostAsJsonAsync(
+                    $"/notifications/{newer}/remove?scope=a/1",
+                    new { }
+                )
+            );
+        }
+        Assert.Equal(
+            older,
+            Assert
+                .Single(
+                    (
+                        await ValueAsync(
+                            await ada.GetAsync("/notifications?scope=a/1")
+                        )
+                    )
+                        .GetProperty("items")
+                        .EnumerateArray()
+                )
+                .GetProperty("id")
+                .GetGuid()
+        );
+        // After the watermark of the read-all.
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        Guid mandatory = (
+            await fixture.PublishAsync(
+                Publication(Scope, "mandatory", type: MandatoryType)
+            )
+        ).NotificationId;
+        await FailsAsync(
+            await ada.PostAsJsonAsync(
+                $"/notifications/{mandatory}/remove?scope=a/1",
+                new { }
+            ),
+            HttpStatusCode.Conflict,
+            NotificationErrors.Mandatory
+        );
+
         // Scopes.
         Assert.Equal(
             """{"scopes":[{"scope":"a/1","label":"Team A"},{"scope":"b/2","label":"Team B"}]}""",

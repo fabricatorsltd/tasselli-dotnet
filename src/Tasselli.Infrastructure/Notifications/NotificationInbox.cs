@@ -261,6 +261,60 @@ internal sealed class EfNotificationInbox(
         throw new NotificationException(NotificationErrors.NotFound);
     }
 
+    public async Task RemoveAsync(
+        ClaimsPrincipal principal,
+        string scope,
+        Guid id,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await using Reading reading = await OpenAsync(
+            principal,
+            scope,
+            cancellationToken
+        );
+        foreach (Store store in reading.Stores)
+        {
+            // Removed ones too, so that a repeated call finds its own.
+            IQueryable<NotificationRecord> own = Visible(
+                    reading,
+                    store,
+                    removed: true
+                )
+                .Where(row => row.Id == id);
+            Head? found = await own.Select(HeadOf(Read(reading, store)))
+                .FirstOrDefaultAsync(cancellationToken);
+            if (
+                found is null
+                || !reading.Reaches(
+                    store.Scopes,
+                    found.Scope,
+                    found.AudienceKind,
+                    found.AudienceKey,
+                    found.CreatedUtcTicks
+                )
+            )
+            {
+                continue;
+            }
+            if (
+                !found.Read
+                && await own.AnyAsync(row => row.Mandatory, cancellationToken)
+            )
+            {
+                throw new NotificationException(NotificationErrors.Mandatory);
+            }
+            await RemoveAsync(
+                store.Context,
+                reading.Key,
+                id,
+                cancellationToken
+            );
+            return;
+        }
+        throw new NotificationException(NotificationErrors.NotFound);
+    }
+
     public async Task ReadAllAsync(
         ClaimsPrincipal principal,
         string scope,
@@ -617,6 +671,55 @@ internal sealed class EfNotificationInbox(
             ? setting
         : type.Default(channel);
 
+    // The read row of the subject becomes the mark of the removal, so that the
+    // digest, the push and the erasure treat it as they treat a read one.
+    private static async Task RemoveAsync(
+        DbContext context,
+        string key,
+        Guid id,
+        CancellationToken cancellationToken
+    )
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            int changed = await context
+                .Set<NotificationReadRecord>()
+                .Where(row => row.SubjectKey == key && row.NotificationId == id)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(
+                            row => row.ReadUtcTicks,
+                            NotificationReadRecord.Removed
+                        ),
+                    cancellationToken
+                );
+            if (changed > 0)
+            {
+                return;
+            }
+            context
+                .Set<NotificationReadRecord>()
+                .Add(
+                    new()
+                    {
+                        SubjectKey = key,
+                        NotificationId = id,
+                        ReadUtcTicks = NotificationReadRecord.Removed,
+                    }
+                );
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+                return;
+            }
+            catch (DbUpdateException) when (attempt == 0)
+            {
+                // A concurrent read inserted the row; change that one.
+                context.ChangeTracker.Clear();
+            }
+        }
+    }
+
     private static async Task RaiseMarkAsync(
         DbContext context,
         string key,
@@ -803,7 +906,8 @@ internal sealed class EfNotificationInbox(
 
     private static IQueryable<NotificationRecord> Visible(
         Reading reading,
-        Store store
+        Store store,
+        bool removed = false
     ) =>
         Visible(
             store.Context,
@@ -812,11 +916,13 @@ internal sealed class EfNotificationInbox(
             reading.Reader.Groups,
             reading.Now,
             reading.Types.Hidden,
-            reading.Types.OptIn
+            reading.Types.OptIn,
+            removed
         );
 
     // Visible rows of one store: its scopes, not expired, the reader's
-    // audience, not authored by the reader, and on in-app for the reader.
+    // audience, not authored by the reader, not removed by the reader unless
+    // asked for, and on in-app for the reader.
     internal static IQueryable<NotificationRecord> Visible(
         DbContext context,
         string[] scopes,
@@ -824,7 +930,8 @@ internal sealed class EfNotificationInbox(
         ImmutableArray<InboxGroup> groups,
         long now,
         string[] hidden,
-        string[] optInTypes
+        string[] optInTypes,
+        bool removed = false
     )
     {
         IQueryable<NotificationRecord> rows = context
@@ -840,6 +947,18 @@ internal sealed class EfNotificationInbox(
                 || row.AudienceKind == InboxAudienceKind.Subject
             )
             .Where(row => row.ActorKey == null || row.ActorKey != key);
+        if (!removed)
+        {
+            IQueryable<NotificationReadRecord> reads =
+                context.Set<NotificationReadRecord>();
+            rows = rows.Where(row =>
+                !reads.Any(read =>
+                    read.SubjectKey == key
+                    && read.NotificationId == row.Id
+                    && read.ReadUtcTicks == NotificationReadRecord.Removed
+                )
+            );
+        }
         if (hidden.Length > 0)
         {
             rows = rows.Where(
