@@ -143,8 +143,8 @@ un browser in JSON, poi un titolo, un testo e, se vuoi, dei dati. Usa le chiavi 
 Fuori dall'ambiente `Development` la chiamata non aggiunge nulla. In sviluppo la pagina
 risponde solo a un browser sullo stesso computer, con un nome locale, e rifiuta ciò che un
 proxy o un tunnel HTTP segna come inoltrato. Non chiede di accedere, e un semplice tunnel
-TCP come `ssh -R` non si distingue dal tuo browser: non aprire ad altri la porta di sviluppo
-finché la pagina è attiva.
+TCP come `ssh -R`, o un proxy che non aggiunge header, non si distingue dal tuo browser: non
+aprire ad altri la porta di sviluppo finché la pagina è attiva.
 
 ## Push di chiamata
 

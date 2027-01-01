@@ -41,7 +41,8 @@ For a value that stays in memory:
 - a set or a remove tells the other instances to drop their copy, through the backplane if
   there is one. That message carries the key, so keep personal data out of keys;
 - a set also deletes what the distributed cache still holds under that key, such as a value
-  from before the rule, so that nobody reads it back;
+  from before the rule, so that nobody reads it back. It waits for that delete, within the
+  timeouts of the host;
 - a load with `GetOrSetAsync` tells them nothing, because nothing changed.
 
 Registration throws when another `ICacheService` or another rule is already there, since

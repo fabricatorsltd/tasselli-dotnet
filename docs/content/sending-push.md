@@ -141,8 +141,8 @@ JSON, then a title, a text and optional data. It uses the keys and the limits of
 Outside the `Development` environment the call maps nothing. In development the page
 answers only a browser on the same computer, under a local name, and refuses what a proxy
 or an HTTP tunnel marks as passed on. It asks for no sign-in, and a plain TCP tunnel such as
-`ssh -R` cannot be told from your own browser: do not open the development port to others
-while the page is mapped.
+`ssh -R`, or a proxy that adds no header, cannot be told from your own browser: do not open
+the development port to others while the page is mapped.
 
 ## Call pushes
 
