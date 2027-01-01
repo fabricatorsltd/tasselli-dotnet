@@ -29,7 +29,7 @@ public sealed class NotificationDispatcherOptions
     /// <summary>A push older than this is dropped, not sent; 1 minute to 1 day, default 1 hour. It also ends with the notification.</summary>
     public TimeSpan PushMaxAge { get; set; } = TimeSpan.FromHours(1);
 
-    /// <summary>How long one push may take, the question to IInboxPushDevices included; 1 second to half of Lease, default 15 seconds.</summary>
+    /// <summary>How long one push may take, the question to IInboxPushDevices included, and how long the ports may take for one page of people when the pushes are written; 1 second to half of Lease, default 15 seconds.</summary>
     public TimeSpan PushTimeout { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>Databases passed at the same time; 1 to 256, default 4.</summary>

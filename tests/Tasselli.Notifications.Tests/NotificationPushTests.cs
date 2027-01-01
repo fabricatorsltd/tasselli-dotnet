@@ -223,7 +223,7 @@ public sealed class NotificationPushTests
         await using Push push = await Push.StartAsync();
         push.Phones.Add(Subject(1), "a", "b");
         await push.PublishAsync(1, "s-1");
-        await push.Dispatcher.PassAsync(Database, default);
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
         using var stop = new CancellationTokenSource();
         push.Phones.OnSend = async (item, token) =>
         {
@@ -261,7 +261,7 @@ public sealed class NotificationPushTests
         await using Push push = await Push.StartAsync();
         push.Phones.Add(Subject(1), "a");
         await push.PublishAsync(1, "s-1");
-        await push.Dispatcher.PassAsync(Database, default);
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
         var sending = new TaskCompletionSource();
         var release = new TaskCompletionSource();
         push.Phones.OnSend = (_, _) =>
@@ -292,18 +292,21 @@ public sealed class NotificationPushTests
         await using Push push = await Push.StartAsync();
         push.Phones.Add(Subject(1), "a");
         await push.PublishAsync(1, "s-1");
-        await push.Dispatcher.PassAsync(Database, default);
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
         using IHost other = push.Another();
         NotificationDispatcher second =
             other.Services.GetRequiredService<NotificationDispatcher>();
         bool meanwhile = false;
+        int reads = 0;
         push.Fixture.Commands.AfterReader = async command =>
         {
+            // The first one looks for ended leases.
             if (
                 command.CommandText.Contains(
                     "notification_pushes",
                     StringComparison.Ordinal
                 )
+                && ++reads == 2
             )
             {
                 push.Fixture.Commands.AfterReader = null;
@@ -392,7 +395,7 @@ public sealed class NotificationPushTests
         await using Push push = await Push.StartAsync();
         push.Phones.Add(Subject(1), "a");
         InboxPublishResult result = await push.PublishAsync(1, "s-1");
-        await push.Dispatcher.PassAsync(Database, default);
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
         ClaimsPrincipal reader = push.Fixture.Access.Reader(
             "ada",
             "a/1",
@@ -430,7 +433,7 @@ public sealed class NotificationPushTests
         await push.PublishAsync(2, "s-2");
         for (int pass = 0; pass < 3; pass++)
         {
-            await push.Dispatcher.PassAsync(Database, default);
+            await push.Dispatcher.FanOutPushesAsync(Database, default);
         }
         Assert.Equal(2, (await push.RowsAsync()).Length);
 
@@ -466,7 +469,7 @@ public sealed class NotificationPushTests
         );
         push.Phones.Add(Subject(1), "a");
         await push.PublishAsync(1, "s-1");
-        await push.Dispatcher.PassAsync(Database, default);
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
         push.Fixture.Access.OnVisible = token =>
             hangs
                 ? Task.Delay(Timeout.Infinite, token)
@@ -493,7 +496,7 @@ public sealed class NotificationPushTests
         );
         push.Phones.Add(Subject(1), "a");
         await push.PublishAsync(1, "s-1");
-        await push.Dispatcher.PassAsync(Database, default);
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
         push.Fixture.Access.OnVisible = _ =>
             throw new InvalidOperationException("down");
 
@@ -522,7 +525,7 @@ public sealed class NotificationPushTests
         await push.PublishAsync(1, "s-1");
         if (fannedOut)
         {
-            await push.Dispatcher.PassAsync(Database, default);
+            await push.Dispatcher.FanOutPushesAsync(Database, default);
         }
         push.Fixture.Clock.Advance(TimeSpan.FromMinutes(10));
 
@@ -614,7 +617,7 @@ public sealed class NotificationPushTests
         push.Phones.OnSend = (item, _) =>
             item.Device == "hangs" ? never.Task : Task.CompletedTask;
         await push.PublishAsync(1, "s-1");
-        await push.Dispatcher.PassAsync(Database, default);
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
 
         Task<bool> pass = push
             .Dispatcher.SendPushesAsync(Database, default)
@@ -712,14 +715,14 @@ public sealed class NotificationPushTests
         await push.PublishAsync(1, "s-1");
         await push.DrainAsync();
         InboxPublishResult read = await push.PublishAsync(2, "s-2");
-        await push.Dispatcher.PassAsync(Database, default);
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
         await push.Fixture.Inbox.MarkReadAsync(
             push.Fixture.Access.Reader("bob", "a/1", Subject(2)),
             "a/1",
             read.NotificationId
         );
         await push.PublishAsync(3, "s-4");
-        await push.Dispatcher.PassAsync(Database, default);
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
         push.Fixture.Access.Hidden[Subject(3)] = true;
         await push.DrainAsync();
         await push.PublishAsync(2, "s-3");
@@ -741,6 +744,228 @@ public sealed class NotificationPushTests
         );
     }
 
+    // The ports ignore their token: only the dispatcher can leave them.
+    [Theory]
+    [InlineData("expand")]
+    [InlineData("visible")]
+    [InlineData("devices")]
+    [InlineData("directory")]
+    public async Task A_port_that_hangs_ends_the_page_of_the_fan_out(
+        string port
+    )
+    {
+        var never = new TaskCompletionSource();
+        await using Push push = await Push.StartAsync(options =>
+            options.PushTimeout = TimeSpan.FromSeconds(1)
+        );
+        push.Phones.Add(Subject(1), "a");
+        push.Fixture.Access.Members["team"] = [Subject(1)];
+        switch (port)
+        {
+            case "expand":
+                push.Fixture.Access.BeforeExpand = _ => never.Task;
+                break;
+            case "visible":
+                push.Fixture.Access.OnVisible = _ => never.Task;
+                break;
+            case "devices":
+                push.Phones.OnFind = _ => never.Task;
+                break;
+            default:
+                push.Fixture.Directory.OnResolve = () => never.Task;
+                break;
+        }
+        await push.Fixture.PublishAsync(
+            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), PushType)
+        );
+
+        Assert.False(
+            await push
+                .Dispatcher.FanOutPushesAsync(Database, default)
+                .AsTask()
+                .WaitAsync(TimeSpan.FromSeconds(30))
+        );
+
+        // Tried again after its lease.
+        push.Fixture.Access.BeforeExpand = null;
+        push.Fixture.Access.OnVisible = null;
+        push.Phones.OnFind = null;
+        push.Fixture.Directory.OnResolve = null;
+        push.Fixture.Clock.Advance(TimeSpan.FromMinutes(3));
+        await push.DrainAsync();
+        Assert.Single(push.Phones.Sent);
+    }
+
+    [Fact]
+    public async Task A_device_store_that_hangs_does_not_hold_realtime_and_mail()
+    {
+        var asked = new TaskCompletionSource();
+        var never = new TaskCompletionSource();
+        await using Push push = await Push.StartAsync(options =>
+        {
+            options.PollInterval = TimeSpan.FromMilliseconds(20);
+            options.IdleInterval = TimeSpan.FromMilliseconds(50);
+            // Far longer than the test waits.
+            options.PushTimeout = TimeSpan.FromMinutes(1);
+        });
+        push.Phones.Add(Subject(1), "a");
+        push.Phones.OnFind = _ =>
+        {
+            asked.TrySetResult();
+            return never.Task;
+        };
+        push.Fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
+        await push.Dispatcher.StartAsync(default);
+        try
+        {
+            await push.PublishAsync(1, "s-1");
+            push.Dispatcher.Passes.Hint(0);
+            await asked.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            push.Fixture.Channel.Notices.Clear();
+
+            await push.PublishAsync(1, "s-2", TicketType);
+            push.Dispatcher.Passes.Hint(0);
+
+            using var guard = new CancellationTokenSource(
+                TimeSpan.FromSeconds(30)
+            );
+            while (
+                push.Fixture.Outbox.Items.IsEmpty
+                || push.Fixture.Channel.Notices.IsEmpty
+            )
+            {
+                await Task.Delay(20, guard.Token);
+            }
+        }
+        finally
+        {
+            never.SetResult();
+            await push.Dispatcher.StopAsync(default);
+        }
+    }
+
+    // A hint of the save reaches the fan-out too.
+    [Fact]
+    public async Task A_hint_passes_the_fan_out_at_once()
+    {
+        await using Push push = await Push.StartAsync();
+        NotificationDispatcher dispatcher = push.Dispatcher;
+        await Task.WhenAll(
+            await dispatcher.PushFanOuts!.StartDueAsync(default)
+        );
+        Assert.Empty(await dispatcher.PushFanOuts.StartDueAsync(default));
+
+        dispatcher.Passes.Hint(0);
+
+        await Assert.Single(
+            await dispatcher.PushFanOuts.StartDueAsync(default)
+        );
+    }
+
+    // One of them holds its place, and the others leave through the rest: also
+    // one that falls due meanwhile.
+    [Fact]
+    public async Task A_push_that_hangs_holds_its_own_place_only()
+    {
+        await using Push push = await Push.StartAsync(options =>
+        {
+            options.PollInterval = TimeSpan.FromMilliseconds(20);
+            options.PushTimeout = TimeSpan.FromMinutes(1);
+        });
+        string[] others =
+        [
+            .. Enumerable.Range(1, 50).Select(item => "d" + item),
+        ];
+        push.Phones.Add(Subject(1), ["hangs", .. others]);
+        push.Phones.Add(Subject(2), "late");
+        var release = new TaskCompletionSource();
+        push.Phones.OnSend = (item, _) =>
+            item.Device == "hangs" ? release.Task : Task.CompletedTask;
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
+
+        Task<bool> pass = push
+            .Dispatcher.SendPushesAsync(Database, default)
+            .AsTask();
+        await push.SentAsync(51);
+        await push.PublishAsync(2, "s-2");
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
+        await push.SentAsync(52);
+        Assert.False(pass.IsCompleted);
+        release.SetResult();
+
+        Assert.True(await pass);
+        Assert.All(await push.RowsAsync(), row =>
+        {
+            Assert.Equal(NotificationPushState.Sent, row.State);
+            Assert.Equal(1, row.Attempts);
+        });
+    }
+
+    // More of them than there are places, all due before the one that works.
+    [Fact]
+    public async Task A_new_push_passes_many_that_hang()
+    {
+        await using Push push = await Push.StartAsync(options =>
+            options.PushTimeout = TimeSpan.FromMinutes(1)
+        );
+        push.Phones.Add(
+            Subject(1),
+            [.. Enumerable.Range(1, 60).Select(item => "hangs" + item)]
+        );
+        push.Phones.Add(Subject(2), "works");
+        int most = 0;
+        int now = 0;
+        var release = new TaskCompletionSource();
+        push.Phones.OnSend = async (item, _) =>
+        {
+            if (item.Device != "works")
+            {
+                InterlockedMax(ref most, Interlocked.Increment(ref now));
+                await release.Task;
+                Interlocked.Decrement(ref now);
+            }
+        };
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
+        push.Fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await push.PublishAsync(2, "s-2");
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
+
+        Task<bool> pass = push
+            .Dispatcher.SendPushesAsync(Database, default)
+            .AsTask();
+        await push.WaitAsync(NotificationPushState.Sent);
+        Assert.Contains(push.Phones.Sent, item => item.Device == "works");
+        Assert.False(pass.IsCompleted);
+        release.SetResult();
+        await pass;
+
+        Assert.InRange(most, 1, NotificationDispatcher.PushPlaces);
+    }
+
+    [Fact]
+    public async Task What_expires_while_the_ports_answer_is_not_sent()
+    {
+        await using Push push = await Push.StartAsync();
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
+        push.Phones.OnFind = _ =>
+        {
+            push.Fixture.Clock.Advance(TimeSpan.FromHours(1));
+            return Task.CompletedTask;
+        };
+
+        await push.Dispatcher.SendPushesAsync(Database, default);
+
+        Assert.Empty(push.Phones.Sent);
+        Assert.Equal(
+            NotificationPushState.Dropped,
+            (await push.RowsAsync()).Single().State
+        );
+    }
+
     [Fact]
     public async Task A_pass_that_fails_marks_its_span()
     {
@@ -759,14 +984,14 @@ public sealed class NotificationPushTests
         await using Push push = await Push.StartAsync();
         push.Phones.Add(Subject(1), "a");
         await push.PublishAsync(1, "s-1");
-        await push.Dispatcher.PassAsync(Database, default);
+        await push.Dispatcher.FanOutPushesAsync(Database, default);
         int reads = 0;
         push.Fixture.Commands.AfterReader = command =>
             command.CommandText.Contains(
                 "notification_pushes",
                 StringComparison.Ordinal
             )
-            && ++reads == 2
+            && ++reads == 3
                 ? throw new InvalidOperationException("down")
                 : Task.CompletedTask;
 
@@ -966,6 +1191,19 @@ public sealed class NotificationPushTests
         Assert.All(await push.RowsAsync(), row =>
             Assert.Equal(NotificationPushState.Sent, row.State)
         );
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        int seen = Volatile.Read(ref target);
+        while (
+            value > seen
+            && Interlocked.CompareExchange(ref target, value, seen) is var was
+            && was != seen
+        )
+        {
+            seen = was;
+        }
     }
 
     private static async Task HiddenAsync(bool server)
@@ -1184,6 +1422,9 @@ public sealed class NotificationPushTests
 
         public Func<InboxPush, CancellationToken, Task>? OnSend { get; set; }
 
+        // Awaited in FindAsync when set.
+        public Func<CancellationToken, Task>? OnFind { get; set; }
+
         public InboxPush[] Sent => [.. _sent];
 
         public void Add(
@@ -1191,18 +1432,25 @@ public sealed class NotificationPushTests
             params string[] devices
         ) => Devices[subject] = devices;
 
-        public ValueTask<IReadOnlyList<InboxPushDevice>> FindAsync(
+        public async ValueTask<IReadOnlyList<InboxPushDevice>> FindAsync(
             string scope,
             IReadOnlyList<AuthenticationSubject> subjects,
             CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<IReadOnlyList<InboxPushDevice>>([
+        )
+        {
+            if (OnFind is { } hook)
+            {
+                await hook(cancellationToken);
+            }
+            return
+            [
                 .. subjects.SelectMany(subject =>
                     Devices
                         .GetValueOrDefault(subject, [])
                         .Select(device => new InboxPushDevice(subject, device))
                 ),
-            ]);
+            ];
+        }
 
         public ValueTask ForgetAsync(
             string scope,
@@ -1387,6 +1635,7 @@ public sealed class NotificationPushTests
             for (int round = 0; round < 1000; round++)
             {
                 bool found = await dispatcher.PassAsync(Database, default);
+                found |= await dispatcher.FanOutPushesAsync(Database, default);
                 found |= await dispatcher.SendPushesAsync(Database, default);
                 if (!found)
                 {
@@ -1458,6 +1707,17 @@ public sealed class NotificationPushTests
                 .SingleAsync(row =>
                     row.Channel == NotificationDeliveryChannel.Push
                 );
+        }
+
+        public async Task SentAsync(int count)
+        {
+            using var guard = new CancellationTokenSource(
+                TimeSpan.FromSeconds(30)
+            );
+            while (Phones.Sent.Length < count)
+            {
+                await Task.Delay(20, guard.Token);
+            }
         }
 
         public async Task WaitAsync(NotificationPushState state)

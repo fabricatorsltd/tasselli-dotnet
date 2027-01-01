@@ -651,16 +651,24 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             string
         > Zones { get; } = [];
 
+        // Awaited in ResolveAsync when set.
+        public Func<Task>? OnResolve { get; set; }
+
         public int Calls => _calls;
 
-        public ValueTask<IReadOnlyList<InboxRecipient>> ResolveAsync(
+        public async ValueTask<IReadOnlyList<InboxRecipient>> ResolveAsync(
             string scope,
             IReadOnlyList<AuthenticationSubject> subjects,
             CancellationToken cancellationToken
         )
         {
             Interlocked.Increment(ref _calls);
-            return ValueTask.FromResult<IReadOnlyList<InboxRecipient>>([
+            if (OnResolve is { } hook)
+            {
+                await hook();
+            }
+            return
+            [
                 .. subjects
                     .Where(subject =>
                         Locales.ContainsKey(subject)
@@ -672,7 +680,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
                         Locales.GetValueOrDefault(subject),
                         Zones.GetValueOrDefault(subject, "UTC")
                     )),
-            ]);
+            ];
         }
     }
 

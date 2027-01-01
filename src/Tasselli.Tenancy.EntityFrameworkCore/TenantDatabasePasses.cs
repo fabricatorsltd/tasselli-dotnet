@@ -29,6 +29,9 @@ public sealed class TenantDatabasePassesOptions
     // Told of every pass that failed, also when the frame did not open.
     internal Action? Failed { get; init; }
 
+    // Told of every hint, for passes that look for the same work.
+    internal Action<short>? Hinted { get; init; }
+
     internal void Validate()
     {
         if (
@@ -131,6 +134,7 @@ public sealed class TenantDatabasePasses
             }
             _wake.TrySetResult();
         }
+        _options.Hinted?.Invoke(index);
     }
 
     /// <summary>Runs passes until cancellationToken is cancelled, then waits for the running ones.</summary>

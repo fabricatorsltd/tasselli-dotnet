@@ -665,12 +665,13 @@ public sealed class NotificationWithdrawalTests
         NotificationDispatcher dispatcher = Dispatcher(fixture);
         // One whose rows are written, and one before its fan-out.
         await fixture.PublishAsync(Keyed("s-1", type: PushType));
-        await dispatcher.PassAsync(Database, default);
+        await dispatcher.FanOutPushesAsync(Database, default);
         Assert.Equal(1, await fixture.CountAsync<NotificationPushRecord>());
         await fixture.PublishAsync(Keyed("s-2", type: PushType));
         await SaveWithdrawalAsync(fixture);
 
         await DrainAsync(fixture);
+        while (await dispatcher.FanOutPushesAsync(Database, default)) { }
         while (await dispatcher.SendPushesAsync(Database, default)) { }
 
         Assert.Empty(phones.Sent);

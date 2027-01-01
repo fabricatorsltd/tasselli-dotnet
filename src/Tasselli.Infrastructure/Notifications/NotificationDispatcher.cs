@@ -54,7 +54,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     internal TenantDatabasePasses Passes { get; }
 
     // Null while no type allows push, so that such a host runs nothing more.
-    // Apart from Passes: a provider that hangs never holds realtime and mail.
+    // Apart from Passes: a device store or a provider that hangs never holds
+    // realtime and mail.
+    internal TenantDatabasePasses? PushFanOuts { get; }
+
     internal TenantDatabasePasses? PushPasses { get; }
 
     public NotificationDispatcher(
@@ -86,6 +89,8 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 MinimumInterval = _options.PollInterval,
                 IdleInterval = _options.IdleInterval,
                 DispatchOnly = true,
+                // A publication can have a push to fan out too.
+                Hinted = index => PushFanOuts?.Hint(index),
             },
             PassAsync,
             logger,
@@ -93,19 +98,8 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         );
         if (_registry.Types.Any(type => type.Allows(InboxChannel.Push)))
         {
-            PushPasses = new TenantDatabasePasses(
-                router,
-                new TenantDatabasePassesOptions
-                {
-                    Parallelism = _options.Parallelism,
-                    MinimumInterval = _options.PollInterval,
-                    IdleInterval = _options.IdleInterval,
-                    DispatchOnly = true,
-                },
-                SendPushesAsync,
-                logger,
-                clock
-            );
+            PushFanOuts = PushLoop(FanOutPushesAsync);
+            PushPasses = PushLoop(SendPushesAsync);
         }
     }
 
@@ -159,14 +153,6 @@ internal sealed partial class NotificationDispatcher : BackgroundService
     {
         bool found = await SendRealtimeAsync(database, cancellationToken) > 0;
         found |= await FanOutAsync(database, cancellationToken);
-        if (PushPasses is not null)
-        {
-            found |= await FanOutAsync(
-                database,
-                cancellationToken,
-                NotificationDeliveryChannel.Push
-            );
-        }
         found |= await SendDigestsAsync(database, cancellationToken) > 0;
         if (TakeMaintenance(database.Index))
         {
@@ -783,6 +769,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             ? Passes.RunAsync(stoppingToken)
             : Task.WhenAll(
                 Passes.RunAsync(stoppingToken),
+                PushFanOuts!.RunAsync(stoppingToken),
                 PushPasses.RunAsync(stoppingToken)
             );
 
@@ -886,6 +873,23 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 || row.State == NotificationDeliveryState.Leased
                     && row.LeaseExpiresUtcTicks <= now
             );
+
+    private TenantDatabasePasses PushLoop(
+        Func<TenantDatabase, CancellationToken, ValueTask<bool>> pass
+    ) =>
+        new(
+            _router,
+            new TenantDatabasePassesOptions
+            {
+                Parallelism = _options.Parallelism,
+                MinimumInterval = _options.PollInterval,
+                IdleInterval = _options.IdleInterval,
+                DispatchOnly = true,
+            },
+            pass,
+            _logger,
+            _clock
+        );
 
     private long Now() => _clock.GetUtcNow().UtcTicks;
 
@@ -1176,6 +1180,14 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 false
             );
         }
+        // The ports of a page of pushes share one PushTimeout.
+        using var ports = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken
+        );
+        if (push)
+        {
+            ports.CancelAfter(_options.PushTimeout);
+        }
         IReadOnlyList<AuthenticationSubject> subjects;
         string next;
         if (cursor.Subject is { } single)
@@ -1185,15 +1197,19 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         }
         else if (notification.AudienceKind == InboxAudienceKind.Group)
         {
-            InboxGroupPage page = await services
+            Task<InboxGroupPage> expansion = services
                 .GetRequiredService<IInboxAccess>()
                 .ExpandAsync(
                     notification.Scope,
                     notification.AudienceKey,
                     cursor.Group,
                     PageSize,
-                    cancellationToken
-                );
+                    ports.Token
+                )
+                .AsTask();
+            InboxGroupPage page = await (
+                push ? expansion.WaitAsync(ports.Token) : expansion
+            );
             // A page carries at least one member, so a group within
             // MaxGroupRecipients ends within as many pages; more means a
             // cursor that never ends.
@@ -1296,6 +1312,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 cursor.Subject,
                 subjects,
                 next,
+                ports.Token,
                 cancellationToken
             );
         }
