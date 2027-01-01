@@ -1469,7 +1469,7 @@ identifier or a value; logs carry error types and codes only.
 | `tasselli.notifications.push.refused` | Pushes the sender refused | |
 | `tasselli.notifications.push.retried` | Sends that will be tried again | |
 | `tasselli.notifications.push.failed` | Pushes and fan-outs that ended Failed | error type |
-| `tasselli.notifications.push.errors` | Passes that threw and will be retried | error type |
+| `tasselli.notifications.push.errors` | Exceptions and timeouts: a pass, one send, or a `ForgetAsync` | error type |
 | `tasselli.notifications.push.leases_lost` | Fan-outs and sends that lost their lease | |
 | `tasselli.notifications.push.recipient_caps` | Fan-outs that reached `MaxGroupRecipients` | |
 | `tasselli.notifications.purged` | Expired notifications deleted by the retention purge (tag `table=notifications`) | |

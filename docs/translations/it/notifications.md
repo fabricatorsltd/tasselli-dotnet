@@ -1566,7 +1566,7 @@ identificativo né un valore; i log portano solo tipi di errore e codici.
 | `tasselli.notifications.push.refused` | Push rifiutate da chi invia | |
 | `tasselli.notifications.push.retried` | Invii che verranno ritentati | |
 | `tasselli.notifications.push.failed` | Push ed espansioni finite in Failed | tipo di errore |
-| `tasselli.notifications.push.errors` | Passaggi che hanno lanciato e verranno ritentati | tipo di errore |
+| `tasselli.notifications.push.errors` | Eccezioni e timeout: un passaggio, un singolo invio o un `ForgetAsync` | tipo di errore |
 | `tasselli.notifications.push.leases_lost` | Espansioni e invii che hanno perso il lease | |
 | `tasselli.notifications.push.recipient_caps` | Espansioni che hanno raggiunto `MaxGroupRecipients` | |
 | `tasselli.notifications.purged` | Notifiche scadute eliminate dalla rimozione periodica (tag `table=notifications`) | |
