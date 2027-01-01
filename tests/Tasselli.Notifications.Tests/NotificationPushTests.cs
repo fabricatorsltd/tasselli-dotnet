@@ -902,6 +902,42 @@ public sealed class NotificationPushTests
         });
     }
 
+    // The sends end one after the other: a claim for each of them would ask as
+    // many questions as there are people.
+    [Fact]
+    public async Task People_are_asked_about_together_also_when_sends_end_one_by_one()
+    {
+        await using Push push = await Push.StartAsync(options =>
+            options.PollInterval = TimeSpan.FromSeconds(10)
+        );
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, 200).Select(Subject),
+        ];
+        push.Fixture.Access.Members["team"] = members;
+        foreach (AuthenticationSubject member in members)
+        {
+            push.Phones.Add(member, "d" + member.UserId);
+        }
+        using var one = new SemaphoreSlim(1);
+        push.Phones.OnSend = async (_, token) =>
+        {
+            await one.WaitAsync(token);
+            await Task.Delay(5, token);
+            one.Release();
+        };
+        await push.Fixture.PublishAsync(
+            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), PushType)
+        );
+        while (await push.Dispatcher.FanOutPushesAsync(Database, default)) { }
+        push.Fixture.Access.VisibleCalls.Clear();
+
+        await push.DrainAsync();
+
+        Assert.Equal(200, push.Phones.Sent.Length);
+        Assert.InRange(push.Fixture.Access.VisibleCalls.Count, 10, 25);
+    }
+
     // More of them than there are places, all due before the one that works.
     [Fact]
     public async Task A_new_push_passes_many_that_hang()

@@ -533,7 +533,9 @@ internal sealed partial class NotificationDispatcher
 
     // Claims rows for the free places: what a dead process left first, then the
     // pushes that wait longest, then for the fresh places the newest ones never
-    // tried. Each search follows one index in its order, whatever the backlog.
+    // tried. Each search follows an index in its order and stops at its count,
+    // except the last one: it passes over the retries that are due, which the
+    // index does not tell apart.
     private async Task<List<PushClaim>> ClaimPushesAsync(
         DbContext context,
         Guid token,
@@ -646,6 +648,9 @@ internal sealed partial class NotificationDispatcher
         int total = claimed.Count;
         int sent = 0;
         ExceptionDispatchInfo? failure = null;
+        // Rows are claimed some at a time, so that one question covers several
+        // people: when half of the places are free, or at each tick.
+        var tick = Task.Delay(_options.PollInterval, cancellationToken);
         var running = new Dictionary<Task<PushEnd?>, bool>();
         var gone = new HashSet<(string Scope, InboxPushDevice Device)>();
         while (true)
@@ -674,10 +679,7 @@ internal sealed partial class NotificationDispatcher
                 // Others can fall due while the rest hangs.
                 await (
                     running.Count < PushPlaces && IsOpen()
-                        ? Task.WhenAny(
-                            ended,
-                            Task.Delay(_options.PollInterval, cancellationToken)
-                        )
+                        ? Task.WhenAny(ended, tick)
                         : ended
                 );
             }
@@ -708,8 +710,12 @@ internal sealed partial class NotificationDispatcher
                     }
                 }
             }
-            if (IsOpen())
+            if (
+                (running.Count <= PushPlaces / 2 || tick.IsCompleted)
+                && IsOpen()
+            )
             {
+                tick = Task.Delay(_options.PollInterval, cancellationToken);
                 int fresh = running.Values.Count(item => item);
                 try
                 {
