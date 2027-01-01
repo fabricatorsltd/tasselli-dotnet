@@ -6,7 +6,7 @@
 Non salva nulla e non aggiunge rotte. La tua applicazione conserva i destinatari, decide
 cosa mandare e agisce in base all'esito. Per farti conservare i destinatari, e per permettere a
 un'altra parte del sistema di mandare push a un telefono senza vedere dove si trova, aggiungi
-[`Tasselli.Push.EntityFrameworkCore`](#keep-phones-behind-handles).
+[`Tasselli.Push.EntityFrameworkCore`](doc:sending-push#keep-phones-behind-handles).
 
 Non è [`AddTasselliApprovalPush`](doc:strong-authentication#wake-the-app-for-an-approval).
 Quello sveglia l'app che approva un accesso, tramite un tuo waker o un relay.
@@ -210,7 +210,7 @@ transazione.
 
 Qui `Budget` copre tutto, comprese le letture e il limitatore.
 
-Gli esiti sono quelli di [`IPushSender`](#act-on-the-outcome), con due in più:
+Gli esiti sono quelli di [`IPushSender`](doc:sending-push#act-on-the-outcome), con due in più:
 
 | Esito | Cosa è successo |
 | --- | --- |

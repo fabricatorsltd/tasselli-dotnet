@@ -6,7 +6,7 @@
 It stores nothing and adds no route. Your application keeps the targets, decides what to
 send and acts on the outcome. To have the targets kept for you, and to let another part of
 your system push to a phone without seeing where it is, add
-[`Tasselli.Push.EntityFrameworkCore`](#keep-phones-behind-handles).
+[`Tasselli.Push.EntityFrameworkCore`](doc:sending-push#keep-phones-behind-handles).
 
 This is not [`AddTasselliApprovalPush`](doc:strong-authentication#wake-the-app-for-an-approval).
 That one wakes the app that approves a sign-in, through a waker of yours or a relay.
@@ -206,7 +206,7 @@ the dead mark is written from another context and would wait for your transactio
 
 `Budget` covers everything here, the reads and the limiter included.
 
-The outcomes are those of [`IPushSender`](#act-on-the-outcome), with two more:
+The outcomes are those of [`IPushSender`](doc:sending-push#act-on-the-outcome), with two more:
 
 | Outcome | What happened |
 | --- | --- |
