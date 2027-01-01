@@ -1,0 +1,282 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Notifications;
+using Tasselli.Push.EntityFrameworkCore;
+
+namespace Tasselli.Push.Tests;
+
+// The notification dispatcher over the phones behind handles.
+public sealed class PushNotificationTests
+{
+    private static readonly Guid Id = new(
+        "0f8fad5b-d9cb-469f-a165-70867728950e"
+    );
+
+    [Fact]
+    public async Task Apple_gets_an_alert_with_the_id_the_type_and_the_link()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (_, string handle, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+
+        InboxPushResult result = await SendAsync(host, handle);
+
+        Assert.Equal(new InboxPushResult(InboxPushOutcome.Sent), result);
+        Received sent = Assert.Single(host.Providers.Sends);
+        Assert.Equal(
+            """{"aps":{"alert":{"title":"Perché","body":"È pronto"},"sound":"default"},"id":"0f8fad5b-d9cb-469f-a165-70867728950e","type":"shop.order.ready","link":"/orders/1"}""",
+            sent.Body
+        );
+        Assert.Equal(Id.ToString("N"), sent.Headers["apns-collapse-id"]);
+        Assert.Equal(
+            host.Clock.Now.AddMinutes(30)
+                .ToUnixTimeSeconds()
+                .ToString(CultureInfo.InvariantCulture),
+            sent.Headers["apns-expiration"]
+        );
+    }
+
+    [Fact]
+    public async Task Google_gets_strings_and_no_collapse_key()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (_, string handle, _) = await host.PhoneAsync(
+            PushTarget.ForFirebaseToken("gggg")
+        );
+
+        await SendAsync(host, handle);
+
+        using var body = JsonDocument.Parse(
+            Assert.Single(host.Providers.Sends).Body
+        );
+        JsonElement message = body.RootElement.GetProperty("message");
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                ["title"] = "Perché",
+                ["body"] = "È pronto",
+                ["id"] = Id.ToString("D"),
+                ["type"] = "shop.order.ready",
+                ["link"] = "/orders/1",
+            },
+            message
+                .GetProperty("data")
+                .Deserialize<Dictionary<string, string>>()
+        );
+        Assert.False(
+            message.GetProperty("android").TryGetProperty("collapse_key", out _)
+        );
+    }
+
+    [Theory]
+    [InlineData(400, "BadDeviceToken", InboxPushOutcome.Refused)]
+    [InlineData(429, "TooManyRequests", InboxPushOutcome.Retry)]
+    [InlineData(503, "ServiceUnavailable", InboxPushOutcome.Retry)]
+    public async Task The_answer_of_the_provider_becomes_an_outcome(
+        int status,
+        string reason,
+        InboxPushOutcome outcome
+    )
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (_, string handle, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+        host.Providers.OnSend = (_, _) =>
+            Task.FromResult(Answer.Apple(status, reason));
+
+        Assert.Equal(outcome, (await SendAsync(host, handle)).Outcome);
+    }
+
+    // The handle outlives the target: the app comes back with a new one.
+    [Fact]
+    public async Task Only_a_handle_that_never_works_again_is_gone()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync();
+        (string id, string handle, _) = await host.PhoneAsync(
+            PhoneHost.Apple("aaaa")
+        );
+        host.Providers.OnSend = (number, _) =>
+            Task.FromResult(
+                number == 1 ? Answer.Apple(410, "Unregistered") : Answer.Ok
+            );
+
+        // Gone, then asleep.
+        Assert.Equal(
+            InboxPushOutcome.Refused,
+            (await SendAsync(host, handle)).Outcome
+        );
+        Assert.Equal(
+            InboxPushOutcome.Refused,
+            (await SendAsync(host, handle)).Outcome
+        );
+        await host.WithAsync(context =>
+            host.Phones.ReplaceTargetAsync(context, id, PhoneHost.Apple("bbbb"))
+        );
+        Assert.Equal(
+            InboxPushOutcome.Sent,
+            (await SendAsync(host, handle)).Outcome
+        );
+        await host.WithAsync(context => host.Phones.RemoveAsync(context, id));
+        Assert.Equal(
+            InboxPushOutcome.Gone,
+            (await SendAsync(host, handle)).Outcome
+        );
+    }
+
+    [Fact]
+    public async Task A_limit_asks_to_wait_and_an_expired_push_to_try_again()
+    {
+        await using PhoneHost host = await PhoneHost.StartAsync(
+            configure: options =>
+                options.HandleLimits = [new(1, TimeSpan.FromMinutes(1))]
+        );
+        (_, string handle, _) = await host.PhoneAsync(PhoneHost.Apple("aaaa"));
+        await SendAsync(host, handle);
+        host.Clock.Advance(TimeSpan.FromSeconds(20));
+
+        Assert.Equal(
+            new InboxPushResult(
+                InboxPushOutcome.Retry,
+                TimeSpan.FromSeconds(40)
+            ),
+            await SendAsync(host, handle)
+        );
+        Assert.Equal(
+            InboxPushOutcome.Retry,
+            (
+                await SendAsync(host, handle, push =>
+                    push with
+                    {
+                        ExpiresAt = host.Clock.Now,
+                    }
+                )
+            ).Outcome
+        );
+    }
+
+    [Theory]
+    [InlineData("界", "a", true)]
+    [InlineData("\"", "a", true)]
+    [InlineData("👩‍👩‍👧", "a", true)]
+    [InlineData("x", "界", false)]
+    public void A_payload_is_cut_to_what_the_providers_take(
+        string letter,
+        string path,
+        bool keepsLink
+    )
+    {
+        string link = "/" + string.Concat(Enumerable.Repeat(path, 2000));
+        InboxPush push = Push("h") with
+        {
+            Title = new string('界', 160),
+            Text = string.Concat(Enumerable.Repeat(letter, 1000)),
+            Link = link,
+        };
+
+        foreach (PushPlatform platform in Enum.GetValues<PushPlatform>())
+        {
+            string payload = PushNotificationPayload.Build(push, platform);
+
+            Assert.InRange(
+                Encoding.UTF8.GetByteCount(payload),
+                1,
+                PushNotificationPayload.MaximumBytes
+            );
+            using var json = JsonDocument.Parse(payload);
+            JsonElement root = json.RootElement;
+            Assert.Equal(Id.ToString("D"), root.GetProperty("id").GetString());
+            Assert.Equal(
+                keepsLink ? link : null,
+                root.TryGetProperty("link", out JsonElement kept)
+                    ? kept.GetString()
+                    : null
+            );
+            JsonElement shown =
+                platform == PushPlatform.Apple
+                    ? root.GetProperty("aps").GetProperty("alert")
+                    : root;
+            Assert.Equal(push.Title, shown.GetProperty("title").GetString());
+            string text = shown.GetProperty("body").GetString()!;
+            if (letter == "x")
+            {
+                Assert.Equal(push.Text, text);
+                continue;
+            }
+            // Whole letters, as many as fit, and a mark of the cut.
+            Assert.EndsWith("...", text, StringComparison.Ordinal);
+            string rest = text[..^3];
+            Assert.Equal(0, rest.Length % letter.Length);
+            Assert.Equal(
+                string.Concat(
+                    Enumerable.Repeat(letter, rest.Length / letter.Length)
+                ),
+                rest
+            );
+            Assert.InRange(
+                PushNotificationPayload.MaximumBytes
+                    - Encoding.UTF8.GetByteCount(payload),
+                0,
+                // As it is written, escaped where JSON or the encoder wants it.
+                JsonSerializer.Serialize(letter).Length
+            );
+        }
+    }
+
+    [Fact]
+    public void The_title_alone_has_no_body()
+    {
+        string payload = PushNotificationPayload.Build(
+            Push("h") with
+            {
+                Text = null,
+                Link = null,
+            },
+            PushPlatform.Apple
+        );
+
+        Assert.Equal(
+            """{"aps":{"alert":{"title":"Perché"},"sound":"default"},"id":"0f8fad5b-d9cb-469f-a165-70867728950e","type":"shop.order.ready"}""",
+            payload
+        );
+    }
+
+    [Fact]
+    public void The_phones_come_first()
+    {
+        InvalidOperationException error =
+            Assert.Throws<InvalidOperationException>(() =>
+                new ServiceCollection().AddTasselliPushNotifications()
+            );
+        Assert.Contains(
+            "AddTasselliPushPhones",
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    private static InboxPush Push(string handle) =>
+        new("a/1", handle, Id, "shop.order.ready", "Perché")
+        {
+            Text = "È pronto",
+            Link = "/orders/1",
+        };
+
+    private static async Task<InboxPushResult> SendAsync(
+        PhoneHost host,
+        string handle,
+        Func<InboxPush, InboxPush>? change = null
+    )
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(host.Sender);
+        services.AddTasselliPushNotifications();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        InboxPush push = Push(handle) with
+        {
+            ExpiresAt = host.Clock.Now.AddMinutes(30),
+        };
+        return await provider
+            .GetRequiredService<IInboxPushSender>()
+            .SendAsync(change?.Invoke(push) ?? push, default);
+    }
+}
