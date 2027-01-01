@@ -182,16 +182,16 @@ public sealed class PushHandleRequest
 /// <summary>How a push to a handle ended.</summary>
 public enum PushHandleOutcome
 {
-    /// <summary>Apple or Google took it. It is not delivered yet.</summary>
+    /// <summary>The push service took it. It is not delivered yet.</summary>
     Sent,
 
     /// <summary>The app is no longer there. The phone is marked dead if its target is still the one tried.</summary>
     Gone,
 
-    /// <summary>The target is called invalid. Nothing is marked.</summary>
+    /// <summary>The target is called invalid, or its address may not be called. Nothing is marked.</summary>
     Rejected,
 
-    /// <summary>A limit of this package, or Apple or Google asks to slow down.</summary>
+    /// <summary>A limit of this package, or the push service asks to slow down.</summary>
     Limited,
 
     /// <summary>ExpiresAt passed before an attempt could start.</summary>

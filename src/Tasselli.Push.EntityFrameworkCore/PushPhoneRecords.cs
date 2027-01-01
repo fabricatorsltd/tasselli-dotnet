@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace Tasselli.Push.EntityFrameworkCore;
 
 /// <summary>
-/// A phone that can be pushed to. The table of the host that says who the phone
+/// A phone or a browser that can be pushed to. The table of the host that says who the phone
 /// is uses the same id, with a foreign key to this one that cascades.
 /// </summary>
 public sealed class PushPhoneRecord
@@ -30,7 +30,7 @@ public sealed class PushPhoneRecord
     /// <summary>The day of the last use, in UTC.</summary>
     public required DateOnly LastUsedOn { get; init; }
 
-    /// <summary>When Apple or Google said the app is gone, as UTC ticks.</summary>
+    /// <summary>When the push service said the app is gone, as UTC ticks.</summary>
     public long? DeadSinceUtcTicks { get; init; }
 }
 

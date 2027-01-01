@@ -29,7 +29,7 @@ internal sealed class EfPushPhones(
             {
                 Id = id,
                 App = app,
-                Platform = PlatformOf(target),
+                Platform = target.Platform,
                 TargetKind = target.Kind,
                 Environment = target.Environment,
                 SealedTarget = seal.Seal(id, target),
@@ -48,12 +48,11 @@ internal sealed class EfPushPhones(
     {
         ArgumentNullException.ThrowIfNull(target);
         byte[] sealedTarget = seal.Seal(phoneId, target);
-        PushPlatform platform = PlatformOf(target);
         return await Phone(context, phoneId)
                 .ExecuteUpdateAsync(
                     set =>
                         set.SetProperty(row => row.SealedTarget, sealedTarget)
-                            .SetProperty(row => row.Platform, platform)
+                            .SetProperty(row => row.Platform, target.Platform)
                             .SetProperty(row => row.TargetKind, target.Kind)
                             .SetProperty(
                                 row => row.Environment,
@@ -191,11 +190,6 @@ internal sealed class EfPushPhones(
                 cancellationToken
             );
     }
-
-    private static PushPlatform PlatformOf(PushTarget target) =>
-        target.Kind == PushTargetKind.AppleDeviceToken
-            ? PushPlatform.Apple
-            : PushPlatform.Google;
 
     private static IQueryable<PushPhoneRecord> Phone(
         DbContext context,

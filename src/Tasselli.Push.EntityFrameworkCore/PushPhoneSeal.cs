@@ -16,6 +16,9 @@ internal sealed class PushPhoneSeal(
     public const string NoKey = "key_unavailable";
     private const int MaximumTarget = 4096;
 
+    // Between the parts of a subscription; no target has it.
+    private const char Separator = '\n';
+
     public static string NewId() =>
         Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 
@@ -25,7 +28,7 @@ internal sealed class PushPhoneSeal(
     public byte[] Seal(string phoneId, PushTarget target) =>
         protector.Protect(
             Scope(phoneId),
-            Encoding.ASCII.GetBytes(target.Value),
+            Encoding.ASCII.GetBytes(Text(target)),
             MaximumTarget
         );
 
@@ -57,6 +60,12 @@ internal sealed class PushPhoneSeal(
                     PushTarget.ForFirebaseInstallation(value),
                     null
                 ),
+                PushTargetKind.WebSubscription
+                    when value.Split(Separator)
+                        is [var endpoint, var p256dh, var auth] => (
+                    PushTarget.ForWeb(endpoint, p256dh, auth),
+                    null
+                ),
                 _ => (null, Unreadable),
             };
         }
@@ -76,6 +85,11 @@ internal sealed class PushPhoneSeal(
             return (null, NoKey);
         }
     }
+
+    private static string Text(PushTarget target) =>
+        target.Kind == PushTargetKind.WebSubscription
+            ? string.Join(Separator, target.Value, target.P256dh, target.Auth)
+            : target.Value;
 
     private static bool DoesNotOpen(CryptographicException error)
     {
