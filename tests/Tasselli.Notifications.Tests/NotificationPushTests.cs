@@ -446,6 +446,70 @@ public sealed class NotificationPushTests
         );
     }
 
+    [Fact]
+    public Task Who_lost_the_right_gets_no_push_that_waited() =>
+        HiddenAsync(server: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task Who_lost_the_right_gets_no_push_that_waited_on_the_server() =>
+        HiddenAsync(server: true);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_push_waits_while_nobody_can_say_who_may_see_it(
+        bool hangs
+    )
+    {
+        await using Push push = await Push.StartAsync(options =>
+            options.PushTimeout = TimeSpan.FromSeconds(1)
+        );
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.PassAsync(Database, default);
+        push.Fixture.Access.OnVisible = token =>
+            hangs
+                ? Task.Delay(Timeout.Infinite, token)
+                : throw new InvalidOperationException("down");
+
+        await push.DrainAsync();
+        Assert.Empty(push.Phones.Sent);
+        Assert.Equal(
+            NotificationPushState.Pending,
+            (await push.RowsAsync()).Single().State
+        );
+
+        push.Fixture.Access.OnVisible = null;
+        push.Fixture.Clock.Advance(TimeSpan.FromSeconds(15));
+        await push.DrainAsync();
+        Assert.Single(push.Phones.Sent);
+    }
+
+    [Fact]
+    public async Task A_push_nobody_can_check_ends_at_its_deadline()
+    {
+        await using Push push = await Push.StartAsync(options =>
+            options.PushMaxAge = TimeSpan.FromMinutes(1)
+        );
+        push.Phones.Add(Subject(1), "a");
+        await push.PublishAsync(1, "s-1");
+        await push.Dispatcher.PassAsync(Database, default);
+        push.Fixture.Access.OnVisible = _ =>
+            throw new InvalidOperationException("down");
+
+        for (int round = 0; round < 5; round++)
+        {
+            await push.DrainAsync();
+            push.Fixture.Clock.Advance(TimeSpan.FromSeconds(50));
+        }
+
+        Assert.Empty(push.Phones.Sent);
+        Assert.Equal(
+            NotificationPushState.Dropped,
+            (await push.RowsAsync()).Single().State
+        );
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -897,6 +961,44 @@ public sealed class NotificationPushTests
         Assert.All(await push.RowsAsync(), row =>
             Assert.Equal(NotificationPushState.Sent, row.State)
         );
+    }
+
+    private static async Task HiddenAsync(bool server)
+    {
+        await using Push push = await Push.StartAsync(server: server);
+        for (int number = 1; number <= 3; number++)
+        {
+            push.Phones.Add(Subject(number), "d" + number);
+        }
+        push.Fixture.Access.Members["team"] =
+        [
+            .. Enumerable.Range(1, 3).Select(Subject),
+        ];
+        push.Phones.Answer = (_, number) =>
+            new(number == 1 ? InboxPushOutcome.Retry : InboxPushOutcome.Sent);
+        await push.Fixture.PublishAsync(
+            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), PushType)
+        );
+        await push.DrainAsync();
+        Assert.Equal(3, push.Phones.Sent.Length);
+
+        push.Fixture.Access.Hidden[Subject(2)] = true;
+        push.Fixture.Access.VisibleCalls.Clear();
+        push.Fixture.Clock.Advance(TimeSpan.FromSeconds(15));
+        await push.DrainAsync();
+
+        Assert.Equal(
+            ["d1", "d3"],
+            push.Phones.Sent.Skip(3).Select(item => item.Device).Order()
+        );
+        // One question for the three of them.
+        Assert.Equal(3, Assert.Single(push.Fixture.Access.VisibleCalls).Length);
+        NotificationPushRecord hidden = Assert.Single(
+            await push.RowsAsync(),
+            row => row.State == NotificationPushState.Skipped
+        );
+        Assert.Equal(NotificationSubjects.Key(Subject(2)), hidden.SubjectKey);
+        Assert.Null(hidden.SubjectAuthority);
     }
 
     private static async Task TwoDispatchersAsync(bool server, int people)

@@ -557,11 +557,25 @@ internal sealed partial class NotificationDispatcher
             claimed,
             cancellationToken
         );
+        // One question for each notification, about all its people in the batch.
+        var visible = jobs.Where(job => Ending(job) is null)
+            .GroupBy(job => job.Row.NotificationId)
+            .ToDictionary(
+                group => group.Key,
+                group => VisiblePushesAsync([.. group], cancellationToken)
+            );
         int sent = 0;
         var gone = new HashSet<(string Scope, InboxPushDevice Device)>();
         await foreach (
             Task<PushEnd?> task in Task.WhenEach(
-                jobs.Select(job => RunPushAsync(index, job, cancellationToken))
+                jobs.Select(job =>
+                    RunPushAsync(
+                        index,
+                        job,
+                        visible.GetValueOrDefault(job.Row.NotificationId),
+                        cancellationToken
+                    )
+                )
             )
         )
         {
@@ -726,14 +740,9 @@ internal sealed partial class NotificationDispatcher
         ];
     }
 
-    // How one claimed push ends: without a send when nothing is left to send,
-    // else with the answer of the sender. It never throws; null means that the
-    // host stops.
-    private async Task<PushEnd?> RunPushAsync(
-        short index,
-        PushJob job,
-        CancellationToken cancellationToken
-    )
+    // How a claimed push ends when nothing is left to send; null when it is to
+    // be sent, and then the job has its notification, its text and its subject.
+    private PushEnd? Ending(PushJob job)
     {
         NotificationPushRecord row = job.Row;
         if (row.Attempts > MaxAttempts)
@@ -741,14 +750,11 @@ internal sealed partial class NotificationDispatcher
             return new(job, NotificationPushState.Failed);
         }
         if (
-            job.Notification is not { } notification
+            job.Notification is null
             || job.Type?.Allows(InboxChannel.Push) != true
-            || job.Text is not { } text
-            || row
-                is not {
-                    SubjectAuthority: { } authority,
-                    SubjectUserId: { } user
-                }
+            || job.Text is null
+            || row.SubjectAuthority is null
+            || row.SubjectUserId is null
         )
         {
             return new(job, NotificationPushState.Skipped, "type");
@@ -761,10 +767,57 @@ internal sealed partial class NotificationDispatcher
                 job.Read ? "read" : "off"
             );
         }
-        if (row.ExpiresUtcTicks <= Now())
+        return row.ExpiresUtcTicks <= Now()
+            ? new(job, NotificationPushState.Dropped)
+            : null;
+    }
+
+    // Who of these people may see their notification now: the rows can be old,
+    // and a right that ended since must not show the text. A failure reaches
+    // the pushes that wait for the answer, which are tried again.
+    private async Task<
+        IReadOnlyCollection<AuthenticationSubject>
+    > VisiblePushesAsync(PushJob[] jobs, CancellationToken cancellationToken)
+    {
+        NotificationRecord notification = jobs[0].Notification!;
+        AuthenticationSubject[] subjects =
+        [
+            .. jobs.Select(job => job.Subject).Distinct(),
+        ];
+        await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken
+        );
+        timeout.CancelAfter(_options.PushTimeout);
+        return await VisibleAsync(
+            scope.ServiceProvider,
+            notification,
+            notification.AudienceKind == InboxAudienceKind.Subject
+                ? subjects[0]
+                : null,
+            subjects,
+            timeout.Token
+        );
+    }
+
+    // How one claimed push ends: without a send when nothing is left to send,
+    // else with the answer of the sender. It never throws; null means that the
+    // host stops. The wait for the visibility and the send share one timeout,
+    // so together they end before the lease.
+    private async Task<PushEnd?> RunPushAsync(
+        short index,
+        PushJob job,
+        Task<IReadOnlyCollection<AuthenticationSubject>>? visible,
+        CancellationToken cancellationToken
+    )
+    {
+        if (Ending(job) is { } ending)
         {
-            return new(job, NotificationPushState.Dropped);
+            return ending;
         }
+        NotificationPushRecord row = job.Row;
+        NotificationRecord notification = job.Notification!;
+        (string title, string? shown) = job.Text!.Value;
         try
         {
             await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
@@ -776,17 +829,17 @@ internal sealed partial class NotificationDispatcher
             return await AskSenderAsync(
                     scope.ServiceProvider,
                     job,
-                    new(authority, user),
+                    visible!,
                     device =>
                         new(
                             notification.Scope,
                             device,
                             notification.Id,
                             notification.Type,
-                            text.Title
+                            title
                         )
                         {
-                            Text = text.Text,
+                            Text = shown,
                             Link = notification.Link,
                             ExpiresAt = new(row.ExpiresUtcTicks, TimeSpan.Zero),
                         },
@@ -809,11 +862,16 @@ internal sealed partial class NotificationDispatcher
     private async Task<PushEnd?> AskSenderAsync(
         IServiceProvider services,
         PushJob job,
-        AuthenticationSubject subject,
+        Task<IReadOnlyCollection<AuthenticationSubject>> visible,
         Func<string, InboxPush> push,
         CancellationToken cancellationToken
     )
     {
+        AuthenticationSubject subject = job.Subject;
+        if (!(await visible).Contains(subject))
+        {
+            return new(job, NotificationPushState.Skipped, "hidden");
+        }
         InboxPushDevice? device = (
             await services
                 .GetRequiredService<IInboxPushDevices>()
@@ -999,6 +1057,10 @@ internal sealed partial class NotificationDispatcher
         (string Title, string? Text)? Text
     )
     {
+        // Only for a job that Ending lets through.
+        public AuthenticationSubject Subject =>
+            new(Row.SubjectAuthority!, Row.SubjectUserId!.Value);
+
         public override string ToString() => "[push job]";
     }
 

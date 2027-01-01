@@ -791,6 +791,13 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
         public int PageSize { get; set; } = 200;
 
+        // The subjects of each VisibleToAsync call.
+        public ConcurrentQueue<AuthenticationSubject[]> VisibleCalls { get; } =
+        [];
+
+        // Awaited in VisibleToAsync when set.
+        public Func<CancellationToken, Task>? OnVisible { get; set; }
+
         // VisibleItemsAsync answers no item when set.
         public bool HiddenItems { get; set; }
 
@@ -856,18 +863,25 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             );
         }
 
-        public ValueTask<IReadOnlySet<AuthenticationSubject>> VisibleToAsync(
+        public async ValueTask<
+            IReadOnlySet<AuthenticationSubject>
+        > VisibleToAsync(
             string scope,
             InboxAudience audience,
             DateTimeOffset createdAt,
             IReadOnlyCollection<AuthenticationSubject> subjects,
             CancellationToken cancellationToken
-        ) =>
-            ValueTask.FromResult<IReadOnlySet<AuthenticationSubject>>(
-                subjects
-                    .Where(subject => !Hidden.ContainsKey(subject))
-                    .ToHashSet()
-            );
+        )
+        {
+            VisibleCalls.Enqueue([.. subjects]);
+            if (OnVisible is { } hook)
+            {
+                await hook(cancellationToken);
+            }
+            return subjects
+                .Where(subject => !Hidden.ContainsKey(subject))
+                .ToHashSet();
+        }
 
         public ValueTask<IReadOnlySet<int>> VisibleItemsAsync(
             AuthenticationSubject subject,

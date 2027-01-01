@@ -64,7 +64,7 @@ internal static class NotificationTelemetry
         "tasselli.notifications.push.sent"
     );
 
-    // Tagged with the reason: read, off, device or type.
+    // Tagged with the reason: read, off, hidden, device or type.
     public static readonly Counter<long> PushSkipped =
         Meter.CreateCounter<long>("tasselli.notifications.push.skipped");
 
