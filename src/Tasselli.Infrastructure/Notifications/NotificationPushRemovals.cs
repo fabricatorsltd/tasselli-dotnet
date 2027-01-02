@@ -9,62 +9,101 @@ namespace Tasselli.Infrastructure.Notifications;
 
 // Asks for the removal of the pushes of a notification that was withdrawn or
 // that its person removed. One that was sent waits for its removal at once;
-// one that is being sent gets a mark, which the end of its send reads in the
-// same statement that writes it, so no order of the two loses the removal. One
-// not sent yet is skipped by its own send.
+// one that is being sent gets a mark, which the end of its send reads under the
+// guard of its own statement, so no order of the two loses the removal. One not
+// sent yet is skipped by its own send.
 internal static class NotificationPushRemoval
 {
-    // How long a removal is tried, and waits for a phone that is off.
+    // How long a removal is asked for and tried, and waits for a phone that is
+    // off.
     public static readonly TimeSpan Life = TimeSpan.FromDays(1);
 
-    // For everyone who got it. The unique index leads from the deliveries.
-    public static Task<int> RequestAsync(
-        DbContext context,
-        Guid notificationId,
-        long now,
-        CancellationToken cancellationToken
-    )
-    {
-        IQueryable<NotificationDeliveryRecord> deliveries = context
-            .Set<NotificationDeliveryRecord>()
-            .Where(item =>
-                item.NotificationId == notificationId
-                && item.Channel == NotificationDeliveryChannel.Push
-            );
-        return RequestAsync(
-            context
-                .Set<NotificationPushRecord>()
-                .Where(row =>
-                    deliveries.Any(item => item.Id == row.DeliveryId)
-                ),
-            now,
-            cancellationToken
-        );
-    }
+    internal const int Page = 200;
 
-    // For one person, on every device.
-    public static Task<int> RequestAsync(
+    // For one person, on every device. What is asked for leaves the search, so
+    // it can stop anywhere and be called again.
+    public static async Task<int> RequestAsync(
         DbContext context,
         string subjectKey,
         Guid notificationId,
         long now,
         CancellationToken cancellationToken
-    ) =>
-        RequestAsync(
-            context
+    )
+    {
+        int total = 0;
+        while (true)
+        {
+            Guid[] page = await context
                 .Set<NotificationPushRecord>()
                 .Where(row =>
                     row.SubjectKey == subjectKey
                     && row.NotificationId == notificationId
-                ),
+                )
+                .Where(Open(now))
+                .OrderBy(row => row.Id)
+                .Select(row => row.Id)
+                .Take(Page)
+                .ToArrayAsync(cancellationToken);
+            total += await RequestAsync(context, page, now, cancellationToken);
+            if (page.Length < Page)
+            {
+                return total;
+            }
+        }
+    }
+
+    // One page of a delivery, in the order of its unique index, which the next
+    // page goes on from. Returns where it stopped, or null after the last one.
+    public static async Task<Position?> RequestPageAsync(
+        DbContext context,
+        Guid deliveryId,
+        Position? after,
+        long now,
+        CancellationToken cancellationToken
+    )
+    {
+        IQueryable<NotificationPushRecord> rows = context
+            .Set<NotificationPushRecord>()
+            .Where(row => row.DeliveryId == deliveryId)
+            .Where(Open(now));
+        if (after is { } last)
+        {
+            string subject = last.SubjectKey;
+            string device = last.DeviceHash;
+            rows = rows.Where(row =>
+                row.SubjectKey.CompareTo(subject) >= 0
+                && (
+                    row.SubjectKey != subject
+                    || row.DeviceHash.CompareTo(device) > 0
+                )
+            );
+        }
+        var page = await rows.OrderBy(row => row.SubjectKey)
+            .ThenBy(row => row.DeviceHash)
+            .Select(row => new
+            {
+                row.Id,
+                row.SubjectKey,
+                row.DeviceHash,
+            })
+            .Take(Page)
+            .ToArrayAsync(cancellationToken);
+        await RequestAsync(
+            context,
+            [.. page.Select(row => row.Id)],
             now,
             cancellationToken
         );
+        return page.Length < Page
+            ? null
+            : new(page[^1].SubjectKey, page[^1].DeviceHash);
+    }
 
     // One that ended holds its notification for a while too, so that none is let
     // go between two statements of a purge, which would leave rows behind.
     // Bounded by the age of the removal, so that one nobody sends holds no
-    // notification for ever.
+    // notification for ever. A push with a request that was not marked yet can
+    // be past its own end, and is waited for as long as a removal lives.
     public static IQueryable<NotificationRecord> WithoutWaiting(
         DbContext context,
         IQueryable<NotificationRecord> notifications,
@@ -72,6 +111,7 @@ internal static class NotificationPushRemoval
         long recent
     )
     {
+        long unmarked = now - Life.Ticks;
         IQueryable<NotificationDeliveryRecord> deliveries =
             context.Set<NotificationDeliveryRecord>();
         IQueryable<NotificationPushRecord> pushes =
@@ -84,64 +124,92 @@ internal static class NotificationPushRemoval
                     push.DeliveryId == item.Id
                     && push.RemovalRequested
                     && (
-                        push.State == NotificationPushState.Removing
-                        || push.State == NotificationPushState.RemovalLeased
-                        || push.DueUtcTicks > recent
+                        push.State == NotificationPushState.Leased
+                            && push.ExpiresUtcTicks > unmarked
+                        || (
+                            push.State == NotificationPushState.Removing
+                            || push.State == NotificationPushState.RemovalLeased
+                            || push.DueUtcTicks > recent
+                        )
+                            && push.ExpiresUtcTicks > now
                     )
-                    && push.ExpiresUtcTicks > now
                 )
             )
         );
     }
 
-    private static Task<int> RequestAsync(
-        IQueryable<NotificationPushRecord> pushes,
+    // What still has to be asked for.
+    private static Expression<Func<NotificationPushRecord, bool>> Open(
+        long now
+    ) =>
+        row =>
+            row.State == NotificationPushState.Leased && !row.RemovalRequested
+            || row.State == NotificationPushState.Sent
+                && row.SubjectUserId != null
+                && row.ExpiresUtcTicks > now;
+
+    // One statement for each row, by primary key. It never holds two rows, so an
+    // erasure or another request for the same devices cannot end in a deadlock
+    // with it, and the claims and marks of the pushes wait for one row at most.
+    private static async Task<int> RequestAsync(
+        DbContext context,
+        Guid[] ids,
         long now,
         CancellationToken cancellationToken
     )
     {
         long expires = now + Life.Ticks;
-        return pushes
-            .Where(row =>
-                row.State == NotificationPushState.Leased
-                || row.State == NotificationPushState.Sent
-                    && row.SubjectUserId != null
-                    && row.ExpiresUtcTicks > now
-            )
-            .ExecuteUpdateAsync(
-                update =>
-                    update
-                        .SetProperty(row => row.RemovalRequested, true)
-                        .SetProperty(
-                            row => row.State,
-                            row =>
-                                row.State == NotificationPushState.Sent
-                                    ? NotificationPushState.Removing
-                                    : row.State
-                        )
-                        .SetProperty(
-                            row => row.Attempts,
-                            row =>
-                                row.State == NotificationPushState.Sent
-                                    ? 0
-                                    : row.Attempts
-                        )
-                        .SetProperty(
-                            row => row.DueUtcTicks,
-                            row =>
-                                row.State == NotificationPushState.Sent
-                                    ? now
-                                    : row.DueUtcTicks
-                        )
-                        .SetProperty(
-                            row => row.ExpiresUtcTicks,
-                            row =>
-                                row.State == NotificationPushState.Sent
-                                    ? expires
-                                    : row.ExpiresUtcTicks
-                        ),
-                cancellationToken
-            );
+        int total = 0;
+        foreach (Guid id in ids)
+        {
+            total += await context
+                .Set<NotificationPushRecord>()
+                .Where(row => row.Id == id)
+                .Where(Open(now))
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(row => row.RemovalRequested, true)
+                            .SetProperty(
+                                row => row.State,
+                                row =>
+                                    row.State == NotificationPushState.Sent
+                                        ? NotificationPushState.Removing
+                                        : row.State
+                            )
+                            .SetProperty(
+                                row => row.Attempts,
+                                row =>
+                                    row.State == NotificationPushState.Sent
+                                        ? 0
+                                        : row.Attempts
+                            )
+                            .SetProperty(
+                                row => row.DueUtcTicks,
+                                row =>
+                                    row.State == NotificationPushState.Sent
+                                        ? now
+                                        : row.DueUtcTicks
+                            )
+                            .SetProperty(
+                                row => row.ExpiresUtcTicks,
+                                row =>
+                                    row.State == NotificationPushState.Sent
+                                        ? expires
+                                        : row.ExpiresUtcTicks
+                            ),
+                    cancellationToken
+                );
+        }
+        return total;
+    }
+
+    internal readonly record struct Position(
+        string SubjectKey,
+        string DeviceHash
+    )
+    {
+        public override string ToString() => "[push position]";
     }
 }
 
@@ -167,6 +235,11 @@ internal sealed partial class NotificationDispatcher
                 TenantDatabaseAccess.Application,
                 cancellationToken
             );
+            bool asked = await AskWithdrawnAsync(
+                context,
+                database.Index,
+                cancellationToken
+            );
             var token = Guid.NewGuid();
             List<Guid> claimed = await ClaimRemovalsAsync(
                 context,
@@ -175,7 +248,7 @@ internal sealed partial class NotificationDispatcher
             );
             if (claimed.Count == 0)
             {
-                return false;
+                return asked;
             }
             activity = NotificationActivities.Source.StartActivity(
                 NotificationActivities.PushRemoval
@@ -209,34 +282,31 @@ internal sealed partial class NotificationDispatcher
         }
     }
 
-    // For a withdrawn notification. False when it failed, which is counted and
-    // logged here: realtime and mail go on.
-    private async Task<bool> TryRequestRemovalsAsync(
+    // Asks for the removals of the withdrawn notifications, one page of each in
+    // a pass, so that a large group holds neither another withdrawal nor the
+    // removals that are due. The realtime row of the withdrawal carries the
+    // work: once its notice is done with it is Leased until the last page. One
+    // that fails goes behind the others and is tried again until the withdrawal
+    // is a day old; then the purge takes it. Returns whether a page went well.
+    private async Task<bool> AskWithdrawnAsync(
         DbContext context,
         short index,
-        Guid notificationId,
-        long now,
         CancellationToken cancellationToken
     )
     {
-        if (PushRemovals is null || !NotificationModel.MapsPush(context))
+        if (!NotificationWithdrawal.IsMapped(context))
         {
-            return true;
+            return false;
         }
+        List<RemovalWalk>? walks;
+        lock (_gate)
+        {
+            _walks.Remove(index, out walks);
+        }
+        walks ??= [];
         try
         {
-            if (
-                await NotificationPushRemoval.RequestAsync(
-                    context,
-                    notificationId,
-                    now,
-                    cancellationToken
-                ) > 0
-            )
-            {
-                PushRemovals.Hint(index);
-            }
-            return true;
+            await ClaimWalksAsync(context, walks, cancellationToken);
         }
         catch (Exception error)
             when (error is not OperationCanceledException
@@ -244,48 +314,244 @@ internal sealed partial class NotificationDispatcher
             )
         {
             PushError(index, error);
-            return false;
+        }
+        bool found = false;
+        var open = new List<RemovalWalk>();
+        foreach (RemovalWalk walk in walks)
+        {
+            try
+            {
+                if (await WalkAsync(context, walk, cancellationToken))
+                {
+                    open.Add(walk);
+                }
+                found = true;
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException
+                    || !cancellationToken.IsCancellationRequested
+                )
+            {
+                PushError(index, error);
+                await LetGoAsync(context, index, walk, cancellationToken);
+            }
+        }
+        if (open.Count > 0)
+        {
+            lock (_gate)
+            {
+                _walks[index] = open;
+            }
+        }
+        return found;
+    }
+
+    private async Task ClaimWalksAsync(
+        DbContext context,
+        List<RemovalWalk> walks,
+        CancellationToken cancellationToken
+    )
+    {
+        if (walks.Count >= RemovalPlaces)
+        {
+            return;
+        }
+        long now = Now();
+        long oldest = now - NotificationPushRemoval.Life.Ticks;
+        IQueryable<NotificationDeliveryRecord> due = context
+            .Set<NotificationDeliveryRecord>()
+            .Where(row =>
+                row.Channel == NotificationDeliveryChannel.Realtime
+                && row.State == NotificationDeliveryState.Leased
+                && row.LeaseExpiresUtcTicks <= now
+                && row.DueUtcTicks > oldest
+            );
+        var found = await due.OrderBy(row => row.LeaseExpiresUtcTicks)
+            .ThenBy(row => row.Id)
+            .Select(row => new { row.Id, row.NotificationId })
+            .Take(RemovalPlaces - walks.Count)
+            .ToArrayAsync(cancellationToken);
+        foreach (var item in found)
+        {
+            var token = Guid.NewGuid();
+            long until = Now() + _options.Lease.Ticks;
+            if (
+                await due.Where(row => row.Id == item.Id)
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(row => row.LeaseToken, token)
+                                .SetProperty(
+                                    row => row.LeaseExpiresUtcTicks,
+                                    until
+                                ),
+                        cancellationToken
+                    ) == 1
+            )
+            {
+                walks.Add(
+                    new(
+                        new(
+                            item.Id,
+                            token,
+                            NotificationDeliveryChannel.Realtime
+                        ),
+                        item.NotificationId
+                    )
+                );
+            }
         }
     }
 
-    // The mark of a push that left. It keeps the subject, which its removal
-    // needs, and drops the locale, which it does not.
-    private async Task<bool> MarkSentAsync(
-        IQueryable<NotificationPushRecord> held,
-        long now
+    // One page. Returns whether there can be more. Two that walk the same
+    // pushes, after a lost lease, do no harm.
+    private async Task<bool> WalkAsync(
+        DbContext context,
+        RemovalWalk walk,
+        CancellationToken cancellationToken
     )
     {
-        long window = now + _options.PushRemovalWindow.Ticks;
-        long removal = now + NotificationPushRemoval.Life.Ticks;
-        return await held.ExecuteUpdateAsync(
-                update =>
-                    update
-                        .SetProperty(
-                            row => row.State,
-                            row =>
-                                row.RemovalRequested
-                                    ? NotificationPushState.Removing
-                                    : NotificationPushState.Sent
-                        )
-                        .SetProperty(
-                            row => row.ExpiresUtcTicks,
-                            row => row.RemovalRequested ? removal : window
-                        )
-                        // From here on they count the removal.
-                        .SetProperty(
-                            row => row.Attempts,
-                            row => row.RemovalRequested ? 0 : row.Attempts
-                        )
-                        .SetProperty(row => row.DueUtcTicks, now)
-                        .SetProperty(row => row.Locale, (string?)null)
-                        .SetProperty(row => row.LeaseToken, (Guid?)null)
-                        .SetProperty(
-                            row => row.LeaseExpiresUtcTicks,
-                            (long?)null
-                        ),
-                CancellationToken.None
-            ) == 1;
+        walk.Pushes ??= await context
+            .Set<NotificationDeliveryRecord>()
+            .Where(row =>
+                row.NotificationId == walk.NotificationId
+                && row.Channel == NotificationDeliveryChannel.Push
+            )
+            .Select(row => (Guid?)row.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        walk.After = walk.Pushes is { } pushes
+            ? await NotificationPushRemoval.RequestPageAsync(
+                context,
+                pushes,
+                walk.After,
+                Now(),
+                cancellationToken
+            )
+            : null;
+        bool more = walk.After is not null;
+        bool held = more
+            ? await RenewAsync(context, walk.Lease, null, cancellationToken)
+            : await FinishAsync(
+                context,
+                walk.Lease,
+                NotificationDeliveryState.Done,
+                null,
+                cancellationToken
+            );
+        if (!held)
+        {
+            NotificationTelemetry.PushLeasesLost.Add(1);
+        }
+        return more && held;
     }
+
+    // Due again after a moment, from the start. When this fails too, its lease
+    // ends by itself.
+    private async Task LetGoAsync(
+        DbContext context,
+        short index,
+        RemovalWalk walk,
+        CancellationToken cancellationToken
+    )
+    {
+        long until = Now() + PushBackoff.Ticks;
+        try
+        {
+            await context
+                .Set<NotificationDeliveryRecord>()
+                .Where(row =>
+                    row.Id == walk.Lease.Id
+                    && row.LeaseToken == walk.Lease.Token
+                    && row.State == NotificationDeliveryState.Leased
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(
+                            row => row.LeaseExpiresUtcTicks,
+                            until
+                        ),
+                    cancellationToken
+                );
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
+        {
+            PushError(index, error);
+        }
+    }
+
+    // The mark of a push that left or can have left, while nobody asked for its
+    // removal. It keeps the subject, which a removal needs. One that waits for
+    // another try stays Leased until then, so that its next claim is a takeover
+    // again: that the first send can have arrived is not forgotten.
+    private async Task<bool> MarkRemovableAsync(
+        IQueryable<NotificationPushRecord> held,
+        PushEnd end
+    )
+    {
+        held = held.Where(row => !row.RemovalRequested);
+        if (IsRetry(end.State))
+        {
+            long due = end.DueUtcTicks;
+            return await held.ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(row => row.LeaseToken, (Guid?)null)
+                            .SetProperty(row => row.LeaseExpiresUtcTicks, due),
+                    CancellationToken.None
+                ) == 1;
+        }
+        long now = Now();
+        return await EndAsync(
+            held,
+            NotificationPushState.Sent,
+            now,
+            now + _options.PushRemovalWindow.Ticks
+        );
+    }
+
+    // The same once somebody asked. From here on the attempts count the
+    // removal.
+    private async Task<bool> MarkRemovingAsync(
+        IQueryable<NotificationPushRecord> held
+    )
+    {
+        long now = Now();
+        return await EndAsync(
+            held.Where(row => row.RemovalRequested),
+            NotificationPushState.Removing,
+            now,
+            now + NotificationPushRemoval.Life.Ticks
+        );
+    }
+
+    // Drops the locale, which no removal needs.
+    private static async Task<bool> EndAsync(
+        IQueryable<NotificationPushRecord> held,
+        NotificationPushState state,
+        long now,
+        long expires
+    ) =>
+        await held.ExecuteUpdateAsync(
+            update =>
+                update
+                    .SetProperty(row => row.State, state)
+                    .SetProperty(row => row.ExpiresUtcTicks, expires)
+                    .SetProperty(
+                        row => row.Attempts,
+                        row =>
+                            state == NotificationPushState.Removing
+                                ? 0
+                                : row.Attempts
+                    )
+                    .SetProperty(row => row.DueUtcTicks, now)
+                    .SetProperty(row => row.Locale, (string?)null)
+                    .SetProperty(row => row.LeaseToken, (Guid?)null)
+                    .SetProperty(row => row.LeaseExpiresUtcTicks, (long?)null),
+            CancellationToken.None
+        ) == 1;
 
     private async Task<List<Guid>> ClaimRemovalsAsync(
         DbContext context,
@@ -602,6 +868,17 @@ internal sealed partial class NotificationDispatcher
             NotificationPushState.Refused => "refused",
             _ => "failed",
         };
+
+    // The request for one withdrawal. Pushes is the delivery they hang from, and
+    // After where the last page stopped.
+    private sealed record RemovalWalk(Lease Lease, Guid NotificationId)
+    {
+        public Guid? Pushes { get; set; }
+
+        public NotificationPushRemoval.Position? After { get; set; }
+
+        public override string ToString() => "[removal walk]";
+    }
 
     // Scope and Type are null when the notification is gone.
     private sealed record RemovalJob(

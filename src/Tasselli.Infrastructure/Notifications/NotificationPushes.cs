@@ -594,7 +594,8 @@ internal sealed partial class NotificationDispatcher
                     .OrderBy(row => row.LeaseExpiresUtcTicks),
                 EndedPush(now),
                 places,
-                false
+                false,
+                true
             );
             places -= claimed.Count;
         }
@@ -626,7 +627,8 @@ internal sealed partial class NotificationDispatcher
             IQueryable<NotificationPushRecord> rows,
             Expression<Func<NotificationPushRecord, bool>> still,
             int count,
-            bool isFresh
+            bool isFresh,
+            bool isUnknown = false
         )
         {
             Guid[] candidates = await rows.Select(row => row.Id)
@@ -657,7 +659,7 @@ internal sealed partial class NotificationDispatcher
                     );
                 if (changed == 1)
                 {
-                    claimed.Add(new(id, isFresh));
+                    claimed.Add(new(id, isFresh, isUnknown));
                 }
             }
             return candidates.Length;
@@ -832,7 +834,7 @@ internal sealed partial class NotificationDispatcher
         List<PushJob> jobs = await LoadPushesAsync(
             context,
             token,
-            [.. claimed.Select(item => item.Id)],
+            claimed,
             cancellationToken
         );
         // One question for each notification, about all its people claimed now.
@@ -869,7 +871,7 @@ internal sealed partial class NotificationDispatcher
     {
         try
         {
-            if (await MarkPushAsync(context, token, end))
+            if (await MarkPushAsync(context, index, token, end))
             {
                 return true;
             }
@@ -886,7 +888,7 @@ internal sealed partial class NotificationDispatcher
     private async Task<List<PushJob>> LoadPushesAsync(
         DbContext context,
         Guid token,
-        List<Guid> claimed,
+        List<PushClaim> claimed,
         CancellationToken cancellationToken
     )
     {
@@ -901,7 +903,7 @@ internal sealed partial class NotificationDispatcher
                 .Where(
                     EfNotificationInbox.In<NotificationPushRecord, Guid>(
                         row => row.Id,
-                        claimed
+                        [.. claimed.Select(item => item.Id)]
                     )
                 )
             where
@@ -970,6 +972,10 @@ internal sealed partial class NotificationDispatcher
             row => (row.SubjectKey, row.Scope, row.Type),
             row => row.Setting
         );
+        HashSet<Guid> unknown =
+        [
+            .. claimed.Where(item => item.Unknown).Select(item => item.Id),
+        ];
         return
         [
             .. rows.Select(row =>
@@ -998,7 +1004,8 @@ internal sealed partial class NotificationDispatcher
                             type,
                             texts[row.Push.NotificationId],
                             row.Push.Locale
-                        )
+                        ),
+                    unknown.Contains(row.Push.Id)
                 );
             }),
         ];
@@ -1223,26 +1230,18 @@ internal sealed partial class NotificationDispatcher
             : (waiting, now + wait.Ticks);
     }
 
-    // False when another dispatcher holds the row, or it is gone.
+    // False when another dispatcher holds the row, or it is gone. A push that
+    // left, or can have left, may have to be taken off the device: its mark
+    // passes over a row with a request, and then the second one makes it wait
+    // for its removal. A request is never taken back, so none falls between.
     private async Task<bool> MarkPushAsync(
         DbContext context,
+        short index,
         Guid token,
         PushEnd end
     )
     {
         Guid id = end.Job.Row.Id;
-        bool again =
-            end.State
-            is NotificationPushState.Pending
-                or NotificationPushState.PendingUrgent;
-        NotificationPushState state = end.State;
-        long due = again ? end.DueUtcTicks : Now();
-        // A sent one can still be taken off the device, which needs the subject.
-        bool removable =
-            PushRemovals is not null && state == NotificationPushState.Sent;
-        string? authority =
-            again || removable ? end.Job.Row.SubjectAuthority : null;
-        Guid? user = again || removable ? end.Job.Row.SubjectUserId : null;
         IQueryable<NotificationPushRecord> held = context
             .Set<NotificationPushRecord>()
             .Where(row =>
@@ -1250,32 +1249,61 @@ internal sealed partial class NotificationDispatcher
                 && row.LeaseToken == token
                 && row.State == NotificationPushState.Leased
             );
-        if (removable)
+        bool removable =
+            PushRemovals is not null
+            && (
+                end.State == NotificationPushState.Sent
+                || end.Job is { Unknown: true, Notification: not null }
+                    && end.State != NotificationPushState.Gone
+            );
+        bool marked = removable
+            ? await MarkRemovableAsync(held, end)
+            : await MarkEndAsync(held, end);
+        if (removable && !marked)
         {
-            bool kept = await MarkSentAsync(held, due);
-            if (kept)
+            marked = await MarkRemovingAsync(held);
+            if (marked)
             {
-                Count(end);
+                PushRemovals!.Hint(index);
             }
-            return kept;
         }
-        int marked = await held.ExecuteUpdateAsync(
-            update =>
-                update
-                    .SetProperty(row => row.State, state)
-                    .SetProperty(row => row.DueUtcTicks, due)
-                    .SetProperty(row => row.LeaseToken, (Guid?)null)
-                    .SetProperty(row => row.LeaseExpiresUtcTicks, (long?)null)
-                    .SetProperty(row => row.SubjectAuthority, authority)
-                    .SetProperty(row => row.SubjectUserId, user),
-            CancellationToken.None
-        );
-        if (marked == 1)
+        if (marked)
         {
             Count(end);
         }
-        return marked == 1;
+        return marked;
     }
+
+    private async Task<bool> MarkEndAsync(
+        IQueryable<NotificationPushRecord> held,
+        PushEnd end
+    )
+    {
+        NotificationPushState state = end.State;
+        bool again = IsRetry(state);
+        long due = again ? end.DueUtcTicks : Now();
+        string? authority = again ? end.Job.Row.SubjectAuthority : null;
+        Guid? user = again ? end.Job.Row.SubjectUserId : null;
+        return await held.ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(row => row.State, state)
+                        .SetProperty(row => row.DueUtcTicks, due)
+                        .SetProperty(row => row.LeaseToken, (Guid?)null)
+                        .SetProperty(
+                            row => row.LeaseExpiresUtcTicks,
+                            (long?)null
+                        )
+                        .SetProperty(row => row.SubjectAuthority, authority)
+                        .SetProperty(row => row.SubjectUserId, user),
+                CancellationToken.None
+            ) == 1;
+    }
+
+    private static bool IsRetry(NotificationPushState state) =>
+        state
+            is NotificationPushState.Pending
+                or NotificationPushState.PendingUrgent;
 
     private static void Count(PushEnd end)
     {
@@ -1356,7 +1384,8 @@ internal sealed partial class NotificationDispatcher
     }
 
     // A claimed row, and whether it holds one of the fresh places.
-    private readonly record struct PushClaim(Guid Id, bool Fresh);
+    // Unknown: it was taken over, and what became of its last send is not known.
+    private readonly record struct PushClaim(Guid Id, bool Fresh, bool Unknown);
 
     // A claimed row with what its push needs; Text is null when the type or
     // the texts are gone.
@@ -1366,7 +1395,8 @@ internal sealed partial class NotificationDispatcher
         NotificationType? Type,
         bool Read,
         bool Off,
-        (string Title, string? Text)? Text
+        (string Title, string? Text)? Text,
+        bool Unknown
     )
     {
         // Only for a job that Ending lets through.

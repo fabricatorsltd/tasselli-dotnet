@@ -312,7 +312,8 @@ internal sealed class EfNotificationInbox(
                 cancellationToken
             );
             // After the removal is stored: a push claimed later sees it, and
-            // one claimed before is found here. Also for a repeated call.
+            // one claimed before is found here. Also for a repeated call. A
+            // caller that hangs up now does not stop it.
             if (NotificationModel.MapsPush(store.Context))
             {
                 int pushes = await NotificationPushRemoval.RequestAsync(
@@ -320,7 +321,7 @@ internal sealed class EfNotificationInbox(
                     reading.Key,
                     id,
                     clock.GetUtcNow().UtcTicks,
-                    cancellationToken
+                    CancellationToken.None
                 );
                 if (pushes > 0)
                 {

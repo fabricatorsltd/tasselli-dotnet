@@ -40,6 +40,7 @@ internal sealed partial class NotificationDispatcher : BackgroundService
         (short Index, NotificationDeliveryChannel Channel, FanOutLane Lane),
         Lease
     > _held = [];
+    private readonly Dictionary<short, List<RemovalWalk>> _walks = [];
     private readonly Dictionary<short, long> _maintenanceDue = [];
     private readonly Dictionary<short, long> _readPurgeDue = [];
     private readonly ITenantDatabaseRouter _router;
@@ -221,6 +222,8 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             )
         )
         {
+            bool removals =
+                PushRemovals is not null && NotificationModel.MapsPush(context);
             DbSet<NotificationDeliveryRecord> deliveries =
                 context.Set<NotificationDeliveryRecord>();
             var rows = await deliveries
@@ -240,7 +243,6 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                         new
                         {
                             delivery.Id,
-                            delivery.NotificationId,
                             delivery.DueUtcTicks,
                             notification.Scope,
                             notification.AudienceKind,
@@ -260,27 +262,18 @@ internal sealed partial class NotificationDispatcher : BackgroundService
             foreach (var row in rows)
             {
                 bool drop = row.DueUtcTicks < oldest;
-                // Before the row ends, so that a stop in between repeats it. One
-                // that fails waits for the next pass, as long as its notice is
-                // worth something, and holds no other notice.
-                if (
-                    row.Withdrawal
-                    && !await TryRequestRemovalsAsync(
-                        context,
-                        database.Index,
-                        row.NotificationId,
-                        now,
-                        cancellationToken
-                    )
-                    && !drop
-                )
-                {
-                    continue;
-                }
-                NotificationDeliveryState state = drop
-                    ? NotificationDeliveryState.Dropped
+                // The row of a withdrawal goes on to the removals, which ask for
+                // those of its pushes and end it. So they hold no notice, and a
+                // notice that is too old takes none of them along.
+                bool asks = row.Withdrawal && removals;
+                NotificationDeliveryState state =
+                    asks ? NotificationDeliveryState.Leased
+                    : drop ? NotificationDeliveryState.Dropped
                     : NotificationDeliveryState.Done;
-                // DueUtcTicks becomes the finish instant the retention reads.
+                // DueUtcTicks becomes the finish instant the retention reads;
+                // until then it is the age of the withdrawal.
+                long due = asks ? row.DueUtcTicks : now;
+                long? leased = asks ? now : null;
                 int changed = await deliveries
                     .Where(item =>
                         item.Id == row.Id
@@ -290,7 +283,11 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                         update =>
                             update
                                 .SetProperty(item => item.State, state)
-                                .SetProperty(item => item.DueUtcTicks, now),
+                                .SetProperty(item => item.DueUtcTicks, due)
+                                .SetProperty(
+                                    item => item.LeaseExpiresUtcTicks,
+                                    leased
+                                ),
                         cancellationToken
                     );
                 if (changed == 0)
@@ -301,6 +298,10 @@ internal sealed partial class NotificationDispatcher : BackgroundService
                 if (row.Withdrawal)
                 {
                     NotificationTelemetry.Withdrawn.Add(1);
+                }
+                if (asks)
+                {
+                    PushRemovals!.Hint(database.Index);
                 }
                 if (drop)
                 {
