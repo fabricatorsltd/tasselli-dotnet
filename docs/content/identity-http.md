@@ -1673,7 +1673,9 @@ Two more calls map routes. `MapTasselliSessionContext()` maps `POST
 ```
 
 Assurance is the session's own. `degradedRecovery` is true for a recovery
-session. `reauthentication.password` is true when password reauthentication is
+session. `mfa.recoveryReplacement` is written only when true, for a recovery session that may
+[replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session).
+`reauthentication.password` is true when password reauthentication is
 enabled, the subject has a password, step-up needs only Primary and the session
 is not a recovery session. `providers` lists the configured reauthentication
 providers the subject has linked, from `IReauthenticationProviderCatalog`

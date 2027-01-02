@@ -96,6 +96,9 @@
   is woken only while the session that stored its handle is live, which a host with its
   own `IInteractiveSessionStore` answers in `FindLiveSessionsAsync`. Without
   the call nothing of this is there, except that a begin accepts `push: false`.
+- `GET /state` has `mfa.recoveryReplacement: true` in a recovery session that may replace a
+  lost factor (`AllowRecoveryFactorReplacement`), so a client can offer it. It is left out
+  in every other session.
 - The erasure of a subject also deletes the attempt limits of its device key enrollments,
   approvals and wake-ups.
 - Breaking: a host that implements `IAuditChainReader`, such as in its tests, must add

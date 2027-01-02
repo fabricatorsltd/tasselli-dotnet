@@ -142,6 +142,10 @@ public sealed record AuthenticationMfaStateV2(
     /// <summary>Written only when true, for a SetupRequired session: the subject's factor is a device key of another native client, so enrolling one here cannot succeed. Names no client, device or key.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FactorElsewhere { get; init; }
+
+    /// <summary>Written only when true: this is a Recovery session, and the policy of the subject lets it enroll a factor in place of a lost one (MfaPolicy.AllowRecoveryFactorReplacement).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RecoveryReplacement { get; init; }
 }
 
 public sealed record AuthenticationPasswordStateV2(
@@ -355,6 +359,10 @@ public sealed class AuthenticationStateService(
                     ]
                 ),
                 FactorElsewhere = factorElsewhere,
+                RecoveryReplacement =
+                    login.Assurance == AuthenticationAssurance.Recovery
+                    && mfa.AllowRecoverySessions
+                    && mfa.AllowRecoveryFactorReplacement,
             },
             Names(
                 requirements.LoginMethods,

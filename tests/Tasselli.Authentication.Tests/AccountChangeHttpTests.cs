@@ -2181,6 +2181,41 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    public async Task The_state_says_whether_a_recovery_session_may_replace_a_factor(
+        bool replacement,
+        bool recovery,
+        bool expected
+    )
+    {
+        await using LoginHost host = await LoginHost.StartAsync(
+            identity: options =>
+            {
+                options.Mfa.Required = true;
+                options.AllowRecoveryFactorReplacement = replacement;
+            }
+        );
+        string secret = await host.SeedFactorsAsync();
+        LoginClient client = recovery
+            ? await RecoveryLoginAsync(host, RecoveryCode)
+            : await TotpLoginAsync(host, secret);
+
+        JsonElement mfa = (
+            await LoginHost.ValueAsync(
+                await client.SendAsync("/auth/identity/state")
+            )
+        ).GetProperty("mfa");
+
+        Assert.Equal(
+            expected,
+            mfa.TryGetProperty("recoveryReplacement", out JsonElement value)
+        );
+        Assert.True(!expected || value.GetBoolean());
+    }
+
     // New recovery codes through a TOTP account change proof; returns them.
     private static async Task<string[]> RegenerateWithTotpAsync(
         LoginHost host,

@@ -105,6 +105,9 @@
   sessione che ne ha salvato l'handle è viva, cosa a cui un host con un proprio
   `IInteractiveSessionStore` risponde in `FindLiveSessionsAsync`. Senza la chiamata nulla di questo c'è,
   salvo che un avvio accetta `push: false`.
+- `GET /state` ha `mfa.recoveryReplacement: true` in una sessione di recupero che può
+  sostituire un fattore perso (`AllowRecoveryFactorReplacement`), così un client può
+  proporlo. In ogni altra sessione il membro non c'è.
 - La cancellazione di un soggetto elimina anche i limiti dei tentativi delle sue
   registrazioni di chiavi del dispositivo, approvazioni e risvegli.
 - Breaking: un host che implementa `IAuditChainReader`, per esempio nei suoi test,

@@ -270,7 +270,9 @@ perso un fattore ma conserva un codice di recupero può sostituirlo quando
 l'host lo abilita con `TasselliIdentityOptions.AllowRecoveryFactorReplacement`,
 oppure per soggetto con `MfaPolicy.AllowRecoveryFactorReplacement` da un
 `IIdentityPolicyProvider`. Vale solo finché anche `AllowRecoverySessions` è
-true.
+true. In una sessione così lo
+[stato di autenticazione](doc:identity-http#read-the-authentication-state) ha
+`mfa.recoveryReplacement: true`, e un client può proporre la sostituzione.
 
 `TasselliAuthenticationPolicy` assegna allora a un attore con livello Recovery
 `EnrollFactor` e `RemoveFactor` con livello richiesto Recovery. Il servizio

@@ -241,7 +241,9 @@ factors: enrollment and removal need MultiFactor and answer 401
 code can replace it when the host opts in with
 `TasselliIdentityOptions.AllowRecoveryFactorReplacement`, or per subject with
 `MfaPolicy.AllowRecoveryFactorReplacement` from an `IIdentityPolicyProvider`.
-It applies only while `AllowRecoverySessions` is also true.
+It applies only while `AllowRecoverySessions` is also true. In such a session the
+[authentication state](doc:identity-http#read-the-authentication-state) has
+`mfa.recoveryReplacement: true`, so a client can offer the replacement.
 
 `TasselliAuthenticationPolicy` then gives an actor at Recovery assurance
 `EnrollFactor` and `RemoveFactor` with a required assurance of Recovery. The

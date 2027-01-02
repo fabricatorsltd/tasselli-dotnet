@@ -1770,7 +1770,10 @@ l'[impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-
 ```
 
 Il livello di garanzia è quello proprio della sessione. `degradedRecovery` è
-true per una sessione di recupero. `reauthentication.password` è true quando la
+true per una sessione di recupero. `mfa.recoveryReplacement` è scritto solo quando è true, per una
+sessione di recupero che può
+[sostituire un fattore perso](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session).
+`reauthentication.password` è true quando la
 riautenticazione con password è abilitata, il soggetto ha una password, la
 verifica rafforzata richiede solo Primary e la sessione non è una sessione di
 recupero. `providers` elenca i provider di riautenticazione configurati che il
