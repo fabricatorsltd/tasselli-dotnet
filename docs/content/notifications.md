@@ -953,17 +953,19 @@ the phone to take it off when:
 A notification that is only read stays. Apple asks for two or three silent pushes an hour
 at most, and the reads would use them up.
 
-It is on for every host with push. The dispatcher calls `IInboxPushSender.RemoveAsync` once
-for each push that was sent, also for one that was on its way in that moment. With
-`AddTasselliPushNotifications` this works for the phones behind handles; a sender of your own
-that does not have the method answers `Refused`, and the push stays. **Your app has to do the
-rest**: it gets a silent push with the key `remove` and clears the notification. See
+It is on for every host with push. The dispatcher calls `IInboxPushSender.RemoveAsync` for
+each push that was sent, also for one that was on its way in that moment. A retry or a stop
+can repeat the call for the same push, so your method must allow that. With
+`AddTasselliPushNotifications` this works for the phones behind handles; a sender of your
+own that does not have the method answers `Refused`, and the push stays. **Your app has to
+do the rest**: it gets a silent push with the key `remove` and clears the notification. See
 [Take a notification off the phone](doc:sending-push#take-a-notification-off-the-phone) for
-the code. An app that does not know the key may show an empty notification, so update the app
-first, or set `PushRemovalWindow` to zero, which turns this off.
+the code. An app that does not know the key may show an empty notification, so update the
+app first, or set `PushRemovalWindow` to zero, which turns this off.
 
-**It is not guaranteed.** Our side is: the request is stored with the push, tried again like a
-push (6 attempts) and ends after a day. What the phone does with it is not:
+**It is not guaranteed.** Our side is: the request is stored in the database, so a stop
+does not lose it. A removal is tried again like a push (6 attempts) and ends after a day.
+What the phone does with it is not:
 
 | Device | What can keep the notification there |
 | --- | --- |
@@ -985,8 +987,14 @@ for it, and a removal could take the place of one that the person has not seen y
 - Removals have a loop and 10 places of their own for each database on a node, so they never
   take the place of a push. The 10 are sent together, and the next ones wait until all have
   ended.
-- When `RemoveAsync` runs in a process without the dispatcher, the removal waits for the next
-  pass, at most `IdleInterval`.
+- A withdrawal marks its pushes 200 at a time, so a large group holds no notice, no push
+  and no other withdrawal. When the database fails, this is tried again until the
+  withdrawal is a day old.
+- When `RemoveAsync` runs in a process without the dispatcher, the removal waits for the
+  next pass, at most `IdleInterval`. When the call fails, repeat it: that asks for the
+  removal again.
+- When a process stops between a send and its mark, nobody knows whether the push arrived.
+  It counts as sent, and is taken off once the `Lease` of that send has ended.
 - A push that timed out counts as not sent. If it arrived all the same, it stays.
 
 ### Mail templates
@@ -1015,18 +1023,18 @@ the packaged one. `ReplaceChanged` puts the packaged rows back over edits.
 
 ### Retention
 
-Each database runs the purge every `MaintenanceInterval`, in batches of
-`PurgeBatchSize`: expired notifications (an hour later when the
-[withdrawal key](doc:notifications#withdraw-notifications) is mapped), and withdrawn ones an
-hour after their last delivery ended, or an hour after the last removal, up to about a day later, when a push had to be
-[taken off a device](doc:notifications#take-a-push-off-the-devices), with their texts, mentions, reads,
-deliveries and recipient rows; realtime deliveries one day after they ended;
-pushes one day after they expired, and sent ones at the end of `PushRemovalWindow`; finished digests after 30 days; unsubscribe targets once expired; and, once a
-day per database and node, read rows covered by the subject's read-all
-watermark. Mail outbox markers follow `MailOutboxOptions.MarkerRetention`,
-which never purges by default; keep it at least the notification lifetime plus
-the retry window (for example 120 days) so a late retry cannot send a mail
-twice.
+Each database runs the purge every `MaintenanceInterval`, in batches of `PurgeBatchSize`:
+expired notifications (an hour later when the [withdrawal
+key](doc:notifications#withdraw-notifications) is mapped), and withdrawn ones an hour after
+their last delivery ended, or an hour after the last removal, up to about a day later, when
+a push had to be [taken off a device](doc:notifications#take-a-push-off-the-devices), with
+their texts, mentions, reads, deliveries and recipient rows; realtime deliveries one day
+after they ended; pushes one day after they expired, and sent ones at the end of
+`PushRemovalWindow`; finished digests after 30 days; unsubscribe targets once expired; and,
+once a day per database and node, read rows covered by the subject's read-all watermark.
+Mail outbox markers follow `MailOutboxOptions.MarkerRetention`, which never purges by
+default; keep it at least the notification lifetime plus the retry window (for example 120
+days) so a late retry cannot send a mail twice.
 
 ## One-click unsubscribe
 
@@ -1496,10 +1504,11 @@ Your product makes the subject unknown to `IInboxAccess` and the recipient
 directory before it calls the eraser. A notification published after the
 second pass is removed by a rerun.
 
-After a restore of the database, the [recovery](doc:recovery-after-restore#what-happens-to-your-data)
-ends the notification mail that may already have been sent, and every push that
-still waits, with the removals that wait. A copy takes nothing off a phone any more. What was withdrawn or removed after the backup is back: withdraw again what
-is still not true.
+After a restore of the database, the
+[recovery](doc:recovery-after-restore#what-happens-to-your-data) ends the notification mail
+that may already have been sent, and every push that still waits, with the removals that
+wait. A copy takes nothing off a phone any more. What was withdrawn or removed after the
+backup is back: withdraw again what is still not true.
 
 ## Go live
 

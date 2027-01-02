@@ -1010,17 +1010,20 @@ chiede al telefono di toglierla quando:
 Una notifica solo letta resta lì. Apple chiede al massimo due o tre push silenziose all'ora, e
 le letture le consumerebbero.
 
-È attivo per ogni host con la push. Il dispatcher chiama `IInboxPushSender.RemoveAsync` una volta
-per ogni push mandata, anche per una che stava partendo in quel momento. Con
-`AddTasselliPushNotifications` funziona per i telefoni dietro handle; un tuo sender senza questo
-metodo risponde `Refused`, e la push resta. **Il resto lo deve fare la tua app**: riceve una push
-silenziosa con la chiave `remove` e toglie la notifica. Il codice è in
-[Togliere una notifica dal telefono](doc:sending-push#take-a-notification-off-the-phone). Un'app
-che non conosce la chiave potrebbe mostrare una notifica vuota: aggiorna prima l'app, oppure metti
+È attivo per ogni host con la push. Il dispatcher chiama `IInboxPushSender.RemoveAsync` per
+ogni push mandata, anche per una che stava partendo in quel momento. Un nuovo tentativo o
+un arresto può ripetere la chiamata per la stessa push, quindi il tuo metodo deve
+permetterlo. Con `AddTasselliPushNotifications` funziona per i telefoni dietro handle; un
+tuo sender senza questo metodo risponde `Refused`, e la push resta. **Il resto lo deve fare
+la tua app**: riceve una push silenziosa con la chiave `remove` e toglie la notifica. Il
+codice è in [Togliere una notifica dal
+telefono](doc:sending-push#take-a-notification-off-the-phone). Un'app che non conosce la
+chiave potrebbe mostrare una notifica vuota: aggiorna prima l'app, oppure metti
 `PushRemovalWindow` a zero, che spegne tutto questo.
 
-**Non è garantito.** La nostra parte lo è: la richiesta è salvata insieme alla push, viene
-ritentata come una push (6 tentativi) e finisce dopo un giorno. Cosa ne fa il telefono no:
+**Non è garantito.** La nostra parte lo è: la richiesta è salvata nel database, quindi un
+arresto non la perde. Una rimozione viene ritentata come una push (6 tentativi) e finisce
+dopo un giorno. Cosa ne fa il telefono no:
 
 | Dispositivo | Cosa può lasciare lì la notifica |
 | --- | --- |
@@ -1042,8 +1045,14 @@ push per app, e una rimozione potrebbe prendere il posto di una che la persona n
   nulla.
 - Le rimozioni hanno un ciclo e 10 posti propri per ogni database su un nodo, quindi non prendono
   mai il posto di una push. Le 10 partono insieme, e le successive aspettano che siano finite tutte.
-- Quando `RemoveAsync` gira in un processo senza il dispatcher, la rimozione aspetta il passaggio
-  successivo, al massimo `IdleInterval`.
+- Un ritiro segna le sue push 200 alla volta, quindi un gruppo grande non trattiene avvisi,
+  push o altri ritiri. Se il database fallisce si riprova, finché il ritiro non ha un
+  giorno.
+- Quando `RemoveAsync` gira in un processo senza il dispatcher, la rimozione aspetta il
+  passaggio successivo, al massimo `IdleInterval`. Se la chiamata fallisce, ripetila:
+  chiede di nuovo la rimozione.
+- Se un processo si ferma tra un invio e il suo segno, nessuno sa se la push è arrivata.
+  Conta come mandata, e viene tolta quando il `Lease` di quell'invio è finito.
 - Una push finita in timeout conta come non mandata. Se è arrivata lo stesso, resta lì.
 
 ### Template di posta
@@ -1074,20 +1083,20 @@ ricevono il testo memorizzato e quelli inglesi quello incluso.
 
 ### Conservazione
 
-Ogni database esegue la pulizia ogni `MaintenanceInterval`, a blocchi di
-`PurgeBatchSize`: le notifiche scadute (un'ora dopo quando la
-[chiave di ritiro](doc:notifications#withdraw-notifications) è mappata), e quelle ritirate
-un'ora dopo la fine dell'ultima consegna, o un'ora dopo l'ultima rimozione, fino a circa un giorno più tardi, se una push doveva
-essere [tolta da un dispositivo](doc:notifications#take-a-push-off-the-devices), con testi, menzioni, letture, consegne
-e righe dei destinatari; le consegne realtime un giorno dopo la fine; le
-push un giorno dopo la scadenza, e quelle mandate alla fine di `PushRemovalWindow`; i
-digest conclusi dopo 30 giorni; i target di disiscrizione scaduti; e, una volta al
-giorno per database e nodo, le righe di lettura coperte dal watermark di
-lettura totale del soggetto. I marker
-dell'outbox seguono `MailOutboxOptions.MarkerRetention`, che di default non
-pulisce mai; tienilo almeno pari alla durata della notifica più la finestra
-dei tentativi (per esempio 120 giorni), così un tentativo tardivo non può
-inviare due volte la stessa mail.
+Ogni database esegue la pulizia ogni `MaintenanceInterval`, a blocchi di `PurgeBatchSize`:
+le notifiche scadute (un'ora dopo quando la [chiave di
+ritiro](doc:notifications#withdraw-notifications) è mappata), e quelle ritirate un'ora dopo
+la fine dell'ultima consegna, o un'ora dopo l'ultima rimozione, fino a circa un giorno più
+tardi, se una push doveva essere [tolta da un
+dispositivo](doc:notifications#take-a-push-off-the-devices), con testi, menzioni, letture,
+consegne e righe dei destinatari; le consegne realtime un giorno dopo la fine; le push un
+giorno dopo la scadenza, e quelle mandate alla fine di `PushRemovalWindow`; i digest
+conclusi dopo 30 giorni; i target di disiscrizione scaduti; e, una volta al giorno per
+database e nodo, le righe di lettura coperte dal watermark di lettura totale del soggetto.
+I marker dell'outbox seguono `MailOutboxOptions.MarkerRetention`, che di default non
+pulisce mai; tienilo almeno pari alla durata della notifica più la finestra dei tentativi
+(per esempio 120 giorni), così un tentativo tardivo non può inviare due volte la stessa
+mail.
 
 ## Disiscrizione con un clic
 
@@ -1593,10 +1602,11 @@ Il tuo prodotto rende il soggetto sconosciuto a `IInboxAccess` e alla
 directory dei destinatari prima di chiamare l'eraser. Una notifica pubblicata
 dopo il secondo passaggio viene rimossa da una nuova esecuzione.
 
-Dopo un ripristino del database, il [recupero](doc:recovery-after-restore#what-happens-to-your-data)
-termina la posta di notifica che forse è già stata inviata, e ogni push ancora in
-attesa, con le rimozioni in attesa. Una copia non toglie più nulla da un telefono. Ciò che è stato ritirato o rimosso dopo il backup ritorna: ritira di nuovo ciò che
-ancora non è vero.
+Dopo un ripristino del database, il
+[recupero](doc:recovery-after-restore#what-happens-to-your-data) termina la posta di
+notifica che forse è già stata inviata, e ogni push ancora in attesa, con le rimozioni in
+attesa. Una copia non toglie più nulla da un telefono. Ciò che è stato ritirato o rimosso
+dopo il backup ritorna: ritira di nuovo ciò che ancora non è vero.
 
 ## Prima di andare in produzione
 

@@ -444,8 +444,10 @@ con queste chiavi, e mai `title` o `body`:
 { "aps": { "content-available": 1 }, "remove": "<id>", "type": "shop.order.ready" }
 ```
 
-Google riceve `remove` e `type` come dati. `remove` è l'`id` della push da togliere. Le rimozioni
-non contano nei limiti qui sotto: ce n'è al massimo una per ogni push mandata.
+Google riceve `remove` e `type` come dati. `remove` è l'`id` della push da togliere. Le
+rimozioni non contano nei limiti qui sotto: ce n'è una per ogni push mandata. Un nuovo
+tentativo può ripeterla, quindi togliere una notifica che non c'è più non deve dare
+problemi.
 
 Su un iPhone all'app serve la modalità in background per le notifiche remote:
 

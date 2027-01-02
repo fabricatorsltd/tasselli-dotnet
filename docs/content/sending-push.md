@@ -440,8 +440,9 @@ when, and what can keep it from working. It is a
 { "aps": { "content-available": 1 }, "remove": "<id>", "type": "shop.order.ready" }
 ```
 
-Google gets `remove` and `type` as data. `remove` is the `id` of the push to clear. Removals do
-not count against the limits below: there is at most one for each push that was sent.
+Google gets `remove` and `type` as data. `remove` is the `id` of the push to clear.
+Removals do not count against the limits below: there is one for each push that was sent. A
+retry can repeat it, so clearing a notification that is already gone must do no harm.
 
 On an iPhone, the app needs the background mode for remote notifications:
 
