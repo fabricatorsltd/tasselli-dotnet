@@ -113,6 +113,12 @@ public static class TasselliIdempotency
         return builder;
     }
 
+    // What the state tells a client: marked endpoints of this host honour keys.
+    internal static bool IsRegistered(IServiceProvider services) =>
+        services.GetService<IServiceProviderIsService>() is { } known
+        && known.IsService(typeof(IdempotencyMarker))
+        && known.IsService(typeof(IIdempotencyStore));
+
     // False on an endpoint that lost the metadata: nothing to wrap.
     private static bool Validate(
         EndpointBuilder endpoint,

@@ -10,7 +10,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using Tasselli.Application.Idempotency;
-using Tasselli.Kernel.AspNetCore;
 using Tasselli.Kernel.Common;
 
 namespace Tasselli.Authentication.AspNetCore;
@@ -30,6 +29,9 @@ internal sealed class IdempotencyRecorder
 
     // The handler came back with its result: what fails now is the writing.
     internal bool Returned { get; set; }
+
+    // The handler asked that a repeat runs the operation again.
+    internal bool Forgotten { get; set; }
 
     private IdempotencyRecorder(byte[] bodyHash) => BodyHash = bodyHash;
 
@@ -92,14 +94,14 @@ internal sealed class IdempotencyRecorder
             is not { } bodyHash
         )
         {
-            await TasselliDenials.WriteAsync(
-                http,
+            await new IdempotencyDenial(
                 Error.Failure(
                     IdempotencyErrors.BodyTooLarge,
                     "The body is too large for a request with an Idempotency-Key."
                 ),
-                StatusCodes.Status413PayloadTooLarge
-            );
+                StatusCodes.Status413PayloadTooLarge,
+                metadata.Operation
+            ).ExecuteAsync(http);
             return;
         }
 
@@ -151,7 +153,8 @@ internal sealed class IdempotencyRecorder
             // end of its token nobody knows whether the operation saved its
             // change: the row stays until the lease ends.
             if (
-                IsDone(http.Response)
+                !recorder.Forgotten
+                && IsDone(http.Response)
                 && (
                     stream.Passed
                     || recorder.Returned && ends.IsCancellationRequested
@@ -165,7 +168,7 @@ internal sealed class IdempotencyRecorder
                     clock.GetUtcNow() + options.Window
                 );
             }
-            else if (!ends.IsCancellationRequested)
+            else if (recorder.Forgotten || !ends.IsCancellationRequested)
             {
                 await recorder.ReleaseAsync(http, metadata);
             }
@@ -182,7 +185,11 @@ internal sealed class IdempotencyRecorder
         // so this one may be cut: it is neither recorded nor sent.
         bool cut =
             ends.IsCancellationRequested && recorder._request is not null;
-        if (IsDone(http.Response))
+        if (recorder.Forgotten)
+        {
+            await recorder.ReleaseAsync(http, metadata);
+        }
+        else if (IsDone(http.Response))
         {
             bool record =
                 metadata.RecordResponse
@@ -216,7 +223,12 @@ internal sealed class IdempotencyRecorder
         if (cut && IsDone(http.Response))
         {
             IdempotencyResponse.Clear(http.Response);
-            await IdempotencyFilter.NotRecorded().ExecuteAsync(http);
+            // A forgotten key runs again, so its repeat is the way on.
+            await (
+                recorder.Forgotten
+                    ? IdempotencyFilter.InProgress(metadata)
+                    : IdempotencyFilter.NotRecorded(metadata)
+            ).ExecuteAsync(http);
             return;
         }
         try

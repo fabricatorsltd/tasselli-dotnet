@@ -109,6 +109,14 @@ not make another request.
 | Any other status without `Idempotency-Replayed` | The answer to this request. If it is a repeat, the first one may have run, for example when the caller lost its right in between | As without a key; the same key can run it again |
 | No answer | Nothing | Repeat with the same key |
 
+Each refusal by the check of the key writes one Information line of the category
+`Tasselli.Idempotency` with the operation and the code.
+
+A browser client can ask before it relies on keys: the
+[authentication state](doc:identity-http#read-the-authentication-state) has
+`features.idempotencyKey: true` on a host with the options and a store. It speaks of
+the host: an endpoint without `AcceptTasselliIdempotencyKey` still ignores the header.
+
 A client that shows a form keeps the key until it knows the outcome, and creates
 a new one when the person changes the data.
 
@@ -169,6 +177,21 @@ one that did nothing answers an error, not a redirect to a sign-in page.
 A repeat gets the status, the body and these headers: `Content-Type`,
 `Content-Encoding`, `Content-Language`, `Content-Disposition`, `ETag`,
 `Last-Modified`, `Link` and `Location`. Add your own with `ResponseHeaders`.
+
+A success that is not the final answer, such as a 202 for work that waits on
+something else, can free its key too. The handler calls `Forget`, and a repeat runs it
+again instead of getting the 202 for the rest of `Window`:
+
+```csharp
+http.Features.Get<IIdempotencyFeature>()?.Forget();
+return Results.Accepted();
+```
+
+The handler must then find by itself what the first request did, for example with
+[the id of the keyed request](doc:idempotency-key#what-is-guaranteed). On an endpoint
+with an action confirmation a repeat needs a new ticket. When `Lease` or the request
+timeout ends before the response is written, the client gets 409
+`Idempotency.InProgress` and sends the request again.
 
 Some successful responses are not stored. Tasselli records only that the
 request succeeded, and a repeat answers 409 `Idempotency.ResponseNotRecorded`:

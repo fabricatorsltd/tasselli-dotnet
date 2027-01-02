@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Scoping;
 using Tasselli.Authentication.AspNetCore;
@@ -238,6 +240,75 @@ public sealed class IdempotencyHttpTests
         Assert.Equal(HttpStatusCode.OK, second.Status);
         Assert.False(second.Replayed);
         Assert.Equal(2, product.Runs);
+    }
+
+    // A success that is not the last word runs again, in time or cut by the
+    // end of its lease.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AForgottenKeyRunsAgain(bool late)
+    {
+        await using Product product = await Product.StartAsync();
+        product.Work = _ =>
+        {
+            if (late)
+            {
+                product.Host.Timers.Advance(TimeSpan.FromMinutes(5));
+            }
+            return Task.CompletedTask;
+        };
+        product.Forgets = true;
+        Answer first = await product.Host.SendAsync("/waits");
+        if (late)
+        {
+            Assert.Equal(IdempotencyErrors.InProgress, first.Code);
+            Assert.Equal("5", first.Headers["Retry-After"]);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Accepted, first.Status);
+        }
+        Assert.Empty(await product.Fixture.RowsAsync());
+
+        product.Work = null;
+        product.Forgets = false;
+        Answer second = await product.Host.SendAsync("/waits");
+        Assert.Equal(HttpStatusCode.Accepted, second.Status);
+        Assert.False(second.Replayed);
+        Assert.True((await product.Host.SendAsync("/waits")).Replayed);
+        Assert.Equal(2, product.Runs);
+    }
+
+    // The status alone does not tell a refusal of the key from one of the
+    // endpoint.
+    [Fact]
+    public async Task ARefusalNamesItsCodeInTheLog()
+    {
+        using var log = new Refusals();
+        await using Product product = await Product.StartAsync(
+            options => options.MaximumBodyBytes = 1024,
+            more: services => services.AddSingleton<ILoggerProvider>(log)
+        );
+        await product.Host.SendAsync("/orders");
+        await product.Host.SendAsync("/orders", body: "{\"amount\":2}");
+        await product.Host.SendAsync("/orders", key: "short");
+        await product.Host.SendAsync("/required", key: null);
+        await product.Host.SendAsync("/orders", body: new string(' ', 1025));
+        await product.Host.SendAsync("/open", caller: null);
+        await product.Host.SendAsync("/secret");
+        await product.Host.SendAsync("/secret");
+        Assert.Equal(
+            [
+                "orders.create Idempotency.KeyReused",
+                "orders.create Idempotency.InvalidKey",
+                "orders.required Idempotency.KeyRequired",
+                "orders.create Idempotency.BodyTooLarge",
+                "orders.open Authentication.Unauthorized",
+                "secret Idempotency.ResponseNotRecorded",
+            ],
+            log.Entries
+        );
     }
 
     // Post, redirect, get: the write is done.
@@ -787,6 +858,41 @@ public sealed class IdempotencyHttpTests
 
     private sealed record Order(int Amount);
 
+    // The refusals of the idempotency logger: operation and code.
+    private sealed class Refusals : ILoggerProvider, ILogger
+    {
+        public List<string> Entries { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == "Tasselli.Idempotency" ? this : NullLogger.Instance;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        )
+        {
+            var values = (IReadOnlyList<KeyValuePair<string, object?>>)state!;
+            Entries.Add(
+                string.Join(
+                    ' ',
+                    values
+                        .Where(item => item.Key != "{OriginalFormat}")
+                        .Select(item => item.Value)
+                )
+            );
+        }
+
+        public void Dispose() { }
+    }
+
     // Orders, and responses of every kind.
     private sealed class Product : IAsyncDisposable
     {
@@ -800,12 +906,14 @@ public sealed class IdempotencyHttpTests
         public Func<CancellationToken, Task>? Work { get; set; }
         public int Status { get; set; } = 200;
         public bool Refuses { get; set; }
+        public bool Forgets { get; set; }
         public List<string> Ids { get; } = [];
 
         public static async Task<Product> StartAsync(
             Action<TasselliIdempotencyOptions>? configure = null,
             bool server = false,
-            int databases = 1
+            int databases = 1,
+            Action<IServiceCollection>? more = null
         )
         {
             var product = new Product
@@ -818,7 +926,8 @@ public sealed class IdempotencyHttpTests
             product.Host = await IdempotencyHost.StartAsync(
                 product.Fixture,
                 product.Map,
-                configure
+                configure,
+                more
             );
             return product;
         }
@@ -943,6 +1052,20 @@ public sealed class IdempotencyHttpTests
                 })
                 .RequireAuthorization()
                 .AcceptTasselliIdempotencyKey("redirect");
+            app.MapPost("/waits", async (HttpContext http) =>
+                {
+                    int id = Run();
+                    await (
+                        Work?.Invoke(http.RequestAborted) ?? Task.CompletedTask
+                    );
+                    if (Forgets)
+                    {
+                        http.Features.Get<IIdempotencyFeature>()!.Forget();
+                    }
+                    return Results.Accepted(value: new { id });
+                })
+                .RequireAuthorization()
+                .AcceptTasselliIdempotencyKey("waits");
             app.MapPost("/late/{kind}", async (string kind, HttpContext http) =>
                 {
                     Run();

@@ -115,6 +115,13 @@
   devono avere tutti questa versione prima che uno registri uno di questi store. Un router
   su più database, o un altro indice, rifiuta ancora l'elemento: svuota l'outbox prima di
   aggiungerlo.
+- `IIdempotencyFeature.Forget` libera la `Idempotency-Key` di una richiesta riuscita, come un
+  202 per un lavoro che aspetta altro: una ripetizione esegue di nuovo l'operazione.
+- Ogni rifiuto dell'header `Idempotency-Key` scrive una riga Information con il suo codice
+  nella categoria `Tasselli.Idempotency`.
+- `GET /state` ha `features.idempotencyKey: true` su un host con `AddTasselliIdempotency` e
+  uno store. `features` compare allora anche senza la conferma dell'azione, con
+  `actionConfirmation: false`: un client legge quel membro, non la presenza di `features`.
 - La cancellazione di un soggetto elimina anche i limiti dei tentativi delle sue
   registrazioni di chiavi del dispositivo, approvazioni e risvegli.
 - Breaking: un host che implementa `IAuditChainReader`, per esempio nei suoi test,

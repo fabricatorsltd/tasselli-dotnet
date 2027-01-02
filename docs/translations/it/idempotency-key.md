@@ -111,6 +111,14 @@ header, così un nuovo token non crea un'altra richiesta.
 | Ogni altro stato senza `Idempotency-Replayed` | È la risposta a questa richiesta. Se è una ripetizione, la prima può essere stata eseguita, per esempio quando nel frattempo il chiamante ha perso il suo diritto | Come senza chiave; la stessa chiave può eseguirla di nuovo |
 | Nessuna risposta | Niente | Ripetere con la stessa chiave |
 
+Ogni rifiuto del controllo della chiave scrive una riga Information della categoria
+`Tasselli.Idempotency` con l'operazione e il codice.
+
+Un client browser può chiederlo prima di contare sulle chiavi: lo
+[stato di autenticazione](doc:identity-http#read-the-authentication-state) ha
+`features.idempotencyKey: true` su un host con le opzioni e uno store. Riguarda
+l'host: un endpoint senza `AcceptTasselliIdempotencyKey` ignora comunque l'header.
+
 Un client che mostra un modulo conserva la chiave finché non conosce l'esito, e
 ne crea una nuova quando la persona cambia i dati.
 
@@ -173,6 +181,21 @@ redirect a una pagina di accesso.
 Una ripetizione riceve lo stato, il corpo e questi header: `Content-Type`,
 `Content-Encoding`, `Content-Language`, `Content-Disposition`, `ETag`,
 `Last-Modified`, `Link` e `Location`. Aggiungi i tuoi con `ResponseHeaders`.
+
+Anche un successo che non è la risposta definitiva, come un 202 per un lavoro che
+aspetta altro, può liberare la sua chiave. L'handler chiama `Forget`, e una ripetizione
+lo esegue di nuovo invece di ricevere il 202 per il resto di `Window`:
+
+```csharp
+http.Features.Get<IIdempotencyFeature>()?.Forget();
+return Results.Accepted();
+```
+
+L'handler deve allora trovare da solo che cosa ha fatto la prima richiesta, per
+esempio con [l'id della richiesta con chiave](doc:idempotency-key#what-is-guaranteed).
+Su un endpoint con una conferma dell'azione una ripetizione ha bisogno di un nuovo
+ticket. Quando `Lease` o il timeout della richiesta finisce prima che la risposta sia
+scritta, il client riceve 409 `Idempotency.InProgress` e invia di nuovo la richiesta.
 
 Alcune risposte riuscite non vengono salvate. Tasselli registra solo che la
 richiesta è riuscita, e una ripetizione risponde 409

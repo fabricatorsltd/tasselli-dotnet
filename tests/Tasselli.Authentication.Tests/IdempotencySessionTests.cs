@@ -28,8 +28,33 @@ public sealed partial class SessionHttpTests
     {
         await using var keyed = new KeyedRequests();
         await using var host = new HttpFixture();
-        await host.StartAsync(services: keyed.Add, map: keyed.Map);
+        await StartIdentityAsync(
+            host,
+            Admitted(host),
+            more: keyed.Add,
+            map: keyed.Map
+        );
         Caller caller = await Caller.LoginAsync(host, profile);
+
+        // A client can ask before it relies on a key.
+        using (
+            HttpResponseMessage state = await caller.SendAsync(
+                Identity + "/state"
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.OK, state.StatusCode);
+            using var document = System.Text.Json.JsonDocument.Parse(
+                await state.Content.ReadAsStringAsync()
+            );
+            Assert.Equal(
+                """{"actionConfirmation":false,"idempotencyKey":true}""",
+                document
+                    .RootElement.GetProperty("value")
+                    .GetProperty("features")
+                    .GetRawText()
+            );
+        }
 
         Assert.Equal((1, false), await keyed.SendAsync(caller));
         Assert.Equal((1, true), await keyed.SendAsync(caller));

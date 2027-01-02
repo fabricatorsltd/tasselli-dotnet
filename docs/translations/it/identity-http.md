@@ -1849,6 +1849,9 @@ Compare `features`, `{ "actionConfirmation": true }`, quando
 pipeline; altrimenti è omesso: un client che invia una scrittura prima che la persona
 confermi lo controlla prima (vedi
 [proteggi i client confermabili](doc:action-confirmation#guard-confirmable-clients)).
+Compare anche, con `"idempotencyKey": true`, quando sono registrati `AddTasselliIdempotency`
+e uno store; `actionConfirmation` è allora false su un host senza la conferma (vedi
+[che cosa invia il client](doc:idempotency-key#what-the-client-sends)).
 
 `accountChange`, `{ "mode": "freshFactor", "removalLevel": "matchRemoved",
 "maximumAgeSeconds": 300 }`, compare solo quando la modalità di modifica

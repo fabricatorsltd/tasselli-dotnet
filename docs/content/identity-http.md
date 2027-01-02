@@ -1734,6 +1734,9 @@ native client, so enrolling one here cannot succeed; it names no client, device 
 `AddTasselliActionConfirmation` is registered and `UseTasselliActionConfirmation` is in the
 pipeline, and is omitted otherwise: a client that sends a write before the person confirms
 checks it first (see [guard confirmable clients](doc:action-confirmation#guard-confirmable-clients)).
+It also appears, with `"idempotencyKey": true`, when `AddTasselliIdempotency` and a store are
+registered; `actionConfirmation` is then false on a host without the confirmation (see
+[what the client sends](doc:idempotency-key#what-the-client-sends)).
 
 `access`, `{ "zone": { "id", "displayName" } or null, "reason": null }`,
 appears when `AddTasselliAccess` is registered: the host zone the request address is inside, and

@@ -86,4 +86,7 @@ public interface IIdempotencyFeature
 
     /// <summary>64 lowercase hex characters that name the tenant, the caller, the operation and the key together. Save it with your change under a unique index: a repeat after a crash then finds the change instead of making it twice.</summary>
     string Id { get; }
+
+    /// <summary>Forgets the key when this request ends, whatever its status: a repeat runs the operation again instead of getting this response. For a success that is not the final answer, such as a 202 for work that waits on something else. The handler must then find by itself what the first request did, for example by Id.</summary>
+    void Forget() => throw new NotSupportedException();
 }

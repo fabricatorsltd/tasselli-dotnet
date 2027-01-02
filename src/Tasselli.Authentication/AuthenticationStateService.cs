@@ -64,7 +64,12 @@ public sealed record AuthenticationAccountChangeStateV2(
 public sealed record AuthenticationActorStateV2(Guid UserId);
 
 /// <summary>Host capabilities a client checks before it relies on them. ActionConfirmation is true when AddTasselliActionConfirmation is registered and UseTasselliActionConfirmation is in the pipeline, so a confirmable write may be sent before the person confirms.</summary>
-public sealed record AuthenticationFeaturesStateV2(bool ActionConfirmation);
+public sealed record AuthenticationFeaturesStateV2(bool ActionConfirmation)
+{
+    /// <summary>Written only when true: AddTasselliIdempotency and a store are registered, so the endpoints marked with AcceptTasselliIdempotencyKey honour the Idempotency-Key header. An endpoint without the mark ignores it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IdempotencyKey { get; init; }
+}
 
 /// <summary>The access policy as the signed-in person may see it. Zone is the host zone the request address is inside, or null outside every zone, for an unknown address and when the gate cannot be trusted. Reason is null unless the state is read with a tenant and the policy refuses this session's entry to it: outsideZone, unknownAddress, rule or country. No network, rule detail or other tenant's zone is ever present.</summary>
 public sealed record AuthenticationAccessStateV2(

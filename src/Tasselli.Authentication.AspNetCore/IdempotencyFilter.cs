@@ -109,7 +109,8 @@ internal static class IdempotencyFilter
                         IdempotencyErrors.KeyRequired,
                         "This request needs an Idempotency-Key header."
                     ),
-                    StatusCodes.Status400BadRequest
+                    StatusCodes.Status400BadRequest,
+                    metadata.Operation
                 )
                 : await next(context);
         }
@@ -125,7 +126,8 @@ internal static class IdempotencyFilter
                     IdempotencyErrors.InvalidKey,
                     "Send one Idempotency-Key of 16 to 128 characters from A-Z, a-z, 0-9, '_' and '-'."
                 ),
-                StatusCodes.Status400BadRequest
+                StatusCodes.Status400BadRequest,
+                metadata.Operation
             );
         }
         IServiceProvider services = http.RequestServices;
@@ -145,7 +147,8 @@ internal static class IdempotencyFilter
                         "Authentication.Unauthorized",
                         "An Idempotency-Key needs an authenticated caller."
                     ),
-                    StatusCodes.Status401Unauthorized
+                    StatusCodes.Status401Unauthorized,
+                    metadata.Operation
                 );
         }
         string? tenant = services.GetService<ITenantScope>()?.Current;
@@ -201,33 +204,33 @@ internal static class IdempotencyFilter
                     IdempotencyErrors.Unavailable,
                     "The request was not run; repeat it with the same key."
                 ),
-                StatusCodes.Status503ServiceUnavailable
+                StatusCodes.Status503ServiceUnavailable,
+                metadata.Operation
             );
         }
         switch (claim.Outcome)
         {
             case IdempotencyOutcome.Claimed:
                 http.Features.Set<IIdempotencyFeature>(
-                    new IdempotencyFeature(metadata.Operation, request.KeyHash)
+                    new IdempotencyFeature(
+                        metadata.Operation,
+                        request.KeyHash,
+                        recorder
+                    )
                 );
                 object? result = await next(context);
                 recorder.Returned = true;
                 return result;
             case IdempotencyOutcome.InProgress:
-                return new IdempotencyDenial(
-                    Error.Conflict(
-                        IdempotencyErrors.InProgress,
-                        "The first request with this key is running; repeat it later with the same key."
-                    ),
-                    StatusCodes.Status409Conflict
-                );
+                return InProgress(metadata);
             case IdempotencyOutcome.Mismatch:
                 return new IdempotencyDenial(
                     Error.Failure(
                         IdempotencyErrors.KeyReused,
                         "The key belongs to another request; send this one with a new key."
                     ),
-                    StatusCodes.Status422UnprocessableEntity
+                    StatusCodes.Status422UnprocessableEntity,
+                    metadata.Operation
                 );
             default:
                 // The operation does not run, so nobody else spends the ticket
@@ -242,7 +245,7 @@ internal static class IdempotencyFilter
                 }
                 return IdempotencyResponse.Read(claim.Response) is { } recorded
                     ? recorded
-                    : NotRecorded();
+                    : NotRecorded(metadata);
         }
     }
 
@@ -269,13 +272,28 @@ internal static class IdempotencyFilter
         hash.AppendData(bytes);
     }
 
-    internal static IdempotencyDenial NotRecorded() =>
+    internal static IdempotencyDenial InProgress(
+        IdempotencyMetadata metadata
+    ) =>
+        new(
+            Error.Conflict(
+                IdempotencyErrors.InProgress,
+                "The first request with this key is running; repeat it later with the same key."
+            ),
+            StatusCodes.Status409Conflict,
+            metadata.Operation
+        );
+
+    internal static IdempotencyDenial NotRecorded(
+        IdempotencyMetadata metadata
+    ) =>
         new(
             Error.Conflict(
                 IdempotencyErrors.ResponseNotRecorded,
                 "The request with this key succeeded, and its response was not recorded."
             ),
-            StatusCodes.Status409Conflict
+            StatusCodes.Status409Conflict,
+            metadata.Operation
         );
 
     // What makes two requests the same one. The path is not part of the key:
@@ -315,18 +333,26 @@ internal static class IdempotencyFilter
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
-    private sealed record IdempotencyFeature(string Operation, string Id)
-        : IIdempotencyFeature
+    private sealed record IdempotencyFeature(
+        string Operation,
+        string Id,
+        IdempotencyRecorder Recorder
+    ) : IIdempotencyFeature
     {
+        public void Forget() => Recorder.Forgotten = true;
+
         public override string ToString() => "[idempotency feature]";
     }
 }
 
 // A refusal of the filter, in the envelope and never cached. The two that a
-// repeat can change ask to wait.
-internal sealed class IdempotencyDenial(Error error, int status)
-    : IResult,
-        IStatusCodeHttpResult
+// repeat can change ask to wait. Its code goes to the log: the status alone
+// does not tell a reused key from another refusal of the endpoint.
+internal sealed class IdempotencyDenial(
+    Error error,
+    int status,
+    string operation
+) : IResult, IStatusCodeHttpResult
 {
     private const string RetrySeconds = "5";
 
@@ -342,6 +368,17 @@ internal sealed class IdempotencyDenial(Error error, int status)
         )
         {
             httpContext.Response.Headers.RetryAfter = RetrySeconds;
+        }
+        ILogger logger = httpContext
+            .RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger(IdempotencyFilter.LoggerName);
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+                "Operation {Operation} was refused with {ErrorCode}.",
+                operation,
+                error.Code
+            );
         }
         return TasselliDenials.WriteAsync(httpContext, error, status);
     }

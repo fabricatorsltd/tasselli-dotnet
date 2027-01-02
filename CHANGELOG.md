@@ -106,6 +106,13 @@
   version on each of them before one registers such a store. A router over several
   databases, or another index, still refuses the item, so drain the outbox before you
   add one.
+- `IIdempotencyFeature.Forget` frees the `Idempotency-Key` of a request that succeeds, such
+  as a 202 for work that waits on something else: a repeat runs the operation again.
+- Each refusal of the `Idempotency-Key` header writes an Information line with its code in
+  the category `Tasselli.Idempotency`.
+- `GET /state` has `features.idempotencyKey: true` on a host with `AddTasselliIdempotency`
+  and a store. `features` then appears also without the action confirmation, with
+  `actionConfirmation: false`: a client reads that member, not the presence of `features`.
 - The erasure of a subject also deletes the attempt limits of its device key enrollments,
   approvals and wake-ups.
 - Breaking: a host that implements `IAuditChainReader`, such as in its tests, must add

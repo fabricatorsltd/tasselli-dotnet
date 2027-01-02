@@ -361,20 +361,25 @@ public static partial class IdentityEndpoints
             _ => null,
         };
 
-    // The capability a confirmable client checks: only with the services
+    // The capabilities a client checks. Action confirmation needs its services
     // registered and the guard middleware in the pipeline.
     private static AuthenticationStateV2 WithFeatures(
         HttpContext http,
         AuthenticationStateV2 state
-    ) =>
-        http.RequestServices.GetService<ActionConfirmationRegistration>()
-            is not null
-        && http.RequestServices.GetRequiredService<ActionConfirmationState>().PipelineReady
+    )
+    {
+        bool confirmation =
+            http.RequestServices.GetService<ActionConfirmationRegistration>()
+                is not null
+            && http.RequestServices.GetRequiredService<ActionConfirmationState>().PipelineReady;
+        bool keys = TasselliIdempotency.IsRegistered(http.RequestServices);
+        return confirmation || keys
             ? state with
             {
-                Features = new(true),
+                Features = new(confirmation) { IdempotencyKey = keys },
             }
             : state;
+    }
 
     private static IResult ActionUnavailable(HttpContext http, Error error) =>
         Results.Json(
