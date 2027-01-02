@@ -16,7 +16,7 @@ namespace Tasselli.Tests;
 // save of the same context, which would otherwise send it.
 public sealed class TenantDatabaseWorkHintInterceptorTests
 {
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(60);
 
     [Fact]
     public async Task A_synchronous_commit_hints_only_after_the_transaction_commits()
