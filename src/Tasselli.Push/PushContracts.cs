@@ -25,7 +25,7 @@ public enum PushKind
     /// <summary>A call push on Apple. The app needs AllowCallPush. The web has none.</summary>
     Call,
 
-    /// <summary>Wakes the app and shows nothing: no alert, sound or badge in the payload. It can arrive late or never. The web has none.</summary>
+    /// <summary>Wakes the app and shows nothing: no alert, sound or badge in the payload. It can arrive late or never, and Apple does not keep it for a phone that is off. The web has none.</summary>
     Background,
 }
 

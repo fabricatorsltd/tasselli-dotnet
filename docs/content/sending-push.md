@@ -164,7 +164,8 @@ the send throws. For Apple put only `content-available` in `aps`, with your own 
 
 It may arrive late or never. Apple asks for two or three an hour at most, keeps only the
 newest one that waits and does not wake an app that was closed by force. Google holds it back
-while the phone sleeps.
+while the phone sleeps. For Apple it is sent with an expiration of 0, so a phone that is off
+never gets it: otherwise it could take the place of an alert that waits for the phone.
 
 ## Push to a browser
 

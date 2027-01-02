@@ -98,8 +98,13 @@ internal sealed class ApplePushChannel(
         request.Headers.Add("apns-priority", isBackground ? "5" : "10");
         request.Headers.Add(
             "apns-expiration",
-            push.ExpiresAt.ToUnixTimeSeconds()
-                .ToString(CultureInfo.InvariantCulture)
+            // Apple keeps one push per app for a phone that is off: one that shows
+            // nothing is not kept, so that it never takes the place of an alert.
+            isBackground
+                ? "0"
+                : push
+                    .ExpiresAt.ToUnixTimeSeconds()
+                    .ToString(CultureInfo.InvariantCulture)
         );
         if (push.CollapseId is { } collapse)
         {

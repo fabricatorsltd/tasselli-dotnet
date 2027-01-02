@@ -935,6 +935,9 @@ for all its types. When an old request must not arrive, lower it for all, or
 [withdraw](doc:notifications#withdraw-notifications) the notification once the request has
 ended.
 
+Take `PushUrgent` off the last type that has it only when no such push waits: those left are not
+sent.
+
 A sender of your own reads `InboxPush.Urgent`. The limits of a handle count urgent pushes too.
 
 ### Take a push off the devices
@@ -970,9 +973,8 @@ push (6 attempts) and ends after a day. What the phone does with it is not:
 
 So let the app compare what is in the notification centre with the inbox each time it opens.
 
-One more limit comes from Apple: for an iPhone that is off it keeps one push per app, in most
-cases the latest. A removal sent meanwhile can take the place of another push that waited. That
-notification is still in the inbox.
+An iPhone that is off or offline does not get the removal later. Apple keeps one push per app
+for it, and a removal could take the place of one that the person has not seen yet.
 
 - A push can be taken off for `PushRemovalWindow` after it was sent, 7 days unless you say
   otherwise. For that time its row in `notification_pushes` keeps who the person is (authority

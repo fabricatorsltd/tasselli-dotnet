@@ -5156,7 +5156,7 @@
   "The push is not sent from this instant on; once it is sent, it is not taken off the device from this instant on.",
   "The notification was withdrawn or removed while the push was being sent: once sent, it is taken off the device.",
   "The authority of the subject, which the send passes to the device port (the key is a hash); cleared when the push ends, or when it can no longer be taken off the device.",
-  "Wakes the app and shows nothing: no alert, sound or badge in the payload. It can arrive late or never. The web has none.",
+  "Wakes the app and shows nothing: no alert, sound or badge in the payload. It can arrive late or never, and Apple does not keep it for a phone that is off. The web has none.",
   "What the push is for. On Google every push is a data message: Background has normal priority, the others high.",
   "Content answered null, or the target changed to another platform during the send.",
   "Builds the content once the phone is known, or answers null to send nothing to it.",

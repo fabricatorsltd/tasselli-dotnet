@@ -112,12 +112,7 @@ public sealed class PushNotificationTests
         Assert.Equal("background", sent.Headers["apns-push-type"]);
         Assert.Equal("5", sent.Headers["apns-priority"]);
         Assert.Equal(Id.ToString("N"), sent.Headers["apns-collapse-id"]);
-        Assert.Equal(
-            host.Clock.Now.AddDays(1)
-                .ToUnixTimeSeconds()
-                .ToString(CultureInfo.InvariantCulture),
-            sent.Headers["apns-expiration"]
-        );
+        Assert.Equal("0", sent.Headers["apns-expiration"]);
     }
 
     [Fact]

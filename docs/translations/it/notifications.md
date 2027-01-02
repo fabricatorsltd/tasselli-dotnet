@@ -992,6 +992,9 @@ Urgente non vuol dire più breve: il tipo non ha un'età sua. `PushMaxAge` è un
 tutti i suoi tipi. Se una richiesta vecchia non deve arrivare, abbassala per tutti, oppure
 [ritira](doc:notifications#withdraw-notifications) la notifica quando la richiesta è finita.
 
+Togli `PushUrgent` dall'ultimo tipo che lo ha solo quando nessuna push urgente aspetta: quelle
+rimaste non partono.
+
 Un tuo sender legge `InboxPush.Urgent`. I limiti di un handle contano anche le push urgenti.
 
 ### Togliere una push dai dispositivi
@@ -1027,9 +1030,8 @@ ritentata come una push (6 tentativi) e finisce dopo un giorno. Cosa ne fa il te
 
 Fai quindi confrontare all'app il centro notifiche con l'inbox ogni volta che si apre.
 
-Un altro limite viene da Apple: per un iPhone spento tiene una sola push per app, di solito
-l'ultima. Una rimozione mandata nel frattempo può prendere il posto di un'altra push che
-aspettava. Quella notifica è comunque nell'inbox.
+Un iPhone spento o senza rete non riceve la rimozione più tardi. Apple tiene per lui una sola
+push per app, e una rimozione potrebbe prendere il posto di una che la persona non ha ancora visto.
 
 - Una push si può togliere per `PushRemovalWindow` dopo l'invio, 7 giorni se non dici altro. Per
   quel tempo la sua riga in `notification_pushes` tiene chi è la persona (autorità e id utente),

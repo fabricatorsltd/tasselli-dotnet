@@ -84,6 +84,7 @@ public sealed class ApplePushTests
         Assert.Equal("background", push.Headers["apns-push-type"]);
         Assert.Equal(PushHost.BundleId, push.Headers["apns-topic"]);
         Assert.Equal("5", push.Headers["apns-priority"]);
+        Assert.Equal("0", push.Headers["apns-expiration"]);
     }
 
     [Fact]

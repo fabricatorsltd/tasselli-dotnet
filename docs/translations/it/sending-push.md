@@ -168,7 +168,8 @@ accanto:
 
 Può arrivare tardi o mai. Apple chiede di mandarne al massimo due o tre all'ora, tiene solo la
 più recente tra quelle in attesa e non sveglia un'app chiusa a forza. Google la trattiene mentre il
-telefono dorme.
+telefono dorme. Ad Apple viene mandata con scadenza 0, quindi un telefono spento non la riceve
+mai: altrimenti potrebbe prendere il posto di un avviso che aspetta quel telefono.
 
 ## Mandare una push a un browser
 
