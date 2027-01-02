@@ -965,8 +965,8 @@ do the rest**: it gets a silent push with the key `remove` and clears the notifi
 the code. An app that does not know the key may show an empty notification, so update the
 app first, or set `PushRemovalWindow` to zero, which turns this off.
 
-**It is not guaranteed.** Our side is: the request is stored in the database, so a stop
-does not lose it. A removal is tried again like a push (6 attempts) and ends after a day.
+**It is not guaranteed.** Our side is: the request is stored in the database, with the
+withdrawal or before `RemoveAsync` returns, so a stop does not lose it. A removal is tried again like a push (6 attempts) and ends after a day.
 What the phone does with it is not:
 
 | Device | What can keep the notification there |
@@ -997,7 +997,8 @@ for it, and a removal could take the place of one that the person has not seen y
   removal again.
 - When a process stops between a send and its mark, nobody knows whether the push arrived.
   It counts as one that may have: when its notification is withdrawn or removed, it is
-  taken off too, once the `Lease` of that send has ended.
+  taken off too, once the `Lease` of that send has ended, or at its next try when the
+  provider asked to wait.
 - A push that timed out counts as not sent. If it arrived all the same, it stays.
 
 ### Mail templates

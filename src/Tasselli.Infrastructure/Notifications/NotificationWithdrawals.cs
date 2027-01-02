@@ -7,8 +7,8 @@ namespace Tasselli.Infrastructure.Notifications;
 // What the dispatcher does for a withdrawn notification, once its withdrawal
 // is committed: the fan-out of its mail stops, and the mail that waits in the
 // outbox is taken back. The row of the notice to the inboxes then asks for the
-// removal of the pushes that were sent. The inbox, the digest and the push leave it out by
-// themselves, since it expired.
+// removal of the pushes that were sent. The inbox, the digest and the push
+// leave it out by themselves, since it expired.
 internal sealed partial class NotificationDispatcher
 {
     // How long the purge leaves a withdrawn notification after its last

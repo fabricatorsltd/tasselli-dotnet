@@ -1021,9 +1021,9 @@ telefono](doc:sending-push#take-a-notification-off-the-phone). Un'app che non co
 chiave potrebbe mostrare una notifica vuota: aggiorna prima l'app, oppure metti
 `PushRemovalWindow` a zero, che spegne tutto questo.
 
-**Non è garantito.** La nostra parte lo è: la richiesta è salvata nel database, quindi un
-arresto non la perde. Una rimozione viene ritentata come una push (6 tentativi) e finisce
-dopo un giorno. Cosa ne fa il telefono no:
+**Non è garantito.** La nostra parte lo è: la richiesta è salvata nel database, insieme al
+ritiro o prima che `RemoveAsync` ritorni, quindi un arresto non la perde. Una rimozione
+viene ritentata come una push (6 tentativi) e finisce dopo un giorno. Cosa ne fa il telefono no:
 
 | Dispositivo | Cosa può lasciare lì la notifica |
 | --- | --- |
@@ -1053,7 +1053,8 @@ push per app, e una rimozione potrebbe prendere il posto di una che la persona n
   chiede di nuovo la rimozione.
 - Se un processo si ferma tra un invio e il suo segno, nessuno sa se la push è arrivata.
   Conta come una che può essere arrivata: se la sua notifica viene ritirata o rimossa,
-  viene tolta anche lei, quando il `Lease` di quell'invio è finito.
+  viene tolta anche lei, quando il `Lease` di quell'invio è finito, o al tentativo
+  successivo se il provider ha chiesto di aspettare.
 - Una push finita in timeout conta come non mandata. Se è arrivata lo stesso, resta lì.
 
 ### Template di posta
