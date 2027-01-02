@@ -243,7 +243,9 @@ code can replace it when the host opts in with
 `MfaPolicy.AllowRecoveryFactorReplacement` from an `IIdentityPolicyProvider`.
 It applies only while `AllowRecoverySessions` is also true. In such a session the
 [authentication state](doc:identity-http#read-the-authentication-state) has
-`mfa.recoveryReplacement: true`, so a client can offer the replacement.
+`mfa.recoveryReplacement: true`, so a client can offer the replacement. It says what the
+policy allows, not that the sign-in is recent enough: after `StepUpMaximumAge` the change
+is refused, and the person signs in again.
 
 `TasselliAuthenticationPolicy` then gives an actor at Recovery assurance
 `EnrollFactor` and `RemoveFactor` with a required assurance of Recovery. The

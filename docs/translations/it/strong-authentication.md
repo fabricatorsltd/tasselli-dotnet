@@ -272,7 +272,9 @@ oppure per soggetto con `MfaPolicy.AllowRecoveryFactorReplacement` da un
 `IIdentityPolicyProvider`. Vale solo finché anche `AllowRecoverySessions` è
 true. In una sessione così lo
 [stato di autenticazione](doc:identity-http#read-the-authentication-state) ha
-`mfa.recoveryReplacement: true`, e un client può proporre la sostituzione.
+`mfa.recoveryReplacement: true`, e un client può proporre la sostituzione. Dice cosa
+consente la policy, non che l'accesso sia abbastanza recente: dopo `StepUpMaximumAge` la
+modifica viene rifiutata e la persona deve accedere di nuovo.
 
 `TasselliAuthenticationPolicy` assegna allora a un attore con livello Recovery
 `EnrollFactor` e `RemoveFactor` con livello richiesto Recovery. Il servizio

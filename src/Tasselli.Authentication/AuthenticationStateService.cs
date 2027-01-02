@@ -143,7 +143,7 @@ public sealed record AuthenticationMfaStateV2(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FactorElsewhere { get; init; }
 
-    /// <summary>Written only when true: this is a Recovery session, and the policy of the subject lets it enroll a factor in place of a lost one (MfaPolicy.AllowRecoveryFactorReplacement).</summary>
+    /// <summary>Written only when true: this is a Recovery session, and the policy of the subject lets it enroll a factor in place of a lost one (MfaPolicy.AllowRecoveryFactorReplacement). It is the policy alone: the sign-in must also be younger than StepUpMaximumAge.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RecoveryReplacement { get; init; }
 }
@@ -360,7 +360,8 @@ public sealed class AuthenticationStateService(
                 ),
                 FactorElsewhere = factorElsewhere,
                 RecoveryReplacement =
-                    login.Assurance == AuthenticationAssurance.Recovery
+                    state.Actor is null
+                    && login.Assurance == AuthenticationAssurance.Recovery
                     && mfa.AllowRecoverySessions
                     && mfa.AllowRecoveryFactorReplacement,
             },

@@ -5164,5 +5164,5 @@
   "A push of this type waits for the person now and is worthless soon, such as a request to approve a sign-in: it asks to pass a Focus, and it does not wait behind the ordinary ones. Not for news. The person can turn that off on the phone.",
   "The type is PushUrgent: the push asks to pass a Focus.",
   "Pending, of a type that is PushUrgent: claimed apart from the others.",
-  "Written only when true: this is a Recovery session, and the policy of the subject lets it enroll a factor in place of a lost one (MfaPolicy.AllowRecoveryFactorReplacement)."
+  "Written only when true: this is a Recovery session, and the policy of the subject lets it enroll a factor in place of a lost one (MfaPolicy.AllowRecoveryFactorReplacement). It is the policy alone: the sign-in must also be younger than StepUpMaximumAge."
 ]
