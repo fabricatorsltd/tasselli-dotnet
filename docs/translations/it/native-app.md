@@ -2051,6 +2051,8 @@ la posizione.
   sullo schermo. Un elenco vuoto è `{"requests": []}`.
 - Chiama `open` solo quando la persona tocca una richiesta: la prima sessione che la apre
   è l'unica che può rispondere. Non aprirne mai una da solo, nemmeno se è l'unica.
+  Il tocco sulla notifica vale come quel tocco quando aspetta una sola richiesta; se sono
+  di più, mostra l'elenco.
 - Una richiesta finita tra le due chiamate risponde 400 `Authentication.InvalidProof`: di'
   che è terminata.
 - Chiedi il numero come dopo una scansione. È ciò che impedisce a una persona di

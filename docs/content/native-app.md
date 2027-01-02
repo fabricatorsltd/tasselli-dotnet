@@ -2000,6 +2000,8 @@ action or the location.
   on screen. An empty list is `{"requests": []}`.
 - Call `open` only when the person taps a request: the first session that opens it is
   the only one that can answer it. Never open one by yourself, even when it is alone.
+  A tap on the notification counts as that tap when exactly one request waits; with
+  more than one, show the list.
 - A request that ended between the two calls answers 400 `Authentication.InvalidProof`:
   say that it has ended.
 - Ask for the number as after a scan. It is what stops a person from approving a
