@@ -959,7 +959,11 @@ await outbox.EnqueueAndSaveAsync(item, ct);
 Every new item records the index of the database it was written to, and the
 dispatcher refuses a payload whose recorded index differs from the database it
 read the row in (`PayloadUnreadable`). A payload copied between databases is never
-sent, and no reference is resolved in the wrong one.
+sent, and no reference is resolved in the wrong one. On a host with one database, no
+index and index 0 are the same: a mail queued before you register
+`AddTasselliSingleTenantDatabase`, or a store that registers it, is still sent. Update
+every host that shares the outbox before one of them does. Drain the outbox before you
+add a router over several databases.
 
 ### Mail meter
 

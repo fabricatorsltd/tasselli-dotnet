@@ -108,6 +108,13 @@
 - `GET /state` ha `mfa.recoveryReplacement: true` in una sessione di recupero che può
   sostituire un fattore perso (`AllowRecoveryFactorReplacement`), così un client può
   proporlo. In ogni altra sessione il membro non c'è.
+- Una mail messa in coda prima che un host registri `AddTasselliSingleTenantDatabase`, cosa
+  che `AddTasselliIdempotencyStore` e altri store fanno da soli, viene ancora inviata:
+  l'outbox considera lo stesso database un contenuto senza indice e uno con indice 0. Prima
+  l'elemento finiva `Failed` con `PayloadUnreadable`. Gli host che condividono un outbox
+  devono avere tutti questa versione prima che uno registri uno di questi store. Un router
+  su più database, o un altro indice, rifiuta ancora l'elemento: svuota l'outbox prima di
+  aggiungerlo.
 - La cancellazione di un soggetto elimina anche i limiti dei tentativi delle sue
   registrazioni di chiavi del dispositivo, approvazioni e risvegli.
 - Breaking: un host che implementa `IAuditChainReader`, per esempio nei suoi test,

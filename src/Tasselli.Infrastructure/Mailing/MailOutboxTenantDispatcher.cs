@@ -151,6 +151,7 @@ internal sealed class MailOutboxTenantDispatcher : BackgroundService
                     cancellationToken
                 ),
             database.Index,
+            _router is ISingleTenantDatabaseRouter,
             _scopes,
             _options,
             _previewOptions,

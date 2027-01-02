@@ -23,6 +23,7 @@ namespace Tasselli.Infrastructure.Mailing;
 internal sealed class MailOutboxWorker(
     Func<CancellationToken, ValueTask<DbContext>> open,
     short? databaseIndex,
+    bool oneDatabase,
     IServiceScopeFactory scopes,
     IOptions<MailOutboxOptions> options,
     IOptions<MailPreviewOptions> previewOptions,
@@ -707,6 +708,15 @@ internal sealed class MailOutboxWorker(
         return rows.Length == settings.BatchSize;
     }
 
+    // A host with one database writes no index without a router and 0 with the
+    // built-in one, which features such as the idempotency store register. Both
+    // name the same database, so a mail queued before the change is still sent,
+    // and hosts that share the outbox need not have the same features.
+    private bool IsOwn(short? written) =>
+        oneDatabase
+            ? (written ?? 0) == (DatabaseIndex ?? 0)
+            : written == DatabaseIndex;
+
     private async Task ProcessAsync(
         MailOutboxRecord row,
         MailOutboxOptions settings,
@@ -792,7 +802,7 @@ internal sealed class MailOutboxWorker(
                 row.FromAddress,
                 row.Sender
             );
-            if (model.Versioned && model.Database != DatabaseIndex)
+            if (model.Versioned && !IsOwn(model.Database))
             {
                 throw new CryptographicException(
                     "The outbox payload was written to another database."

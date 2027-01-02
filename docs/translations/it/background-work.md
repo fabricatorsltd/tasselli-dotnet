@@ -1014,7 +1014,11 @@ await outbox.EnqueueAndSaveAsync(item, ct);
 Ogni nuovo elemento registra l'indice del database in cui è stato scritto, e il
 dispatcher rifiuta un payload il cui indice registrato è diverso dal database in
 cui ha letto la riga (`PayloadUnreadable`). Un payload copiato tra database non
-viene mai inviato, e nessun riferimento viene risolto nel database sbagliato.
+viene mai inviato, e nessun riferimento viene risolto nel database sbagliato. Su un
+host con un solo database, nessun indice e indice 0 sono la stessa cosa: una mail messa
+in coda prima di registrare `AddTasselliSingleTenantDatabase`, o uno store che lo
+registra, viene ancora inviata. Aggiorna tutti gli host che condividono l'outbox prima
+che uno di loro lo faccia. Svuota l'outbox prima di aggiungere un router su più database.
 
 ### Meter della posta
 

@@ -99,6 +99,13 @@
 - `GET /state` has `mfa.recoveryReplacement: true` in a recovery session that may replace a
   lost factor (`AllowRecoveryFactorReplacement`), so a client can offer it. It is left out
   in every other session.
+- A mail queued before a host registers `AddTasselliSingleTenantDatabase`, which
+  `AddTasselliIdempotencyStore` and other stores do for it, is still sent: the outbox takes
+  a payload without a database index and one with index 0 for the same database. Before,
+  the item ended `Failed` with `PayloadUnreadable`. Hosts that share one outbox need this
+  version on each of them before one registers such a store. A router over several
+  databases, or another index, still refuses the item, so drain the outbox before you
+  add one.
 - The erasure of a subject also deletes the attempt limits of its device key enrollments,
   approvals and wake-ups.
 - Breaking: a host that implements `IAuditChainReader`, such as in its tests, must add

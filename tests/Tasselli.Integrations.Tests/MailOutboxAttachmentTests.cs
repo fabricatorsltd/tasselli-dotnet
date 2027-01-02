@@ -189,6 +189,94 @@ public sealed class MailOutboxAttachmentTests
         Assert.Equal("PayloadUnreadable", row.LastError);
     }
 
+    [Theory]
+    [InlineData(null, 0, true, false)]
+    [InlineData(0, null, true, false)]
+    [InlineData(null, 3, false, false)]
+    [InlineData(3, null, false, false)]
+    [InlineData(null, 0, true, true)]
+    [InlineData(null, 3, false, true)]
+    public async Task AMailOutlivesTheRouterOfOneDatabaseWithIndexZero(
+        int? writer,
+        int? reader,
+        bool sent,
+        bool tenant
+    )
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider writing = fixture.Services(
+            transport,
+            extra: services => OneDatabase(services, writer)
+        );
+        await using ServiceProvider reading = fixture.Services(
+            transport,
+            extra: services => OneDatabase(services, reader)
+        );
+        MailEnqueueResult queued = await writing
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        if (tenant)
+        {
+            await TenantPassAsync(reading);
+        }
+        else
+        {
+            Assert.Equal(1, await Dispatcher(reading).DispatchOnceAsync());
+        }
+        Assert.Equal(sent ? 1 : 0, transport.Sent.Count);
+        Assert.Equal(
+            sent ? MailOutboxState.Accepted : MailOutboxState.Failed,
+            (await RowAsync(fixture, queued.ItemId)).State
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMailWithoutAnIndexIsRefusedBesideTenantDatabases(
+        bool tenant
+    )
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider writing = fixture.Services(transport);
+        await using ServiceProvider reading = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddSingleton<ITenantDatabaseRouter>(
+                    new FakeTenantRouter(0)
+                    {
+                        IndexOf = _ => new(0),
+                        Open = (_, _, _) =>
+                            ValueTask.FromResult<DbContext>(
+                                fixture.CreateDbContext()
+                            ),
+                    }
+                )
+        );
+        MailEnqueueResult queued = await writing
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        if (tenant)
+        {
+            await TenantPassAsync(reading);
+        }
+        else
+        {
+            await Dispatcher(reading).DispatchOnceAsync();
+        }
+        Assert.Empty(transport.Sent);
+        Assert.Equal(
+            "PayloadUnreadable",
+            (await RowAsync(fixture, queued.ItemId)).LastError
+        );
+    }
+
     [Fact]
     public async Task TheWriterRefusesAnItemWhenTheRouterKnowsNoIndex()
     {
@@ -1056,6 +1144,31 @@ public sealed class MailOutboxAttachmentTests
             .Set<MailOutboxRecord>()
             .AsNoTracking()
             .SingleAsync(row => row.Id == id);
+    }
+
+    // One pass of the dispatcher of tenant databases over the account database.
+    private static async Task TenantPassAsync(ServiceProvider provider)
+    {
+        using MailOutboxTenantDispatcher dispatcher =
+            ActivatorUtilities.CreateInstance<MailOutboxTenantDispatcher>(
+                provider
+            );
+        await dispatcher.PassAsync(
+            provider
+                .GetRequiredService<ITenantDatabaseRouter>()
+                .AccountDatabase,
+            CancellationToken.None
+        );
+    }
+
+    private static void OneDatabase(IServiceCollection services, int? index)
+    {
+        if (index is { } value)
+        {
+            services.AddTasselliSingleTenantDatabase<MailOutboxContext>(
+                (short)value
+            );
+        }
     }
 
     private static MailOutboxDispatcher<MailOutboxContext> Dispatcher(

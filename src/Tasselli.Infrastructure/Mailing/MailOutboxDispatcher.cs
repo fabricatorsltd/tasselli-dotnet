@@ -38,6 +38,7 @@ public sealed class MailOutboxDispatcher<TContext>(
         async cancellationToken =>
             await factory.CreateDbContextAsync(cancellationToken),
         router?.AccountDatabase.Index,
+        router is null or ISingleTenantDatabaseRouter,
         scopes,
         options,
         previewOptions,
