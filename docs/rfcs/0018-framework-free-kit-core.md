@@ -1,6 +1,6 @@
 # RFC 0018: A framework-free core for the Kit
 
-- Status: Proposed
+- Status: Accepted
 - Target version: Not scheduled
 - Created: 2026-12-22
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/49
@@ -393,6 +393,10 @@ If nothing changes, Tasselli stays a complete solution only for SvelteKit.
   <https://hono.dev>.
 
 ## Unresolved questions
+
+Accepted on 2027-01-02 with the recommendation of each question below. The code was already on
+the main branch of the Kit by then. Where it differs from this text, `docs/spec-deltas.md` of
+the Kit says how and why.
 
 1. **Names.** `@tasselli/bff` and its three siblings are free on npm today.
    Recommended: use them.
