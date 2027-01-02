@@ -201,7 +201,8 @@ internal sealed partial class NotificationDispatcher : BackgroundService
 
     // Claims up to BatchSize Pending realtime rows, each with its own
     // statement from Pending to Done (or Dropped when older than the
-    // backlog), then sends the claimed ones. A send that fails is counted;
+    // backlog; that of a withdrawal goes to Leased while removals are on, and
+    // their loop ends it), then sends the claimed ones. A send that fails is counted;
     // the row stays Done, so a notice is sent at most once. Returns the
     // rows moved out of Pending (Done or Dropped), sent or not, so a stale
     // backlog drains without backing off.

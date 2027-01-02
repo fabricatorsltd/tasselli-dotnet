@@ -686,20 +686,20 @@ chiamata a una porta.
 
 ### Realtime
 
-Un passaggio prende fino a `BatchSize` consegne realtime in attesa, ciascuna
-con una sola istruzione da Pending a Done, poi invia un `InboxNotice` per ogni
-riga presa tramite l'`IInboxRealtimeChannel` registrato, entro
-`PublishTimeout`. L'avviso indica lo scope, il tipo di destinatario e la sua
-chiave memorizzata per l'instradamento del canale; l'unico valore destinato al
-client è `V`, un valore casuale a 64 bit nuovo per ogni avviso, mai un
-contatore, un id o un tipo. Un invio fallito viene contato
-(`tasselli.notifications.realtime.failed`) e mai ripetuto: il realtime arriva
-al massimo una volta e il client rilegge l'inbox. Dopo un invio che va in
-timeout (o un canale che ignora il token e supera `PublishTimeout`), il resto del gruppo viene contato come fallito senza invio, così un
-canale bloccato non trattiene il passaggio. Un avviso più vecchio di
-`RealtimeBacklog` diventa Dropped senza invio. Un host che esegue il
-dispatcher senza l'hub (e senza un proprio canale) prende gli avvisi e li
-conta (`tasselli.notifications.realtime.unsent`) senza inviarli.
+Un passaggio prende fino a `BatchSize` consegne realtime in attesa, ciascuna con una sola
+istruzione da Pending a Done (quella di un ritiro resta Leased finché non sono chieste le
+[rimozioni](doc:notifications#take-a-push-off-the-devices) delle sue push), poi invia un
+`InboxNotice` per ogni riga presa tramite l'`IInboxRealtimeChannel` registrato, entro
+`PublishTimeout`. L'avviso indica lo scope, il tipo di destinatario e la sua chiave
+memorizzata per l'instradamento del canale; l'unico valore destinato al client è `V`, un
+valore casuale a 64 bit nuovo per ogni avviso, mai un contatore, un id o un tipo. Un invio
+fallito viene contato (`tasselli.notifications.realtime.failed`) e mai ripetuto: il
+realtime arriva al massimo una volta e il client rilegge l'inbox. Dopo un invio che va in
+timeout (o un canale che ignora il token e supera `PublishTimeout`), il resto del gruppo
+viene contato come fallito senza invio, così un canale bloccato non trattiene il passaggio.
+Un avviso più vecchio di `RealtimeBacklog` diventa Dropped senza invio. Un host che esegue
+il dispatcher senza l'hub (e senza un proprio canale) prende gli avvisi e li conta
+(`tasselli.notifications.realtime.unsent`) senza inviarli.
 
 ### Posta
 
@@ -1052,7 +1052,8 @@ push per app, e una rimozione potrebbe prendere il posto di una che la persona n
   passaggio successivo, al massimo `IdleInterval`. Se la chiamata fallisce, ripetila:
   chiede di nuovo la rimozione.
 - Se un processo si ferma tra un invio e il suo segno, nessuno sa se la push è arrivata.
-  Conta come mandata, e viene tolta quando il `Lease` di quell'invio è finito.
+  Conta come una che può essere arrivata: se la sua notifica viene ritirata o rimossa,
+  viene tolta anche lei, quando il `Lease` di quell'invio è finito.
 - Una push finita in timeout conta come non mandata. Se è arrivata lo stesso, resta lì.
 
 ### Template di posta
@@ -1086,7 +1087,7 @@ ricevono il testo memorizzato e quelli inglesi quello incluso.
 Ogni database esegue la pulizia ogni `MaintenanceInterval`, a blocchi di `PurgeBatchSize`:
 le notifiche scadute (un'ora dopo quando la [chiave di
 ritiro](doc:notifications#withdraw-notifications) è mappata), e quelle ritirate un'ora dopo
-la fine dell'ultima consegna, o un'ora dopo l'ultima rimozione, fino a circa un giorno più
+la fine dell'ultima consegna, o un'ora dopo l'ultima rimozione, fino a circa due giorni più
 tardi, se una push doveva essere [tolta da un
 dispositivo](doc:notifications#take-a-push-off-the-devices), con testi, menzioni, letture,
 consegne e righe dei destinatari; le consegne realtime un giorno dopo la fine; le push un

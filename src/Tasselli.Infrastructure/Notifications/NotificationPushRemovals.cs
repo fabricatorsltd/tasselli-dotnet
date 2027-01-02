@@ -148,9 +148,9 @@ internal static class NotificationPushRemoval
                 && row.SubjectUserId != null
                 && row.ExpiresUtcTicks > now;
 
-    // One statement for each row, by primary key. It never holds two rows, so an
-    // erasure or another request for the same devices cannot end in a deadlock
-    // with it, and the claims and marks of the pushes wait for one row at most.
+    // One statement for each row, by primary key, so it never holds one row
+    // while it waits for another: an erasure or another request may take the
+    // same rows in any order. What a failure leaves is asked for again.
     private static async Task<int> RequestAsync(
         DbContext context,
         Guid[] ids,

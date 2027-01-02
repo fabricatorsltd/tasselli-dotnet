@@ -649,7 +649,9 @@ share a database without locks held across a port call.
 ### Realtime
 
 A pass claims up to `BatchSize` pending realtime deliveries, each with one
-statement from Pending to Done, then sends one `InboxNotice` per claimed row
+statement from Pending to Done (the one of a withdrawal stays Leased until the
+[removals](doc:notifications#take-a-push-off-the-devices) of its pushes are asked
+for), then sends one `InboxNotice` per claimed row
 through the registered `IInboxRealtimeChannel`, bounded by `PublishTimeout`.
 The notice names the scope, the audience kind and its stored key for the
 channel's routing; the only value meant for the client is `V`, a fresh random
@@ -994,7 +996,8 @@ for it, and a removal could take the place of one that the person has not seen y
   next pass, at most `IdleInterval`. When the call fails, repeat it: that asks for the
   removal again.
 - When a process stops between a send and its mark, nobody knows whether the push arrived.
-  It counts as sent, and is taken off once the `Lease` of that send has ended.
+  It counts as one that may have: when its notification is withdrawn or removed, it is
+  taken off too, once the `Lease` of that send has ended.
 - A push that timed out counts as not sent. If it arrived all the same, it stays.
 
 ### Mail templates
@@ -1026,10 +1029,10 @@ the packaged one. `ReplaceChanged` puts the packaged rows back over edits.
 Each database runs the purge every `MaintenanceInterval`, in batches of `PurgeBatchSize`:
 expired notifications (an hour later when the [withdrawal
 key](doc:notifications#withdraw-notifications) is mapped), and withdrawn ones an hour after
-their last delivery ended, or an hour after the last removal, up to about a day later, when
-a push had to be [taken off a device](doc:notifications#take-a-push-off-the-devices), with
-their texts, mentions, reads, deliveries and recipient rows; realtime deliveries one day
-after they ended; pushes one day after they expired, and sent ones at the end of
+their last delivery ended, or an hour after the last removal, up to about two days later,
+when a push had to be [taken off a device](doc:notifications#take-a-push-off-the-devices),
+with their texts, mentions, reads, deliveries and recipient rows; realtime deliveries one
+day after they ended; pushes one day after they expired, and sent ones at the end of
 `PushRemovalWindow`; finished digests after 30 days; unsubscribe targets once expired; and,
 once a day per database and node, read rows covered by the subject's read-all watermark.
 Mail outbox markers follow `MailOutboxOptions.MarkerRetention`, which never purges by
