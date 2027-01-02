@@ -1,0 +1,5 @@
+{
+  "title": "Limitare in modo durevole le azioni di sicurezza",
+  "summary": "Applica limiti a finestra scorrevole nella transazione del chiamante con lock di riga ordinati e Retry-After.",
+  "group": "Sicurezza"
+}

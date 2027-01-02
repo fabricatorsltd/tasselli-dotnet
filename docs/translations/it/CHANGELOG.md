@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.41.0 (2027-01-02)
 
 - Aggiunto il pacchetto `Tasselli.Push`: `AddTasselliPush` e `IPushSender` mandano una push a
   un telefono tramite Apple (APNs) o Google (FCM HTTP v1), con le chiavi dell'host, un tempo
@@ -78,7 +78,7 @@
 - `AuditChainView` ha `CheckpointKeyId`, l'id della chiave che ha firmato l'ultimo
   checkpoint, e `IAuditChainReader.TotalAsync` dà le voci in attesa, la più vecchia e il
   sigillo più vecchio senza checkpoint di un database.
-- Le [chiamate firmate](docs/content/signed-calls.md) portano comandi: POST, PUT, PATCH
+- Le chiamate firmate portano comandi: POST, PUT, PATCH
   e DELETE, senza body o con un JSON di 64 KiB al massimo, di cui il ricevente
   controlla il digest firmato prima del routing. Un ricevente li accetta solo dopo che
   ha impostato `MaximumCommandBytes`. Aggiorna i riceventi prima che un chiamante invii
@@ -126,6 +126,8 @@
   registrazioni di chiavi del dispositivo, approvazioni e risvegli.
 - Breaking: un host che implementa `IAuditChainReader`, per esempio nei suoi test,
   deve aggiungere `TotalAsync`.
+- `NotificationTypeBuilder.Defaults` ha un nuovo parametro facoltativo: ricompila il codice
+  che lo chiama.
 
 Un host che non usa nulla di questo non vede cambiamenti, salvo la route
 `/device-key-approvals/pending` e la sua riga su un host con le approvazioni con la

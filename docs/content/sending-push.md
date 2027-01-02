@@ -416,7 +416,9 @@ something. Without the option the payload is as before.
 
 - **iPhone.** Add the capability Time Sensitive Notifications to the app in Xcode. It is not the
   one for critical alerts, which Apple has to approve. Apple does not say what a push does without
-  the capability, so do not expect it to pass a Focus.
+  the capability, so do not expect it to pass a Focus. The person decides too: each Focus lets
+  urgent notifications through only when its own setting allows them, under Settings, Focus, Apps.
+  Otherwise the push goes to the notification centre without lighting the screen.
 - **Android.** Make a notification channel for the urgent ones, with high importance, and choose it
   by the key. The importance is fixed when the app creates the channel; after that only the person
   changes it.
@@ -567,6 +569,9 @@ configuration is refused and as warnings otherwise.
 
 ## What has not been tried
 
-The tests run against servers of their own on the local machine. The package has not sent a
-push through the real services of Apple or Google, nor to a real browser. Try it with your
-keys and a phone or a browser before you promise it to anyone.
+The tests run against servers of their own on the local machine. By hand, normal and urgent
+pushes arrived on an iPhone with the development service of Apple, on an Android phone with a
+Firebase installation id, and in Chrome. On both phones a removal took the notification away.
+
+Not tried: the production service of Apple, call pushes, a Firebase registration token, and
+browsers other than Chrome. Try what you use with your own keys before you promise it to anyone.

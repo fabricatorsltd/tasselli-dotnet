@@ -421,7 +421,10 @@ qualcosa. Senza l'opzione il payload è quello di prima.
 
 - **iPhone.** Aggiungi all'app in Xcode la capability Time Sensitive Notifications. Non è quella
   degli avvisi critici, che Apple deve approvare. Apple non dice cosa fa una push senza la
-  capability, quindi non aspettarti che superi una full immersion.
+  capability, quindi non aspettarti che superi una full immersion. Decide anche la persona: ogni
+  full immersion lascia passare le notifiche urgenti solo se la sua impostazione lo permette, in
+  Impostazioni, Full immersion, App. Altrimenti la push va nel centro notifiche senza accendere lo
+  schermo.
 - **Android.** Crea un canale di notifica per quelle urgenti, con importanza alta, e sceglilo in
   base alla chiave. L'importanza è fissata quando l'app crea il canale; dopo la cambia solo la
   persona.
@@ -573,6 +576,10 @@ la configurazione è rifiutata e come warning negli altri casi.
 
 ## Cosa non è stato provato
 
-I test usano server propri sulla macchina locale. Il pacchetto non ha mandato push tramite i
-veri servizi di Apple o Google, né a un vero browser. Provalo con le tue chiavi e un telefono o
-un browser prima di prometterlo a qualcuno.
+I test usano server propri sulla macchina locale. A mano, le push normali e urgenti sono arrivate
+su un iPhone con il servizio di sviluppo di Apple, su un telefono Android con un installation id
+di Firebase e in Chrome. Su entrambi i telefoni una rimozione ha tolto la notifica.
+
+Non provati: il servizio di produzione di Apple, le push di chiamata, un token di registrazione di
+Firebase e i browser diversi da Chrome. Prova ciò che usi con le tue chiavi prima di prometterlo a
+qualcuno.

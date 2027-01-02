@@ -1,0 +1,5 @@
+{
+  "title": "Firmare e verificare Standard Webhooks",
+  "summary": "Genera segreti whsec_, firma i messaggi in uscita e verifica quelli in ingresso con un confronto a tempo costante e una tolleranza sul timestamp.",
+  "group": "Sicurezza"
+}

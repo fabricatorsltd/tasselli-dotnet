@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.41.0 (2027-01-02)
 
 - Add the package `Tasselli.Push`: `AddTasselliPush` and `IPushSender` send a push to one
   phone through Apple (APNs) or Google (FCM HTTP v1), with the keys of the host, a time
@@ -73,7 +73,7 @@
 - `AuditChainView` has `CheckpointKeyId`, the id of the key that signed the last
   checkpoint, and `IAuditChainReader.TotalAsync` answers the entries that wait, the
   oldest of them and the oldest seal without a checkpoint in one database.
-- [Signed calls](docs/content/signed-calls.md) carry commands: POST, PUT, PATCH and
+- Signed calls carry commands: POST, PUT, PATCH and
   DELETE, without a body or with JSON of 64 KiB at most, whose signed digest the
   receiver checks before routing. A receiver accepts them only after it sets
   `MaximumCommandBytes`. Update the receivers before a caller sends the first one.
@@ -117,6 +117,8 @@
   approvals and wake-ups.
 - Breaking: a host that implements `IAuditChainReader`, such as in its tests, must add
   `TotalAsync`.
+- `NotificationTypeBuilder.Defaults` has a new optional parameter: recompile the code that
+  calls it.
 
 A host that uses none of this sees no change, except for the route
 `/device-key-approvals/pending` and its row on a host with device key approvals, and the

@@ -1,0 +1,5 @@
+{
+  "title": "Usare la cache senza indebolire le garanzie sui dati",
+  "summary": "Usa ambiti attendibili e definisci l'invalidazione tra repliche.",
+  "group": "Integrazioni"
+}

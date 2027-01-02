@@ -1,0 +1,5 @@
+{
+  "title": "Eseguire una richiesta una volta sola con Idempotency-Key",
+  "summary": "Dai a una scrittura ripetuta la risposta registrata della prima, rifiuta una chiave usata per un'altra richiesta e sappi che cosa un client può concludere da ogni risposta.",
+  "group": "Contratti applicativi"
+}

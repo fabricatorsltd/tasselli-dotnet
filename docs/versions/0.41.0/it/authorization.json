@@ -1,0 +1,5 @@
+{
+  "title": "Autorizza le funzionalità senza imporre un modello di identità al prodotto",
+  "summary": "Autorizza attori e risorse in base allo stato corrente, applica i requisiti di garanzia degli endpoint e controlla esplicitamente l'esposizione delle misurazioni diagnostiche.",
+  "group": "Sicurezza"
+}

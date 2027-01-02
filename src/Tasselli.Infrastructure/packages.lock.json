@@ -152,13 +152,13 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.40.0, )"
+          "Tasselli.Kernel": "[0.41.0, )"
         }
       },
       "tasselli.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.40.0, )",
+          "Tasselli.Application": "[0.41.0, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )"
         }
       },
@@ -173,7 +173,7 @@
           "Microsoft.Extensions.Diagnostics.HealthChecks": "[10.0.16, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Tasselli.Application": "[0.40.0, )"
+          "Tasselli.Application": "[0.41.0, )"
         }
       },
       "Microsoft.EntityFrameworkCore.Relational": {

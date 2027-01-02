@@ -1,7 +1,7 @@
 # RFC 0018: A framework-free core for the Kit
 
 - Status: Accepted
-- Target version: Not scheduled
+- Target version: 0.41.0
 - Created: 2026-12-22
 - Discussion: https://github.com/fabricatorsltd/tasselli-dotnet/discussions/49
 - Tracking issue: None

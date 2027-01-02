@@ -678,7 +678,7 @@ DI, so no production option can replace the transport.
 3. The signer, the client and the test client.
 4. [Commands](#commands): POST, PUT, PATCH and DELETE.
 
-The first three parts shipped in 0.40.0. Part 4 follows in a later release. It
+The first three parts shipped in 0.40.0, and part 4 in 0.41.0. It
 keeps the format and its `tag`, because the digest of the body was signed from the
 start: an older receiver refuses a command with the 401. So a receiver is updated
 and opened before its callers send one. Each part has its guide, the Italian copy

@@ -88,25 +88,25 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.40.0, )"
+          "Tasselli.Kernel": "[0.41.0, )"
         }
       },
       "tasselli.calendars": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.40.0, )"
+          "Tasselli.Application": "[0.41.0, )"
         }
       },
       "tasselli.calendars.google": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Calendars": "[0.40.0, )"
+          "Tasselli.Calendars": "[0.41.0, )"
         }
       },
       "tasselli.calendars.microsoftgraph": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Calendars": "[0.40.0, )"
+          "Tasselli.Calendars": "[0.41.0, )"
         }
       },
       "tasselli.kernel": {
